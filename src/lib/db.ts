@@ -10,6 +10,7 @@ function createPrismaClient() {
 
   if (databaseUrl?.startsWith("libsql://") || databaseUrl?.startsWith("turso://")) {
     // Use Turso with adapter
+    // @ts-expect-error - PrismaLibSql adapter types mismatch but works at runtime
     const adapter = new PrismaLibSql({ url: databaseUrl });
     return new PrismaClient({ adapter });
   }
