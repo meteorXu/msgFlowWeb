@@ -9,10 +9,10 @@ function createPrismaClient() {
   const databaseUrl = process.env.DATABASE_URL;
 
   if (databaseUrl?.startsWith("libsql://") || databaseUrl?.startsWith("turso://")) {
-    // Use Turso with adapter - pass config object directly
-    // @ts-ignore - Type mismatch between Prisma and libsql adapter types
+    // Use Turso with adapter
     const adapter = new PrismaLibSql({ url: databaseUrl });
-    return new PrismaClient({ adapter });
+    // Cast to any to bypass type checking mismatch between adapter and PrismaClient
+    return new PrismaClient({ adapter } as any);
   }
 
   // Use default SQLite for local development
