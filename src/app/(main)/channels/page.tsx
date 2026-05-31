@@ -62,6 +62,37 @@ export default function ChannelsPage() {
   }
 
   async function handleSubscribe(channelId: string, cost: number) {
+    const subscribed = isSubscribed(channelId);
+
+    if (subscribed) {
+      // Unsubscribe
+      if (!confirm("确定要取消订阅该频道吗？")) return;
+      setSubscribing(channelId);
+      try {
+        const res = await fetch("/api/channels/subscribe", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channelId }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.refundAmount > 0) {
+            toast.success(`已取消订阅，退款 ${data.refundAmount} 积分`);
+          } else {
+            toast.success("已取消订阅");
+          }
+          await fetchData();
+        } else {
+          toast.error("取消订阅失败");
+        }
+      } catch {
+        toast.error("发生错误");
+      } finally {
+        setSubscribing(null);
+      }
+      return;
+    }
+
     if (userPoints < cost) {
       toast.error("积分不足");
       return;
@@ -184,17 +215,15 @@ export default function ChannelsPage() {
                 onClick={() => handleSubscribe(channel.id, channel.monthlyCost)}
                 disabled={
                   subscribing === channel.id ||
-                  userPoints < channel.monthlyCost ||
                   !channel.isActive ||
-                  subscribed
+                  (!subscribed && userPoints < channel.monthlyCost)
                 }
                 className="w-full mt-4"
-                variant={subscribed ? "outline" : userPoints < channel.monthlyCost ? "outline" : "default"}
+                variant={subscribed ? "destructive" : userPoints < channel.monthlyCost ? "outline" : "default"}
               >
                 {subscribed ? (
                   <>
-                    <Check className="w-4 h-4 mr-1.5" />
-                    已订阅
+                    取消订阅
                   </>
                 ) : subscribing === channel.id ? (
                   "订阅中..."

@@ -1,7 +1,72 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { addMonths } from "date-fns";
+import { addMonths, differenceInDays } from "date-fns";
+
+export async function DELETE(req: Request) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { channelId } = await req.json();
+
+    const subscription = await prisma.subscription.findUnique({
+      where: {
+        userId_channelId: {
+          userId: session.user.id,
+          channelId,
+        },
+      },
+      include: { channel: true },
+    });
+
+    if (!subscription) {
+      return NextResponse.json({ error: "Not subscribed" }, { status: 400 });
+    }
+
+    // Calculate refund based on remaining days
+    const now = new Date();
+    let refundAmount = 0;
+    let remainingDays = 0;
+    if (subscription.expiresAt && subscription.expiresAt > now) {
+      remainingDays = differenceInDays(subscription.expiresAt, now);
+      if (remainingDays > 0) {
+        refundAmount = Math.floor((subscription.channel.monthlyCost / 30) * remainingDays);
+      }
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.subscription.delete({
+        where: { id: subscription.id },
+      });
+
+      if (refundAmount > 0) {
+        await tx.user.update({
+          where: { id: session.user.id },
+          data: { points: { increment: refundAmount } },
+        });
+        await tx.pointsHistory.create({
+          data: {
+            userId: session.user.id,
+            amount: refundAmount,
+            type: "subscription_refund",
+            remark: `Cancel ${subscription.channel.name}, refund ${remainingDays} days`,
+          },
+        });
+      }
+    });
+
+    return NextResponse.json({ success: true, refundAmount });
+  } catch (error) {
+    console.error("Failed to unsubscribe:", error);
+    return NextResponse.json(
+      { error: "Failed to unsubscribe" },
+      { status: 500 }
+    );
+  }
+}
 
 export async function POST(req: Request) {
   try {

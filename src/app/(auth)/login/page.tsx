@@ -27,12 +27,15 @@ export default function LoginPage() {
       const result = await signIn("credentials", {
         email,
         password,
-        isRegister: "false",
         redirect: false,
       });
 
       if (result?.error) {
-        setError("邮箱或密码错误");
+        if (result.error === "Email not verified") {
+          setError("请先验证您的邮箱，点击注册后查收验证邮件");
+        } else {
+          setError("邮箱或密码错误");
+        }
       } else {
         router.push(callbackUrl);
         router.refresh();
@@ -67,6 +70,22 @@ export default function LoginPage() {
                 {error}
               </div>
             )}
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full h-10 border-2 border-blue-500 text-blue-600 hover:bg-blue-50"
+              onClick={() => alert("飞书 OAuth 登录正在配置中，请使用邮箱登录")}
+            >
+              飞书扫码登录
+            </Button>
+            <div className="relative py-2">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-gray-200" />
+              </div>
+              <div className="relative flex justify-center text-sm">
+                <span className="px-2 bg-white text-gray-500">或使用邮箱登录</span>
+              </div>
+            </div>
             <div className="space-y-2">
               <Label htmlFor="email">邮箱</Label>
               <Input

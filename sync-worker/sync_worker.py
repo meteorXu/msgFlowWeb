@@ -418,14 +418,15 @@ def sync_channel_to_db_with_images(channel_id: str, chat_id: str, messages: list
         content = "\n".join(text_parts).strip()
         images_json = json.dumps(image_keys) if image_keys else None
 
-        # Parse create_time
+        # Parse create_time - Feishu returns 13-digit ms timestamp in UTC
         if create_time and create_time.isdigit():
             try:
-                created_at = datetime.fromtimestamp(int(create_time[:10])).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+                ts_ms = int(create_time[:13])
+                created_at = datetime.utcfromtimestamp(ts_ms / 1000).strftime("%Y-%m-%dT%H:%M:%S.000Z")
             except Exception:
-                created_at = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.000Z")
+                created_at = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.000Z")
         else:
-            created_at = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            created_at = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
         msg_internal_id = f"msg_{msg_id}"
 

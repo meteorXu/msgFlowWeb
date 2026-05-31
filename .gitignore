@@ -30,6 +30,11 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
+# python
+__pycache__/
+*.pyc
+*.pyo
+
 # sync state (cursor files)
 sync_state/
 # sync worker logs
@@ -51,3 +56,5 @@ next-env.d.ts
 # sqlite database
 prisma/*.db
 prisma/*.db-journal
+
+.vercel

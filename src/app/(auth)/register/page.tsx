@@ -38,19 +38,18 @@ export default function RegisterPage() {
     setLoading(true);
 
     try {
-      const result = await signIn("credentials", {
-        email,
-        password,
-        isRegister: "true",
-        inviteCode: inviteCode || undefined,
-        redirect: false,
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password, inviteCode: inviteCode || undefined }),
       });
 
-      if (result?.error) {
-        setError(result.error === "Email already registered" ? "该邮箱已被注册" : result.error);
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.message || "注册失败");
       } else {
-        router.push(callbackUrl);
-        router.refresh();
+        router.push("/register/success");
       }
     } catch {
       setError("发生错误");

@@ -8,17 +8,19 @@ datasource db {
 }
 
 model User {
-  id           String    @id @default(cuid())
-  email        String    @unique
-  passwordHash String?
-  name         String?
-  points       Int       @default(100)
-  createdAt    DateTime  @default(now())
-  inviteCode   String    @unique
-  invitedBy    String?
-  role         String    @default("user")
-  subscriptions Subscription[]
-  pointsHistory PointsHistory[]
+  id               String    @id @default(cuid())
+  email            String    @unique
+  passwordHash     String?
+  name             String?
+  points           Int       @default(100)
+  createdAt        DateTime  @default(now())
+  inviteCode       String    @unique
+  invitedBy        String?
+  role             String    @default("user")
+  emailVerified    DateTime? // null means not verified
+  verificationToken String? // token for email verification
+  subscriptions    Subscription[]
+  pointsHistory    PointsHistory[]
 }
 
 model Admin {
