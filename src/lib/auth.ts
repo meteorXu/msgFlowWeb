@@ -1,15 +1,21 @@
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
-import Feishu from "next-auth/providers/feishu";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
 
+const FEISHU_OAUTH_URL = "https://open.feishu.cn/open-apis/authen/v1";
+
+async function getFeishuUserInfo(accessToken: string) {
+  const response = await fetch(`${FEISHU_OAUTH_URL}/user_info`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  return response.json();
+}
+
 export const { handlers, signIn, signOut, auth } = NextAuth({
   providers: [
-    Feishu({
-      clientId: process.env.FEISHU_APP_ID,
-      clientSecret: process.env.FEISHU_APP_SECRET,
-    }),
     Credentials({
       name: "credentials",
       credentials: {
@@ -32,7 +38,6 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           return null;
         }
 
-        // Check if email is verified
         if (!user.emailVerified) {
           throw new Error("Email not verified");
         }
@@ -49,6 +54,29 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         };
       },
     }),
+    {
+      id: "feishu",
+      name: "Feishu",
+      type: "oauth",
+      authorization: {
+        url: `${FEISHU_OAUTH_URL}/authorize`,
+        params: {
+          app_id: process.env.FEISHU_APP_ID,
+          redirect_uri: `${process.env.NEXTAUTH_URL}/api/auth/callback/feishu`,
+        },
+      },
+      token: `${FEISHU_OAUTH_URL}/oauth/token`,
+      userinfo: `${FEISHU_OAUTH_URL}/user_info`,
+      clientId: process.env.FEISHU_APP_ID,
+      clientSecret: process.env.FEISHU_APP_SECRET,
+      profile(profile) {
+        return {
+          id: profile.open_id,
+          name: profile.name || profile.email,
+          email: profile.email,
+        };
+      },
+    },
   ],
   callbacks: {
     async signIn({ user, account, profile }) {
@@ -60,16 +88,34 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           });
 
           if (!existingUser) {
-            // Create new user from Feishu OAuth
             const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
             await prisma.user.create({
               data: {
                 email: user.email,
                 name: user.name || user.email,
-                passwordHash: null, // No password for OAuth users
+                passwordHash: null,
                 inviteCode,
                 points: 100,
-                emailVerified: new Date(), // Auto-verify OAuth users
+                emailVerified: new Date(),
+              },
+            });
+          }
+        } else if (user.id) {
+          // If no email, use open_id as identifier
+          const feishuUser = await prisma.user.findFirst({
+            where: { name: user.id },
+          });
+
+          if (!feishuUser) {
+            const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+            await prisma.user.create({
+              data: {
+                email: `feishu_${user.id}@feishu.local`,
+                name: user.name || `Feishu User ${user.id}`,
+                passwordHash: null,
+                inviteCode,
+                points: 100,
+                emailVerified: new Date(),
               },
             });
           }
