@@ -62,7 +62,7 @@ function LoginForm() {
           type="button"
           variant="outline"
           className="w-full h-10 border-2 border-blue-500 text-blue-600 hover:bg-blue-50"
-          onClick={() => alert("飞书 OAuth 登录正在配置中，请使用邮箱登录")}
+          onClick={() => signIn("feishu", { callbackUrl: "/dashboard" })}
         >
           飞书扫码登录
         </Button>

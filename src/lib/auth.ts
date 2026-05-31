@@ -1,10 +1,15 @@
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
+import Feishu from "next-auth/providers/feishu";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   providers: [
+    Feishu({
+      clientId: process.env.FEISHU_APP_ID,
+      clientSecret: process.env.FEISHU_APP_SECRET,
+    }),
     Credentials({
       name: "credentials",
       credentials: {
@@ -46,9 +51,38 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     }),
   ],
   callbacks: {
-    jwt({ token, user }) {
+    async signIn({ user, account, profile }) {
+      if (account?.provider === "feishu") {
+        // For Feishu OAuth, auto-create or update user
+        if (user.email) {
+          const existingUser = await prisma.user.findUnique({
+            where: { email: user.email },
+          });
+
+          if (!existingUser) {
+            // Create new user from Feishu OAuth
+            const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+            await prisma.user.create({
+              data: {
+                email: user.email,
+                name: user.name || user.email,
+                passwordHash: null, // No password for OAuth users
+                inviteCode,
+                points: 100,
+                emailVerified: new Date(), // Auto-verify OAuth users
+              },
+            });
+          }
+        }
+      }
+      return true;
+    },
+    jwt({ token, user, account }) {
       if (user) {
         token.id = user.id;
+      }
+      if (account?.provider === "feishu") {
+        token.feishu = true;
       }
       return token;
     },
