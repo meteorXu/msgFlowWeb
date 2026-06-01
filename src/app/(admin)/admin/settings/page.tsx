@@ -166,16 +166,15 @@ export default function AdminSettingsPage() {
   async function handleSyncNow() {
     setSyncing(true);
     try {
-      const res = await fetch("/api/admin/sync", {
+      const res = await fetch("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
       if (res.ok) {
         const data = await res.json();
-        toast.success("同步已启动");
-        setSyncStatus((prev) => ({ ...prev, lastSyncTime: data.lastSyncTime }));
-        // Reload to get updated channel sync details
+        toast.success(`同步完成，新增 ${data.totalNew} 条消息`);
+        setSyncStatus((prev) => ({ ...prev, lastSyncTime: new Date().toISOString() }));
         loadData();
       } else {
         const data = await res.json();
@@ -627,7 +626,7 @@ export default function AdminSettingsPage() {
           <div>
             <h2 className="font-medium text-blue-800 mb-1">关于</h2>
             <p className="text-sm text-blue-700">
-              msgFlowWeb v0.1.0 - 飞书频道订阅平台
+              信息平权 v0.1.0 - 飞书频道订阅平台
             </p>
             <p className="text-sm mt-2 text-blue-600">
               <strong>手动同步：</strong>点击「立即同步」一次性从飞书拉取消息。

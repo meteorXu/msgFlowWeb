@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "msgFlowWeb",
+  title: "信息平权",
   description: "Subscribe to Feishu channels and view content",
 };
 

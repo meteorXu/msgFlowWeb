@@ -17,10 +17,13 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resent, setResent] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    setResent(false);
     setLoading(true);
 
     try {
@@ -32,7 +35,7 @@ function LoginForm() {
 
       if (result?.error) {
         if (result.error === "Email not verified") {
-          setError("请先验证您的邮箱，点击注册后查收验证邮件");
+          setError("请先验证您的邮箱");
         } else {
           setError("邮箱或密码错误");
         }
@@ -47,6 +50,31 @@ function LoginForm() {
     }
   }
 
+  async function handleResendVerification() {
+    if (!email) {
+      setError("请先输入邮箱地址");
+      return;
+    }
+    setResending(true);
+    try {
+      const res = await fetch("/api/auth/resend-verification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      if (res.ok) {
+        setResent(true);
+      } else {
+        const data = await res.json();
+        setError(data.message || "发送失败");
+      }
+    } catch {
+      setError("发送失败");
+    } finally {
+      setResending(false);
+    }
+  }
+
   return (
     <Card className="p-8">
       <h1 className="text-xl font-semibold text-gray-900 text-center mb-1">欢迎登录</h1>
@@ -54,8 +82,21 @@ function LoginForm() {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
-          <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">
-            {error}
+          <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg space-y-2">
+            <div>{error}</div>
+            {error === "邮箱或密码错误" && !resent && (
+              <button
+                type="button"
+                onClick={handleResendVerification}
+                disabled={resending}
+                className="text-blue-600 underline text-xs hover:text-blue-700 disabled:opacity-50"
+              >
+                {resending ? "发送中..." : "未收到验证邮件？点击重发"}
+              </button>
+            )}
+            {resent && (
+              <div className="text-green-600 text-xs">验证邮件已发送，请查收</div>
+            )}
           </div>
         )}
         <Button
@@ -121,7 +162,7 @@ export default function LoginPage() {
             <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
               <span className="text-white text-2xl">📺</span>
             </div>
-            <span className="text-2xl font-semibold text-gray-900">msgFlowWeb</span>
+            <span className="text-2xl font-semibold text-gray-900">信息平权</span>
           </Link>
         </div>
 

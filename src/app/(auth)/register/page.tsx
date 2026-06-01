@@ -18,6 +18,8 @@ function RegisterForm() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resent, setResent] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -42,10 +44,20 @@ function RegisterForm() {
         body: JSON.stringify({ email, password, inviteCode: inviteCode || undefined }),
       });
 
-      const data = await res.json();
+      let data;
+      const contentType = res.headers.get("content-type");
+      if (contentType?.includes("application/json")) {
+        data = await res.json();
+      } else {
+        data = { message: await res.text() };
+      }
 
       if (!res.ok) {
-        setError(data.message || "注册失败");
+        if (data.message === "该邮箱已被注册") {
+          setError("该邮箱已注册，请直接登录或点击下方链接重发验证邮件");
+        } else {
+          setError(data.message || "注册失败");
+        }
       } else {
         router.push("/register/success");
       }
@@ -59,7 +71,7 @@ function RegisterForm() {
   return (
     <Card className="p-8">
       <h1 className="text-xl font-semibold text-gray-900 text-center mb-1">创建账号</h1>
-      <p className="text-sm text-gray-500 text-center mb-6">加入 msgFlowWeb 获取飞书频道内容</p>
+      <p className="text-sm text-gray-500 text-center mb-6">加入 信息平权 获取飞书频道内容</p>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
@@ -140,7 +152,7 @@ export default function RegisterPage() {
             <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
               <span className="text-white text-2xl">📺</span>
             </div>
-            <span className="text-2xl font-semibold text-gray-900">msgFlowWeb</span>
+            <span className="text-2xl font-semibold text-gray-900">信息平权</span>
           </Link>
         </div>
 

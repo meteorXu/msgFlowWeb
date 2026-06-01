@@ -21,7 +21,7 @@ export default async function HomePage() {
               <div className="w-9 h-9 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
                 <span className="text-white text-lg">📺</span>
               </div>
-              <span className="text-xl font-semibold text-gray-900">msgFlowWeb</span>
+              <span className="text-xl font-semibold text-gray-900">信息平权</span>
             </Link>
             <div className="flex gap-3">
               <Link href="/login">

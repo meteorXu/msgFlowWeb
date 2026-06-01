@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
 import { generateVerificationToken, sendVerificationEmail } from "@/lib/email";
@@ -12,11 +13,11 @@ export async function POST(req: NextRequest) {
     const { email, password, inviteCode } = await req.json();
 
     if (!email || !password) {
-      return new Response("Email and password are required", { status: 400 });
+      return NextResponse.json({ message: "邮箱和密码不能为空" }, { status: 400 });
     }
 
     if (password.length < 6) {
-      return new Response("Password must be at least 6 characters", { status: 400 });
+      return NextResponse.json({ message: "密码至少需要6个字符" }, { status: 400 });
     }
 
     const existing = await prisma.user.findUnique({
@@ -24,7 +25,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (existing) {
-      return new Response("Email already registered", { status: 400 });
+      return NextResponse.json({ message: "该邮箱已被注册" }, { status: 400 });
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
@@ -102,6 +103,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error("Registration error:", error);
-    return new Response("Registration failed", { status: 500 });
+    return NextResponse.json({ message: "注册失败" }, { status: 500 });
   }
 }

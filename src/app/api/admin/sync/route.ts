@@ -219,7 +219,7 @@ export async function POST(req: NextRequest) {
     try {
       const { spawn } = await import("child_process");
 
-      const scriptPath = `D:\\openclaw\\msgflowweb\\sync-worker\\sync_worker.py`;
+      const scriptPath = `D:\\openclaw\\信息平权\\sync-worker\\sync_worker.py`;
       const pythonCmd = process.platform === "win32" ? "python" : "python3";
 
       const child = spawn(pythonCmd, [
@@ -230,7 +230,7 @@ export async function POST(req: NextRequest) {
         "--workers",
         String(syncStatus.daemonWorkers),
       ], {
-        cwd: `D:\\openclaw\\msgflowweb`,
+        cwd: `D:\\openclaw\\信息平权`,
         detached: true,
         stdio: "ignore",
       });
@@ -315,11 +315,11 @@ export async function POST(req: NextRequest) {
   try {
     const { spawn } = await import("child_process");
 
-    const scriptPath = `D:\\openclaw\\msgflowweb\\sync-worker\\sync_worker.py`;
+    const scriptPath = `D:\\openclaw\\信息平权\\sync-worker\\sync_worker.py`;
     const pythonCmd = process.platform === "win32" ? "python" : "python3";
 
     const child = spawn(pythonCmd, [scriptPath, "--workers", String(syncStatus.manualWorkers)], {
-      cwd: `D:\\openclaw\\msgflowweb`,
+      cwd: `D:\\openclaw\\信息平权`,
       detached: true,
       stdio: "ignore",
     });

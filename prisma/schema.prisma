@@ -37,6 +37,7 @@ model Channel {
   icon          String?
   isActive      Boolean   @default(true)
   feishuChatIds String
+  webhooks      String?   // JSON array of webhook URLs
   monthlyCost   Int       @default(10)
   initTime      String?   // 同步起始时间，格式：YYYY-MM-DD HH:MM:SS
   createdAt     DateTime  @default(now())

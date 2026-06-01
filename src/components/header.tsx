@@ -19,7 +19,7 @@ export default function Header({ points }: HeaderProps) {
             <div className="w-9 h-9 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
               <span className="text-white text-lg">📺</span>
             </div>
-            <span className="text-xl font-semibold text-gray-900">msgFlowWeb</span>
+            <span className="text-xl font-semibold text-gray-900">信息平权</span>
           </Link>
           <div className="flex items-center gap-2">
             <Badge variant="secondary" className="px-3 py-1.5 text-sm font-normal">

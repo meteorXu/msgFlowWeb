@@ -61,14 +61,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       authorization: {
         url: `${FEISHU_OAUTH_URL}/authorize`,
         params: {
-          app_id: process.env.FEISHU_APP_ID,
+          app_id: process.env.FEISHU_OAUTH_APP_ID,
           redirect_uri: `${process.env.NEXTAUTH_URL}/api/auth/callback/feishu`,
         },
       },
       token: `${FEISHU_OAUTH_URL}/oauth/token`,
       userinfo: `${FEISHU_OAUTH_URL}/user_info`,
-      clientId: process.env.FEISHU_APP_ID,
-      clientSecret: process.env.FEISHU_APP_SECRET,
+      clientId: process.env.FEISHU_OAUTH_APP_ID,
+      clientSecret: process.env.FEISHU_OAUTH_APP_SECRET,
       profile(profile) {
         return {
           id: profile.open_id,
