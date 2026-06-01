@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Check, Sparkles, Zap, ArrowRight, Users, Clock } from "lucide-react";
+import { Check, Sparkles, Zap, ArrowRight, Users, Clock, Star } from "lucide-react";
 
 interface Channel {
   id: string;
