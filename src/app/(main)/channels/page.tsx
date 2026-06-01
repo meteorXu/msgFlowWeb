@@ -187,9 +187,7 @@ export default function ChannelsPage() {
                       {channel.icon || "📢"}
                     </div>
                     {subscribed && (
-                      <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 bg-gray-500 rounded-full flex items-center justify-center ring-2 ring-white">
-                        <Check className="w-2.5 h-2.5 text-white" />
-                      </div>
+  
                     )}
                   </div>
 
