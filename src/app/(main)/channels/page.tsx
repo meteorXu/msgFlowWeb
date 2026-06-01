@@ -219,7 +219,7 @@ export default function ChannelsPage() {
                   (!subscribed && userPoints < channel.monthlyCost)
                 }
                 className="w-full mt-4"
-                variant={subscribed ? "destructive" : userPoints < channel.monthlyCost ? "outline" : "default"}
+                variant={subscribed ? "outline" : userPoints < channel.monthlyCost ? "outline" : "default"}
               >
                 {subscribed ? (
                   <>

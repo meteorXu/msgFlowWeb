@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { MessageSquare, Gift, Sparkles, ArrowRight, User } from "lucide-react";
 import { ChevronRight } from "lucide-react";
+import DashboardWidgets from "./widgets";
 
 export default async function DashboardPage() {
   const session = await auth();
@@ -36,10 +37,6 @@ export default async function DashboardPage() {
     include: { channel: true },
   });
 
-  const invitedCount = await prisma.user.count({
-    where: { invitedBy: user.id },
-  });
-
   return (
     <div className="w-full space-y-8">
       {/* Welcome Section */}
@@ -58,64 +55,24 @@ export default async function DashboardPage() {
         </Badge>
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
-              <MessageSquare className="w-5 h-5 text-blue-600" />
-            </div>
-            <span className="text-sm text-gray-500">订阅频道</span>
-          </div>
-          <p className="text-2xl font-semibold text-gray-900">{user.subscriptions.length}</p>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-emerald-100 rounded-lg flex items-center justify-center">
-              <Gift className="w-5 h-5 text-emerald-600" />
-            </div>
-            <span className="text-sm text-gray-500">邀请好友</span>
-          </div>
-          <p className="text-2xl font-semibold text-gray-900">{invitedCount}</p>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center">
-              <Sparkles className="w-5 h-5 text-purple-600" />
-            </div>
-            <span className="text-sm text-gray-500">邀请码</span>
-          </div>
-          <p className="text-lg font-semibold font-mono text-purple-600">{user.inviteCode}</p>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-amber-100 rounded-lg flex items-center justify-center">
-              <MessageSquare className="w-5 h-5 text-amber-600" />
-            </div>
-            <span className="text-sm text-gray-500">注册时间</span>
-          </div>
-          <p className="text-base font-medium text-gray-700">
-            {user.createdAt.toLocaleDateString("zh-CN")}
-          </p>
-        </Card>
+      {/* Stock Temperature + WordCloud */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <DashboardWidgets />
       </div>
 
       {/* Action Buttons */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Link href="/channels">
+        <Link href="/neican">
           <Button className="w-full h-12 text-base gap-2" size="lg">
             <Sparkles className="w-4 h-4" />
-            浏览频道
+            进入内参
             <ArrowRight className="w-4 h-4 ml-auto" />
           </Button>
         </Link>
-        <Link href="/invite">
+        <Link href="/channels">
           <Button variant="outline" className="w-full h-12 text-base gap-2" size="lg">
-            <Gift className="w-4 h-4" />
-            邀请好友赚积分
+            <MessageSquare className="w-4 h-4" />
+            浏览频道
             <ArrowRight className="w-4 h-4 ml-auto" />
           </Button>
         </Link>
@@ -126,7 +83,7 @@ export default async function DashboardPage() {
         <Card className="p-6">
           <div className="flex items-center justify-between mb-5">
             <h2 className="text-lg font-semibold text-gray-900">我的订阅</h2>
-            <Link href="/channels" className="text-sm text-blue-600 hover:text-blue-700">
+            <Link href="/neican" className="text-sm text-blue-600 hover:text-blue-700">
               查看全部
             </Link>
           </div>
@@ -135,7 +92,10 @@ export default async function DashboardPage() {
             {user.subscriptions.map((sub) => (
               <Link
                 key={sub.channel.id}
-                href={`/content/${sub.channel.id}`}
+                href="/neican"
+                onClick={() => {
+                  // Client-side navigation handled by Link
+                }}
                 className="flex items-center gap-3 p-3 rounded-lg border border-gray-200 hover:border-gray-300 hover:bg-gray-50 transition-colors"
               >
                 <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-lg flex-shrink-0">
@@ -159,7 +119,7 @@ export default async function DashboardPage() {
         <div className="flex items-center justify-between mb-5">
           <h2 className="text-lg font-semibold text-gray-900">最近消息</h2>
           {user.subscriptions.length > 0 && (
-            <Link href="/channels" className="text-sm text-blue-600 hover:text-blue-700">
+            <Link href="/neican" className="text-sm text-blue-600 hover:text-blue-700">
               查看全部
             </Link>
           )}
@@ -181,7 +141,7 @@ export default async function DashboardPage() {
             {recentMessages.map((msg) => (
               <Link
                 key={msg.id}
-                href={`/content/${msg.channel.id}`}
+                href="/neican"
                 className="flex items-start gap-4 p-3 rounded-lg hover:bg-gray-50 transition-colors"
               >
                 <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-lg flex-shrink-0">

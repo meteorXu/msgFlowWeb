@@ -21,24 +21,24 @@ export default function Header({ points }: HeaderProps) {
             </div>
             <span className="text-xl font-semibold text-gray-900">信息平权</span>
           </Link>
-          <div className="flex items-center gap-2">
-            <Badge variant="secondary" className="px-3 py-1.5 text-sm font-normal">
-              💰 {points || 0} 积分
-            </Badge>
+          <div className="flex items-center gap-1">
             <Link href="/dashboard">
               <Button variant="ghost" size="sm">首页</Button>
+            </Link>
+            <Link href="/neican">
+              <Button variant="ghost" size="sm">内参</Button>
             </Link>
             <Link href="/channels">
               <Button variant="ghost" size="sm">频道</Button>
             </Link>
-            <Link href="/invite">
-              <Button variant="ghost" size="sm">邀请</Button>
+            <Link href="/dashboard">
+              <Button variant="ghost" size="sm">我的</Button>
             </Link>
             <Button
               variant="ghost"
               size="sm"
               onClick={() => signOut({ callbackUrl: "/login" })}
-              className="text-gray-500 hover:text-gray-700"
+              className="text-gray-500 hover:text-gray-700 ml-2"
             >
               <LogOut className="w-4 h-4 mr-1" />
               退出

@@ -54,6 +54,7 @@ model Subscription {
   channelId    String
   subscribedAt DateTime @default(now())
   expiresAt    DateTime?
+  lastReadAt   DateTime?  // 用户最后点进该频道的时间，用于badge计算
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   channel      Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
 
