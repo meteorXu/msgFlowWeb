@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import stockNamesData from "../../../../stock_names.json";
 
-// Only keep words in this whitelist - everything else is filtered out
+// Whitelist Set for fast O(1) lookup
 const FINANCIAL_WHITELIST = new Set([
   // Core trading actions
   "买入", "卖出", "建仓", "加仓", "减仓", "清仓", "持仓", "仓位", "满仓", "空仓", "补仓",
@@ -35,25 +35,37 @@ const FINANCIAL_WHITELIST = new Set([
   "突破", "支撑", "压力", "均线", "金叉", "死叉", "筹码", "换手",
   // Macro
   "美联储", "央行", "关税", "贸易战", "通胀", "降息", "加息",
-  // Common stock names - from Sina A-share list
+  // Common stock names
   ...(stockNamesData.names || []),
 ]);
 
-// Blocklist - explicitly exclude these even if they somehow pass
+// Blocklist
 const BLOCKLIST = new Set([
   "市场", "公司", "股份", "需求", "软件", "应用",
   "一个", "就是", "都是", "群友", "各位",
   "今天", "昨天", "明天", "周五", "周一", "目前", "已经", "这个", "那个",
   "老师", "廖峥", "杰哥", "大成", "洪灏",
-  "0%", "1%", "-0%", "Vera",
+  "0%", "1%", "-0%",
 ]);
 
+// Build efficient regex: match any 2-4 char word from whitelist
+// Pattern: word1|word2|word3... (up to reasonable length to avoid regex overflow)
+const WHITELIST_ARRAY = Array.from(FINANCIAL_WHITELIST).filter(w => w.length >= 2);
+const WHITELIST_REGEX = new RegExp(
+  WHITELIST_ARRAY.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
+  "g"
+);
+
 function extractWords(text: string): string[] {
-  // Remove speaker patterns first: "老师说：", "xxx:", etc.
-  let cleaned = text.replace(/[：:][^。！？\n]*/g, '');
-  cleaned = cleaned.replace(/^[老某各][师人说好各位朋友们]/g, '');
+  if (!text) return [];
+
+  // Remove speaker patterns: "老师说：", "xxx:", etc.
+  const cleaned = text
+    .replace(/[：:][^。！？\n]*/g, "")
+    .replace(/^[老某各][师人说好各位朋友们]/g, "");
 
   const results: string[] = [];
+  // Split by Chinese punctuation and common separators
   const segments = cleaned.split(/[，。！？；：、""''《》【】（()）\n\r\s,.!?;:"'()[\]\s]+/);
 
   for (const segment of segments) {
@@ -61,8 +73,7 @@ function extractWords(text: string): string[] {
     const chars = segment.split("").filter(c => c.trim());
     for (let i = 0; i < chars.length; i++) {
       for (let len = 2; len <= 4 && i + len <= chars.length; len++) {
-        const word = chars.slice(i, i + len).join("");
-        results.push(word);
+        results.push(chars.slice(i, i + len).join(""));
       }
     }
   }
@@ -70,73 +81,70 @@ function extractWords(text: string): string[] {
   return results;
 }
 
-function isValidWord(word: string, count: number): boolean {
-  // Must be in whitelist
-  if (!FINANCIAL_WHITELIST.has(word)) return false;
-
-  // Explicit blocklist
+function isValidWord(word: string): boolean {
   if (BLOCKLIST.has(word)) return false;
-
-  return true;
+  return FINANCIAL_WHITELIST.has(word);
 }
 
-function calculateWordCloud(): Promise<{ word: string; count: number }[]> {
-  return new Promise(async (resolve) => {
-    try {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
+async function calculateWordCloud(): Promise<{ word: string; count: number }[]> {
+  try {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
 
-      const messages = await prisma.message.findMany({
-        where: { createdAt: { gte: today } },
-        select: { content: true },
-      });
+    // Fetch all today's messages in one query
+    const messages = await prisma.message.findMany({
+      where: { createdAt: { gte: today } },
+      select: { content: true },
+    });
 
-      const wordCounts = new Map<string, number>();
+    if (messages.length === 0) return [];
 
-      for (const msg of messages) {
-        if (!msg.content) continue;
-        const words = extractWords(msg.content);
-        for (const word of words) {
-          if (isValidWord(word, 0)) {
-            wordCounts.set(word, (wordCounts.get(word) || 0) + 1);
-          }
+    const wordCounts = new Map<string, number>();
+
+    // Single pass: extract words and count
+    for (const msg of messages) {
+      if (!msg.content) continue;
+
+      // Extract n-grams (2-4 chars)
+      const ngrams = extractWords(msg.content);
+      for (const word of ngrams) {
+        if (isValidWord(word)) {
+          wordCounts.set(word, (wordCounts.get(word) || 0) + 1);
         }
       }
 
-      // Also add bigrams from whitelist that appear as substrings
-      for (const whitelistWord of FINANCIAL_WHITELIST) {
-        if (whitelistWord.length >= 3) {
-          for (const msg of messages) {
-            if (!msg.content) continue;
-            if (msg.content.includes(whitelistWord)) {
-              wordCounts.set(whitelistWord, (wordCounts.get(whitelistWord) || 0) + 1);
-            }
-          }
+      // Also scan with whitelist regex for multi-char phrases that might be missed
+      const matches = msg.content.matchAll(WHITELIST_REGEX);
+      for (const match of matches) {
+        const word = match[0];
+        if (word.length >= 2 && !BLOCKLIST.has(word)) {
+          wordCounts.set(word, (wordCounts.get(word) || 0) + 1);
         }
       }
-
-      const filtered = Array.from(wordCounts.entries())
-        .filter(([word]) => isValidWord(word, wordCounts.get(word) || 0))
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 20)
-        .map(([word, count]) => ({ word, count }));
-
-      resolve(filtered);
-    } catch (error) {
-      console.error("WordCloud error:", error);
-      resolve([]);
     }
-  });
+
+    const filtered = Array.from(wordCounts.entries())
+      .filter(([word]) => isValidWord(word))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 20)
+      .map(([word, count]) => ({ word, count }));
+
+    return filtered;
+  } catch (error) {
+    console.error("WordCloud error:", error);
+    return [];
+  }
 }
 
 export async function GET() {
   try {
+    // Check cache (2 hours)
     const cached = await prisma.systemSettings.findUnique({
       where: { key: "word_cloud_updated_at" },
     });
 
     const cacheAge = cached ? Date.now() - new Date(cached.value).getTime() : Infinity;
-    const isCacheValid = cacheAge < 30 * 60 * 1000;
+    const isCacheValid = cacheAge < 2 * 60 * 60 * 1000;
 
     if (isCacheValid) {
       const wordCloudSetting = await prisma.systemSettings.findUnique({
@@ -153,16 +161,17 @@ export async function GET() {
 
     const words = await calculateWordCloud();
 
+    // Store results
     await prisma.systemSettings.upsert({
       where: { key: "word_cloud" },
       update: { value: JSON.stringify(words) },
-      create: { key: "word_cloud", value: JSON.stringify(words), description: "Today's top 20 high-frequency words from messages" },
+      create: { key: "word_cloud", value: JSON.stringify(words), description: "Top 20 high-frequency words" },
     });
 
     await prisma.systemSettings.upsert({
       where: { key: "word_cloud_updated_at" },
       update: { value: new Date().toISOString() },
-      create: { key: "word_cloud_updated_at", value: new Date().toISOString(), description: "Last update time for word cloud" },
+      create: { key: "word_cloud_updated_at", value: new Date().toISOString(), description: "Word cloud cache time" },
     });
 
     return NextResponse.json({ words, updatedAt: new Date().toISOString(), cached: false });
