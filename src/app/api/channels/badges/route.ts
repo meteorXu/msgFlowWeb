@@ -20,8 +20,12 @@ export async function GET() {
       include: {
         channel: {
           include: {
+            _count: {
+              select: { messages: true },
+            },
             messages: {
-              where: { createdAt: { gte: today } },
+              orderBy: { createdAt: "desc" },
+              take: 1,
               select: { id: true, createdAt: true },
             },
           },
@@ -30,18 +34,17 @@ export async function GET() {
     });
 
     const badges = subscriptions.map((sub) => {
-      const unreadCount = sub.channel.messages.filter(
-        (msg) => !sub.lastReadAt || msg.createdAt > sub.lastReadAt
-      ).length;
+      const latestMsg = sub.channel.messages[0];
+      const unreadCount = latestMsg && (!sub.lastReadAt || latestMsg.createdAt > sub.lastReadAt)
+        ? sub.channel._count.messages - (sub.lastReadAt ? 1 : 0)
+        : 0;
 
       return {
         channelId: sub.channelId,
         channelName: sub.channel.name,
         unreadCount,
         lastReadAt: sub.lastReadAt?.toISOString() || null,
-        lastMessageAt: sub.channel.messages.length > 0
-          ? sub.channel.messages[sub.channel.messages.length - 1].createdAt.toISOString()
-          : null,
+        lastMessageAt: latestMsg ? latestMsg.createdAt.toISOString() : null,
       };
     });
 
