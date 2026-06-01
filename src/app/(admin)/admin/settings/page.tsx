@@ -626,7 +626,7 @@ export default function AdminSettingsPage() {
           <div>
             <h2 className="font-medium text-blue-800 mb-1">关于</h2>
             <p className="text-sm text-blue-700">
-              信息平权 v0.1.0 - 飞书频道订阅平台
+              信息流动 v0.1.0 - 飞书频道订阅平台
             </p>
             <p className="text-sm mt-2 text-blue-600">
               <strong>手动同步：</strong>点击「立即同步」一次性从飞书拉取消息。

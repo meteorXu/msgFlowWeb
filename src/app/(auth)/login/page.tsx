@@ -40,8 +40,8 @@ function LoginForm() {
           setError("邮箱或密码错误");
         }
       } else {
-        router.push(callbackUrl);
-        router.refresh();
+        // Use window.location for reliable redirect
+        window.location.href = callbackUrl;
       }
     } catch {
       setError("发生错误");
@@ -121,11 +121,20 @@ function LoginForm() {
             id="email"
             type="email"
             placeholder="your@email.com"
+            list="email-suggestions"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
             className="h-10"
           />
+          <datalist id="email-suggestions">
+            <option value="qq.com" />
+            <option value="163.com" />
+            <option value="126.com" />
+            <option value="gmail.com" />
+            <option value="outlook.com" />
+            <option value="hotmail.com" />
+          </datalist>
         </div>
         <div className="space-y-2">
           <Label htmlFor="password">密码</Label>
@@ -143,6 +152,10 @@ function LoginForm() {
         </Button>
       </form>
       <div className="mt-6 text-center text-sm">
+        <Link href="/forgot-password" className="text-gray-500 hover:text-gray-700 hover:underline">
+          忘记密码？
+        </Link>
+        <span className="text-gray-300 mx-2">|</span>
         还没有账号？{" "}
         <Link href="/register" className="text-blue-600 hover:underline font-medium">
           立即注册
@@ -160,9 +173,9 @@ export default function LoginPage() {
         <div className="text-center mb-8">
           <Link href="/" className="inline-flex items-center gap-2">
             <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-              <span className="text-white text-2xl">📺</span>
+              <img src="/icon-pulse.svg" alt="Logo" className="w-6 h-6" />
             </div>
-            <span className="text-2xl font-semibold text-gray-900">信息平权</span>
+            <span className="text-2xl font-semibold text-gray-900">信息流动</span>
           </Link>
         </div>
 

@@ -15,8 +15,11 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "信息平权",
-  description: "Subscribe to Feishu channels and view content",
+  title: "信息流动",
+  description: "大V直播信息推送服务",
+  icons: {
+    icon: "/Send.svg",
+  },
 };
 
 export default function RootLayout({

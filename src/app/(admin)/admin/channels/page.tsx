@@ -1,9 +1,5 @@
 "use client";
 
-// Force dynamic rendering to prevent Next.js from trying to prerender this page at build time
-export const dynamic = "force-dynamic";
-export const dynamicParams = true;
-
 import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

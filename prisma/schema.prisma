@@ -19,6 +19,8 @@ model User {
   role             String    @default("user")
   emailVerified    DateTime? // null means not verified
   verificationToken String? // token for email verification
+  resetToken        String?    // token for password reset
+  resetTokenExpiry DateTime?  // expiry for password reset token
   subscriptions    Subscription[]
   pointsHistory    PointsHistory[]
 }

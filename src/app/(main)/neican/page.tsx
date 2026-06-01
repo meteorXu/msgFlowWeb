@@ -126,7 +126,7 @@ export default function NeicanPage() {
   // Get temperature color
   const getTempColor = (temp: number) => {
     if (temp > 60) return "text-red-500";
-    if (temp < 40) return "text-green-500";
+    if (temp < 40) return "text-blue-500";
     return "text-yellow-500";
   };
 

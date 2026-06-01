@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { verifyAdminToken } from "@/lib/admin-auth";
 import { prisma } from "@/lib/db";
-import nodejieba from "nodejieba";
 
+// Chinese stopwords
 const STOPWORDS = new Set([
   "的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都", "一", "一个",
   "上", "也", "很", "到", "说", "要", "去", "你", "会", "着", "没有", "看", "好",
@@ -11,22 +11,34 @@ const STOPWORDS = new Set([
   "可以", "能", "还", "更", "最", "被", "把", "让", "给", "但", "却", "而",
   "如果", "因为", "所以", "虽然", "但是", "然后", "并且", "或者", "以及",
   "等", "等等", "中", "对", "从", "向", "以", "及", "其", "于", "为", "与",
-  "将", "把", "被", "按", "通过", "根据", "按照", "关于", "对于", "作为",
+  "将", "被", "按", "通过", "根据", "按照", "关于", "对于", "作为",
   "其实", "可能", "应该", "已经", "需要", "必须", "只能", "只要", "只有",
 ]);
 
-const NOISE_PATTERNS = [
-  /^[a-zA-Z0-9]+$/,
-  /^\d+$/,
-  /^[【】\[\]（）()【】]+$/,
-  /^[\s\n]+$/,
-];
+// Extract n-grams from Chinese text
+function extractNgrams(text: string, minLen = 2, maxLen = 4): string[] {
+  const results: string[] = [];
+  const sentences = text.split(/[，。！？；：、""''《》【】（()）\n\r\s]+/);
+
+  for (const sentence of sentences) {
+    const chars = sentence.split("").filter(c => c.trim());
+    for (let i = 0; i < chars.length; i++) {
+      for (let len = minLen; len <= maxLen && i + len <= chars.length; len++) {
+        const ngram = chars.slice(i, i + len).join("");
+        results.push(ngram);
+      }
+    }
+  }
+  return results;
+}
 
 function isNoiseWord(word: string): boolean {
   if (word.length < 2) return true;
-  if (STOPWORDS.has(word)) return true;
-  for (const pattern of NOISE_PATTERNS) {
-    if (pattern.test(word)) return true;
+  if (/^\d+$/.test(word)) return true;
+  if (/^[a-zA-Z]+$/.test(word)) return true;
+  if (/^\d/.test(word)) return true;
+  for (const sw of STOPWORDS) {
+    if (word.includes(sw) && word.length <= 3) return true;
   }
   return false;
 }
@@ -50,8 +62,8 @@ export async function POST() {
 
     for (const msg of messages) {
       if (!msg.content) continue;
-      const words = nodejieba.cut(msg.content);
-      for (const word of words) {
+      const ngrams = extractNgrams(msg.content);
+      for (const word of ngrams) {
         if (isNoiseWord(word)) continue;
         wordCounts.set(word, (wordCounts.get(word) || 0) + 1);
       }
@@ -85,6 +97,6 @@ export async function POST() {
     return NextResponse.json({ success: true, words: top20 });
   } catch (error) {
     console.error("WordCloud recompute error:", error);
-    return NextResponse.json({ error: "Internal error" }, { status: 500 });
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

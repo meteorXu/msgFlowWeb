@@ -71,7 +71,7 @@ function RegisterForm() {
   return (
     <Card className="p-8">
       <h1 className="text-xl font-semibold text-gray-900 text-center mb-1">创建账号</h1>
-      <p className="text-sm text-gray-500 text-center mb-6">加入 信息平权 获取飞书频道内容</p>
+      <p className="text-sm text-gray-500 text-center mb-6">加入 信息流动 获取飞书频道内容</p>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
@@ -91,11 +91,20 @@ function RegisterForm() {
             id="email"
             type="email"
             placeholder="your@email.com"
+            list="email-suggestions"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
             className="h-10"
           />
+          <datalist id="email-suggestions">
+            <option value="qq.com" />
+            <option value="163.com" />
+            <option value="126.com" />
+            <option value="gmail.com" />
+            <option value="outlook.com" />
+            <option value="hotmail.com" />
+          </datalist>
         </div>
         <div className="space-y-2">
           <Label htmlFor="password">密码</Label>
@@ -150,9 +159,9 @@ export default function RegisterPage() {
         <div className="text-center mb-8">
           <Link href="/" className="inline-flex items-center gap-2">
             <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-              <span className="text-white text-2xl">📺</span>
+              <img src="/icon-pulse.svg" alt="Logo" className="w-6 h-6" />
             </div>
-            <span className="text-2xl font-semibold text-gray-900">信息平权</span>
+            <span className="text-2xl font-semibold text-gray-900">信息流动</span>
           </Link>
         </div>
 
