@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Check, Sparkles, Zap, ArrowRight, Users, TrendingUp, Star } from "lucide-react";
+import { Check, Sparkles, Zap, ArrowRight, Users, Clock } from "lucide-react";
 
 interface Channel {
   id: string;
@@ -15,6 +15,7 @@ interface Channel {
   monthlyCost: number;
   isActive: boolean;
   subscriberCount?: number;
+  latestMessageAt?: string | null;
 }
 
 interface Subscription {
@@ -186,10 +187,7 @@ export default function ChannelsPage() {
                     <div className="w-12 h-12 rounded-full bg-white border-2 border-gray-200 flex items-center justify-center text-xl shadow-sm">
                       {channel.icon || "📢"}
                     </div>
-                    {subscribed && (
-  
-                    )}
-                  </div>
+                                      </div>
 
                   <div className="flex flex-col items-end gap-2">
                     {subscribed && (
@@ -220,8 +218,18 @@ export default function ChannelsPage() {
                     <span>{channel.subscriberCount || 0} 订阅</span>
                   </div>
                   <div className="flex items-center gap-1">
-                    <TrendingUp className="w-3.5 h-3.5" />
-                    <span>实时更新</span>
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>
+                      {channel.latestMessageAt
+                        ? new Date(channel.latestMessageAt).toLocaleString("zh-CN", {
+                            month: "2-digit",
+                            day: "2-digit",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            second: "2-digit",
+                          })
+                        : "暂无更新"}
+                    </span>
                   </div>
                 </div>
 

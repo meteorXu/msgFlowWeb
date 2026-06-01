@@ -10,12 +10,18 @@ export async function GET() {
         _count: {
           select: { subscriptions: true },
         },
+        messages: {
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: { createdAt: true },
+        },
       },
     });
 
     const result = channels.map((ch) => ({
       ...ch,
       subscriberCount: ch._count.subscriptions,
+      latestMessageAt: ch.messages[0]?.createdAt?.toISOString() || null,
     }));
 
     return NextResponse.json(result);
