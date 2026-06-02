@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <defs>
+    <linearGradient id="w-body" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0c4a6e"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </linearGradient>
+  </defs>
+  <!-- compact mark: no spout, just whale + tail -->
+  <path
+    d="M2 22
+       C 4 14, 12 10, 19 13
+       C 24 15, 27 17, 30 16
+       L 31 18
+       L 30 19
+       C 27 20, 24 22, 19 23
+       C 12 25, 6 25, 4 25
+       Z"
+    fill="url(#w-body)"
+  />
+  <path
+    d="M30 16 L 31 13 L 28 15 Z M30 16 L 28 19 L 31 19 Z"
+    fill="url(#w-body)"
+  />
+  <circle cx="7" cy="20" r="0.8" fill="#fef3c7"/>
+</svg>

@@ -30,10 +30,11 @@ const playfair = Playfair_Display({
 });
 
 export const metadata: Metadata = {
-  title: "信息流动",
-  description: "大V直播信息推送服务",
+  title: "海鲸 · Whale",
+  description: "与顶级私募同频 — 第一时间获取大V情报、行情温度与游资信号",
   icons: {
-    icon: "/Send.svg",
+    icon: "/favicon.svg",
+    apple: "/favicon.svg",
   },
 };
 

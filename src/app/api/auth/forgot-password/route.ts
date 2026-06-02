@@ -20,9 +20,9 @@ async function sendResetEmail(email: string, token: string) {
   const resetUrl = `${process.env.NEXTAUTH_URL}/reset-password?token=${token}`;
 
   await transporter.sendMail({
-    from: `"信息流动" <${process.env.SMTP_USER}>`,
+    from: `"海鲸 Whale" <${process.env.SMTP_USER}>`,
     to: email,
-    subject: "重置您的 信息流动 密码",
+    subject: "重置您的 海鲸 · Whale 密码",
     html: `
       <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
         <h2 style="color: #333;">密码重置请求</h2>

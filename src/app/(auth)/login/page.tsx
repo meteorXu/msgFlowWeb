@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
+import { Brand } from "@/components/brand";
 
 function LoginForm() {
   const router = useRouter();
@@ -171,11 +172,8 @@ export default function LoginPage() {
       <div className="w-full max-w-md">
         {/* Logo */}
         <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-2">
-            <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-              <img src="/icon-pulse.svg" alt="Logo" className="w-6 h-6" />
-            </div>
-            <span className="text-2xl font-semibold text-gray-900">信息流动</span>
+          <Link href="/" className="inline-flex justify-center">
+            <Brand size="lg" />
           </Link>
         </div>
 

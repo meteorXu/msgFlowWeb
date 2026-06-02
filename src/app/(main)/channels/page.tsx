@@ -174,7 +174,7 @@ export default function ChannelsPage() {
               The
             </span>
             <h1 className="font-serif-cn text-5xl md:text-6xl font-black tracking-tight leading-none">
-              信息流动
+              海鲸 · Whale
             </h1>
             <span className="font-display italic text-ft-red text-2xl font-black leading-none">
               Times
@@ -364,7 +364,7 @@ export default function ChannelsPage() {
       {/* ============ FOOT ============ */}
       <footer className="mt-12 pt-4 border-t border-ink flex items-baseline justify-between flex-wrap gap-2">
         <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
-          © 信息流动 · 持续更新
+          © 海鲸 · Whale · 与顶级私募同频
         </p>
         <p className="font-display italic text-xs text-ink-mute">
           All the news that fits the feed.

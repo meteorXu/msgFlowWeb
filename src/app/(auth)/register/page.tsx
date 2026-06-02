@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import { Gift, Sparkles } from "lucide-react";
 import { EmailInput } from "../_components/EmailInput";
+import { Brand } from "@/components/brand";
 
 function RegisterForm() {
   const router = useRouter();
@@ -72,7 +73,7 @@ function RegisterForm() {
   return (
     <Card className="p-8">
       <h1 className="text-xl font-semibold text-gray-900 text-center mb-1">创建账号</h1>
-      <p className="text-sm text-gray-500 text-center mb-6">加入 信息流动 获取飞书频道内容</p>
+      <p className="text-sm text-gray-500 text-center mb-6">加入 海鲸 · Whale，与顶级私募同频</p>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
@@ -140,11 +141,8 @@ export default function RegisterPage() {
       <div className="w-full max-w-md">
         {/* Logo */}
         <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-2">
-            <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-              <img src="/icon-pulse.svg" alt="Logo" className="w-6 h-6" />
-            </div>
-            <span className="text-2xl font-semibold text-gray-900">信息流动</span>
+          <Link href="/" className="inline-flex justify-center">
+            <Brand size="lg" />
           </Link>
         </div>
 

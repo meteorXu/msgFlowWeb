@@ -44,7 +44,7 @@ export default function AdminSettingsPage() {
             System · Edition
           </p>
           <p className="font-display text-3xl md:text-4xl font-black leading-none">
-            信息流动 <span className="text-ink-mute">v0.1</span>
+            海鲸 · Whale <span className="text-ink-mute">v0.1</span>
           </p>
           <p className="font-serif-cn text-xs text-ink-mute mt-2">飞书频道订阅平台</p>
         </div>
