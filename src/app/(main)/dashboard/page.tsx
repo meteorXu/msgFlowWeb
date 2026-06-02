@@ -5,20 +5,37 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { MessageSquare, Gift, Sparkles, ArrowRight, User } from "lucide-react";
+import { MessageSquare, Sparkles, ArrowRight, User } from "lucide-react";
 import { ChevronRight } from "lucide-react";
 import DashboardWidgets from "./widgets";
+import RecentMessages from "./recent-messages";
+
+export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
   const session = await auth();
   if (!session?.user) redirect("/login");
 
+  // Server side: only the small, user-specific reads.
+  // Heavy reads (recent messages, stock temp, wordcloud) are now
+  // client-side via SWR so the server can return the shell immediately.
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
-    include: {
+    select: {
+      id: true,
+      email: true,
+      points: true,
       subscriptions: {
-        include: {
-          channel: true,
+        select: {
+          channelId: true,
+          channel: {
+            select: {
+              id: true,
+              name: true,
+              description: true,
+              icon: true,
+            },
+          },
         },
       },
     },
@@ -26,23 +43,12 @@ export default async function DashboardPage() {
 
   if (!user) redirect("/login");
 
-  const recentMessages = await prisma.message.findMany({
-    where: {
-      channelId: {
-        in: user.subscriptions.map((s) => s.channelId),
-      },
-    },
-    orderBy: { createdAt: "desc" },
-    take: 5,
-    include: { channel: true },
-  });
-
   return (
     <div className="w-full space-y-8">
       {/* Welcome Section */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+          <div className="w-12 h-12 bg-gradient-to-br from-sky-700 to-sky-950 rounded-xl flex items-center justify-center">
             <User className="w-6 h-6 text-white" />
           </div>
           <div>
@@ -55,7 +61,7 @@ export default async function DashboardPage() {
         </Badge>
       </div>
 
-      {/* Stock Temperature + WordCloud */}
+      {/* Stock Temperature + WordCloud (client-side) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <DashboardWidgets />
       </div>
@@ -83,7 +89,7 @@ export default async function DashboardPage() {
         <Card className="p-6">
           <div className="flex items-center justify-between mb-5">
             <h2 className="text-lg font-semibold text-gray-900">我的订阅</h2>
-            <Link href="/zhibojian" className="text-sm text-blue-600 hover:text-blue-700">
+            <Link href="/zhibojian" className="text-sm text-sky-600 hover:text-sky-700">
               查看全部
             </Link>
           </div>
@@ -92,7 +98,7 @@ export default async function DashboardPage() {
             {user.subscriptions.map((sub) => (
               <Link
                 key={sub.channel.id}
-                href="/zhibojian"
+                href={`/zhibojian?channelId=${sub.channel.id}`}
                 className="flex items-center gap-3 p-3 rounded-lg border border-gray-200 hover:border-gray-300 hover:bg-gray-50 transition-colors"
               >
                 <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-lg flex-shrink-0">
@@ -111,58 +117,8 @@ export default async function DashboardPage() {
         </Card>
       )}
 
-      {/* Recent Messages */}
-      <Card className="p-6">
-        <div className="flex items-center justify-between mb-5">
-          <h2 className="text-lg font-semibold text-gray-900">最近消息</h2>
-          {user.subscriptions.length > 0 && (
-            <Link href="/zhibojian" className="text-sm text-blue-600 hover:text-blue-700">
-              查看全部
-            </Link>
-          )}
-        </div>
-
-        {recentMessages.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-              <MessageSquare className="w-7 h-7 text-gray-400" />
-            </div>
-            <h3 className="text-base font-medium text-gray-900 mb-1">暂无消息</h3>
-            <p className="text-sm text-gray-500 mb-4">订阅频道后即可查看最新消息</p>
-            <Link href="/channels">
-              <Button size="sm">去订阅</Button>
-            </Link>
-          </div>
-        ) : (
-          <div className="space-y-1">
-            {recentMessages.map((msg) => (
-              <Link
-                key={msg.id}
-                href="/zhibojian"
-                className="flex items-start gap-4 p-3 rounded-lg hover:bg-gray-50 transition-colors"
-              >
-                <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-lg flex-shrink-0">
-                  {msg.channel.icon || "📢"}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2 mb-0.5">
-                    <span className="font-medium text-sm text-gray-900 truncate">
-                      {msg.channel.name}
-                    </span>
-                    <span className="text-xs text-gray-400 whitespace-nowrap">
-                      {new Date(msg.createdAt).toLocaleDateString("zh-CN")}
-                    </span>
-                  </div>
-                  <p className="text-sm text-gray-500 truncate">
-                    {msg.content || "暂无内容"}
-                  </p>
-                </div>
-                <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-              </Link>
-            ))}
-          </div>
-        )}
-      </Card>
+      {/* Recent Messages — client-side SWR with 20s polling */}
+      <RecentMessages />
     </div>
   );
 }

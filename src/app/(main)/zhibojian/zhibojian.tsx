@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -48,6 +49,8 @@ const swrFetcher = async (url: string) => {
 };
 
 export default function ZhijianPage() {
+  const searchParams = useSearchParams();
+  const requestedChannelId = searchParams.get("channelId");
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [feed, setFeed] = useState<ChannelFeed | null>(null);
   const [loading, setLoading] = useState(false);
@@ -113,6 +116,28 @@ export default function ZhijianPage() {
       console.error("Mark read failed:", e);
     }
   }, [mutateBadges]);
+
+  // If the URL contains ?channelId=... and the badges have loaded,
+  // auto-select that channel once.
+  const autoSelectedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!requestedChannelId) return;
+    if (autoSelectedRef.current === requestedChannelId) return;
+    if (badges.length === 0) return;
+    const exists = badges.some((b) => b.channelId === requestedChannelId);
+    if (!exists) return;
+    autoSelectedRef.current = requestedChannelId;
+    const badge = badges.find((b) => b.channelId === requestedChannelId);
+    setReadSnapshot(badge?.lastReadAt ?? null);
+    setSelectedChannelId(requestedChannelId);
+    setFeed(null);
+    loadFeed(requestedChannelId);
+    markRead(requestedChannelId);
+    trackAction("open_channel_from_link", {
+      channelId: requestedChannelId,
+      channelName: badge?.channelName,
+    });
+  }, [requestedChannelId, badges, loadFeed, markRead]);
 
   const handleSelectChannel = (channelId: string) => {
     if (channelId === selectedChannelId) return;
