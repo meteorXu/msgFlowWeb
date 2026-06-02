@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import { Gift, Sparkles } from "lucide-react";
+import { EmailInput } from "../_components/EmailInput";
 
 function RegisterForm() {
   const router = useRouter();
@@ -86,25 +87,7 @@ function RegisterForm() {
           </div>
         )}
         <div className="space-y-2">
-          <Label htmlFor="email">邮箱</Label>
-          <Input
-            id="email"
-            type="email"
-            placeholder="your@email.com"
-            list="email-suggestions"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            className="h-10"
-          />
-          <datalist id="email-suggestions">
-            <option value="qq.com" />
-            <option value="163.com" />
-            <option value="126.com" />
-            <option value="gmail.com" />
-            <option value="outlook.com" />
-            <option value="hotmail.com" />
-          </datalist>
+          <EmailInput value={email} onChange={setEmail} />
         </div>
         <div className="space-y-2">
           <Label htmlFor="password">密码</Label>

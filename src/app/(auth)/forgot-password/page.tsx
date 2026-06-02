@@ -3,10 +3,9 @@
 import { useState, Suspense } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import { toast } from "sonner";
+import { EmailInput } from "../_components/EmailInput";
 
 function ForgotPasswordForm() {
   const [email, setEmail] = useState("");
@@ -75,18 +74,7 @@ function ForgotPasswordForm() {
           <p className="text-sm text-gray-500 text-center mb-6">输入您注册的邮箱，我们会发送重置链接</p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="email">邮箱</Label>
-              <Input
-                id="email"
-                type="email"
-                placeholder="your@email.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                className="h-10"
-              />
-            </div>
+            <EmailInput value={email} onChange={setEmail} />
             <Button type="submit" className="w-full h-10" disabled={loading}>
               {loading ? "发送中..." : "发送重置链接"}
             </Button>

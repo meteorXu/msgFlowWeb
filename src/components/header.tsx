@@ -28,7 +28,7 @@ export default function Header({ points, email }: HeaderProps) {
             <Link href="/dashboard">
               <Button variant="ghost" size="sm">首页</Button>
             </Link>
-            <Link href="/zhijian">
+            <Link href="/zhibojian">
               <Button variant="ghost" size="sm">直播间</Button>
             </Link>
             <Link href="/channels">

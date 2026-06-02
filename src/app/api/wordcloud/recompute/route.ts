@@ -13,7 +13,12 @@ const STOPWORDS = new Set([
   "等", "等等", "中", "对", "从", "向", "以", "及", "其", "于", "为", "与",
   "将", "被", "按", "通过", "根据", "按照", "关于", "对于", "作为",
   "其实", "可能", "应该", "已经", "需要", "必须", "只能", "只要", "只有",
+  // Vague-intent words excluded per product decision
+  "竞价", "仓位", "持仓",
 ]);
+
+// Channels to exclude from word cloud calculation entirely
+const EXCLUDED_CHANNEL_NAMES = ["嗅嗅挖金"];
 
 // Extract n-grams from Chinese text
 function extractNgrams(text: string, minLen = 2, maxLen = 4): string[] {
@@ -54,7 +59,10 @@ export async function POST() {
     today.setHours(0, 0, 0, 0);
 
     const messages = await prisma.message.findMany({
-      where: { createdAt: { gte: today } },
+      where: {
+        createdAt: { gte: today },
+        channel: { name: { notIn: EXCLUDED_CHANNEL_NAMES } },
+      },
       select: { content: true },
     });
 

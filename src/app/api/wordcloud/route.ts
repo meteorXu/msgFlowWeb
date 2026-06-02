@@ -5,13 +5,13 @@ import stockNamesData from "../../../../stock_names.json";
 // Whitelist Set for fast O(1) lookup
 const FINANCIAL_WHITELIST = new Set([
   // Core trading actions
-  "买入", "卖出", "建仓", "加仓", "减仓", "清仓", "持仓", "仓位", "满仓", "空仓", "补仓",
+  "买入", "卖出", "建仓", "加仓", "减仓", "清仓", "满仓", "空仓", "补仓",
   "追涨", "杀跌", "高抛", "低吸", "止损", "止盈", "套牢", "解套", "割肉",
   "打板", "排板", "撤单",
   // Market events
   "涨停", "跌停", "炸板", "核按钮", "翘板", "天地板", "地天板",
   "放量", "缩量", "冲高", "回落", "跳水", "拉升", "砸盘", "洗盘", "吸筹", "出货",
-  "竞价", "集合竞价", "一字板", "连板", "断板", "反包",
+  "集合竞价", "一字板", "连板", "断板", "反包",
   // Sectors
   "科技", "半导体", "芯片", "集成电路", "AI", "人工智能", "算力", "大模型",
   "新能源", "光伏", "锂电", "储能", "风电", "核电",
@@ -41,6 +41,7 @@ const FINANCIAL_WHITELIST = new Set([
 
 // Blocklist
 const BLOCKLIST = new Set([
+  "竞价", "仓位", "持仓",
   "市场", "公司", "股份", "需求", "软件", "应用",
   "一个", "就是", "都是", "群友", "各位",
   "今天", "昨天", "明天", "周五", "周一", "目前", "已经", "这个", "那个",
@@ -51,6 +52,9 @@ const BLOCKLIST = new Set([
 // Build efficient regex: match any 2-4 char word from whitelist
 // Pattern: word1|word2|word3... (up to reasonable length to avoid regex overflow)
 const WHITELIST_ARRAY = Array.from(FINANCIAL_WHITELIST).filter(w => w.length >= 2);
+
+// Channels to exclude from word cloud calculation entirely
+const EXCLUDED_CHANNEL_NAMES = ["嗅嗅挖金"];
 const WHITELIST_REGEX = new RegExp(
   WHITELIST_ARRAY.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
   "g"
@@ -93,7 +97,10 @@ async function calculateWordCloud(): Promise<{ word: string; count: number }[]> 
 
     // Fetch all today's messages in one query
     const messages = await prisma.message.findMany({
-      where: { createdAt: { gte: today } },
+      where: {
+        createdAt: { gte: today },
+        channel: { name: { notIn: EXCLUDED_CHANNEL_NAMES } },
+      },
       select: { content: true },
     });
 

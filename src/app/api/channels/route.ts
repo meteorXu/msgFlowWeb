@@ -10,18 +10,27 @@ export async function GET() {
         _count: {
           select: { subscriptions: true },
         },
-        messages: {
-          orderBy: { createdAt: "desc" },
-          take: 1,
-          select: { createdAt: true },
-        },
       },
     });
+
+    const ids = channels.map((c) => c.id);
+    const latest =
+      ids.length === 0
+        ? []
+        : await prisma.message.groupBy({
+            by: ["channelId"],
+            where: { channelId: { in: ids } },
+            _max: { createdAt: true },
+          });
+
+    const latestMap = new Map(
+      latest.map((l) => [l.channelId, l._max.createdAt])
+    );
 
     const result = channels.map((ch) => ({
       ...ch,
       subscriberCount: ch._count.subscriptions,
-      latestMessageAt: ch.messages[0]?.createdAt?.toISOString() || null,
+      latestMessageAt: latestMap.get(ch.id)?.toISOString() || null,
     }));
 
     return NextResponse.json(result);

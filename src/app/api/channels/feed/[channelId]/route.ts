@@ -15,7 +15,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
     const page = parseInt(searchParams.get("page") || "1");
     const pageSize = parseInt(searchParams.get("pageSize") || "20");
 
-    // Verify user is subscribed to this channel
+    // Verify subscription (also gives us lastReadAt for the response)
     const subscription = await prisma.subscription.findUnique({
       where: {
         userId_channelId: {
@@ -23,36 +23,33 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
           channelId,
         },
       },
+      select: { lastReadAt: true },
     });
 
     if (!subscription) {
       return NextResponse.json({ error: "Not subscribed to this channel" }, { status: 403 });
     }
 
-    // Get messages with pagination
-    const [messages, total] = await Promise.all([
-      prisma.message.findMany({
-        where: { channelId },
-        orderBy: { createdAt: "desc" },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-        include: {
-          imagesList: true,
-        },
-      }),
-      prisma.message.count({ where: { channelId } }),
-    ]);
-
-    // Update lastReadAt when user views a channel
-    await prisma.subscription.update({
-      where: {
-        userId_channelId: {
-          userId: session.user.id,
-          channelId,
+    // Only compute total on the first page; subsequent pages use hasMore from length
+    const messagesPromise = prisma.message.findMany({
+      where: { channelId },
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      include: {
+        imagesList: {
+          select: { imageKey: true, ocrText: true },
         },
       },
-      data: { lastReadAt: new Date() },
     });
+
+    const [messages, total] =
+      page === 1
+        ? await Promise.all([messagesPromise, prisma.message.count({ where: { channelId } })])
+        : [await messagesPromise, null as number | null];
+
+    const hasMore =
+      total !== null ? page * pageSize < total : messages.length === pageSize;
 
     return NextResponse.json({
       messages: messages.map((m) => ({
@@ -65,12 +62,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
           ocrText: img.ocrText,
         })),
       })),
+      lastReadAt: subscription.lastReadAt?.toISOString() ?? null,
       pagination: {
         page,
         pageSize,
         total,
-        totalPages: Math.ceil(total / pageSize),
-        hasMore: page * pageSize < total,
+        totalPages: total !== null ? Math.ceil(total / pageSize) : null,
+        hasMore,
       },
     });
   } catch (error) {

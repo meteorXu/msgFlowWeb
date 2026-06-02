@@ -62,7 +62,7 @@ export default async function DashboardPage() {
 
       {/* Action Buttons */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Link href="/zhijian">
+        <Link href="/zhibojian">
           <Button className="w-full h-12 text-base gap-2" size="lg">
             <Sparkles className="w-4 h-4" />
             进入直播间
@@ -83,7 +83,7 @@ export default async function DashboardPage() {
         <Card className="p-6">
           <div className="flex items-center justify-between mb-5">
             <h2 className="text-lg font-semibold text-gray-900">我的订阅</h2>
-            <Link href="/zhijian" className="text-sm text-blue-600 hover:text-blue-700">
+            <Link href="/zhibojian" className="text-sm text-blue-600 hover:text-blue-700">
               查看全部
             </Link>
           </div>
@@ -92,7 +92,7 @@ export default async function DashboardPage() {
             {user.subscriptions.map((sub) => (
               <Link
                 key={sub.channel.id}
-                href="/zhijian"
+                href="/zhibojian"
                 className="flex items-center gap-3 p-3 rounded-lg border border-gray-200 hover:border-gray-300 hover:bg-gray-50 transition-colors"
               >
                 <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-lg flex-shrink-0">
@@ -116,7 +116,7 @@ export default async function DashboardPage() {
         <div className="flex items-center justify-between mb-5">
           <h2 className="text-lg font-semibold text-gray-900">最近消息</h2>
           {user.subscriptions.length > 0 && (
-            <Link href="/zhijian" className="text-sm text-blue-600 hover:text-blue-700">
+            <Link href="/zhibojian" className="text-sm text-blue-600 hover:text-blue-700">
               查看全部
             </Link>
           )}
@@ -138,7 +138,7 @@ export default async function DashboardPage() {
             {recentMessages.map((msg) => (
               <Link
                 key={msg.id}
-                href="/zhijian"
+                href="/zhibojian"
                 className="flex items-start gap-4 p-3 rounded-lg hover:bg-gray-50 transition-colors"
               >
                 <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-lg flex-shrink-0">

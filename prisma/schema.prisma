@@ -72,6 +72,8 @@ model Message {
   createdAt   DateTime
   channel     Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
   imagesList  MessageImage[]
+
+  @@index([channelId, createdAt(sort: Desc)])
 }
 
 model MessageImage {

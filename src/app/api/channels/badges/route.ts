@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 
-// GET /api/channels/badges - Get unread message counts for all channels
+// GET /api/channels/badges - Return per-subscription hasUnread flag + timestamps
 export async function GET() {
   const session = await auth();
   if (!session?.user?.id) {
@@ -11,40 +11,40 @@ export async function GET() {
 
   try {
     const userId = session.user.id;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
 
-    // Get all subscriptions with their lastReadAt
-    const subscriptions = await prisma.subscription.findMany({
+    const subs = await prisma.subscription.findMany({
       where: { userId },
-      include: {
-        channel: {
-          include: {
-            _count: {
-              select: { messages: true },
-            },
-            messages: {
-              orderBy: { createdAt: "desc" },
-              take: 1,
-              select: { id: true, createdAt: true },
-            },
-          },
-        },
+      select: {
+        channelId: true,
+        lastReadAt: true,
+        channel: { select: { name: true } },
       },
     });
 
-    const badges = subscriptions.map((sub) => {
-      const latestMsg = sub.channel.messages[0];
-      const unreadCount = latestMsg && (!sub.lastReadAt || latestMsg.createdAt > sub.lastReadAt)
-        ? sub.channel._count.messages - (sub.lastReadAt ? 1 : 0)
-        : 0;
+    const ids = subs.map((s) => s.channelId);
+    const latest =
+      ids.length === 0
+        ? []
+        : await prisma.message.groupBy({
+            by: ["channelId"],
+            where: { channelId: { in: ids } },
+            _max: { createdAt: true },
+          });
 
+    const latestMap = new Map(
+      latest.map((l) => [l.channelId, l._max.createdAt])
+    );
+
+    const badges = subs.map((s) => {
+      const lastMessageAt = latestMap.get(s.channelId) ?? null;
+      const hasUnread =
+        !!lastMessageAt && (!s.lastReadAt || lastMessageAt > s.lastReadAt);
       return {
-        channelId: sub.channelId,
-        channelName: sub.channel.name,
-        unreadCount,
-        lastReadAt: sub.lastReadAt?.toISOString() || null,
-        lastMessageAt: latestMsg ? latestMsg.createdAt.toISOString() : null,
+        channelId: s.channelId,
+        channelName: s.channel.name,
+        hasUnread,
+        lastMessageAt: lastMessageAt?.toISOString() ?? null,
+        lastReadAt: s.lastReadAt?.toISOString() ?? null,
       };
     });
 
