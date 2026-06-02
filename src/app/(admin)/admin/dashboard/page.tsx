@@ -7,7 +7,7 @@ import {
   FileText,
   Settings,
   UserCog,
-  Bot,
+  Activity,
   ArrowUpRight,
 } from "lucide-react";
 
@@ -45,7 +45,7 @@ export default async function AdminDashboardPage() {
   const sections = [
     { label: "频道管理", desc: "添加、编辑或删除频道，配置订阅费用", icon: MessageSquare, href: "/admin/channels" },
     { label: "用户管理", desc: "查看和管理用户账户，修改积分余额", icon: UserCog, href: "/admin/users" },
-    { label: "LLM 使用统计", desc: "查看 Token 消耗和 API 调用情况", icon: Bot, href: "/admin/llm-usage" },
+    { label: "访问分析", desc: "页面热度、停留时长、用户分布", icon: Activity, href: "/admin/analytics" },
     { label: "系统设置", desc: "配置系统参数", icon: Settings, href: "/admin/settings" },
   ];
 
