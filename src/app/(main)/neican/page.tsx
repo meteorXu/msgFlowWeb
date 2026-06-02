@@ -3,10 +3,12 @@
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import useSWR from "swr";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ChevronRight, Clock, TrendingUp, TrendingDown, Minus, Loader2 } from "lucide-react";
+import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
 
 interface BadgeInfo {
   channelId: string;
@@ -35,45 +37,42 @@ interface ChannelFeed {
   };
 }
 
+const swrFetcher = async (url: string) => {
+  await sleep(jitterMs(0, 2000));
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+  return res.json();
+};
+
 export default function NeicanPage() {
   const router = useRouter();
-  const [badges, setBadges] = useState<BadgeInfo[]>([]);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [feed, setFeed] = useState<ChannelFeed | null>(null);
   const [loading, setLoading] = useState(false);
-  const [stockData, setStockData] = useState<{ temperature: number; upCount: number; downCount: number; flatCount: number } | null>(null);
 
-  // Poll badges every 10 seconds
-  const pollBadges = useCallback(async () => {
-    try {
-      const res = await fetch("/api/channels/badges");
-      if (res.ok) {
-        const data = await res.json();
-        setBadges(data.badges || []);
-      }
-    } catch (e) {
-      console.error("Badge poll failed:", e);
-    }
-  }, []);
+  // SWR: dedup'd, paused when tab hidden, revalidates on focus
+  const { data: badgesData, mutate: mutateBadges } = useSWR<{ badges: BadgeInfo[] }>(
+    "/api/channels/badges",
+    swrFetcher,
+    { refreshInterval: 10000, revalidateOnFocus: true, dedupingInterval: 2000 }
+  );
+  const badges = badgesData?.badges || [];
 
-  // Poll stock temperature every 10 seconds
-  const pollStock = useCallback(async () => {
-    try {
-      const res = await fetch("/api/stock/temperature");
-      if (res.ok) {
-        const data = await res.json();
-        setStockData(data);
-      }
-    } catch (e) {
-      console.error("Stock poll failed:", e);
-    }
-  }, []);
+  const { data: stockData } = useSWR<{ temperature: number; upCount: number; downCount: number; flatCount: number }>(
+    "/api/stock/temperature",
+    swrFetcher,
+    { refreshInterval: 10000, revalidateOnFocus: true, dedupingInterval: 5000 }
+  );
 
   // Load channel feed when selected
   const loadFeed = useCallback(async (channelId: string) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/channels/feed/${channelId}?page=1&pageSize=50`);
+      const res = await jitterFetch(
+        `/api/channels/feed/${channelId}?page=1&pageSize=50`,
+        undefined,
+        { min: 0, max: 500 }
+      );
       if (res.ok) {
         const data = await res.json();
         setFeed(data);
@@ -88,21 +87,28 @@ export default function NeicanPage() {
   // Mark channel as read
   const markRead = useCallback(async (channelId: string) => {
     try {
-      await fetch("/api/channels/read", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channelId }),
-      });
-      // Update local state
-      setBadges((prev) =>
-        prev.map((b) =>
-          b.channelId === channelId ? { ...b, unreadCount: 0 } : b
-        )
+      await jitterFetch(
+        "/api/channels/read",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channelId }),
+        },
+        { min: 0, max: 500 }
+      );
+      // Optimistic update via SWR
+      await mutateBadges(
+        (current) => ({
+          badges: (current?.badges || []).map((b) =>
+            b.channelId === channelId ? { ...b, unreadCount: 0 } : b
+          ),
+        }),
+        { revalidate: false }
       );
     } catch (e) {
       console.error("Mark read failed:", e);
     }
-  }, []);
+  }, [mutateBadges]);
 
   // Select channel
   const handleSelectChannel = (channelId: string) => {
@@ -110,18 +116,6 @@ export default function NeicanPage() {
     loadFeed(channelId);
     markRead(channelId);
   };
-
-  // Initial load + polling
-  useEffect(() => {
-    pollBadges();
-    pollStock();
-    const badgeInterval = setInterval(pollBadges, 10000);
-    const stockInterval = setInterval(pollStock, 10000);
-    return () => {
-      clearInterval(badgeInterval);
-      clearInterval(stockInterval);
-    };
-  }, [pollBadges, pollStock]);
 
   // Get temperature color
   const getTempColor = (temp: number) => {

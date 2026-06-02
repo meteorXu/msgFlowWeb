@@ -2,9 +2,11 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import useSWR from "swr";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Clock, Loader2 } from "lucide-react";
+import { Clock, Loader2, Menu, X } from "lucide-react";
+import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
 
 interface BadgeInfo {
   channelId: string;
@@ -36,36 +38,42 @@ interface ChannelFeed {
 
 const PAGE_SIZE = 50;
 
+// SWR fetcher with jitter to spread load across 100+ concurrent users
+const swrFetcher = async (url: string) => {
+  await sleep(jitterMs(0, 2000));
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+  return res.json();
+};
+
 export default function ZhijianPage() {
-  const [badges, setBadges] = useState<BadgeInfo[]>([]);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [feed, setFeed] = useState<ChannelFeed | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [readSnapshot, setReadSnapshot] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // SWR polling: 10s interval, dedup'd, paused when tab hidden, revalidates on focus
+  const { data: badgesData, mutate: mutateBadges } = useSWR<{ badges: BadgeInfo[] }>(
+    "/api/channels/badges",
+    swrFetcher,
+    { refreshInterval: 10000, revalidateOnFocus: true, dedupingInterval: 2000 }
+  );
+  const badges = badgesData?.badges || [];
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const shouldScrollToBottomRef = useRef(false);
 
-  // Poll badges every 10s, skip when tab is hidden
-  const pollBadges = useCallback(async () => {
-    if (typeof document !== "undefined" && document.hidden) return;
-    try {
-      const res = await fetch("/api/channels/badges");
-      if (res.ok) {
-        const data = await res.json();
-        setBadges(data.badges || []);
-      }
-    } catch (e) {
-      console.error("Badge poll failed:", e);
-    }
-  }, []);
-
   const loadFeed = useCallback(async (channelId: string) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/channels/feed/${channelId}?page=1&pageSize=${PAGE_SIZE}`);
+      const res = await jitterFetch(
+        `/api/channels/feed/${channelId}?page=1&pageSize=${PAGE_SIZE}`,
+        undefined,
+        { min: 0, max: 500 }
+      );
       if (res.ok) {
         const data = (await res.json()) as ChannelFeed;
         setFeed(data);
@@ -80,22 +88,30 @@ export default function ZhijianPage() {
 
   const markRead = useCallback(async (channelId: string) => {
     try {
-      await fetch("/api/channels/read", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channelId }),
-      });
-      setBadges((prev) =>
-        prev.map((b) =>
-          b.channelId === channelId
-            ? { ...b, hasUnread: false, lastReadAt: new Date().toISOString() }
-            : b
-        )
+      await jitterFetch(
+        "/api/channels/read",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channelId }),
+        },
+        { min: 0, max: 500 }
+      );
+      // Optimistic update via SWR
+      await mutateBadges(
+        (current) => ({
+          badges: (current?.badges || []).map((b) =>
+            b.channelId === channelId
+              ? { ...b, hasUnread: false, lastReadAt: new Date().toISOString() }
+              : b
+          ),
+        }),
+        { revalidate: false }
       );
     } catch (e) {
       console.error("Mark read failed:", e);
     }
-  }, []);
+  }, [mutateBadges]);
 
   const handleSelectChannel = (channelId: string) => {
     if (channelId === selectedChannelId) return;
@@ -103,6 +119,7 @@ export default function ZhijianPage() {
     setReadSnapshot(badge?.lastReadAt ?? null);
     setSelectedChannelId(channelId);
     setFeed(null);
+    setSidebarOpen(false);
     loadFeed(channelId);
     markRead(channelId);
   };
@@ -116,8 +133,10 @@ export default function ZhijianPage() {
     setLoadingMore(true);
     try {
       const nextPage = feed.pagination.page + 1;
-      const res = await fetch(
-        `/api/channels/feed/${selectedChannelId}?page=${nextPage}&pageSize=${PAGE_SIZE}`
+      const res = await jitterFetch(
+        `/api/channels/feed/${selectedChannelId}?page=${nextPage}&pageSize=${PAGE_SIZE}`,
+        undefined,
+        { min: 0, max: 500 }
       );
       if (res.ok) {
         const data = (await res.json()) as ChannelFeed;
@@ -151,13 +170,6 @@ export default function ZhijianPage() {
       shouldScrollToBottomRef.current = false;
     }
   }, [feed]);
-
-  // Initial badges + interval polling
-  useEffect(() => {
-    pollBadges();
-    const badgeInterval = setInterval(pollBadges, 10000);
-    return () => clearInterval(badgeInterval);
-  }, [pollBadges]);
 
   const sortedBadges = [...badges].sort((a, b) => {
     if (!a.lastMessageAt) return 1;
@@ -193,11 +205,32 @@ export default function ZhijianPage() {
   const displayMessages = feed ? [...feed.messages].reverse() : [];
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] bg-gray-50">
+    <div className="relative flex h-[calc(100vh-4rem)] bg-gray-50">
+      {/* Mobile overlay (md and up: hidden) */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 top-16 z-20 bg-black/30 md:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Left Sidebar - Channel List */}
-      <div className="w-64 bg-white border-r border-gray-200 overflow-y-auto">
-        <div className="p-4 border-b border-gray-200">
+      <div
+        className={`fixed inset-y-16 left-0 z-30 w-64 bg-white border-r border-gray-200 overflow-y-auto transform transition-transform duration-200 md:static md:translate-x-0 md:inset-y-auto ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
+        <div className="flex items-center justify-between p-4 border-b border-gray-200">
           <h2 className="text-lg font-semibold text-gray-900">直播间</h2>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="md:hidden p-1 rounded text-gray-500 hover:bg-gray-100"
+            aria-label="关闭侧栏"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         <div className="divide-y divide-gray-100">
@@ -241,7 +274,29 @@ export default function ZhijianPage() {
       </div>
 
       {/* Right Content - Message Feed */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Mobile-only top bar with menu toggle */}
+        <div className="md:hidden flex items-center gap-2 px-4 py-2 border-b border-gray-200 bg-white">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setSidebarOpen(true)}
+            className="gap-1.5"
+          >
+            <Menu className="w-4 h-4" />
+            频道
+            {badges.some((b) => b.hasUnread) && (
+              <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+            )}
+          </Button>
+          {selectedChannelId && (
+            <span className="text-sm text-gray-700 truncate font-medium">
+              {badges.find((b) => b.channelId === selectedChannelId)?.channelName}
+            </span>
+          )}
+        </div>
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
         {loading ? (
           <div className="flex items-center justify-center h-full">
             <Loader2 className="w-8 h-8 animate-spin text-gray-400" />
@@ -333,7 +388,9 @@ export default function ZhijianPage() {
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );
 }
+

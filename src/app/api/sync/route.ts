@@ -91,6 +91,28 @@ async function getLastSyncTime(channelId: string): Promise<Date | null> {
   return log?.finishedAt || null;
 }
 
+const SYNC_BATCH_SIZE = 200;
+
+async function flushSyncBatch(
+  batch: { channelId: string; feishuMsgId: string; content: string; images: string | null; createdAt: Date }[],
+  channelName: string,
+  groupName: string
+): Promise<{ inserted: number; error: string | null }> {
+  if (batch.length === 0) return { inserted: 0, error: null };
+  try {
+    const result = await prisma.message.createMany({
+      data: batch,
+      skipDuplicates: true,
+    });
+    if (result.count > 0) {
+      console.log(`[Sync] ${channelName}/${groupName}: +${result.count} messages`);
+    }
+    return { inserted: result.count, error: null };
+  } catch (e: any) {
+    return { inserted: 0, error: e?.message || "Unknown error" };
+  }
+}
+
 async function syncChannel(channel: {
   id: string;
   name: string;
@@ -120,6 +142,7 @@ async function syncChannel(channel: {
 
     let pageToken: string | undefined;
     let hasMore = true;
+    let batch: { channelId: string; feishuMsgId: string; content: string; images: string | null; createdAt: Date }[] = [];
 
     while (hasMore) {
       const { items, hasMore: hm, pageToken: pt } = await fetchMessages(chatId, startTime, undefined, pageToken);
@@ -128,42 +151,42 @@ async function syncChannel(channel: {
 
       if (items.length === 0) break;
 
-      const newItems: any[] = [];
-
+      let stopPaging = false;
       for (const msg of items) {
         const msgTime = parseFeishuTime(msg.create_time);
         if (msgTime < new Date(startTime * 1000)) {
           hasMore = false;
+          stopPaging = true;
           break;
         }
 
         const content = parseContent(msg.body?.content || "");
         if (GLOBAL_FILTERS.some((f) => content.includes(f))) continue;
 
-        try {
-          await prisma.message.create({
-            data: {
-              channelId: channel.id,
-              feishuMsgId: msg.message_id,
-              content,
-              images: null,
-              createdAt: msgTime,
-            },
-          });
-          newItems.push(msg);
-        } catch (e: any) {
-          if (e?.code !== "P2002") {
-            lastError = e?.message || "Unknown error";
-          }
+        batch.push({
+          channelId: channel.id,
+          feishuMsgId: msg.message_id,
+          content,
+          images: null,
+          createdAt: msgTime,
+        });
+
+        if (batch.length >= SYNC_BATCH_SIZE) {
+          const { inserted, error } = await flushSyncBatch(batch, channel.name, groupName);
+          totalNew += inserted;
+          if (error) lastError = error;
+          batch = [];
         }
       }
 
-      if (newItems.length > 0) {
-        totalNew += newItems.length;
-        console.log(`[Sync] ${channel.name}/${groupName}: +${newItems.length} messages`);
-      }
-
+      if (stopPaging) break;
       if (!hasMore || !pageToken) break;
+    }
+
+    if (batch.length > 0) {
+      const { inserted, error } = await flushSyncBatch(batch, channel.name, groupName);
+      totalNew += inserted;
+      if (error) lastError = error;
     }
   }
 

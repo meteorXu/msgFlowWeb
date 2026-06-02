@@ -79,6 +79,14 @@ const WORD_CLOUD_COLORS = [
   "text-rose-600",
 ];
 
+function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function getBarColor(label: string): string {
   if (label.startsWith("-") || label === "≤-20%") return DOWN_COLOR;
   if (label === "0%") return FLAT_COLOR;
@@ -131,9 +139,9 @@ export default function DashboardWidgets() {
         { label: "0%~5%", range: "0%~5%", count: (stockData.buckets.gt0 || 0) - (stockData.buckets.ge5 || 0) },
         { label: "0%", range: "0%", count: stockData.buckets.eq0 || 0 },
         { label: "-5%~0%", range: "-5%~0%", count: (stockData.buckets.lt0 || 0) - (stockData.buckets.leNeg5 || 0) },
-        { label: "-10%~-5%", range: "-10%~-5%", count: (stockData.buckets.leNeg10 || 0) - (stockData.buckets.leNeg5 || 0) },
-        { label: "-15%~-10%", range: "-15%~-10%", count: (stockData.buckets.leNeg15 || 0) - (stockData.buckets.leNeg10 || 0) },
-        { label: "-20%~-15%", range: "-20%~-15%", count: (stockData.buckets.leNeg20 || 0) - (stockData.buckets.leNeg15 || 0) },
+        { label: "-10%~-5%", range: "-10%~-5%", count: (stockData.buckets.leNeg5 || 0) - (stockData.buckets.leNeg10 || 0) },
+        { label: "-15%~-10%", range: "-15%~-10%", count: (stockData.buckets.leNeg10 || 0) - (stockData.buckets.leNeg15 || 0) },
+        { label: "-20%~-15%", range: "-20%~-15%", count: (stockData.buckets.leNeg15 || 0) - (stockData.buckets.leNeg20 || 0) },
         { label: "≤-20%", range: "≤-20%", count: stockData.buckets.leNeg20 || 0 },
       ].filter((d) => d.count > 0)
     : []
@@ -146,13 +154,9 @@ export default function DashboardWidgets() {
       <Card className="p-6">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-semibold text-gray-900">A股温度计</h3>
-          {stockData?.timestamp && (
+          {(stockData as any)?.updatedAt && (
             <span className="text-xs text-gray-400">
-              {new Date(stockData.timestamp).toLocaleDateString("zh-CN", {
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-              })}
+              {formatDateTime((stockData as any).updatedAt)}
             </span>
           )}
         </div>
