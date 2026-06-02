@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Check, Sparkles, Zap, ArrowRight, Users, Clock, Star } from "lucide-react";
+import {
+  Check,
+  ArrowRight,
+} from "lucide-react";
 
 interface Channel {
   id: string;
@@ -22,6 +23,17 @@ interface Subscription {
   channelId: string;
   expiresAt: string | null;
 }
+
+const TODAY = new Date();
+const VOLUME_NO = `Vol. ${String(TODAY.getFullYear()).slice(-2)} · No. ${Math.floor(
+  (TODAY.getTime() - new Date(TODAY.getFullYear(), 0, 0).getTime()) / 86400000
+)}`;
+const ISSUE_DATE = TODAY.toLocaleDateString("zh-CN", {
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  weekday: "long",
+});
 
 export default function ChannelsPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -123,6 +135,17 @@ export default function ChannelsPage() {
     return subscriptions.some((s) => s.channelId === channelId);
   }
 
+  function formatMetaDate(iso: string | null | undefined): string {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    return d.toLocaleString("zh-CN", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-24">
@@ -134,148 +157,215 @@ export default function ChannelsPage() {
     );
   }
 
-  return (
-    <div className="w-full">
-      {/* Page Header */}
-      <div className="mb-8">
-        <h1 className="text-2xl font-semibold text-gray-900 mb-1">探索频道</h1>
-        <p className="text-sm text-gray-500">精选大V内容，第一时间获取有价值信息</p>
-      </div>
+  const subscribedCount = subscriptions.length;
+  const activeCount = channels.filter((c) => c.isActive).length;
 
-      {/* Points Banner - clean white card with amber accent */}
-      <div className="bg-white rounded-2xl p-5 mb-8 flex items-center justify-between border border-gray-100 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-gray-50 rounded-xl flex items-center justify-center">
-            <Zap className="w-5 h-5 text-gray-500" />
+  return (
+    <div className="w-full bg-paper text-ink">
+      {/* ============ MASTHEAD ============ */}
+      <header className="border-b-2 border-ink pb-4 mb-6">
+        <div className="flex items-end justify-between mb-3">
+          <div className="flex items-baseline gap-3">
+            <span className="text-ft-red font-display italic text-2xl font-black leading-none">
+              The
+            </span>
+            <h1 className="font-serif-cn text-5xl md:text-6xl font-black tracking-tight leading-none">
+              信息流动
+            </h1>
+            <span className="font-display italic text-ft-red text-2xl font-black leading-none">
+              Times
+            </span>
           </div>
-          <div>
-            <p className="text-sm text-gray-400">我的积分余额</p>
-            <p className="text-xl font-semibold text-gray-900">{userPoints} 积分</p>
+          <div className="text-right hidden sm:block">
+            <p className="font-serif-cn text-xs text-ink-mute">{ISSUE_DATE}</p>
+            <p className="font-mono text-[10px] tracking-widest text-ink-pale uppercase mt-0.5">
+              {VOLUME_NO}
+            </p>
           </div>
         </div>
-        <Badge variant="outline" className="border-gray-200 text-gray-600 bg-gray-50">
-          <Star className="w-3 h-3 mr-1" />
-          订阅获取最新内容
-        </Badge>
+
+        {/* strapline under masthead */}
+        <div className="flex items-center justify-between border-t border-b border-ink py-2">
+          <p className="font-serif-cn text-sm text-ink-soft">
+            精选大V内容，第一时间获取有价值信息
+          </p>
+          <p className="font-mono text-[11px] text-ink-mute uppercase tracking-wider">
+            Channels · 探索 · 订阅
+          </p>
+        </div>
+      </header>
+
+      {/* ============ POINTS RIBBON (editorial-style dateline) ============ */}
+      <section className="mb-10 grid grid-cols-1 md:grid-cols-3 border-y border-ink divide-y md:divide-y-0 md:divide-x divide-ink">
+        <div className="py-5 md:py-6 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">
+            My Points · 积分余额
+          </p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none">
+            {userPoints.toLocaleString()}
+          </p>
+          <p className="font-serif-cn text-xs text-ink-mute mt-2">点 / points</p>
+        </div>
+        <div className="py-5 md:py-6 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">
+            Subscribed · 已订阅
+          </p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none">
+            {subscribedCount}
+            <span className="font-serif-cn text-lg font-normal text-ink-mute ml-1">
+              / {channels.length}
+            </span>
+          </p>
+          <p className="font-serif-cn text-xs text-ink-mute mt-2">个频道 / channels</p>
+        </div>
+        <div className="py-5 md:py-6 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">
+            Active · 活跃
+          </p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none text-ft-red">
+            {activeCount}
+            <span className="font-serif-cn text-lg font-normal text-ink-mute ml-1">
+              个
+            </span>
+          </p>
+          <p className="font-serif-cn text-xs text-ink-mute mt-2">本时段在更新</p>
+        </div>
+      </section>
+
+      {/* ============ SECTION HEAD ============ */}
+      <div className="flex items-baseline justify-between mb-6">
+        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
+          频道 · Channels
+        </h2>
+        <p className="font-mono text-[11px] text-ink-mute uppercase tracking-wider">
+          Updated · {formatMetaDate(new Date().toISOString())}
+        </p>
       </div>
 
-      {/* Empty State */}
+      {/* ============ EMPTY ============ */}
       {channels.length === 0 && (
-        <div className="flex flex-col items-center justify-center py-24 px-4">
-          <div className="w-16 h-16 bg-gray-100 rounded-2xl flex items-center justify-center mb-4">
-            <Sparkles className="w-8 h-8 text-gray-400" />
-          </div>
-          <h3 className="text-lg font-medium text-gray-900 mb-1">暂无频道</h3>
-          <p className="text-sm text-gray-500">暂时没有可订阅的频道，请稍后再试</p>
+        <div className="border border-ink py-20 text-center">
+          <p className="font-display italic text-3xl text-ink-mute mb-2">No Content</p>
+          <p className="font-serif-cn text-sm text-ink-mute">
+            暂时没有可订阅的频道，请稍后再试
+          </p>
         </div>
       )}
 
-      {/* Channel Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-        {channels.map((channel) => {
+      {/* ============ CHANNEL LIST — newspaper-style rows ============ */}
+      <div className="border-t border-ink">
+        {channels.map((channel, idx) => {
           const subscribed = isSubscribed(channel.id);
+          const num = String(idx + 1).padStart(2, "0");
           return (
-            <Card
+            <article
               key={channel.id}
-              className="group relative bg-white border border-gray-100 transition-all duration-300 hover:shadow-md hover:-translate-y-0.5"
+              className={`group relative border-b border-ink/15 transition-colors ${
+                subscribed ? "bg-paper-tint" : "bg-paper"
+              } hover:bg-paper-tint`}
             >
-              <div className="p-5">
-                {/* Header: Icon + Badge */}
-                <div className="flex items-start justify-between mb-4">
-                  <div className="relative">
-                    {/* Icon: white bg, colored border */}
-                    <div className="w-12 h-12 rounded-full bg-white border-2 border-gray-200 flex items-center justify-center text-xl shadow-sm">
-                      {channel.icon || "📢"}
-                    </div>
-                                      </div>
+              {/* thin red rule on subscribed items — the FT "subscribed" signal */}
+              {subscribed && (
+                <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-ft-red" />
+              )}
 
-                  <div className="flex flex-col items-end gap-2">
-                    {subscribed && (
-                      <Badge className="bg-gray-500 text-white text-xs px-2 py-0.5">
-                        已订阅
-                      </Badge>
-                    )}
-                    {!channel.isActive && (
-                      <Badge variant="outline" className="text-xs text-gray-400 border-gray-200">
-                        已停用
-                      </Badge>
-                    )}
-                  </div>
+              <div className="grid grid-cols-12 gap-4 py-6 px-1 md:px-4">
+                {/* Number */}
+                <div className="col-span-2 md:col-span-1 flex md:block items-start">
+                  <span className="font-display italic text-3xl md:text-5xl font-black text-ink leading-none">
+                    {num}
+                  </span>
                 </div>
 
-                {/* Channel Info */}
-                <div className="mb-4">
-                  <h3 className="font-semibold text-gray-900 text-base mb-1">{channel.name}</h3>
-                  <p className="text-sm text-gray-400 line-clamp-2 leading-relaxed">
+                {/* Main column */}
+                <div className="col-span-10 md:col-span-7">
+                  <div className="flex items-baseline gap-3 mb-1.5 flex-wrap">
+                    <h3 className="font-serif-cn text-xl md:text-2xl font-bold text-ink leading-tight">
+                      {channel.name}
+                    </h3>
+                    {subscribed && (
+                      <span className="font-mono text-[10px] uppercase tracking-widest text-ft-red font-semibold flex items-center gap-1">
+                        <Check className="w-3 h-3" strokeWidth={3} />
+                        Subscribed
+                      </span>
+                    )}
+                    {!channel.isActive && (
+                      <span className="font-mono text-[10px] uppercase tracking-widest text-ink-mute border border-ink-mute/40 px-1.5 py-0.5">
+                        Inactive
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-serif-cn text-sm text-ink-soft leading-relaxed line-clamp-2 max-w-2xl">
                     {channel.description || "暂无描述"}
                   </p>
                 </div>
 
-                {/* Stats row */}
-                <div className="flex items-center gap-4 mb-4 text-xs text-gray-300">
-                  <div className="flex items-center gap-1">
-                    <Users className="w-3.5 h-3.5" />
-                    <span>{channel.subscriberCount || 0} 订阅</span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>
-                      {channel.latestMessageAt
-                        ? new Date(channel.latestMessageAt).toLocaleString("zh-CN", {
-                            month: "2-digit",
-                            day: "2-digit",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                            second: "2-digit",
-                          })
-                        : "暂无更新"}
-                    </span>
-                  </div>
+                {/* Stats column */}
+                <div className="col-span-6 md:col-span-2 flex flex-col gap-1.5 md:border-l md:border-ink/15 md:pl-4">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">
+                    Subscribers
+                  </p>
+                  <p className="font-mono text-lg font-bold text-ink tabular-nums">
+                    {channel.subscriberCount?.toLocaleString() || 0}
+                  </p>
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute mt-2">
+                    Last Update
+                  </p>
+                  <p className="font-mono text-xs text-ink-soft tabular-nums">
+                    {formatMetaDate(channel.latestMessageAt)}
+                  </p>
                 </div>
 
-                {/* Price & Action */}
-                <div className="flex items-center justify-between pt-3 border-t border-gray-100">
-                  <div className="flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-gray-400" />
-                    <span className="text-sm font-medium text-gray-700">
-                      {channel.monthlyCost} <span className="font-normal text-gray-300">积分/月</span>
-                    </span>
+                {/* Price + Action column */}
+                <div className="col-span-6 md:col-span-2 flex flex-col items-stretch justify-between gap-3">
+                  <div className="text-left md:text-right">
+                    <p className="font-display text-3xl font-black leading-none text-ink">
+                      {channel.monthlyCost}
+                    </p>
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute mt-1">
+                      积分 / 月
+                    </p>
                   </div>
+                  <Button
+                    onClick={() => handleSubscribe(channel.id, channel.monthlyCost)}
+                    disabled={subscribing === channel.id || !channel.isActive}
+                    className={`h-9 text-xs font-mono uppercase tracking-widest font-semibold rounded-none border ${
+                      subscribed
+                        ? "bg-paper border-ft-red text-ft-red hover:bg-ft-red hover:text-paper"
+                        : "bg-ink border-ink text-paper hover:bg-ink-soft"
+                    }`}
+                  >
+                    {subscribed ? (
+                      <>
+                        Unsubscribe
+                      </>
+                    ) : subscribing === channel.id ? (
+                      "处理中"
+                    ) : userPoints < channel.monthlyCost ? (
+                      "积分不足"
+                    ) : (
+                      <>
+                        Subscribe
+                        <ArrowRight className="w-3 h-3" />
+                      </>
+                    )}
+                  </Button>
                 </div>
-
-                <Button
-                  onClick={() => handleSubscribe(channel.id, channel.monthlyCost)}
-                  disabled={
-                    subscribing === channel.id || !channel.isActive
-                  }
-                  className={`w-full mt-3 h-9 text-sm font-medium gap-1.5 ${
-                    subscribed
-                      ? "bg-gray-500 hover:bg-gray-800 text-white shadow-sm"
-                      : "bg-gray-900 hover:bg-gray-800 text-white shadow-sm"
-                  }`}
-                  variant="default"
-                >
-                  {subscribed ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      已订阅
-                    </>
-                  ) : subscribing === channel.id ? (
-                    "订阅中..."
-                  ) : userPoints < channel.monthlyCost ? (
-                    "积分不足"
-                  ) : (
-                    <>
-                      立即订阅
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </>
-                  )}
-                </Button>
               </div>
-            </Card>
+            </article>
           );
         })}
       </div>
+
+      {/* ============ FOOT ============ */}
+      <footer className="mt-12 pt-4 border-t border-ink flex items-baseline justify-between flex-wrap gap-2">
+        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
+          © 信息流动 · 持续更新
+        </p>
+        <p className="font-display italic text-xs text-ink-mute">
+          All the news that fits the feed.
+        </p>
+      </footer>
     </div>
   );
 }

@@ -81,6 +81,37 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  /* Editorial palette — Financial Times / WSJ inspired */
+  --ink: oklch(0.16 0 0);
+  --ink-soft: oklch(0.32 0 0);
+  --ink-mute: oklch(0.55 0 0);
+  --ink-pale: oklch(0.78 0 0);
+  --paper: oklch(0.99 0 0);
+  --paper-tint: oklch(0.97 0 0);
+  --rule: oklch(0.18 0 0);
+  --ft-red: oklch(0.55 0.18 17);     /* FT pinkish red */
+  --up-red: oklch(0.58 0.21 25);      /* A-share up */
+  --down-green: oklch(0.55 0.16 142); /* A-share down */
+  --gold: oklch(0.78 0.12 85);
+}
+
+@layer utilities {
+  .font-serif-cn { font-family: var(--font-serif-cn), "Songti SC", "STSong", serif; }
+  .font-display  { font-family: var(--font-display-latin), var(--font-serif-cn), Georgia, serif; }
+  .text-ink      { color: var(--ink); }
+  .text-ink-soft { color: var(--ink-soft); }
+  .text-ink-mute { color: var(--ink-mute); }
+  .text-ink-pale { color: var(--ink-pale); }
+  .bg-paper      { background: var(--paper); }
+  .bg-paper-tint { background: var(--paper-tint); }
+  .border-ink    { border-color: var(--ink); }
+  .border-rule   { border-color: var(--rule); }
+  .text-ft-red   { color: var(--ft-red); }
+  .bg-ft-red     { background: var(--ft-red); }
+  .text-up       { color: var(--up-red); }
+  .text-down     { color: var(--down-green); }
+  .text-gold     { color: var(--gold); }
+  .bg-gold       { background: var(--gold); }
 }
 
 .dark {
