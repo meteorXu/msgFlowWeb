@@ -1,12 +1,11 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { ArrowLeft, Bot, MessageSquare, Zap, DollarSign } from "lucide-react";
-import { useRouter } from "next/navigation";
 
 interface LLMStats {
   overall: {
@@ -53,160 +52,138 @@ export default function AdminLLMUsagePage() {
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-          <p className="text-gray-500">加载中...</p>
-        </div>
+        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-ink" />
       </div>
     );
   }
 
+  const callCount = stats?.overall.fileCallCount
+    ? stats.overall.fileCallCount
+    : stats?.overall.callCount || 0;
+
   return (
-    <div className="w-full space-y-8">
-      {/* Header */}
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" size="sm" onClick={() => router.back()}>
-          <ArrowLeft className="w-4 h-4 mr-1" />
-          返回
-        </Button>
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center">
-            <Bot className="w-6 h-6 text-purple-600" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-semibold text-gray-900">LLM 使用统计</h1>
-            <p className="text-sm text-gray-500">Token 消耗和 API 调用情况</p>
-            {(stats?.overall.fileCallCount ?? 0) > 0 && (
-              <p className="text-xs text-green-600 mt-1">
-                注：显示的是 OCR 文件计数（{(stats?.overall.fileCallCount ?? 0).toLocaleString()} 次），数据库 LLMUsage 表记录为 {(stats?.overall.callCount ?? 0).toLocaleString()} 次
-              </p>
-            )}
-          </div>
+    <div className="w-full bg-paper text-ink">
+      <header className="border-b-2 border-ink pb-4 mb-6">
+        <button
+          onClick={() => router.back()}
+          className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-ink-mute hover:text-ink mb-3"
+        >
+          <ArrowLeft className="w-3 h-3" />
+          Back
+        </button>
+        <div className="flex items-baseline gap-2 mb-2">
+          <span className="font-display italic text-ft-red text-lg font-black leading-none">§</span>
+          <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
+            LLM 使用统计
+          </h1>
         </div>
-      </div>
-
-      {/* Overall Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
-              <MessageSquare className="w-5 h-5 text-blue-600" />
-            </div>
-            <span className="text-sm text-gray-500">调用次数</span>
-          </div>
-          <p className="text-2xl font-semibold text-gray-900">
-            {stats?.overall.fileCallCount
-              ? stats.overall.fileCallCount.toLocaleString()
-              : stats?.overall.callCount.toLocaleString() || 0}
+        <p className="font-serif-cn text-sm text-ink-mute">Token 消耗和 API 调用情况</p>
+        {(stats?.overall.fileCallCount ?? 0) > 0 && (
+          <p className="font-mono text-[11px] text-amber-600 mt-2">
+            注：显示 OCR 文件计数（{stats?.overall.fileCallCount?.toLocaleString()} 次），DB LLMUsage 表 {stats?.overall.callCount.toLocaleString()} 次
           </p>
-          {stats?.overall.fileCallCount && stats.overall.fileCallCount > 0 && (
-            <p className="text-xs text-gray-400 mt-1">OCR 调用（今日文件计数）</p>
-          )}
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-emerald-100 rounded-lg flex items-center justify-center">
-              <Zap className="w-5 h-5 text-emerald-600" />
-            </div>
-            <span className="text-sm text-gray-500">输入 Tokens</span>
-          </div>
-          <p className="text-2xl font-semibold text-gray-900">
-            {stats?.overall.inputTokens.toLocaleString() || 0}
-          </p>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center">
-              <Zap className="w-5 h-5 text-purple-600" />
-            </div>
-            <span className="text-sm text-gray-500">输出 Tokens</span>
-          </div>
-          <p className="text-2xl font-semibold text-gray-900">
-            {stats?.overall.outputTokens.toLocaleString() || 0}
-          </p>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-amber-100 rounded-lg flex items-center justify-center">
-              <DollarSign className="w-5 h-5 text-amber-600" />
-            </div>
-            <span className="text-sm text-gray-500">总成本</span>
-          </div>
-          <p className="text-2xl font-semibold text-gray-900">
-            ${stats?.overall.cost.toFixed(4) || "0.0000"}
-          </p>
-        </Card>
-      </div>
-
-      {/* By Channel */}
-      <Card className="p-6">
-        <div className="flex items-center justify-between mb-5">
-          <h2 className="text-lg font-semibold text-gray-900">分频道统计</h2>
-        </div>
-
-        {stats?.overall.fileCallCount && stats.overall.fileCallCount > 0 && (
-          <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-700">
-            注意：OCR 调用统计基于文件计数（{stats.overall.fileCallCount} 次），无法按频道拆分。
-            数据库 LLMUsage 表记录为 {stats.overall.callCount} 次。
-          </div>
         )}
+      </header>
 
-        {stats?.byChannel && stats.byChannel.length > 0 ? (
-          <div className="space-y-4">
-            {stats.byChannel.map((channel) => (
-              <div
-                key={channel.channelId || "none"}
-                className="flex items-center justify-between p-4 bg-gray-50 rounded-lg"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-gray-200 rounded-lg flex items-center justify-center text-lg">
-                    📢
-                  </div>
-                  <div>
-                    <p className="font-medium text-gray-900">{channel.channelName}</p>
-                    <div className="flex gap-2 mt-1">
+      {/* Dateline stats */}
+      <section className="mb-10 grid grid-cols-2 lg:grid-cols-4 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
+        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
+            <MessageSquare className="w-3 h-3" /> Calls
+          </p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none">{callCount.toLocaleString()}</p>
+        </div>
+        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
+            <Zap className="w-3 h-3" /> Input
+          </p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none">
+            {(stats?.overall.inputTokens || 0).toLocaleString()}
+          </p>
+          <p className="font-mono text-[10px] text-ink-mute mt-1">tokens</p>
+        </div>
+        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
+            <Zap className="w-3 h-3" /> Output
+          </p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none">
+            {(stats?.overall.outputTokens || 0).toLocaleString()}
+          </p>
+          <p className="font-mono text-[10px] text-ink-mute mt-1">tokens</p>
+        </div>
+        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
+            <DollarSign className="w-3 h-3" /> Cost
+          </p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none text-ft-red">
+            ${(stats?.overall.cost || 0).toFixed(4)}
+          </p>
+        </div>
+      </section>
+
+      {/* By channel */}
+      <div className="flex items-baseline justify-between mb-6">
+        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
+          分频道统计 · By Channel
+        </h2>
+      </div>
+
+      {stats?.byChannel && stats.byChannel.length > 0 ? (
+        <div className="border-t border-ink">
+          {stats.byChannel.map((channel, idx) => {
+            const num = String(idx + 1).padStart(2, "0");
+            return (
+              <article key={channel.channelId || "none"} className="border-b border-ink/15 hover:bg-paper-tint transition-colors">
+                <div className="grid grid-cols-12 gap-4 py-5 px-1 items-center">
+                  <span className="col-span-1 font-display italic text-2xl text-ink leading-none">{num}</span>
+                  <div className="col-span-4 min-w-0">
+                    <p className="font-serif-cn text-base font-medium text-ink truncate">
+                      {channel.channelName}
+                    </p>
+                    <div className="flex gap-1 mt-1 flex-wrap">
                       {channel.models.map((model) => (
-                        <Badge key={model} variant="secondary" className="text-xs">
+                        <span key={model} className="font-mono text-[10px] uppercase tracking-wider text-ink-mute border border-ink-mute/40 px-1.5 py-0.5">
                           {model}
-                        </Badge>
+                        </span>
                       ))}
                     </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-6 text-sm">
-                  <div className="text-center">
-                    <p className="text-gray-500">调用次数</p>
-                    <p className="font-semibold text-gray-900">{channel.callCount.toLocaleString()}</p>
+                  <div className="col-span-2">
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Calls</p>
+                    <p className="font-mono text-lg font-bold text-ink tabular-nums">{channel.callCount.toLocaleString()}</p>
                   </div>
-                  <div className="text-center">
-                    <p className="text-gray-500">输入 Tokens</p>
-                    <p className="font-semibold text-gray-900">{channel.inputTokens.toLocaleString()}</p>
+                  <div className="col-span-2">
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">In / Out</p>
+                    <p className="font-mono text-sm text-ink tabular-nums">
+                      {channel.inputTokens.toLocaleString()} <span className="text-ink-pale">/</span> {channel.outputTokens.toLocaleString()}
+                    </p>
                   </div>
-                  <div className="text-center">
-                    <p className="text-gray-500">输出 Tokens</p>
-                    <p className="font-semibold text-gray-900">{channel.outputTokens.toLocaleString()}</p>
-                  </div>
-                  <div className="text-center">
-                    <p className="text-gray-500">成本</p>
-                    <p className="font-semibold text-amber-600">${channel.cost.toFixed(4)}</p>
+                  <div className="col-span-3 text-right">
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Cost</p>
+                    <p className="font-display text-2xl font-black text-ft-red tabular-nums leading-none">
+                      ${channel.cost.toFixed(4)}
+                    </p>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="text-center py-12">
-            <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-              <Bot className="w-7 h-7 text-gray-400" />
-            </div>
-            <h3 className="text-base font-medium text-gray-900 mb-1">暂无数据</h3>
-            <p className="text-sm text-gray-500">当前没有 LLM 调用记录</p>
-          </div>
-        )}
-      </Card>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="border border-ink py-16 text-center">
+          <p className="font-display italic text-3xl text-ink-mute mb-2">No Data</p>
+          <p className="font-serif-cn text-sm text-ink-mute">当前没有 LLM 调用记录</p>
+        </div>
+      )}
+
+      <footer className="mt-12 pt-4 border-t border-ink flex items-baseline justify-between">
+        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
+          © 编辑部 · LLM
+        </p>
+        <p className="font-display italic text-xs text-ink-mute">
+          Every token tells a story.
+        </p>
+      </footer>
     </div>
   );
 }

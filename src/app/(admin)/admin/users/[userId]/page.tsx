@@ -2,9 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { ArrowLeft, Save } from "lucide-react";
 
@@ -74,7 +72,6 @@ export default function AdminUserDetailPage() {
         }),
       });
       if (!res.ok) {
-        // revert on failure
         setUser(user);
         toast.error("更新失败");
       }
@@ -111,89 +108,105 @@ export default function AdminUserDetailPage() {
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto" />
+        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-ink" />
       </div>
     );
   }
 
   if (!user) return null;
 
-  return (
-    <div className="w-full space-y-6">
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" size="sm" onClick={() => router.back()}>
-          <ArrowLeft className="w-4 h-4 mr-1" />
-          返回
-        </Button>
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-900">用户详情</h1>
-          <p className="text-sm text-gray-500">{user.email}</p>
-        </div>
-      </div>
+  const subscribedCount = user.channels.filter((c) => c.subscribed).length;
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="p-4">
-          <p className="text-sm text-gray-500 mb-1">积分</p>
-          <p className="text-2xl font-semibold">{user.points}</p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-sm text-gray-500 mb-1">订阅频道数</p>
-          <p className="text-2xl font-semibold">
-            {user.channels.filter((c) => c.subscribed).length}
+  return (
+    <div className="w-full bg-paper text-ink">
+      <header className="border-b-2 border-ink pb-4 mb-6">
+        <button
+          onClick={() => router.back()}
+          className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-ink-mute hover:text-ink mb-3"
+        >
+          <ArrowLeft className="w-3 h-3" />
+          Back
+        </button>
+        <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
+          用户详情
+        </h1>
+        <p className="font-serif-cn text-sm text-ink-mute mt-2">{user.email}</p>
+      </header>
+
+      {/* Stats dateline */}
+      <section className="mb-10 grid grid-cols-2 lg:grid-cols-4 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
+        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Points</p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none">{user.points.toLocaleString()}</p>
+        </div>
+        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Subscribed</p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none">
+            {subscribedCount}
+            <span className="font-serif-cn text-lg font-normal text-ink-mute ml-1">/ {user.channels.length}</span>
           </p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-sm text-gray-500 mb-1">邀请人数</p>
-          <p className="text-2xl font-semibold">{user.invitedCount}</p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-sm text-gray-500 mb-1">注册时间</p>
-          <p className="text-base font-medium">
+        </div>
+        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Invites</p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none">{user.invitedCount}</p>
+        </div>
+        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Joined</p>
+          <p className="font-mono text-base text-ink mt-1">
             {new Date(user.createdAt).toLocaleDateString("zh-CN")}
           </p>
-        </Card>
+          <p className="font-mono text-xs text-ink-mute mt-1">{user.inviteCode}</p>
+        </div>
+      </section>
+
+      {/* Channel permissions */}
+      <div className="flex items-baseline justify-between mb-4">
+        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
+          频道权限 · Channel Access
+        </h2>
       </div>
 
-      <Card className="p-6">
-        <div className="mb-4">
-          <h2 className="text-lg font-semibold text-gray-900">频道权限</h2>
-          <p className="text-sm text-gray-500">点击切换订阅状态（管理员可强制启用/禁用）</p>
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-          {user.channels.map((ch) => (
+      <div className="border-t border-ink">
+        {user.channels.map((ch, idx) => {
+          const num = String(idx + 1).padStart(2, "0");
+          return (
             <div
               key={ch.channelId}
-              className={`flex items-center gap-2 p-3 rounded-lg border transition-colors ${
-                ch.subscribed
-                  ? "border-green-200 bg-green-50"
-                  : "border-gray-200 bg-gray-50 opacity-60"
-              }`}
+              className="grid grid-cols-12 gap-4 py-3 border-b border-ink/15 items-center hover:bg-paper-tint transition-colors"
             >
-              <span className="text-lg">{ch.channelIcon || "📢"}</span>
-              <span className="flex-1 text-sm font-medium text-gray-700 truncate">
+              <span className="col-span-1 font-display italic text-xl text-ink-mute leading-none">{num}</span>
+              <span className="col-span-1 text-lg">{ch.channelIcon || "📢"}</span>
+              <span className="col-span-8 font-serif-cn text-base text-ink truncate">
                 {ch.channelName}
               </span>
-              <button
-                onClick={() => handleToggleChannel(ch.channelId)}
-                disabled={toggling}
-                className={`w-10 h-5 rounded-full transition-colors ${
-                  ch.subscribed
-                    ? "bg-green-500 justify-end"
-                    : "bg-gray-300 justify-start"
-                }`}
-                style={{ padding: "2px", display: "flex", alignItems: "center" }}
-              >
-                <div className="w-4 h-4 rounded-full bg-white shadow" />
-              </button>
+              <div className="col-span-2 flex justify-end">
+                <button
+                  onClick={() => handleToggleChannel(ch.channelId)}
+                  disabled={toggling}
+                  className={`h-7 w-12 relative transition-colors ${
+                    ch.subscribed ? "bg-ink" : "bg-ink/15"
+                  }`}
+                >
+                  <span
+                    className={`absolute top-1/2 -translate-y-1/2 w-5 h-5 bg-paper transition-all ${
+                      ch.subscribed ? "left-6" : "left-1"
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
-          ))}
-        </div>
-      </Card>
+          );
+        })}
+      </div>
 
-      <div className="flex justify-end">
-        <Button onClick={handleSave} disabled={saving}>
-          <Save className="w-4 h-4 mr-2" />
-          {saving ? "保存中..." : "保存并返回"}
+      <div className="mt-8 pt-4 border-t border-ink flex justify-end">
+        <Button
+          onClick={handleSave}
+          disabled={saving}
+          className="h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none bg-ink text-paper hover:bg-ink-soft"
+        >
+          <Save className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
+          {saving ? "Saving..." : "Save & Return"}
         </Button>
       </div>
     </div>

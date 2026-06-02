@@ -2,8 +2,6 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -36,7 +34,7 @@ export default function AdminUsersPage() {
   const [editValue, setEditValue] = useState("");
   const [saving, setSaving] = useState(false);
   const [expandedUser, setExpandedUser] = useState<string | null>(null);
-  const [unsubcribing, setUnsubscribing] = useState<string | null>(null);
+  const [unsubcribing, setUnsubcribing] = useState<string | null>(null);
 
   useEffect(() => {
     fetchUsers();
@@ -125,7 +123,7 @@ export default function AdminUsersPage() {
   async function handleUnsubscribe(subscriptionId: string, userId: string) {
     if (!confirm("确定要取消订阅吗？")) return;
 
-    setUnsubscribing(subscriptionId);
+    setUnsubcribing(subscriptionId);
     try {
       const res = await fetch(`/api/admin/channels/unsubscribe`, {
         method: "DELETE",
@@ -159,175 +157,160 @@ export default function AdminUsersPage() {
     } catch {
       toast.error("发生错误");
     } finally {
-      setUnsubscribing(null);
+      setUnsubcribing(null);
     }
   }
 
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-          <p className="text-gray-500">加载中...</p>
-        </div>
+        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-ink" />
       </div>
     );
   }
 
   return (
-    <div className="w-full space-y-8">
-      {/* Page Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center">
-            <Users className="w-6 h-6 text-green-600" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-semibold text-gray-900">用户管理</h1>
-            <p className="text-sm text-gray-500">共 {users.length} 位用户</p>
-          </div>
+    <div className="w-full bg-paper text-ink">
+      {/* Page header */}
+      <header className="border-b-2 border-ink pb-4 mb-6">
+        <div className="flex items-baseline gap-2 mb-2">
+          <span className="font-display italic text-ft-red text-lg font-black leading-none">§</span>
+          <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
+            用户管理
+          </h1>
         </div>
-      </div>
+        <p className="font-serif-cn text-sm text-ink-mute mt-2">
+          共 {users.length} 位读者 · {users.reduce((sum, u) => sum + u.subscriptions.length, 0)} 订阅总数
+        </p>
+      </header>
 
-      {/* Users Table Card */}
-      <Card className="p-0">
-        <CardContent className="p-0">
-          {users.length === 0 ? (
-            <div className="p-12 text-center">
-              <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                <Users className="w-7 h-7 text-gray-400" />
-              </div>
-              <h3 className="text-base font-medium text-gray-900 mb-1">暂无用户</h3>
-              <p className="text-sm text-gray-500">还没有用户注册</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50">
-                  <tr className="border-b">
-                    <th className="text-left py-3 px-4 font-medium text-gray-600">邮箱</th>
-                    <th className="text-left py-3 px-4 font-medium text-gray-600">积分</th>
-                    <th className="text-left py-3 px-4 font-medium text-gray-600">订阅数</th>
-                    <th className="text-left py-3 px-4 font-medium text-gray-600">邀请</th>
-                    <th className="text-left py-3 px-4 font-medium text-gray-600">邀请码</th>
-                    <th className="text-left py-3 px-4 font-medium text-gray-600">注册时间</th>
-                    <th className="text-left py-3 px-4 font-medium text-gray-600">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((user) => (
-                    <tr key={user.id} className="border-b hover:bg-gray-50">
-                      <td className="py-3 px-4 font-medium text-gray-900">{user.email}</td>
-                      <td className="py-3 px-4">
-                        {editingId === user.id ? (
-                          <Input
-                            type="number"
-                            min="0"
-                            value={editValue}
-                            onChange={(e) => setEditValue(e.target.value)}
-                            className="w-24 h-8"
-                          />
-                        ) : (
-                          <Badge variant="secondary">{user.points}</Badge>
-                        )}
-                      </td>
-                      <td className="py-3 px-4">
+      {users.length === 0 ? (
+        <div className="border border-ink py-16 text-center">
+          <p className="font-display italic text-3xl text-ink-mute mb-2">No Readers</p>
+          <p className="font-serif-cn text-sm text-ink-mute">还没有用户注册</p>
+        </div>
+      ) : (
+        <div className="border-t border-ink">
+          {users.map((user, idx) => {
+            const num = String(idx + 1).padStart(2, "0");
+            return (
+              <article key={user.id} className="border-b border-ink/15 hover:bg-paper-tint transition-colors">
+                <div className="grid grid-cols-12 gap-4 py-4 items-center">
+                  <span className="col-span-1 font-display italic text-2xl text-ink leading-none">
+                    {num}
+                  </span>
+                  <div className="col-span-4 min-w-0">
+                    <p className="font-serif-cn text-base font-medium text-ink truncate">
+                      {user.email}
+                    </p>
+                    <p className="font-mono text-[11px] text-ink-mute mt-0.5">
+                      {new Date(user.createdAt).toLocaleDateString("zh-CN")}
+                    </p>
+                  </div>
+                  <div className="col-span-2">
+                    {editingId === user.id ? (
+                      <div className="flex items-center gap-1">
+                        <Input
+                          type="number"
+                          min="0"
+                          value={editValue}
+                          onChange={(e) => setEditValue(e.target.value)}
+                          className="h-7 w-20 rounded-none border-ink text-sm"
+                        />
                         <button
-                          onClick={() => toggleExpandUser(user.id)}
-                          className="flex items-center gap-1 text-blue-600 hover:text-blue-700"
+                          onClick={() => saveEdit(user.id)}
+                          disabled={saving}
+                          className="h-7 w-7 flex items-center justify-center border border-ink hover:bg-ink hover:text-paper"
                         >
-                          {user.subscriptions.length}
-                          {expandedUser === user.id ? (
-                            <ChevronUp className="w-4 h-4" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4" />
-                          )}
+                          <Check className="w-3.5 h-3.5 text-ink hover:text-paper" strokeWidth={2.5} />
                         </button>
-                        {expandedUser === user.id && user.subscriptionDetails && (
-                          <div className="mt-2 space-y-1 bg-gray-50 rounded-lg p-2 text-left">
-                            {user.subscriptionDetails.map((sub) => (
-                              <div
-                                key={sub.id}
-                                className="flex items-center justify-between py-1"
-                              >
-                                <span className="text-sm">
-                                  {sub.channelIcon || "📢"} {sub.channelName}
-                                </span>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() =>
-                                    handleUnsubscribe(sub.id, user.id)
-                                  }
-                                  disabled={unsubcribing === sub.id}
-                                  className="h-6 px-2 text-red-500 hover:text-red-700 hover:bg-red-50"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </Button>
-                              </div>
-                            ))}
+                        <button
+                          onClick={cancelEdit}
+                          className="h-7 w-7 flex items-center justify-center border border-ink/30 hover:border-ink"
+                        >
+                          <X className="w-3.5 h-3.5 text-ink-mute" strokeWidth={2.5} />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => startEdit(user)}
+                        className="font-mono text-lg font-bold text-ink tabular-nums hover:text-ft-red transition-colors"
+                        title="点击修改积分"
+                      >
+                        {user.points.toLocaleString()}
+                        <span className="text-ink-mute text-[10px] ml-1 font-normal uppercase tracking-wider">pts</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="col-span-2">
+                    <button
+                      onClick={() => toggleExpandUser(user.id)}
+                      className="inline-flex items-center gap-1 font-mono text-sm text-ink-soft hover:text-ink"
+                    >
+                      {user.subscriptions.length}
+                      <span className="text-ink-mute text-[10px] uppercase tracking-wider">subs</span>
+                      {expandedUser === user.id ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+                  </div>
+                  <div className="col-span-2 font-mono text-xs text-ink-mute">
+                    <span className="text-ink-soft">{user.invitedCount}</span>
+                    <span className="ml-1 text-ink-pale">invites</span>
+                  </div>
+                  <div className="col-span-1 flex justify-end">
+                    <button
+                      onClick={() => router.push(`/admin/users/${user.id}`)}
+                      className="h-7 w-7 flex items-center justify-center border border-ink/30 hover:border-ink hover:bg-ink hover:text-paper"
+                      title="查看详情"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                {expandedUser === user.id && user.subscriptionDetails && (
+                  <div className="border-t border-ink/10 bg-paper-tint px-4 py-3">
+                    {user.subscriptionDetails.length === 0 ? (
+                      <p className="font-serif-cn text-xs text-ink-mute">暂无订阅</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {user.subscriptionDetails.map((sub) => (
+                          <div
+                            key={sub.id}
+                            className="flex items-center justify-between py-1"
+                          >
+                            <span className="font-serif-cn text-sm text-ink">
+                              {sub.channelIcon || "📢"} {sub.channelName}
+                            </span>
+                            <button
+                              onClick={() => handleUnsubscribe(sub.id, user.id)}
+                              disabled={unsubcribing === sub.id}
+                              className="font-mono text-[10px] uppercase tracking-widest text-ft-red hover:underline"
+                            >
+                              {unsubcribing === sub.id ? "..." : "Unsubscribe"}
+                            </button>
                           </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-gray-600">{user.invitedCount}</td>
-                      <td className="py-3 px-4">
-                        <code className="text-xs bg-gray-100 px-2 py-1 rounded font-mono text-gray-700">
-                          {user.inviteCode}
-                        </code>
-                      </td>
-                      <td className="py-3 px-4 text-gray-500">
-                        {new Date(user.createdAt).toLocaleDateString("zh-CN")}
-                      </td>
-                      <td className="py-3 px-4">
-                        {editingId === user.id ? (
-                          <div className="flex gap-1">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => saveEdit(user.id)}
-                              disabled={saving}
-                              className="h-8 w-8 p-0"
-                            >
-                              <Check className="w-4 h-4 text-green-600" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={cancelEdit}
-                              className="h-8 w-8 p-0"
-                            >
-                              <X className="w-4 h-4 text-gray-400" />
-                            </Button>
-                          </div>
-                        ) : (
-                          <div className="flex gap-1">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => startEdit(user)}
-                              className="h-8 w-8 p-0"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => router.push(`/admin/users/${user.id}`)}
-                              className="h-8 w-8 p-0"
-                            >
-                              <FileText className="w-4 h-4" />
-                            </Button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <footer className="mt-12 pt-4 border-t border-ink flex items-baseline justify-between">
+        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
+          © 编辑部 · Readers
+        </p>
+        <p className="font-display italic text-xs text-ink-mute">
+          Every reader counts.
+        </p>
+      </footer>
     </div>
   );
 }

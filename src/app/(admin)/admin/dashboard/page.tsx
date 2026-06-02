@@ -1,177 +1,195 @@
 import { prisma } from "@/lib/db";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
-import { Users, MessageSquare, Gift, FileText, Settings, UserCog, Bot } from "lucide-react";
+import {
+  Users,
+  MessageSquare,
+  Gift,
+  FileText,
+  Settings,
+  UserCog,
+  Bot,
+  ArrowUpRight,
+} from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminDashboardPage() {
-  const userCount = await prisma.user.count();
-  const channelCount = await prisma.channel.count();
-  const subscriptionCount = await prisma.subscription.count();
-  const messageCount = await prisma.message.count();
+const TODAY = new Date();
+const ISSUE_DATE = TODAY.toLocaleDateString("zh-CN", {
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  weekday: "long",
+});
 
-  const recentUsers = await prisma.user.findMany({
-    take: 5,
-    orderBy: { createdAt: "desc" },
-    select: { email: true, createdAt: true, points: true },
-  });
+export default async function AdminDashboardPage() {
+  const [userCount, channelCount, subscriptionCount, messageCount, recentUsers] =
+    await Promise.all([
+      prisma.user.count(),
+      prisma.channel.count(),
+      prisma.subscription.count(),
+      prisma.message.count(),
+      prisma.user.findMany({
+        take: 5,
+        orderBy: { createdAt: "desc" },
+        select: { id: true, email: true, createdAt: true, points: true },
+      }),
+    ]);
+
+  const stats = [
+    { label: "Users · 用户", value: userCount, icon: Users, href: "/admin/users" },
+    { label: "Channels · 频道", value: channelCount, icon: MessageSquare, href: "/admin/channels" },
+    { label: "Subscriptions · 订阅", value: subscriptionCount, icon: Gift, href: "/admin/users" },
+    { label: "Messages · 消息", value: messageCount, icon: FileText, href: "/admin/channels" },
+  ];
+
+  const sections = [
+    { label: "频道管理", desc: "添加、编辑或删除频道，配置订阅费用", icon: MessageSquare, href: "/admin/channels" },
+    { label: "用户管理", desc: "查看和管理用户账户，修改积分余额", icon: UserCog, href: "/admin/users" },
+    { label: "LLM 使用统计", desc: "查看 Token 消耗和 API 调用情况", icon: Bot, href: "/admin/llm-usage" },
+    { label: "系统设置", desc: "配置系统参数", icon: Settings, href: "/admin/settings" },
+  ];
 
   return (
-    <div className="w-full space-y-8">
-      {/* Page Header */}
-      <div className="flex justify-between items-center">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center">
-            <FileText className="w-6 h-6 text-blue-600" />
+    <div className="w-full bg-paper text-ink">
+      {/* Masthead */}
+      <header className="border-b-2 border-ink pb-4 mb-6">
+        <div className="flex items-end justify-between mb-3">
+          <div className="flex items-baseline gap-3">
+            <span className="text-ft-red font-display italic text-2xl font-black leading-none">
+              The
+            </span>
+            <h1 className="font-serif-cn text-5xl md:text-6xl font-black tracking-tight leading-none">
+              编辑部
+            </h1>
+            <span className="font-display italic text-ft-red text-2xl font-black leading-none">
+              Desk
+            </span>
           </div>
-          <div>
-            <h1 className="text-2xl font-semibold text-gray-900">管理后台</h1>
-            <p className="text-sm text-gray-500">系统总览</p>
-          </div>
+          <p className="font-serif-cn text-xs text-ink-mute hidden sm:block">
+            {ISSUE_DATE}
+          </p>
         </div>
-      </div>
-
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
-              <Users className="w-5 h-5 text-blue-600" />
-            </div>
-            <span className="text-sm text-gray-500">用户</span>
-          </div>
-          <p className="text-2xl font-semibold text-gray-900">{userCount}</p>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-emerald-100 rounded-lg flex items-center justify-center">
-              <MessageSquare className="w-5 h-5 text-emerald-600" />
-            </div>
-            <span className="text-sm text-gray-500">频道</span>
-          </div>
-          <p className="text-2xl font-semibold text-gray-900">{channelCount}</p>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center">
-              <Gift className="w-5 h-5 text-purple-600" />
-            </div>
-            <span className="text-sm text-gray-500">订阅</span>
-          </div>
-          <p className="text-2xl font-semibold text-gray-900">{subscriptionCount}</p>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-amber-100 rounded-lg flex items-center justify-center">
-              <FileText className="w-5 h-5 text-amber-600" />
-            </div>
-            <span className="text-sm text-gray-500">消息</span>
-          </div>
-          <p className="text-2xl font-semibold text-gray-900">{messageCount}</p>
-        </Card>
-      </div>
-
-      {/* Management Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Link href="/admin/channels">
-          <Card className="p-5 hover:shadow-md transition-shadow cursor-pointer h-full">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
-                <MessageSquare className="w-5 h-5 text-blue-600" />
-              </div>
-              <h3 className="font-medium text-gray-900">频道管理</h3>
-            </div>
-            <p className="text-sm text-gray-600">
-              添加、编辑或删除频道，配置订阅费用
-            </p>
-          </Card>
-        </Link>
-        <Link href="/admin/users">
-          <Card className="p-5 hover:shadow-md transition-shadow cursor-pointer h-full">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 bg-emerald-100 rounded-lg flex items-center justify-center">
-                <UserCog className="w-5 h-5 text-emerald-600" />
-              </div>
-              <h3 className="font-medium text-gray-900">用户管理</h3>
-            </div>
-            <p className="text-sm text-gray-600">
-              查看和管理用户账户，修改积分余额
-            </p>
-          </Card>
-        </Link>
-        <Link href="/admin/llm-usage">
-          <Card className="p-5 hover:shadow-md transition-shadow cursor-pointer h-full">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center">
-                <Bot className="w-5 h-5 text-purple-600" />
-              </div>
-              <h3 className="font-medium text-gray-900">LLM 使用统计</h3>
-            </div>
-            <p className="text-sm text-gray-600">
-              查看 Token 消耗和 API 调用情况
-            </p>
-          </Card>
-        </Link>
-        <Link href="/admin/settings">
-          <Card className="p-5 hover:shadow-md transition-shadow cursor-pointer h-full">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center">
-                <Settings className="w-5 h-5 text-gray-600" />
-              </div>
-              <h3 className="font-medium text-gray-900">系统设置</h3>
-            </div>
-            <p className="text-sm text-gray-600">
-              配置同步频率和其他系统选项
-            </p>
-          </Card>
-        </Link>
-      </div>
-
-      {/* Recent Users */}
-      <Card className="p-6">
-        <div className="flex items-center justify-between mb-5">
-          <h2 className="text-lg font-semibold text-gray-900">最近注册用户</h2>
+        <div className="flex items-center justify-between border-t border-b border-ink py-2">
+          <p className="font-serif-cn text-sm text-ink-soft">
+            系统总览 · 全站关键数据与人员
+          </p>
+          <p className="font-mono text-[11px] text-ink-mute uppercase tracking-wider">
+            Admin · v0.1
+          </p>
         </div>
+      </header>
 
+      {/* Dateline stats — 4 columns divided by vertical rules */}
+      <section className="mb-10 grid grid-cols-2 lg:grid-cols-4 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
+        {stats.map((s) => {
+          const Icon = s.icon;
+          return (
+            <Link
+              key={s.label}
+              href={s.href}
+              className="py-5 md:py-6 md:px-6 first:md:pl-0 last:md:pr-0 group hover:bg-paper-tint transition-colors"
+            >
+              <div className="flex items-center justify-between mb-2">
+                <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
+                  {s.label}
+                </p>
+                <Icon className="w-3.5 h-3.5 text-ink-pale" />
+              </div>
+              <p className="font-display text-4xl md:text-5xl font-black leading-none">
+                {s.value.toLocaleString()}
+              </p>
+            </Link>
+          );
+        })}
+      </section>
+
+      {/* Section nav */}
+      <div className="flex items-baseline justify-between mb-6">
+        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
+          管理 · Sections
+        </h2>
+      </div>
+
+      <div className="border-t border-ink">
+        {sections.map((s) => {
+          const Icon = s.icon;
+          return (
+            <Link
+              key={s.label}
+              href={s.href}
+              className="group block border-b border-ink/15 hover:bg-paper-tint transition-colors"
+            >
+              <div className="grid grid-cols-12 gap-4 py-5 items-center">
+                <div className="col-span-1 flex items-center justify-center">
+                  <Icon className="w-5 h-5 text-ink-mute" strokeWidth={1.5} />
+                </div>
+                <div className="col-span-9">
+                  <h3 className="font-serif-cn text-lg font-bold text-ink leading-tight mb-0.5">
+                    {s.label}
+                  </h3>
+                  <p className="font-serif-cn text-xs text-ink-mute">
+                    {s.desc}
+                  </p>
+                </div>
+                <div className="col-span-2 flex justify-end">
+                  <ArrowUpRight className="w-5 h-5 text-ink-pale group-hover:text-ft-red transition-colors" strokeWidth={1.5} />
+                </div>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+
+      {/* Recent users */}
+      <div className="flex items-baseline justify-between mt-12 mb-6">
+        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
+          最新读者 · Latest Signups
+        </h2>
+      </div>
+
+      <div className="border-t border-ink">
         {recentUsers.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-              <Users className="w-7 h-7 text-gray-400" />
-            </div>
-            <h3 className="text-base font-medium text-gray-900 mb-1">暂无用户</h3>
+          <div className="border-b border-ink/15 py-12 text-center">
+            <p className="font-display italic text-2xl text-ink-mute">No Subscribers</p>
           </div>
         ) : (
-          <div className="space-y-1">
-            {recentUsers.map((user) => (
-              <div
-                key={user.email}
-                className="flex justify-between items-center p-3 rounded-lg hover:bg-gray-50 transition-colors"
+          recentUsers.map((u, idx) => {
+            const num = String(idx + 1).padStart(2, "0");
+            return (
+              <Link
+                key={u.id}
+                href={`/admin/users/${u.id}`}
+                className="grid grid-cols-12 gap-4 py-4 px-1 border-b border-ink/15 hover:bg-paper-tint transition-colors"
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
-                    <span className="text-blue-600 text-sm font-medium">
-                      {user.email.charAt(0).toUpperCase()}
-                    </span>
-                  </div>
-                  <div>
-                    <p className="font-medium text-gray-900">{user.email}</p>
-                    <p className="text-sm text-gray-500">
-                      {new Date(user.createdAt).toLocaleDateString("zh-CN")}
-                    </p>
-                  </div>
+                <span className="col-span-1 font-display italic text-2xl text-ink leading-none">
+                  {num}
+                </span>
+                <div className="col-span-7">
+                  <p className="font-serif-cn text-base font-medium text-ink truncate">
+                    {u.email}
+                  </p>
                 </div>
-                <Badge variant="secondary">{user.points} 积分</Badge>
-              </div>
-            ))}
-          </div>
+                <div className="col-span-2 font-mono text-sm text-ink-soft tabular-nums">
+                  {u.points.toLocaleString()} <span className="text-ink-mute text-xs">pts</span>
+                </div>
+                <div className="col-span-2 font-mono text-xs text-ink-mute tabular-nums text-right">
+                  {new Date(u.createdAt).toLocaleDateString("zh-CN")}
+                </div>
+              </Link>
+            );
+          })
         )}
-      </Card>
+      </div>
+
+      {/* Footer */}
+      <footer className="mt-12 pt-4 border-t border-ink flex items-baseline justify-between">
+        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
+          © 编辑部 · Admin Console
+        </p>
+        <p className="font-display italic text-xs text-ink-mute">
+          Stop the press. Then make it better.
+        </p>
+      </footer>
     </div>
   );
 }

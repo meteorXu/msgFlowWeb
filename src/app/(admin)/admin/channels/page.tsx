@@ -4,10 +4,8 @@ import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardFooter } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Plus, Edit2, Trash2, MessageSquare } from "lucide-react";
+import { Plus, Edit2, Trash2, MessageSquare, X, Check } from "lucide-react";
 
 interface Channel {
   id: string;
@@ -29,10 +27,8 @@ function parseChatIds(chatIdsStr: string): ParsedChatId[] {
   try {
     const parsed = JSON.parse(chatIdsStr);
     if (Array.isArray(parsed)) return parsed;
-    // Maybe it's comma-separated strings
     return parsed.split(",").map((id: string) => ({ chat_id: id.trim() }));
   } catch {
-    // Maybe it's just a single string
     if (chatIdsStr.includes(",")) {
       return chatIdsStr.split(",").map((id: string) => ({ chat_id: id.trim() }));
     }
@@ -146,202 +142,258 @@ export default function AdminChannelsPage() {
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-          <p className="text-gray-500">加载中...</p>
-        </div>
+        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-ink" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
+    <div className="w-full bg-paper text-ink">
+      {/* Page header */}
+      <header className="border-b-2 border-ink pb-4 mb-6 flex items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">频道管理</h1>
-          <p className="text-sm text-gray-500 mt-1">共 {channels.length} 个频道</p>
-        </div>
-        <Button onClick={() => setShowForm(true)} disabled={showForm}>
-          <Plus className="w-4 h-4 mr-2" />
-          添加频道
-        </Button>
-      </div>
-
-      {showForm && (
-        <div ref={formRef}>
-        <Card className="p-6">
-          <div className="flex items-center gap-3 mb-5">
-            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
-              <Plus className="w-5 h-5 text-blue-600" />
-            </div>
-            <h2 className="text-lg font-semibold text-gray-900">
-              {editingChannel ? "编辑频道" : "添加新频道"}
-            </h2>
+          <div className="flex items-baseline gap-2 mb-2">
+            <span className="font-display italic text-ft-red text-lg font-black leading-none">§</span>
+            <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
+              频道管理
+            </h1>
           </div>
-          <form onSubmit={handleSave} className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="name">频道名称</Label>
+          <p className="font-serif-cn text-sm text-ink-mute mt-2">
+            共 {channels.length} 个频道 · {channels.filter(c => c.isActive).length} 活跃
+          </p>
+        </div>
+        <Button
+          onClick={() => setShowForm(true)}
+          disabled={showForm}
+          className="h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none bg-ink text-paper hover:bg-ink-soft"
+        >
+          <Plus className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
+          Add Channel
+        </Button>
+      </header>
+
+      {/* Form (collapses to a newspaper-style boxed section) */}
+      {showForm && (
+        <div ref={formRef} className="border border-ink mb-8">
+          <div className="border-b border-ink py-3 px-5 flex items-center justify-between bg-paper-tint">
+            <h2 className="font-serif-cn text-lg font-bold">
+              {editingChannel ? "编辑频道 · Edit" : "添加新频道 · New"}
+            </h2>
+            <button
+              onClick={resetForm}
+              className="font-mono text-[10px] uppercase tracking-widest text-ink-mute hover:text-ink"
+            >
+              <X className="w-3 h-3 inline mr-1" />
+              Close
+            </button>
+          </div>
+          <form onSubmit={handleSave} className="p-5 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="name" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                  频道名称 · Name
+                </Label>
                 <Input
                   id="name"
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   required
+                  className="rounded-none border-ink/20 focus-visible:border-ink"
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="icon">图标 (emoji)</Label>
+              <div className="space-y-1.5">
+                <Label htmlFor="icon" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                  图标 · Icon (emoji)
+                </Label>
                 <Input
                   id="icon"
                   value={formData.icon}
                   onChange={(e) => setFormData({ ...formData, icon: e.target.value })}
-                  placeholder="例如：📢"
+                  placeholder="📢"
+                  className="rounded-none border-ink/20 focus-visible:border-ink"
                 />
               </div>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="description">频道描述</Label>
+            <div className="space-y-1.5">
+              <Label htmlFor="description" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                频道描述 · Description
+              </Label>
               <Input
                 id="description"
                 value={formData.description}
                 onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                className="rounded-none border-ink/20 focus-visible:border-ink"
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="feishuChatIds">飞书 Chat ID</Label>
+            <div className="space-y-1.5">
+              <Label htmlFor="feishuChatIds" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                飞书 Chat ID · Feishu
+              </Label>
               <Input
                 id="feishuChatIds"
                 value={formData.feishuChatIds}
                 onChange={(e) => setFormData({ ...formData, feishuChatIds: e.target.value })}
                 placeholder='[{"chat_id":"oc_xxx","chat_group_name":"名称"}]'
                 required
-                className="font-mono text-sm"
+                className="font-mono text-sm rounded-none border-ink/20 focus-visible:border-ink"
               />
-              <p className="text-xs text-gray-500">支持JSON数组格式或单个ID</p>
+              <p className="font-mono text-[10px] text-ink-mute">支持JSON数组或单个ID</p>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="monthlyCost">每月费用 (积分)</Label>
-              <Input
-                id="monthlyCost"
-                type="number"
-                min="0"
-                value={formData.monthlyCost}
-                onChange={(e) => setFormData({ ...formData, monthlyCost: parseInt(e.target.value) || 0 })}
-              />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="monthlyCost" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                  每月费用 · Cost (积分)
+                </Label>
+                <Input
+                  id="monthlyCost"
+                  type="number"
+                  min="0"
+                  value={formData.monthlyCost}
+                  onChange={(e) => setFormData({ ...formData, monthlyCost: parseInt(e.target.value) || 0 })}
+                  className="rounded-none border-ink/20 focus-visible:border-ink"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="initTime" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                  同步起始时间 · Init Time
+                </Label>
+                <Input
+                  id="initTime"
+                  type="datetime-local"
+                  value={formData.initTime}
+                  onChange={(e) => setFormData({ ...formData, initTime: e.target.value })}
+                  className="rounded-none border-ink/20 focus-visible:border-ink"
+                />
+              </div>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="initTime">同步起始时间</Label>
-              <Input
-                id="initTime"
-                type="datetime-local"
-                value={formData.initTime}
-                onChange={(e) => setFormData({ ...formData, initTime: e.target.value })}
-              />
-              <p className="text-xs text-gray-500">留空则从最新消息开始，仅首次同步生效</p>
-            </div>
-            <div className="flex gap-2 pt-2">
-              <Button type="submit">{editingChannel ? "保存修改" : "创建频道"}</Button>
-              <Button type="button" variant="outline" onClick={resetForm}>
-                取消
+            <div className="flex gap-2 pt-2 border-t border-ink/10">
+              <Button
+                type="submit"
+                className="h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none bg-ink text-paper hover:bg-ink-soft"
+              >
+                <Check className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
+                {editingChannel ? "Save" : "Create"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={resetForm}
+                className="h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none border-ink/20"
+              >
+                Cancel
               </Button>
             </div>
           </form>
-        </Card>
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {channels.map((channel) => {
-          const chatIds = parseChatIds(channel.feishuChatIds);
-          return (
-            <Card
-              key={channel.id}
-              className={`group relative flex flex-col p-5 transition-all duration-200 hover:border-gray-300 hover:shadow-md ${
-                !channel.isActive ? "opacity-60" : ""
-              }`}
-            >
-              {/* Header */}
-              <div className="flex items-start justify-between gap-3 mb-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-12 h-12 bg-gray-100 rounded-xl flex items-center justify-center text-2xl flex-shrink-0">
-                    {channel.icon || "📢"}
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="font-medium text-gray-900 truncate">{channel.name}</h3>
-                    <p className="text-sm text-gray-500 line-clamp-1">
-                      {channel.description || "暂无描述"}
-                    </p>
-                  </div>
-                </div>
-                {!channel.isActive && (
-                  <Badge variant="destructive" className="text-xs flex-shrink-0">
-                    已停用
-                  </Badge>
-                )}
-              </div>
-
-              {/* Chat IDs */}
-              <div className="flex-1 min-w-0 mb-4">
-                <div className="bg-gray-50 rounded-lg p-3 space-y-1">
-                  <p className="text-xs font-medium text-gray-500 flex items-center gap-1">
-                    <MessageSquare className="w-3 h-3" />
-                    飞书频道 ({chatIds.length})
-                  </p>
-                  {chatIds.slice(0, 2).map((chat, idx) => (
-                    <p key={idx} className="text-xs text-gray-600 font-mono truncate">
-                      {chat.chat_group_name && `${chat.chat_group_name}: `}
-                      {chat.chat_id}
-                    </p>
-                  ))}
-                  {chatIds.length > 2 && (
-                    <p className="text-xs text-gray-400">+{chatIds.length - 2} 更多...</p>
-                  )}
-                </div>
-              </div>
-
-              {/* Footer */}
-              <div className="flex items-center justify-between pt-4 border-t border-gray-100">
-                <div className="flex flex-col gap-1">
-                  <span className="text-sm font-medium text-amber-600">
-                    💰 {channel.monthlyCost} 积分/月
-                  </span>
-                  {channel.initTime && (
-                    <span className="text-xs text-gray-400">
-                      起始: {new Date(channel.initTime).toLocaleString("zh-CN")}
+      {/* Channel list — newspaper rows */}
+      <div className="border-t border-ink">
+        {channels.length === 0 ? (
+          <div className="border-b border-ink/15 py-16 text-center">
+            <p className="font-display italic text-3xl text-ink-mute mb-2">No Channels</p>
+            <p className="font-serif-cn text-sm text-ink-mute">点击「Add Channel」开始创建</p>
+          </div>
+        ) : (
+          channels.map((channel, idx) => {
+            const num = String(idx + 1).padStart(2, "0");
+            const chatIds = parseChatIds(channel.feishuChatIds);
+            return (
+              <article
+                key={channel.id}
+                className={`group relative border-b border-ink/15 hover:bg-paper-tint transition-colors ${
+                  !channel.isActive ? "opacity-50" : ""
+                }`}
+              >
+                <div className="grid grid-cols-12 gap-4 py-5 px-1 items-start">
+                  {/* Number */}
+                  <div className="col-span-1">
+                    <span className="font-display italic text-3xl md:text-4xl font-black text-ink leading-none">
+                      {num}
                     </span>
-                  )}
+                  </div>
+
+                  {/* Main */}
+                  <div className="col-span-7">
+                    <div className="flex items-baseline gap-2 mb-1.5">
+                      <span className="text-xl">{channel.icon || "📢"}</span>
+                      <h3 className="font-serif-cn text-lg font-bold text-ink leading-tight">
+                        {channel.name}
+                      </h3>
+                      {!channel.isActive && (
+                        <span className="font-mono text-[10px] uppercase tracking-widest text-ink-mute border border-ink-mute/40 px-1.5 py-0.5">
+                          Inactive
+                        </span>
+                      )}
+                    </div>
+                    {channel.description && (
+                      <p className="font-serif-cn text-xs text-ink-soft line-clamp-1 mb-2">
+                        {channel.description}
+                      </p>
+                    )}
+                    <div className="font-mono text-[11px] text-ink-mute space-y-0.5">
+                      <p className="flex items-center gap-1">
+                        <MessageSquare className="w-3 h-3" />
+                        飞书频道 · {chatIds.length} 个
+                      </p>
+                      {chatIds.slice(0, 2).map((c, i) => (
+                        <p key={i} className="truncate pl-4 text-ink-pale">
+                          {c.chat_group_name ? `${c.chat_group_name}: ` : ""}{c.chat_id}
+                        </p>
+                      ))}
+                      {chatIds.length > 2 && (
+                        <p className="pl-4 text-ink-pale">+{chatIds.length - 2} more...</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Price */}
+                  <div className="col-span-2 text-left">
+                    <p className="font-display text-2xl font-black leading-none text-ink">
+                      {channel.monthlyCost}
+                    </p>
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute mt-1">
+                      积分 / 月
+                    </p>
+                    {channel.initTime && (
+                      <p className="font-mono text-[10px] text-ink-pale mt-2">
+                        {new Date(channel.initTime).toLocaleDateString("zh-CN")}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Actions */}
+                  <div className="col-span-2 flex flex-col gap-2 items-stretch">
+                    <button
+                      onClick={() => startEdit(channel)}
+                      className="h-8 font-mono text-[10px] uppercase tracking-widest border border-ink text-ink hover:bg-ink hover:text-paper transition-colors flex items-center justify-center gap-1"
+                    >
+                      <Edit2 className="w-3 h-3" />
+                      Edit
+                    </button>
+                    <button
+                      onClick={() => handleDelete(channel.id)}
+                      className="h-8 font-mono text-[10px] uppercase tracking-widest border border-ft-red text-ft-red hover:bg-ft-red hover:text-paper transition-colors flex items-center justify-center gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Delete
+                    </button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => startEdit(channel)}
-                  >
-                    <Edit2 className="w-3 h-3 mr-1" />
-                    编辑
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-red-600 hover:text-red-700 hover:border-red-200"
-                    onClick={() => handleDelete(channel.id)}
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </Button>
-                </div>
-              </div>
-            </Card>
-          );
-        })}
+              </article>
+            );
+          })
+        )}
       </div>
 
-      {channels.length === 0 && (
-        <Card className="p-12 text-center">
-          <MessageSquare className="w-12 h-12 mx-auto text-gray-400 mb-4" />
-          <h3 className="text-lg font-medium text-gray-900 mb-2">暂无频道</h3>
-          <p className="text-gray-500">点击「添加频道」开始创建</p>
-        </Card>
-      )}
+      <footer className="mt-12 pt-4 border-t border-ink flex items-baseline justify-between">
+        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
+          © 编辑部 · Channels
+        </p>
+        <p className="font-display italic text-xs text-ink-mute">
+          All the channels that fit the feed.
+        </p>
+      </footer>
     </div>
   );
 }
