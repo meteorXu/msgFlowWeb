@@ -5,6 +5,8 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Users, MessageSquare, Gift, FileText, Settings, UserCog, Bot } from "lucide-react";
 
+export const dynamic = "force-dynamic";
+
 export default async function AdminDashboardPage() {
   const userCount = await prisma.user.count();
   const channelCount = await prisma.channel.count();
