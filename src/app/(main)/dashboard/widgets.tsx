@@ -129,20 +129,19 @@ export default function DashboardWidgets() {
     return "极冷";
   };
 
-  // Build independent chart data from buckets (simplified intervals)
+  // Build independent chart data from buckets (X-axis labels hidden — Tooltip shows range+count on hover)
   const chartData = stockData?.buckets
     ? [
-        { label: "≥20%", range: "20%~∞", count: stockData.buckets.ge20 || 0 },
-        { label: "15%~20%", range: "15%~20%", count: (stockData.buckets.ge15 || 0) - (stockData.buckets.ge20 || 0) },
-        { label: "10%~15%", range: "10%~15%", count: (stockData.buckets.ge10 || 0) - (stockData.buckets.ge15 || 0) },
-        { label: "5%~10%", range: "5%~10%", count: (stockData.buckets.ge5 || 0) - (stockData.buckets.ge10 || 0) },
-        { label: "0%~5%", range: "0%~5%", count: (stockData.buckets.gt0 || 0) - (stockData.buckets.ge5 || 0) },
-        { label: "0%", range: "0%", count: stockData.buckets.eq0 || 0 },
-        { label: "-5%~0%", range: "-5%~0%", count: (stockData.buckets.lt0 || 0) - (stockData.buckets.leNeg5 || 0) },
-        { label: "-10%~-5%", range: "-10%~-5%", count: (stockData.buckets.leNeg5 || 0) - (stockData.buckets.leNeg10 || 0) },
-        { label: "-15%~-10%", range: "-15%~-10%", count: (stockData.buckets.leNeg10 || 0) - (stockData.buckets.leNeg15 || 0) },
-        { label: "-20%~-15%", range: "-20%~-15%", count: (stockData.buckets.leNeg15 || 0) - (stockData.buckets.leNeg20 || 0) },
-        { label: "≤-20%", range: "≤-20%", count: stockData.buckets.leNeg20 || 0 },
+        { id: "ge20", range: "20%~∞", count: stockData.buckets.ge20 || 0 },
+        { id: "15-20", range: "15%~20%", count: (stockData.buckets.ge15 || 0) - (stockData.buckets.ge20 || 0) },
+        { id: "10-15", range: "10%~15%", count: (stockData.buckets.ge10 || 0) - (stockData.buckets.ge15 || 0) },
+        { id: "5-10", range: "5%~10%", count: (stockData.buckets.ge5 || 0) - (stockData.buckets.ge10 || 0) },
+        { id: "eq0", range: "0%", count: stockData.buckets.eq0 || 0 },
+        { id: "-5-0", range: "-5%~0%", count: (stockData.buckets.lt0 || 0) - (stockData.buckets.leNeg5 || 0) },
+        { id: "-10--5", range: "-10%~-5%", count: (stockData.buckets.leNeg5 || 0) - (stockData.buckets.leNeg10 || 0) },
+        { id: "-15--10", range: "-15%~-10%", count: (stockData.buckets.leNeg10 || 0) - (stockData.buckets.leNeg15 || 0) },
+        { id: "-20--15", range: "-20%~-15%", count: (stockData.buckets.leNeg15 || 0) - (stockData.buckets.leNeg20 || 0) },
+        { id: "le-20", range: "≤-20%", count: stockData.buckets.leNeg20 || 0 },
       ].filter((d) => d.count > 0)
     : []
 
@@ -211,13 +210,7 @@ export default function DashboardWidgets() {
             <div className="flex-1 h-44 min-w-0">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData} margin={{ top: 2, right: 2, left: -20, bottom: 0 }}>
-                  <XAxis
-                    dataKey="label"
-                    tick={{ fontSize: 10, fill: "#6b7280" }}
-                    interval={0}
-                    axisLine={false}
-                    tickLine={false}
-                  />
+                  <XAxis dataKey="id" hide />
                   <YAxis
                     tick={{ fontSize: 10, fill: "#9ca3af" }}
                     axisLine={false}
@@ -244,7 +237,7 @@ export default function DashboardWidgets() {
                   />
                   <Bar dataKey="count" radius={[2, 2, 0, 0]}>
                     {chartData.map((entry, i) => (
-                      <Cell key={i} fill={getBarColor(entry.label)} />
+                      <Cell key={i} fill={getBarColor(entry.range)} />
                     ))}
                   </Bar>
                 </BarChart>
