@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import Link from "next/link";
-import { LayoutDashboard, MessageSquare, Users, Settings, Bot, LogOut } from "lucide-react";
+import { LayoutDashboard, MessageSquare, Users, Settings, Bot, LogOut, Activity } from "lucide-react";
 
 export default async function AdminLayout({
   children,
@@ -28,6 +28,7 @@ export default async function AdminLayout({
               <NavLink href="/admin/channels" label="频道" icon={MessageSquare} />
               <NavLink href="/admin/users" label="用户" icon={Users} />
               <NavLink href="/admin/llm-usage" label="LLM" icon={Bot} />
+              <NavLink href="/admin/analytics" label="分析" icon={Activity} />
               <NavLink href="/admin/settings" label="设置" icon={Settings} />
               <form action="/api/admin/logout" method="post" className="inline ml-2">
                 <button

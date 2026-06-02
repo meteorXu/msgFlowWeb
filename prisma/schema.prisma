@@ -23,6 +23,7 @@ model User {
   resetTokenExpiry DateTime?  // expiry for password reset token
   subscriptions    Subscription[]
   pointsHistory    PointsHistory[]
+  pageEvents       PageEvent[]
 }
 
 model Admin {
@@ -124,4 +125,19 @@ model SyncLog {
   startedAt   DateTime @default(now())
   finishedAt  DateTime?
   channel     Channel? @relation(fields: [channelId], references: [id], onDelete: SetNull)
+}
+
+model PageEvent {
+  id         String   @id @default(cuid())
+  userId     String
+  eventType  String   // "page_view" | "action" | "page_blur" | "page_focus"
+  path       String   // e.g. "/zhibojian"
+  durationMs Int?     // duration spent on previous page (page_view: time on PREV page; action: ms since last event)
+  meta       String?  // JSON: { actionName, channelId, ... }
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([path, createdAt(sort: Desc)])
+  @@index([eventType, createdAt(sort: Desc)])
 }

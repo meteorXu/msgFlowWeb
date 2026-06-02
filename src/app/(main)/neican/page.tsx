@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ChevronRight, Clock, TrendingUp, TrendingDown, Minus, Loader2 } from "lucide-react";
 import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
+import { trackAction } from "@/lib/track";
 
 interface BadgeInfo {
   channelId: string;
@@ -115,6 +116,8 @@ export default function NeicanPage() {
     setSelectedChannelId(channelId);
     loadFeed(channelId);
     markRead(channelId);
+    const badge = badges.find((b) => b.channelId === channelId);
+    trackAction("open_channel", { channelId, channelName: badge?.channelName });
   };
 
   // Get temperature color

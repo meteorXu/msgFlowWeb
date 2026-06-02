@@ -7,6 +7,7 @@ import {
   Check,
   ArrowRight,
 } from "lucide-react";
+import { trackAction } from "@/lib/track";
 
 interface Channel {
   id: string;
@@ -75,6 +76,7 @@ export default function ChannelsPage() {
 
   async function handleSubscribe(channelId: string, cost: number) {
     const subscribed = isSubscribed(channelId);
+    const channelName = channels.find((c) => c.id === channelId)?.name || "";
 
     if (subscribed) {
       if (!confirm("确定要取消订阅该频道吗？")) return;
@@ -92,6 +94,7 @@ export default function ChannelsPage() {
           } else {
             toast.success("已取消订阅");
           }
+          trackAction("unsubscribe", { channelId, channelName, refund: data.refundAmount ?? 0 });
           await fetchData();
         } else {
           toast.error("取消订阅失败");
@@ -119,6 +122,7 @@ export default function ChannelsPage() {
 
       if (res.ok) {
         toast.success("订阅成功！");
+        trackAction("subscribe", { channelId, channelName, cost });
         fetchData();
       } else {
         const data = await res.json();

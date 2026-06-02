@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Clock, Loader2, Menu, X } from "lucide-react";
 import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
+import { trackAction } from "@/lib/track";
 
 interface BadgeInfo {
   channelId: string;
@@ -122,6 +123,7 @@ export default function ZhijianPage() {
     setSidebarOpen(false);
     loadFeed(channelId);
     markRead(channelId);
+    trackAction("open_channel", { channelId, channelName: badge?.channelName });
   };
 
   const handleLoadMore = useCallback(async () => {
