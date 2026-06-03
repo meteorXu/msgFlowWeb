@@ -1,123 +1,330 @@
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { CopyLinkButton } from "@/components/copy-link-button";
-import { Gift, Users, Link2 } from "lucide-react";
+import { Gift, Users, Sparkles, TrendingUp, Mail } from "lucide-react";
+
+function formatInvitedAt(d: Date) {
+  const now = Date.now();
+  const diff = now - d.getTime();
+  const minute = 60_000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  if (diff < hour) {
+    const m = Math.max(1, Math.floor(diff / minute));
+    return `${m} 分钟前`;
+  }
+  if (diff < day) {
+    return `${Math.floor(diff / hour)} 小时前`;
+  }
+  if (diff < 2 * day) return "昨天";
+  if (diff < 7 * day) return `${Math.floor(diff / day)} 天前`;
+  return d.toLocaleDateString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+}
+
+const REWARDS = [
+  { label: "你 +50 积分", icon: "★", tone: "from-sky-50 to-white" },
+  { label: "好友 +50 积分", icon: "✦", tone: "from-indigo-50 to-white" },
+  { label: "终身有效", icon: "∞", tone: "from-amber-50 to-white" },
+];
 
 export default async function InvitePage() {
   const session = await auth();
   if (!session?.user) redirect("/login");
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: { inviteCode: true, points: true },
-  });
+  const [user, invitations] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { inviteCode: true, points: true },
+    }),
+    prisma.user.findMany({
+      where: { invitedBy: session.user.id },
+      select: { email: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+    }),
+  ]);
 
-  const invitations = await prisma.user.findMany({
-    where: { invitedBy: session.user.id },
-    select: { email: true, createdAt: true },
-  });
-
-  const inviteLink = `${process.env.NEXTAUTH_URL || "http://localhost:3000"}/register?code=${user?.inviteCode}`;
+  const inviteCode = user?.inviteCode ?? "";
+  const inviteLink = `${process.env.NEXTAUTH_URL || "http://localhost:3000"}/register?code=${inviteCode}`;
+  const earnedPoints = invitations.length * 50;
 
   return (
-    <div className="w-full space-y-8">
-      {/* Page Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center">
-            <Gift className="w-6 h-6 text-purple-600" />
+    <div className="w-full space-y-6 sm:space-y-8">
+      {/* ───────── Editorial hero ───────── */}
+      <section
+        className="relative overflow-hidden rounded-2xl border border-sky-900/15 bg-gradient-to-br from-sky-50 via-white to-indigo-50/60 shadow-sm"
+        aria-label="邀请好友赚积分"
+      >
+        {/* Decorative grid in the background */}
+        <div
+          className="absolute inset-0 -z-0 opacity-[0.05] pointer-events-none"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, #0c4a6e 1px, transparent 1px), linear-gradient(to bottom, #0c4a6e 1px, transparent 1px)",
+            backgroundSize: "32px 32px",
+            maskImage:
+              "radial-gradient(ellipse at top right, black 30%, transparent 75%)",
+            WebkitMaskImage:
+              "radial-gradient(ellipse at top right, black 30%, transparent 75%)",
+          }}
+        />
+
+        <div className="relative z-10 px-5 sm:px-10 py-7 sm:py-10">
+          {/* Dateline */}
+          <p className="font-mono text-[10px] uppercase tracking-[0.25em] text-slate-500 mb-3">
+            Referral · 共建社区
+          </p>
+
+          {/* Headline */}
+          <div className="flex items-baseline gap-3 mb-1.5 flex-wrap">
+            <h1 className="text-3xl sm:text-4xl font-black text-slate-900 leading-[0.95] tracking-tight [font-family:var(--font-serif-cn)]">
+              邀请好友
+            </h1>
+            <span className="text-base sm:text-lg text-slate-400 font-light italic tracking-wide [font-family:var(--font-display)]">
+              Invite &amp; Earn
+            </span>
           </div>
-          <div>
-            <h1 className="text-2xl font-semibold text-gray-900">邀请好友</h1>
-            <p className="text-sm text-gray-500">邀请好友注册，双方都能获得积分奖励</p>
+
+          <p className="text-sm sm:text-base text-slate-600 mb-5">
+            把你信赖的频道分享给同好 ·{" "}
+            <span className="text-slate-900 font-medium">双方共赢的积分奖励</span>
+          </p>
+
+          {/* Reward pills */}
+          <div className="flex flex-wrap gap-2 mb-1">
+            {REWARDS.map((r) => (
+              <span
+                key={r.label}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/90 backdrop-blur border border-sky-200/80 text-sky-900 text-sm font-medium shadow-[0_1px_2px_rgba(12,74,110,0.04)]`}
+              >
+                <span className="text-amber-500 text-base leading-none">{r.icon}</span>
+                <span className="[font-family:var(--font-serif-cn)]">{r.label}</span>
+              </span>
+            ))}
           </div>
         </div>
-        <Badge variant="secondary" className="px-4 py-2 text-sm font-normal">
-          已邀请 {invitations.length} 位好友
-        </Badge>
+      </section>
+
+      {/* ───────── Stat strip ───────── */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+        <StatCard
+          icon={<Users className="w-5 h-5 text-sky-700" />}
+          label="已邀请好友"
+          value={invitations.length.toString()}
+          suffix="位"
+        />
+        <StatCard
+          icon={<TrendingUp className="w-5 h-5 text-emerald-600" />}
+          label="累计积分"
+          value={`+${earnedPoints}`}
+          suffix="分"
+          tone="emerald"
+        />
+        <StatCard
+          icon={<Gift className="w-5 h-5 text-amber-600" />}
+          label="我的积分"
+          value={(user?.points ?? 0).toString()}
+          suffix="分"
+          tone="amber"
+          className="col-span-2 sm:col-span-1"
+        />
       </div>
 
-      {/* Invite Code Card */}
-      <Card className="p-6">
-        <div className="flex items-start gap-4 mb-5">
-          <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
-            <Link2 className="w-5 h-5 text-purple-600" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h2 className="font-medium text-gray-900 mb-2">您的邀请码</h2>
-            <div className="bg-gray-50 rounded-lg p-4 text-center mb-4">
-              <code className="text-2xl font-bold font-mono text-purple-700">
-                {user?.inviteCode}
+      {/* ───────── Voucher: invite code + link ───────── */}
+      <Card className="overflow-hidden p-0">
+        <div className="relative bg-gradient-to-br from-sky-900 via-sky-800 to-indigo-900 px-5 sm:px-8 py-6 sm:py-8 text-white">
+          {/* Subtle radial highlight */}
+          <div
+            className="absolute inset-0 -z-0 opacity-25 pointer-events-none"
+            style={{
+              backgroundImage:
+                "radial-gradient(ellipse 60% 80% at 90% 0%, rgba(255,255,255,0.4) 0%, transparent 60%)",
+            }}
+          />
+          <p className="relative font-mono text-[10px] uppercase tracking-[0.25em] text-sky-200/80 mb-2">
+            Your Code
+          </p>
+          <p className="relative text-xs text-sky-100/90 mb-3 sm:hidden">您的专属邀请码</p>
+          <p className="relative text-xs text-sky-100/90 mb-4 hidden sm:block">您的专属邀请码 · 长按 / 点击复制后即可分享</p>
+
+          <div className="relative flex flex-col sm:flex-row sm:items-end gap-4 sm:gap-6">
+            <div className="flex-1 min-w-0">
+              <code className="block text-3xl sm:text-5xl font-bold tracking-[0.15em] sm:tracking-[0.2em] text-white [font-family:var(--font-display)] break-all">
+                {inviteCode}
               </code>
             </div>
-            <p className="text-sm text-gray-500 mb-3">
-              分享您的邀请码，好友注册后您将获得 <strong className="text-purple-600">+50 积分</strong>
-            </p>
-            <div className="text-sm">
-              <p className="font-medium text-gray-700 mb-1">邀请链接：</p>
-              <p className="text-gray-500 break-all bg-gray-50 p-3 rounded-lg text-xs font-mono">
-                {inviteLink}
-              </p>
-            </div>
-            <div className="mt-4">
-              <CopyLinkButton link={inviteLink} />
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <CopyLinkButton
+                link={inviteCode}
+                label="复制邀请码"
+                copiedLabel="已复制"
+                toastMessage="邀请码已复制到剪贴板"
+                className="h-10 px-4 text-sm bg-white text-sky-900 hover:bg-sky-50 border-transparent"
+              />
+              <CopyLinkButton
+                link={inviteLink}
+                label="复制邀请链接"
+                copiedLabel="已复制"
+                toastMessage="邀请链接已复制到剪贴板"
+                className="h-10 px-4 text-sm bg-transparent text-white border-white/40 hover:bg-white/10 hover:text-white"
+              />
             </div>
           </div>
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-2 gap-4 pt-4 border-t border-gray-100">
-          <div className="text-center p-4 bg-gray-50 rounded-xl">
-            <div className="text-2xl font-semibold text-green-600">{invitations.length * 50}</div>
-            <p className="text-sm text-gray-500 mt-1">已获得积分</p>
-          </div>
-          <div className="text-center p-4 bg-gray-50 rounded-xl">
-            <div className="text-2xl font-semibold text-purple-600">{invitations.length}</div>
-            <p className="text-sm text-gray-500 mt-1">邀请人数</p>
-          </div>
+        {/* Footer with the raw link */}
+        <div className="bg-white px-5 sm:px-8 py-4 border-t border-dashed border-gray-200">
+          <p className="font-mono text-[10px] uppercase tracking-widest text-gray-400 mb-1">
+            Invite Link
+          </p>
+          <p className="text-xs sm:text-sm text-gray-600 break-all font-mono">
+            {inviteLink}
+          </p>
         </div>
       </Card>
 
-      {/* Invite Records */}
-      <Card className="p-6">
+      {/* ───────── How it works ───────── */}
+      <Card className="p-5 sm:p-6">
+        <div className="flex items-center gap-2 mb-4">
+          <Sparkles className="w-4 h-4 text-amber-500" />
+          <h2 className="text-base sm:text-lg font-semibold text-gray-900">玩法说明</h2>
+        </div>
+        <ol className="space-y-3 text-sm text-gray-600">
+          <Step
+            num={1}
+            title="分享邀请码或链接"
+            desc="把上方的邀请码 / 链接发给你的朋友"
+          />
+          <Step
+            num={2}
+            title="好友注册并完成验证"
+            desc="对方填入邀请码、激活邮箱后即视为有效邀请"
+          />
+          <Step
+            num={3}
+            title="积分自动到账"
+            desc={<>你和好友各得 <span className="text-sky-700 font-semibold">+50 积分</span>，可用于订阅频道</>}
+          />
+        </ol>
+      </Card>
+
+      {/* ───────── Invite records ───────── */}
+      <Card className="p-5 sm:p-6">
         <div className="flex items-center justify-between mb-5">
-          <h2 className="text-lg font-semibold text-gray-900">邀请记录</h2>
+          <h2 className="text-base sm:text-lg font-semibold text-gray-900">邀请记录</h2>
+          <span className="font-mono text-[10px] text-gray-400 uppercase tracking-widest">
+            {invitations.length > 0 ? `${invitations.length} entries` : "no entries"}
+          </span>
         </div>
 
         {invitations.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-              <Users className="w-7 h-7 text-gray-400" />
+          <div className="text-center py-10 sm:py-12">
+            <div className="w-14 h-14 bg-sky-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
+              <Users className="w-7 h-7 text-sky-600" />
             </div>
-            <h3 className="text-base font-medium text-gray-900 mb-1">暂无邀请记录</h3>
-            <p className="text-sm text-gray-500">分享您的邀请码给好友开始赚取积分</p>
+            <h3 className="text-base font-medium text-gray-900 mb-1">还没有邀请记录</h3>
+            <p className="text-sm text-gray-500">
+              复制上方邀请码分享给好友，开始赚取积分
+            </p>
           </div>
         ) : (
-          <div className="space-y-1">
+          <ul className="divide-y divide-gray-100">
             {invitations.map((invitee) => (
-              <div
+              <li
                 key={invitee.email}
-                className="flex items-center justify-between p-3 rounded-lg hover:bg-gray-50 transition-colors"
+                className="flex items-center gap-3 sm:gap-4 py-3 first:pt-0 last:pb-0"
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-purple-100 rounded-full flex items-center justify-center">
-                    <span className="text-purple-600 text-sm font-medium">
-                      {invitee.email.charAt(0).toUpperCase()}
+                <div className="w-10 h-10 rounded-full bg-sky-50 border border-sky-100 flex items-center justify-center flex-shrink-0">
+                  <span className="text-sky-700 text-sm font-semibold [font-family:var(--font-display)]">
+                    {invitee.email.charAt(0).toUpperCase()}
+                  </span>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Mail className="w-3 h-3 text-gray-400 shrink-0" />
+                    <span className="font-medium text-sm text-gray-900 truncate">
+                      {invitee.email}
                     </span>
                   </div>
-                  <span className="font-medium text-gray-900">{invitee.email}</span>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {formatInvitedAt(new Date(invitee.createdAt))}
+                  </p>
                 </div>
-                <span className="text-sm text-gray-500">
-                  {new Date(invitee.createdAt).toLocaleDateString("zh-CN")}
+                <span className="text-xs font-medium text-emerald-600 bg-emerald-50 border border-emerald-100 px-2 py-1 rounded-full whitespace-nowrap">
+                  +50
                 </span>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </Card>
     </div>
+  );
+}
+
+function StatCard({
+  icon,
+  label,
+  value,
+  suffix,
+  tone = "sky",
+  className = "",
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  suffix?: string;
+  tone?: "sky" | "emerald" | "amber";
+  className?: string;
+}) {
+  const ringMap: Record<string, string> = {
+    sky: "bg-sky-50 border-sky-100",
+    emerald: "bg-emerald-50 border-emerald-100",
+    amber: "bg-amber-50 border-amber-100",
+  };
+  return (
+    <Card className={`p-4 sm:p-5 ${className}`}>
+      <div className="flex items-center gap-3">
+        <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${ringMap[tone]}`}>
+          {icon}
+        </div>
+        <div className="min-w-0">
+          <p className="text-xs text-gray-500 leading-tight">{label}</p>
+          <p className="text-xl sm:text-2xl font-semibold text-gray-900 leading-tight mt-0.5">
+            {value}
+            {suffix && (
+              <span className="text-xs text-gray-400 font-normal ml-1">{suffix}</span>
+            )}
+          </p>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function Step({
+  num,
+  title,
+  desc,
+}: {
+  num: number;
+  title: string;
+  desc: React.ReactNode;
+}) {
+  return (
+    <li className="flex items-start gap-3">
+      <span className="w-6 h-6 rounded-full bg-sky-900 text-white text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5 [font-family:var(--font-display)]">
+        {num}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-gray-900">{title}</p>
+        <p className="text-sm text-gray-500 mt-0.5">{desc}</p>
+      </div>
+    </li>
   );
 }
