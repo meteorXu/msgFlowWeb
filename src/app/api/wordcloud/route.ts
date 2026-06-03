@@ -145,43 +145,58 @@ async function calculateWordCloud(): Promise<{ word: string; count: number }[]> 
 
 export async function GET() {
   try {
-    // Check cache (2 hours)
-    const cached = await prisma.systemSettings.findUnique({
-      where: { key: "word_cloud_updated_at" },
+    // Single round-trip: fetch both cache keys in parallel-friendly order
+    const settings = await prisma.systemSettings.findMany({
+      where: { key: { in: ["word_cloud", "word_cloud_updated_at"] } },
     });
+    const cloudEntry = settings.find((s) => s.key === "word_cloud");
+    const updatedAtEntry = settings.find((s) => s.key === "word_cloud_updated_at");
 
-    const cacheAge = cached ? Date.now() - new Date(cached.value).getTime() : Infinity;
+    const cacheAge = updatedAtEntry
+      ? Date.now() - new Date(updatedAtEntry.value).getTime()
+      : Infinity;
     const isCacheValid = cacheAge < 2 * 60 * 60 * 1000;
 
-    if (isCacheValid) {
-      const wordCloudSetting = await prisma.systemSettings.findUnique({
-        where: { key: "word_cloud" },
-      });
-      if (wordCloudSetting) {
-        return NextResponse.json({
-          words: JSON.parse(wordCloudSetting.value),
-          updatedAt: cached?.value,
+    if (isCacheValid && cloudEntry) {
+      return NextResponse.json(
+        {
+          words: JSON.parse(cloudEntry.value),
+          updatedAt: updatedAtEntry!.value,
           cached: true,
-        });
-      }
+        },
+        {
+          headers: {
+            "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+          },
+        }
+      );
     }
 
     const words = await calculateWordCloud();
+    const nowIso = new Date().toISOString();
 
-    // Store results
-    await prisma.systemSettings.upsert({
-      where: { key: "word_cloud" },
-      update: { value: JSON.stringify(words) },
-      create: { key: "word_cloud", value: JSON.stringify(words), description: "Top 20 high-frequency words" },
-    });
+    // Store results in a single transaction
+    await prisma.$transaction([
+      prisma.systemSettings.upsert({
+        where: { key: "word_cloud" },
+        update: { value: JSON.stringify(words) },
+        create: { key: "word_cloud", value: JSON.stringify(words), description: "Top 20 high-frequency words" },
+      }),
+      prisma.systemSettings.upsert({
+        where: { key: "word_cloud_updated_at" },
+        update: { value: nowIso },
+        create: { key: "word_cloud_updated_at", value: nowIso, description: "Word cloud cache time" },
+      }),
+    ]);
 
-    await prisma.systemSettings.upsert({
-      where: { key: "word_cloud_updated_at" },
-      update: { value: new Date().toISOString() },
-      create: { key: "word_cloud_updated_at", value: new Date().toISOString(), description: "Word cloud cache time" },
-    });
-
-    return NextResponse.json({ words, updatedAt: new Date().toISOString(), cached: false });
+    return NextResponse.json(
+      { words, updatedAt: nowIso, cached: false },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+        },
+      }
+    );
   } catch (error) {
     console.error("WordCloud API error:", error);
     return NextResponse.json({ error: "Internal error" }, { status: 500 });

@@ -163,12 +163,26 @@ export async function GET() {
       lastFetchAttempt = now;
       if (cached && stored) {
         void fetchAndStoreFromSina();
-        return NextResponse.json({ ...stored, timestamp: stored.updatedAt, cached: true });
+        return NextResponse.json(
+          { ...stored, timestamp: stored.updatedAt, cached: true },
+          {
+            headers: {
+              "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
+            },
+          }
+        );
       }
     }
 
     if (cached && stored) {
-      return NextResponse.json({ ...stored, timestamp: stored.updatedAt, cached: true });
+      return NextResponse.json(
+        { ...stored, timestamp: stored.updatedAt, cached: true },
+        {
+          headers: {
+            "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+          },
+        }
+      );
     }
 
     const controller = new AbortController();
@@ -180,7 +194,14 @@ export async function GET() {
       if (stocks.length > 0) {
         const stats = classifyBuckets(stocks);
         await persistSnapshot(stats);
-        return NextResponse.json({ ...stats, source: "sina", timestamp: new Date().toISOString() });
+        return NextResponse.json(
+          { ...stats, source: "sina", timestamp: new Date().toISOString() },
+          {
+            headers: {
+              "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
+            },
+          }
+        );
       }
     } catch (e) {
       clearTimeout(timer);
