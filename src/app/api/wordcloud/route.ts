@@ -143,6 +143,50 @@ async function calculateWordCloud(): Promise<{ word: string; count: number }[]> 
   }
 }
 
+async function recomputeAndPersist(): Promise<{ word: string; count: number }[] | null> {
+  const words = await calculateWordCloud();
+  if (words.length === 0) return null;
+  const nowIso = new Date().toISOString();
+  await prisma.$transaction([
+    prisma.systemSettings.upsert({
+      where: { key: "word_cloud" },
+      update: { value: JSON.stringify(words) },
+      create: { key: "word_cloud", value: JSON.stringify(words), description: "Top 20 high-frequency words" },
+    }),
+    prisma.systemSettings.upsert({
+      where: { key: "word_cloud_updated_at" },
+      update: { value: nowIso },
+      create: { key: "word_cloud_updated_at", value: nowIso, description: "Word cloud cache time" },
+    }),
+  ]);
+  return words;
+}
+
+// In-flight dedup: if a recompute is already running, callers share the
+// same promise instead of triggering N parallel recomputes.
+let inflight: Promise<{ word: string; count: number }[] | null> | null = null;
+
+const CACHE_TTL_MS = 5 * 60 * 1000; // 5 min — recent enough to feel live
+const RECOMPUTE_COOLDOWN_MS = 30 * 1000; // at most one background recompute per 30s
+
+let lastRecomputeStartedAt = 0;
+
+function scheduleBackgroundRecompute(): void {
+  const now = Date.now();
+  if (now - lastRecomputeStartedAt < RECOMPUTE_COOLDOWN_MS) return;
+  if (inflight) return;
+  lastRecomputeStartedAt = now;
+  inflight = recomputeAndPersist()
+    .catch((e) => {
+      console.error("WordCloud background recompute failed:", e);
+      return null;
+    })
+    .finally(() => {
+      inflight = null;
+    });
+  // Don't await — fire and forget.
+}
+
 export async function GET() {
   try {
     // Single round-trip: fetch both cache keys in parallel-friendly order
@@ -155,8 +199,9 @@ export async function GET() {
     const cacheAge = updatedAtEntry
       ? Date.now() - new Date(updatedAtEntry.value).getTime()
       : Infinity;
-    const isCacheValid = cacheAge < 2 * 60 * 60 * 1000;
+    const isCacheValid = cacheAge < CACHE_TTL_MS;
 
+    // Hot path: cache is fresh, return immediately.
     if (isCacheValid && cloudEntry) {
       return NextResponse.json(
         {
@@ -172,25 +217,33 @@ export async function GET() {
       );
     }
 
-    const words = await calculateWordCloud();
+    // Cache exists but is stale: serve stale immediately + kick off a
+    // deduped background recompute. Next visitor after it finishes
+    // gets fresh data within CACHE_TTL_MS.
+    if (cloudEntry && updatedAtEntry) {
+      scheduleBackgroundRecompute();
+      return NextResponse.json(
+        {
+          words: JSON.parse(cloudEntry.value),
+          updatedAt: updatedAtEntry.value,
+          cached: true,
+          stale: true,
+        },
+        {
+          headers: {
+            // Don't let the CDN pin stale data — let it re-validate.
+            "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60",
+          },
+        }
+      );
+    }
+
+    // No cache at all (first request of the day, or after a wipe):
+    // recompute synchronously so the first visitor gets real data.
+    const words = await recomputeAndPersist();
     const nowIso = new Date().toISOString();
-
-    // Store results in a single transaction
-    await prisma.$transaction([
-      prisma.systemSettings.upsert({
-        where: { key: "word_cloud" },
-        update: { value: JSON.stringify(words) },
-        create: { key: "word_cloud", value: JSON.stringify(words), description: "Top 20 high-frequency words" },
-      }),
-      prisma.systemSettings.upsert({
-        where: { key: "word_cloud_updated_at" },
-        update: { value: nowIso },
-        create: { key: "word_cloud_updated_at", value: nowIso, description: "Word cloud cache time" },
-      }),
-    ]);
-
     return NextResponse.json(
-      { words, updatedAt: nowIso, cached: false },
+      { words: words ?? [], updatedAt: nowIso, cached: false },
       {
         headers: {
           "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
