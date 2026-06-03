@@ -53,7 +53,10 @@ export default function AdminChannelsPage() {
 
   useEffect(() => {
     if (showForm && formRef.current) {
-      formRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+      // The admin layout has a 64px sticky header; offset the scroll so
+      // the form title isn't hidden underneath it.
+      const top = formRef.current.getBoundingClientRect().top + window.scrollY - 72;
+      window.scrollTo({ top, behavior: "smooth" });
     }
   }, [showForm]);
 
@@ -150,7 +153,7 @@ export default function AdminChannelsPage() {
   return (
     <div className="w-full bg-paper text-ink">
       {/* Page header */}
-      <header className="border-b-2 border-ink pb-4 mb-6 flex items-end justify-between gap-4">
+      <header className="border-b-2 border-ink pb-4 mb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 sm:gap-4">
         <div>
           <div className="flex items-baseline gap-2 mb-2">
             <span className="font-display italic text-ft-red text-lg font-black leading-none">§</span>
@@ -165,7 +168,7 @@ export default function AdminChannelsPage() {
         <Button
           onClick={() => setShowForm(true)}
           disabled={showForm}
-          className="h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none bg-ink text-paper hover:bg-ink-soft"
+          className="h-11 sm:h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none bg-ink text-paper hover:bg-ink-soft self-start sm:self-auto"
         >
           <Plus className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
           Add Channel
@@ -181,13 +184,13 @@ export default function AdminChannelsPage() {
             </h2>
             <button
               onClick={resetForm}
-              className="font-mono text-[10px] uppercase tracking-widest text-ink-mute hover:text-ink"
+              className="h-9 px-2 font-mono text-[10px] uppercase tracking-widest text-ink-mute hover:text-ink inline-flex items-center"
             >
               <X className="w-3 h-3 inline mr-1" />
               Close
             </button>
           </div>
-          <form onSubmit={handleSave} className="p-5 space-y-4">
+          <form onSubmit={handleSave} className="p-4 sm:p-5 space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label htmlFor="name" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
@@ -195,10 +198,12 @@ export default function AdminChannelsPage() {
                 </Label>
                 <Input
                   id="name"
+                  name="name"
+                  autoComplete="off"
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   required
-                  className="rounded-none border-ink/20 focus-visible:border-ink"
+                  className="h-11 sm:h-8 md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
                 />
               </div>
               <div className="space-y-1.5">
@@ -207,10 +212,12 @@ export default function AdminChannelsPage() {
                 </Label>
                 <Input
                   id="icon"
+                  name="icon"
+                  autoComplete="off"
                   value={formData.icon}
                   onChange={(e) => setFormData({ ...formData, icon: e.target.value })}
                   placeholder="📢"
-                  className="rounded-none border-ink/20 focus-visible:border-ink"
+                  className="h-11 sm:h-8 md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
                 />
               </div>
             </div>
@@ -220,9 +227,11 @@ export default function AdminChannelsPage() {
               </Label>
               <Input
                 id="description"
+                name="description"
+                autoComplete="off"
                 value={formData.description}
                 onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                className="rounded-none border-ink/20 focus-visible:border-ink"
+                className="h-11 sm:h-8 md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
               />
             </div>
             <div className="space-y-1.5">
@@ -231,11 +240,13 @@ export default function AdminChannelsPage() {
               </Label>
               <Input
                 id="feishuChatIds"
+                name="feishuChatIds"
+                autoComplete="off"
                 value={formData.feishuChatIds}
                 onChange={(e) => setFormData({ ...formData, feishuChatIds: e.target.value })}
                 placeholder='[{"chat_id":"oc_xxx","chat_group_name":"名称"}]'
                 required
-                className="font-mono text-sm rounded-none border-ink/20 focus-visible:border-ink"
+                className="h-11 sm:h-8 font-mono text-sm md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
               />
               <p className="font-mono text-[10px] text-ink-mute">支持JSON数组或单个ID</p>
             </div>
@@ -246,11 +257,13 @@ export default function AdminChannelsPage() {
                 </Label>
                 <Input
                   id="monthlyCost"
+                  name="monthlyCost"
                   type="number"
+                  inputMode="numeric"
                   min="0"
                   value={formData.monthlyCost}
                   onChange={(e) => setFormData({ ...formData, monthlyCost: parseInt(e.target.value) || 0 })}
-                  className="rounded-none border-ink/20 focus-visible:border-ink"
+                  className="h-11 sm:h-8 md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
                 />
               </div>
               <div className="space-y-1.5">
@@ -259,17 +272,18 @@ export default function AdminChannelsPage() {
                 </Label>
                 <Input
                   id="initTime"
+                  name="initTime"
                   type="datetime-local"
                   value={formData.initTime}
                   onChange={(e) => setFormData({ ...formData, initTime: e.target.value })}
-                  className="rounded-none border-ink/20 focus-visible:border-ink"
+                  className="h-11 sm:h-8 md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
                 />
               </div>
             </div>
-            <div className="flex gap-2 pt-2 border-t border-ink/10">
+            <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-ink/10">
               <Button
                 type="submit"
-                className="h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none bg-ink text-paper hover:bg-ink-soft"
+                className="h-11 sm:h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none bg-ink text-paper hover:bg-ink-soft"
               >
                 <Check className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
                 {editingChannel ? "Save" : "Create"}
@@ -278,7 +292,7 @@ export default function AdminChannelsPage() {
                 type="button"
                 variant="outline"
                 onClick={resetForm}
-                className="h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none border-ink/20"
+                className="h-11 sm:h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none border-ink/20"
               >
                 Cancel
               </Button>
@@ -305,79 +319,83 @@ export default function AdminChannelsPage() {
                   !channel.isActive ? "opacity-50" : ""
                 }`}
               >
-                <div className="grid grid-cols-12 gap-4 py-5 px-1 items-start">
-                  {/* Number */}
-                  <div className="col-span-1">
-                    <span className="font-display italic text-3xl md:text-4xl font-black text-ink leading-none">
+                <div className="py-4 sm:py-5 px-1">
+                  {/* Row 1: number + main info + price (mobile-friendly flex) */}
+                  <div className="flex items-start gap-3 sm:gap-4">
+                    <span className="font-display italic text-2xl sm:text-3xl md:text-4xl font-black text-ink leading-none flex-shrink-0 w-6 sm:w-auto">
                       {num}
                     </span>
-                  </div>
-
-                  {/* Main */}
-                  <div className="col-span-7">
-                    <div className="flex items-baseline gap-2 mb-1.5">
-                      <span className="text-xl">{channel.icon || "📢"}</span>
-                      <h3 className="font-serif-cn text-lg font-bold text-ink leading-tight">
-                        {channel.name}
-                      </h3>
-                      {!channel.isActive && (
-                        <span className="font-mono text-[10px] uppercase tracking-widest text-ink-mute border border-ink-mute/40 px-1.5 py-0.5">
-                          Inactive
-                        </span>
-                      )}
-                    </div>
-                    {channel.description && (
-                      <p className="font-serif-cn text-xs text-ink-soft line-clamp-1 mb-2">
-                        {channel.description}
-                      </p>
-                    )}
-                    <div className="font-mono text-[11px] text-ink-mute space-y-0.5">
-                      <p className="flex items-center gap-1">
-                        <MessageSquare className="w-3 h-3" />
-                        飞书频道 · {chatIds.length} 个
-                      </p>
-                      {chatIds.slice(0, 2).map((c, i) => (
-                        <p key={i} className="truncate pl-4 text-ink-pale">
-                          {c.chat_group_name ? `${c.chat_group_name}: ` : ""}{c.chat_id}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-baseline gap-2 mb-1.5 flex-wrap">
+                        <span className="text-xl">{channel.icon || "📢"}</span>
+                        <h3 className="font-serif-cn text-lg font-bold text-ink leading-tight">
+                          {channel.name}
+                        </h3>
+                        {!channel.isActive && (
+                          <span className="font-mono text-[10px] uppercase tracking-widest text-ink-mute border border-ink-mute/40 px-1.5 py-0.5">
+                            Inactive
+                          </span>
+                        )}
+                      </div>
+                      {channel.description && (
+                        <p className="font-serif-cn text-xs text-ink-soft line-clamp-1 mb-2">
+                          {channel.description}
                         </p>
-                      ))}
-                      {chatIds.length > 2 && (
-                        <p className="pl-4 text-ink-pale">+{chatIds.length - 2} more...</p>
+                      )}
+                      <div className="font-mono text-[11px] text-ink-mute space-y-0.5">
+                        <p className="flex items-center gap-1">
+                          <MessageSquare className="w-3 h-3" />
+                          飞书频道 · {chatIds.length} 个
+                        </p>
+                        {chatIds.slice(0, 2).map((c, i) => (
+                          <p key={i} className="truncate pl-4 text-ink-pale">
+                            {c.chat_group_name ? `${c.chat_group_name}: ` : ""}{c.chat_id}
+                          </p>
+                        ))}
+                        {chatIds.length > 2 && (
+                          <p className="pl-4 text-ink-pale">+{chatIds.length - 2} more...</p>
+                        )}
+                      </div>
+                    </div>
+                    {/* Price — on mobile: top-right of row 1, small; on desktop: its own column */}
+                    <div className="text-right flex-shrink-0">
+                      <p className="font-display text-2xl font-black leading-none text-ink">
+                        {channel.monthlyCost}
+                      </p>
+                      <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute mt-1">
+                        积分 / 月
+                      </p>
+                      {channel.initTime && (
+                        <p className="font-mono text-[10px] text-ink-pale mt-1 hidden sm:block">
+                          {new Date(channel.initTime).toLocaleDateString("zh-CN")}
+                        </p>
                       )}
                     </div>
                   </div>
 
-                  {/* Price */}
-                  <div className="col-span-2 text-left">
-                    <p className="font-display text-2xl font-black leading-none text-ink">
-                      {channel.monthlyCost}
-                    </p>
-                    <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute mt-1">
-                      积分 / 月
-                    </p>
+                  {/* Row 2: actions + mobile init time */}
+                  <div className="mt-3 pl-9 sm:pl-0 flex items-center gap-2">
                     {channel.initTime && (
-                      <p className="font-mono text-[10px] text-ink-pale mt-2">
-                        {new Date(channel.initTime).toLocaleDateString("zh-CN")}
+                      <p className="font-mono text-[10px] text-ink-pale sm:hidden">
+                        起始 · {new Date(channel.initTime).toLocaleDateString("zh-CN")}
                       </p>
                     )}
-                  </div>
-
-                  {/* Actions */}
-                  <div className="col-span-2 flex flex-col gap-2 items-stretch">
-                    <button
-                      onClick={() => startEdit(channel)}
-                      className="h-8 font-mono text-[10px] uppercase tracking-widest border border-ink text-ink hover:bg-ink hover:text-paper transition-colors flex items-center justify-center gap-1"
-                    >
-                      <Edit2 className="w-3 h-3" />
-                      Edit
-                    </button>
-                    <button
-                      onClick={() => handleDelete(channel.id)}
-                      className="h-8 font-mono text-[10px] uppercase tracking-widest border border-ft-red text-ft-red hover:bg-ft-red hover:text-paper transition-colors flex items-center justify-center gap-1"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      Delete
-                    </button>
+                    <div className="ml-auto flex gap-2">
+                      <button
+                        onClick={() => startEdit(channel)}
+                        className="h-9 sm:h-8 px-3 font-mono text-[10px] uppercase tracking-widest border border-ink text-ink hover:bg-ink hover:text-paper transition-colors flex items-center justify-center gap-1"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleDelete(channel.id)}
+                        className="h-9 sm:h-8 px-3 font-mono text-[10px] uppercase tracking-widest border border-ft-red text-ft-red hover:bg-ft-red hover:text-paper transition-colors flex items-center justify-center gap-1"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Delete
+                      </button>
+                    </div>
                   </div>
                 </div>
               </article>

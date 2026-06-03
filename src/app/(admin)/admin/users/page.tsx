@@ -222,96 +222,130 @@ export default function AdminUsersPage() {
             const num = String(idx + 1).padStart(2, "0");
             return (
               <article key={user.id} className={`border-b border-ink/15 transition-colors ${user.isActive ? "hover:bg-paper-tint" : "bg-ink/[0.04]"}`}>
-                <div className="grid grid-cols-12 gap-4 py-4 items-center">
-                  <span className="col-span-1 font-display italic text-2xl text-ink leading-none">
-                    {num}
-                  </span>
-                  <div className="col-span-4 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="font-serif-cn text-base font-medium text-ink truncate">
-                        {user.email}
+                <div className="py-3 px-1 sm:py-4">
+                  {/* Row 1: number + email + actions (always visible) */}
+                  <div className="flex items-start gap-3">
+                    <span className="font-display italic text-xl sm:text-2xl text-ink leading-none flex-shrink-0 w-6 sm:w-auto">
+                      {num}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-serif-cn text-base font-medium text-ink truncate min-w-0">
+                          {user.email}
+                        </p>
+                        {!user.isActive && (
+                          <span className="font-mono text-[10px] uppercase tracking-widest text-ft-red border border-ft-red/40 px-1.5 py-0.5 flex-shrink-0">
+                            Disabled
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-mono text-[11px] text-ink-mute mt-0.5">
+                        {new Date(user.createdAt).toLocaleDateString("zh-CN")}
                       </p>
-                      {!user.isActive && (
-                        <span className="font-mono text-[10px] uppercase tracking-widest text-ft-red border border-ft-red/40 px-1.5 py-0.5 flex-shrink-0">
-                          Disabled
-                        </span>
+                    </div>
+                    {/* Mobile-only: actions on the right of row 1 */}
+                    <div className="flex gap-1 flex-shrink-0 sm:hidden">
+                      <button
+                        onClick={() => handleToggleActive(user)}
+                        className={`h-9 w-9 flex items-center justify-center border transition-colors ${
+                          user.isActive
+                            ? "border-ink/30 text-ink-mute hover:border-ft-red hover:text-ft-red"
+                            : "border-ft-red/40 bg-ft-red/10 text-ft-red hover:bg-ft-red hover:text-paper hover:border-ft-red"
+                        }`}
+                        title={user.isActive ? "停用该用户" : "启用该用户"}
+                      >
+                        <Power className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => router.push(`/admin/users/${user.id}`)}
+                        className="h-9 w-9 flex items-center justify-center border border-ink/30 hover:border-ink hover:bg-ink hover:text-paper"
+                        title="查看详情"
+                      >
+                        <FileText className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Row 2: stats (points / subs / invites) — desktop: inline, mobile: 3-col strip */}
+                  <div className="mt-2.5 grid grid-cols-3 gap-2 sm:flex sm:items-center sm:gap-6 sm:mt-2 pl-9 sm:pl-0">
+                    <div>
+                      {editingId === user.id ? (
+                        <div className="flex items-center gap-1">
+                          <Input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            className="h-9 w-full sm:w-20 rounded-none border-ink text-sm"
+                            autoFocus
+                          />
+                          <button
+                            onClick={() => saveEdit(user.id)}
+                            disabled={saving}
+                            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center border border-ink hover:bg-ink hover:text-paper flex-shrink-0"
+                            aria-label="保存"
+                          >
+                            <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-ink hover:text-paper" strokeWidth={2.5} />
+                          </button>
+                          <button
+                            onClick={cancelEdit}
+                            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center border border-ink/30 hover:border-ink flex-shrink-0"
+                            aria-label="取消"
+                          >
+                            <X className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-ink-mute" strokeWidth={2.5} />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => startEdit(user)}
+                          className="font-mono text-base sm:text-lg font-bold text-ink tabular-nums hover:text-ft-red transition-colors"
+                          title="点击修改积分"
+                        >
+                          {user.points.toLocaleString()}
+                          <span className="text-ink-mute text-[10px] ml-1 font-normal uppercase tracking-wider">pts</span>
+                        </button>
                       )}
                     </div>
-                    <p className="font-mono text-[11px] text-ink-mute mt-0.5">
-                      {new Date(user.createdAt).toLocaleDateString("zh-CN")}
-                    </p>
-                  </div>
-                  <div className="col-span-2">
-                    {editingId === user.id ? (
-                      <div className="flex items-center gap-1">
-                        <Input
-                          type="number"
-                          min="0"
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          className="h-7 w-20 rounded-none border-ink text-sm"
-                        />
-                        <button
-                          onClick={() => saveEdit(user.id)}
-                          disabled={saving}
-                          className="h-7 w-7 flex items-center justify-center border border-ink hover:bg-ink hover:text-paper"
-                        >
-                          <Check className="w-3.5 h-3.5 text-ink hover:text-paper" strokeWidth={2.5} />
-                        </button>
-                        <button
-                          onClick={cancelEdit}
-                          className="h-7 w-7 flex items-center justify-center border border-ink/30 hover:border-ink"
-                        >
-                          <X className="w-3.5 h-3.5 text-ink-mute" strokeWidth={2.5} />
-                        </button>
-                      </div>
-                    ) : (
+                    <div>
                       <button
-                        onClick={() => startEdit(user)}
-                        className="font-mono text-lg font-bold text-ink tabular-nums hover:text-ft-red transition-colors"
-                        title="点击修改积分"
+                        onClick={() => toggleExpandUser(user.id)}
+                        className="inline-flex items-center gap-1 font-mono text-sm text-ink-soft hover:text-ink"
                       >
-                        {user.points.toLocaleString()}
-                        <span className="text-ink-mute text-[10px] ml-1 font-normal uppercase tracking-wider">pts</span>
+                        {user.subscriptions.length}
+                        <span className="text-ink-mute text-[10px] uppercase tracking-wider">subs</span>
+                        {expandedUser === user.id ? (
+                          <ChevronUp className="w-3 h-3" />
+                        ) : (
+                          <ChevronDown className="w-3 h-3" />
+                        )}
                       </button>
-                    )}
+                    </div>
+                    <div className="font-mono text-xs text-ink-mute sm:ml-auto">
+                      <span className="text-ink-soft">{user.invitedCount}</span>
+                      <span className="ml-1 text-ink-pale">invites</span>
+                    </div>
                   </div>
-                  <div className="col-span-2">
-                    <button
-                      onClick={() => toggleExpandUser(user.id)}
-                      className="inline-flex items-center gap-1 font-mono text-sm text-ink-soft hover:text-ink"
-                    >
-                      {user.subscriptions.length}
-                      <span className="text-ink-mute text-[10px] uppercase tracking-wider">subs</span>
-                      {expandedUser === user.id ? (
-                        <ChevronUp className="w-3 h-3" />
-                      ) : (
-                        <ChevronDown className="w-3 h-3" />
-                      )}
-                    </button>
-                  </div>
-                  <div className="col-span-2 font-mono text-xs text-ink-mute">
-                    <span className="text-ink-soft">{user.invitedCount}</span>
-                    <span className="ml-1 text-ink-pale">invites</span>
-                  </div>
-                  <div className="col-span-1 flex justify-end gap-1">
+
+                  {/* Desktop actions — hidden on mobile (rendered in row 1) */}
+                  <div className="hidden sm:flex gap-1 mt-3 pl-9">
                     <button
                       onClick={() => handleToggleActive(user)}
-                      className={`h-7 w-7 flex items-center justify-center border transition-colors ${
+                      className={`h-8 px-2.5 inline-flex items-center gap-1.5 border font-mono text-[10px] uppercase tracking-widest transition-colors ${
                         user.isActive
                           ? "border-ink/30 text-ink-mute hover:border-ft-red hover:text-ft-red"
                           : "border-ft-red/40 bg-ft-red/10 text-ft-red hover:bg-ft-red hover:text-paper hover:border-ft-red"
                       }`}
-                      title={user.isActive ? "停用该用户" : "启用该用户"}
                     >
                       <Power className="w-3.5 h-3.5" />
+                      {user.isActive ? "停用" : "启用"}
                     </button>
                     <button
                       onClick={() => router.push(`/admin/users/${user.id}`)}
-                      className="h-7 w-7 flex items-center justify-center border border-ink/30 hover:border-ink hover:bg-ink hover:text-paper"
-                      title="查看详情"
+                      className="h-8 px-2.5 inline-flex items-center gap-1.5 border border-ink/30 hover:border-ink hover:bg-ink hover:text-paper font-mono text-[10px] uppercase tracking-widest"
                     >
                       <FileText className="w-3.5 h-3.5" />
+                      详情
                     </button>
                   </div>
                 </div>

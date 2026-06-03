@@ -148,7 +148,7 @@ export default function AdminUserDetailPage() {
       <header className="border-b-2 border-ink pb-4 mb-6">
         <button
           onClick={() => router.back()}
-          className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-ink-mute hover:text-ink mb-3"
+          className="inline-flex items-center gap-1 h-9 px-2 -ml-2 font-mono text-[10px] uppercase tracking-widest text-ink-mute hover:text-ink mb-3"
         >
           <ArrowLeft className="w-3 h-3" />
           Back
@@ -156,7 +156,7 @@ export default function AdminUserDetailPage() {
         <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
           用户详情
         </h1>
-        <p className="font-serif-cn text-sm text-ink-mute mt-2">{user.email}</p>
+        <p className="font-serif-cn text-sm text-ink-mute mt-2 break-all">{user.email}</p>
       </header>
 
       {/* Stats dateline */}
@@ -198,38 +198,39 @@ export default function AdminUserDetailPage() {
           return (
             <div
               key={ch.channelId}
-              className="grid grid-cols-12 gap-4 py-3 border-b border-ink/15 items-center hover:bg-paper-tint transition-colors"
+              className="flex items-center gap-3 py-3 border-b border-ink/15 hover:bg-paper-tint transition-colors"
             >
-              <span className="col-span-1 font-display italic text-xl text-ink-mute leading-none">{num}</span>
-              <span className="col-span-1 text-lg">{ch.channelIcon || "📢"}</span>
-              <span className="col-span-8 font-serif-cn text-base text-ink truncate">
+              <span className="font-display italic text-base sm:text-xl text-ink-mute leading-none flex-shrink-0 w-6 sm:w-8">
+                {num}
+              </span>
+              <span className="text-lg flex-shrink-0">{ch.channelIcon || "📢"}</span>
+              <span className="flex-1 min-w-0 font-serif-cn text-base text-ink truncate">
                 {ch.channelName}
               </span>
-              <div className="col-span-2 flex justify-end">
-                <button
-                  onClick={() => handleToggleChannel(ch.channelId)}
-                  disabled={toggling}
-                  className={`h-7 w-12 relative transition-colors ${
-                    ch.subscribed ? "bg-ink" : "bg-ink/15"
+              <button
+                onClick={() => handleToggleChannel(ch.channelId)}
+                disabled={toggling}
+                aria-label={ch.subscribed ? "取消订阅" : "订阅"}
+                className={`relative h-7 w-12 sm:h-7 sm:w-12 flex-shrink-0 transition-colors ${
+                  ch.subscribed ? "bg-ink" : "bg-ink/15"
+                }`}
+              >
+                <span
+                  className={`absolute top-1/2 -translate-y-1/2 w-5 h-5 bg-paper transition-all ${
+                    ch.subscribed ? "left-6" : "left-1"
                   }`}
-                >
-                  <span
-                    className={`absolute top-1/2 -translate-y-1/2 w-5 h-5 bg-paper transition-all ${
-                      ch.subscribed ? "left-6" : "left-1"
-                    }`}
-                  />
-                </button>
-              </div>
+                />
+              </button>
             </div>
           );
         })}
       </div>
 
-      <div className="mt-8 pt-4 border-t border-ink flex items-center justify-between">
+      <div className="mt-8 pt-4 border-t border-ink flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
         <Button
           onClick={handleToggleActive}
           variant="outline"
-          className={`h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none ${
+          className={`h-11 sm:h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none w-full sm:w-auto ${
             user.isActive
               ? "border-ink/30 text-ink-soft hover:border-ft-red hover:text-ft-red"
               : "border-ft-red bg-ft-red text-paper hover:bg-ft-red/90 hover:border-ft-red"
@@ -241,7 +242,7 @@ export default function AdminUserDetailPage() {
         <Button
           onClick={handleSave}
           disabled={saving}
-          className="h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none bg-ink text-paper hover:bg-ink-soft"
+          className="h-11 sm:h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none bg-ink text-paper hover:bg-ink-soft w-full sm:w-auto"
         >
           <Save className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
           {saving ? "Saving..." : "Save & Return"}
