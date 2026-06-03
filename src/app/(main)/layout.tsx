@@ -15,10 +15,22 @@ export default async function MainLayout({
     redirect("/login");
   }
 
+  // Disabled users are kicked out on the next request (jwt is re-checked
+  // every 60s in auth.ts). Send them to /disabled which offers sign-out.
+  if (session.user.isActive === false) {
+    redirect("/disabled");
+  }
+
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { points: true, email: true },
+    select: { points: true, email: true, isActive: true },
   });
+
+  // Defensive: if the JWT cache missed the disabled flag, the DB read here
+  // catches it. Same redirect target.
+  if (user && user.isActive === false) {
+    redirect("/disabled");
+  }
 
   return (
     <div className="min-h-screen bg-gray-50">

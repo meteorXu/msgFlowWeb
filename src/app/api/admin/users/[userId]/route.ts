@@ -22,6 +22,7 @@ export async function GET(
         points: true,
         inviteCode: true,
         createdAt: true,
+        isActive: true,
         subscriptions: {
           select: { channelId: true },
         },
@@ -56,6 +57,7 @@ export async function GET(
       points: user.points,
       inviteCode: user.inviteCode,
       createdAt: user.createdAt.toISOString(),
+      isActive: user.isActive,
       invitedCount,
       channels: channelsWithStatus,
     });
@@ -76,13 +78,20 @@ export async function PUT(
 
   const { userId } = await params;
   const body = await req.json();
-  const { points, channelToggles } = body;
+  const { points, channelToggles, isActive } = body;
 
   try {
     if (typeof points === "number") {
       await prisma.user.update({
         where: { id: userId },
         data: { points },
+      });
+    }
+
+    if (typeof isActive === "boolean") {
+      await prisma.user.update({
+        where: { id: userId },
+        data: { isActive },
       });
     }
 

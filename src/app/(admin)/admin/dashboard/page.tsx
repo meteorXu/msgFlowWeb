@@ -13,8 +13,11 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const TODAY = new Date();
-const ISSUE_DATE = TODAY.toLocaleDateString("zh-CN", {
+// Render the date in the site timezone (Asia/Shanghai) so the masthead
+// shows the correct day regardless of the server's UTC offset.
+const SITE_TZ = "Asia/Shanghai";
+const ISSUE_DATE = new Date().toLocaleDateString("zh-CN", {
+  timeZone: SITE_TZ,
   year: "numeric",
   month: "long",
   day: "numeric",

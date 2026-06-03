@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { ArrowLeft, Save } from "lucide-react";
+import { ArrowLeft, Save, Power } from "lucide-react";
 
 interface ChannelStatus {
   channelId: string;
@@ -19,6 +19,7 @@ interface UserDetail {
   points: number;
   inviteCode: string;
   createdAt: string;
+  isActive: boolean;
   invitedCount: number;
   channels: ChannelStatus[];
 }
@@ -102,6 +103,31 @@ export default function AdminUserDetailPage() {
       toast.error("发生错误");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleToggleActive() {
+    if (!user) return;
+    const next = !user.isActive;
+    const confirmMsg = next
+      ? "确定要启用该用户？"
+      : "确定要停用该用户？停用后该用户将在 1 分钟内被强制下线。";
+    if (!confirm(confirmMsg)) return;
+
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: next }),
+      });
+      if (res.ok) {
+        setUser({ ...user, isActive: next });
+        toast.success(next ? "已启用" : "已停用");
+      } else {
+        toast.error("操作失败");
+      }
+    } catch {
+      toast.error("发生错误");
     }
   }
 
@@ -199,7 +225,19 @@ export default function AdminUserDetailPage() {
         })}
       </div>
 
-      <div className="mt-8 pt-4 border-t border-ink flex justify-end">
+      <div className="mt-8 pt-4 border-t border-ink flex items-center justify-between">
+        <Button
+          onClick={handleToggleActive}
+          variant="outline"
+          className={`h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none ${
+            user.isActive
+              ? "border-ink/30 text-ink-soft hover:border-ft-red hover:text-ft-red"
+              : "border-ft-red bg-ft-red text-paper hover:bg-ft-red/90 hover:border-ft-red"
+          }`}
+        >
+          <Power className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
+          {user.isActive ? "停用该用户" : "启用该用户"}
+        </Button>
         <Button
           onClick={handleSave}
           disabled={saving}

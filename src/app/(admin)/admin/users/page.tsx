@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { Users, Edit2, Check, X, Trash2, ChevronDown, ChevronUp, FileText } from "lucide-react";
+import { Users, Edit2, Check, X, Trash2, ChevronDown, ChevronUp, FileText, Power } from "lucide-react";
 
 interface Subscription {
   id: string;
@@ -21,6 +21,7 @@ interface User {
   points: number;
   inviteCode: string;
   createdAt: string;
+  isActive: boolean;
   subscriptions: { id: string; channelId: string }[];
   invitedCount: number;
   subscriptionDetails?: Subscription[];
@@ -161,6 +162,32 @@ export default function AdminUsersPage() {
     }
   }
 
+  async function handleToggleActive(user: User) {
+    const next = !user.isActive;
+    const confirmMsg = next
+      ? "确定要启用该用户？"
+      : "确定要停用该用户？停用后该用户将在 1 分钟内被强制下线。";
+    if (!confirm(confirmMsg)) return;
+
+    try {
+      const res = await fetch(`/api/admin/users/${user.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: next }),
+      });
+      if (res.ok) {
+        toast.success(next ? "已启用" : "已停用");
+        setUsers((prev) =>
+          prev.map((u) => (u.id === user.id ? { ...u, isActive: next } : u))
+        );
+      } else {
+        toast.error("操作失败");
+      }
+    } catch {
+      toast.error("发生错误");
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
@@ -194,15 +221,22 @@ export default function AdminUsersPage() {
           {users.map((user, idx) => {
             const num = String(idx + 1).padStart(2, "0");
             return (
-              <article key={user.id} className="border-b border-ink/15 hover:bg-paper-tint transition-colors">
+              <article key={user.id} className={`border-b border-ink/15 transition-colors ${user.isActive ? "hover:bg-paper-tint" : "bg-ink/[0.04]"}`}>
                 <div className="grid grid-cols-12 gap-4 py-4 items-center">
                   <span className="col-span-1 font-display italic text-2xl text-ink leading-none">
                     {num}
                   </span>
                   <div className="col-span-4 min-w-0">
-                    <p className="font-serif-cn text-base font-medium text-ink truncate">
-                      {user.email}
-                    </p>
+                    <div className="flex items-center gap-2">
+                      <p className="font-serif-cn text-base font-medium text-ink truncate">
+                        {user.email}
+                      </p>
+                      {!user.isActive && (
+                        <span className="font-mono text-[10px] uppercase tracking-widest text-ft-red border border-ft-red/40 px-1.5 py-0.5 flex-shrink-0">
+                          Disabled
+                        </span>
+                      )}
+                    </div>
                     <p className="font-mono text-[11px] text-ink-mute mt-0.5">
                       {new Date(user.createdAt).toLocaleDateString("zh-CN")}
                     </p>
@@ -260,7 +294,18 @@ export default function AdminUsersPage() {
                     <span className="text-ink-soft">{user.invitedCount}</span>
                     <span className="ml-1 text-ink-pale">invites</span>
                   </div>
-                  <div className="col-span-1 flex justify-end">
+                  <div className="col-span-1 flex justify-end gap-1">
+                    <button
+                      onClick={() => handleToggleActive(user)}
+                      className={`h-7 w-7 flex items-center justify-center border transition-colors ${
+                        user.isActive
+                          ? "border-ink/30 text-ink-mute hover:border-ft-red hover:text-ft-red"
+                          : "border-ft-red/40 bg-ft-red/10 text-ft-red hover:bg-ft-red hover:text-paper hover:border-ft-red"
+                      }`}
+                      title={user.isActive ? "停用该用户" : "启用该用户"}
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       onClick={() => router.push(`/admin/users/${user.id}`)}
                       className="h-7 w-7 flex items-center justify-center border border-ink/30 hover:border-ink hover:bg-ink hover:text-paper"

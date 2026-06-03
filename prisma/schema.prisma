@@ -8,22 +8,25 @@ datasource db {
 }
 
 model User {
-  id               String    @id @default(cuid())
-  email            String    @unique
-  passwordHash     String?
-  name             String?
-  points           Int       @default(100)
-  createdAt        DateTime  @default(now())
-  inviteCode       String    @unique
-  invitedBy        String?
-  role             String    @default("user")
-  emailVerified    DateTime? // null means not verified
-  verificationToken String? // token for email verification
-  resetToken        String?    // token for password reset
-  resetTokenExpiry DateTime?  // expiry for password reset token
-  subscriptions    Subscription[]
-  pointsHistory    PointsHistory[]
-  pageEvents       PageEvent[]
+  id                      String    @id @default(cuid())
+  email                   String    @unique
+  passwordHash            String?
+  name                    String?
+  points                  Int       @default(100)
+  createdAt               DateTime  @default(now())
+  inviteCode              String    @unique
+  invitedBy               String?
+  role                    String    @default("user")
+  emailVerified           DateTime? // null means not verified
+  verificationToken       String? // token for email verification
+  resetToken              String? // token for password reset
+  resetTokenExpiry        DateTime? // expiry for password reset token
+  isActive                Boolean   @default(true) // admin can disable
+  inviteRewardClaimed     Boolean   @default(false) // invite reward paid out?
+  inviteRewardClaimedAt   DateTime? // when — used for 24h rate window
+  subscriptions           Subscription[]
+  pointsHistory           PointsHistory[]
+  pageEvents              PageEvent[]
 }
 
 model Admin {

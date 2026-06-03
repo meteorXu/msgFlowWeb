@@ -2,8 +2,14 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
+import { claimInviteReward } from "@/lib/inviteClaim";
 
 const FEISHU_OAUTH_URL = "https://open.feishu.cn/open-apis/authen/v1";
+
+// How often to re-check the user's isActive flag (and re-cache in JWT).
+// Short enough to kick a disabled user out within this window; long enough
+// to avoid one DB hit per request.
+const ACTIVE_CHECK_TTL_MS = 60 * 1000;
 
 async function getFeishuUserInfo(accessToken: string) {
   const response = await fetch(`${FEISHU_OAUTH_URL}/user_info`, {
@@ -38,6 +44,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           return null;
         }
 
+        if (!user.isActive) {
+          // Disabled by admin — refuse sign-in.
+          throw new Error("Account disabled");
+        }
+
         if (!user.emailVerified) {
           throw new Error("Email not verified");
         }
@@ -68,7 +79,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       token: `${FEISHU_OAUTH_URL}/oauth/token`,
       userinfo: `${FEISHU_OAUTH_URL}/user_info`,
       clientId: process.env.FEISHU_OAUTH_APP_ID,
-      clientSecret: process.env.FEISHU_OAUTH_APP_SECRET,
+      clientSecret: process.env.FEISHU_OAUTH_SECRET,
       profile(profile) {
         return {
           id: profile.open_id,
@@ -123,18 +134,53 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       }
       return true;
     },
-    jwt({ token, user, account }) {
+    async jwt({ token, user, account, trigger }) {
       if (user) {
         token.id = user.id;
       }
       if (account?.provider === "feishu") {
         token.feishu = true;
       }
+
+      // Re-validate isActive on first login, then throttled to once per
+      // ACTIVE_CHECK_TTL_MS. Also fires on explicit session updates so an
+      // admin can flip the flag and the change is picked up within a minute.
+      const now = Date.now();
+      const lastCheck = (token.activeCheckAt as number | undefined) ?? 0;
+      if (
+        token.id &&
+        (user || trigger === "update" || now - lastCheck > ACTIVE_CHECK_TTL_MS)
+      ) {
+        const fresh = await prisma.user.findUnique({
+          where: { id: token.id as string },
+          select: { isActive: true },
+        });
+        token.isActive = fresh?.isActive ?? false;
+        token.activeCheckAt = now;
+
+        // On the very first JWT creation (user object present), also try
+        // to claim the deferred invite reward. Best-effort — failures are
+        // logged and never block sign-in.
+        if (user) {
+          try {
+            const result = await claimInviteReward(token.id as string);
+            if (result.claimed) {
+              console.log(
+                `[invite] reward claimed for ${token.id}: inviter+${result.inviterRewarded}, invitee+${result.inviteeRewarded}`
+              );
+            }
+          } catch (e) {
+            console.error("[invite] claim failed:", e);
+          }
+        }
+      }
+
       return token;
     },
-    session({ session, token }) {
+    async session({ session, token }) {
       if (session.user) {
         session.user.id = token.id as string;
+        session.user.isActive = (token.isActive as boolean | undefined) ?? true;
       }
       return session;
     },
