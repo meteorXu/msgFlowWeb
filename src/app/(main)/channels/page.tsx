@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { toast } from "sonner";
 import {
-  Check,
-  ArrowRight,
-} from "lucide-react";
+  Card,
+  CardContent,
+  CardHeader,
+} from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
+import { Check, ArrowRight, Sparkles, Activity, Flame } from "lucide-react";
 import { trackAction } from "@/lib/track";
 
 interface Channel {
@@ -24,6 +27,47 @@ interface Subscription {
   channelId: string;
   expiresAt: string | null;
 }
+
+const PALETTES = [
+  { from: "from-rose-500/20", to: "to-orange-400/10", ring: "ring-rose-500/30", text: "text-rose-600", solid: "bg-rose-500" },
+  { from: "from-amber-500/20", to: "to-yellow-400/10", ring: "ring-amber-500/30", text: "text-amber-600", solid: "bg-amber-500" },
+  { from: "from-emerald-500/20", to: "to-teal-400/10", ring: "ring-emerald-500/30", text: "text-emerald-600", solid: "bg-emerald-500" },
+  { from: "from-sky-500/20", to: "to-blue-400/10", ring: "ring-sky-500/30", text: "text-sky-600", solid: "bg-sky-500" },
+  { from: "from-violet-500/20", to: "to-fuchsia-400/10", ring: "ring-violet-500/30", text: "text-violet-600", solid: "bg-violet-500" },
+  { from: "from-indigo-500/20", to: "to-purple-400/10", ring: "ring-indigo-500/30", text: "text-indigo-600", solid: "bg-indigo-500" },
+  { from: "from-pink-500/20", to: "to-rose-400/10", ring: "ring-pink-500/30", text: "text-pink-600", solid: "bg-pink-500" },
+  { from: "from-teal-500/20", to: "to-cyan-400/10", ring: "ring-teal-500/30", text: "text-teal-600", solid: "bg-teal-500" },
+];
+
+function pickPalette(id: string) {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return PALETTES[h % PALETTES.length];
+}
+
+// Hero carousel slides — 3 value props cycled on the channels page header.
+// Gradient per slide so the background tints shift with the rotation;
+// icons match the slide theme.
+const HERO_SLIDES = [
+  {
+    title: "与顶级私募同频",
+    subtitle: "精选一线机构的盘前策略、盘中复盘、调研纪要，第一时间推送到你身边。",
+    Icon: Sparkles,
+    gradient: "from-primary/10 via-fuchsia-500/5 to-transparent",
+  },
+  {
+    title: "短线游资大佬手把手指导",
+    subtitle: "游资席位、龙虎榜、题材节奏拆解，跟着实战派看懂每一笔主力的进与退。",
+    Icon: Flame,
+    gradient: "from-orange-500/10 via-rose-500/5 to-transparent",
+  },
+  {
+    title: "快人一步感受市场冷暖",
+    subtitle: "板块温度、涨停家数、连板梯队实时刷新，量化信号比你的屏幕更早知道方向。",
+    Icon: Activity,
+    gradient: "from-sky-500/10 via-emerald-500/5 to-transparent",
+  },
+] as const;
 
 export default function ChannelsPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -139,193 +183,363 @@ export default function ChannelsPage() {
     });
   }
 
+  const subscribedCount = subscriptions.length;
+
+  const featured = useMemo(() => {
+    return channels.find((c) => isSubscribed(c.id)) || channels[0];
+  }, [channels, subscriptions]);
+
+  // Hero carousel: cross-fades through 3 value-prop slides. Pauses on
+  // hover/focus so the user can read. Respects prefers-reduced-motion
+  // (no auto-advance in that case; user can still click the dots).
+  const [heroIndex, setHeroIndex] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
+  useEffect(() => {
+    if (heroPaused) return;
+    const reduce =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) return;
+    const t = setInterval(() => {
+      setHeroIndex((i) => (i + 1) % HERO_SLIDES.length);
+    }, 5000);
+    return () => clearInterval(t);
+  }, [heroPaused]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-24">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-8 h-8 border-2 border-gray-200 border-t-gray-500 rounded-full animate-spin" />
-          <p className="text-sm text-gray-500">加载中...</p>
+          <div className="w-8 h-8 border-2 border-muted border-t-foreground rounded-full animate-spin" />
+          <p className="text-sm text-muted-foreground">加载中...</p>
         </div>
       </div>
     );
   }
 
-  const subscribedCount = subscriptions.length;
-  const activeCount = channels.filter((c) => c.isActive).length;
-
   return (
-    <div className="w-full bg-paper text-ink">
-      {/* ============ POINTS RIBBON (editorial-style dateline) ============ */}
-      <section className="mb-10 grid grid-cols-1 md:grid-cols-3 border-y border-ink divide-y md:divide-y-0 md:divide-x divide-ink">
-        <div className="py-5 md:py-6 md:px-6 first:md:pl-0 last:md:pr-0">
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">
-            My Points · 积分余额
-          </p>
-          <p className="font-display text-4xl md:text-5xl font-black leading-none">
-            {userPoints.toLocaleString()}
-          </p>
-          <p className="font-serif-cn text-xs text-ink-mute mt-2">点 / points</p>
-        </div>
-        <div className="py-5 md:py-6 md:px-6 first:md:pl-0 last:md:pr-0">
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">
-            Subscribed · 已订阅
-          </p>
-          <p className="font-display text-4xl md:text-5xl font-black leading-none">
-            {subscribedCount}
-            <span className="font-serif-cn text-lg font-normal text-ink-mute ml-1">
-              / {channels.length}
-            </span>
-          </p>
-          <p className="font-serif-cn text-xs text-ink-mute mt-2">个频道 / channels</p>
-        </div>
-        <div className="py-5 md:py-6 md:px-6 first:md:pl-0 last:md:pr-0">
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">
-            Active · 活跃
-          </p>
-          <p className="font-display text-4xl md:text-5xl font-black leading-none text-ft-red">
-            {activeCount}
-            <span className="font-serif-cn text-lg font-normal text-ink-mute ml-1">
-              个
-            </span>
-          </p>
-          <p className="font-serif-cn text-xs text-ink-mute mt-2">本时段在更新</p>
-        </div>
-      </section>
+    <div className="w-full max-w-5xl mx-auto">
+      {/* ============ HERO (carousel) ============ */}
+      <div className="relative overflow-hidden rounded-2xl border border-primary/20 p-8 md:p-10 mb-8">
+        {/* Decorative blur layer — tints per slide */}
+        <div
+          className={`absolute inset-0 bg-gradient-to-br ${HERO_SLIDES[heroIndex].gradient} transition-colors duration-700`}
+        />
+        <div className="absolute -top-12 -right-12 w-48 h-48 rounded-full bg-gradient-to-br from-primary/20 to-fuchsia-500/20 blur-3xl pointer-events-none" />
 
-      {/* ============ SECTION HEAD ============ */}
-      <div className="flex items-baseline justify-between mb-6">
-        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
-          频道 · Channels
-        </h2>
-        <p className="font-mono text-[11px] text-ink-mute uppercase tracking-wider">
-          Updated · {formatMetaDate(new Date().toISOString())}
-        </p>
+        <div className="relative">
+          <div className="flex items-center gap-2 mb-2">
+            <Sparkles className="w-4 h-4 text-primary" />
+            <p className="text-xs font-medium uppercase tracking-widest text-primary">
+              频道 · Channels
+            </p>
+          </div>
+
+          {/* Cross-fading slide content. Min-height keeps the block
+              from jumping between slides with different copy lengths. */}
+          <div className="relative min-h-[7.5rem] md:min-h-[6.5rem]">
+            {HERO_SLIDES.map((slide, i) => (
+              <div
+                key={slide.title}
+                className={`absolute inset-0 transition-opacity duration-500 ${
+                  i === heroIndex ? "opacity-100" : "opacity-0 pointer-events-none"
+                }`}
+                aria-hidden={i !== heroIndex}
+              >
+                <h1 className="text-3xl md:text-4xl font-bold tracking-tight mb-2 flex items-center gap-2">
+                  <slide.Icon className="w-7 h-7 md:w-8 md:h-8 text-primary flex-shrink-0" />
+                  {slide.title}
+                </h1>
+                <p className="text-sm md:text-base text-muted-foreground max-w-2xl">
+                  {slide.subtitle}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+            <div>
+              <span className="text-muted-foreground">我的积分</span>
+              <span className="ml-2 text-xl font-bold tabular-nums">
+                {userPoints.toLocaleString()}
+              </span>
+            </div>
+            <div className="h-4 w-px bg-border" />
+            <div>
+              <span className="text-muted-foreground">已订阅</span>
+              <span className="ml-2 text-xl font-bold tabular-nums">
+                {subscribedCount}
+                <span className="text-sm font-normal text-muted-foreground">
+                  {" "}/ {channels.length}
+                </span>
+              </span>
+            </div>
+
+            {/* Slide indicators — sit to the right of the stats, aligned
+                with the bottom row so they don't push the title down. */}
+            <div
+              className="ml-auto flex items-center gap-1.5"
+              role="tablist"
+              aria-label="频道介绍"
+              onMouseEnter={() => setHeroPaused(true)}
+              onMouseLeave={() => setHeroPaused(false)}
+              onFocus={() => setHeroPaused(true)}
+              onBlur={() => setHeroPaused(false)}
+            >
+              {HERO_SLIDES.map((slide, i) => (
+                <button
+                  key={slide.title}
+                  role="tab"
+                  aria-selected={i === heroIndex}
+                  aria-label={`第 ${i + 1} 张：${slide.title}`}
+                  onClick={() => setHeroIndex(i)}
+                  className={`h-1.5 rounded-full transition-all ${
+                    i === heroIndex
+                      ? "w-6 bg-primary"
+                      : "w-1.5 bg-primary/30 hover:bg-primary/50"
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* ============ EMPTY ============ */}
       {channels.length === 0 && (
-        <div className="border border-ink py-20 text-center">
-          <p className="font-display italic text-3xl text-ink-mute mb-2">No Content</p>
-          <p className="font-serif-cn text-sm text-ink-mute">
+        <Card>
+          <CardContent className="py-16 text-center text-muted-foreground">
             暂时没有可订阅的频道，请稍后再试
-          </p>
-        </div>
+          </CardContent>
+        </Card>
       )}
 
-      {/* ============ CHANNEL LIST — newspaper-style rows ============ */}
-      <div className="border-t border-ink">
-        {channels.map((channel, idx) => {
-          const subscribed = isSubscribed(channel.id);
-          const num = String(idx + 1).padStart(2, "0");
-          return (
-            <article
-              key={channel.id}
-              className={`group relative border-b border-ink/15 transition-colors ${
-                subscribed ? "bg-paper-tint" : "bg-paper"
-              } hover:bg-paper-tint`}
-            >
-              {/* thin red rule on subscribed items — the FT "subscribed" signal */}
-              {subscribed && (
-                <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-ft-red" />
-              )}
+      {/* ============ FEATURED (subscribed or first) ============ */}
+      {featured && (
+        <FeaturedCard
+          channel={featured}
+          subscribed={isSubscribed(featured.id)}
+          subscribing={subscribing === featured.id}
+          userPoints={userPoints}
+          onSubscribe={handleSubscribe}
+          formatMetaDate={formatMetaDate}
+        />
+      )}
 
-              <div className="grid grid-cols-12 gap-4 py-6 px-1 md:px-4">
-                {/* Number */}
-                <div className="col-span-2 md:col-span-1 flex md:block items-start">
-                  <span className="font-display italic text-3xl md:text-5xl font-black text-ink leading-none">
-                    {num}
-                  </span>
-                </div>
-
-                {/* Main column */}
-                <div className="col-span-10 md:col-span-7">
-                  <div className="flex items-baseline gap-3 mb-1.5 flex-wrap">
-                    <h3 className="font-serif-cn text-xl md:text-2xl font-bold text-ink leading-tight">
-                      {channel.name}
-                    </h3>
-                    {subscribed && (
-                      <span className="font-mono text-[10px] uppercase tracking-widest text-ft-red font-semibold flex items-center gap-1">
-                        <Check className="w-3 h-3" strokeWidth={3} />
-                        Subscribed
-                      </span>
-                    )}
-                    {!channel.isActive && (
-                      <span className="font-mono text-[10px] uppercase tracking-widest text-ink-mute border border-ink-mute/40 px-1.5 py-0.5">
-                        Inactive
-                      </span>
-                    )}
-                  </div>
-                  <p className="font-serif-cn text-sm text-ink-soft leading-relaxed line-clamp-2 max-w-2xl">
-                    {channel.description || "暂无描述"}
-                  </p>
-                </div>
-
-                {/* Stats column */}
-                <div className="col-span-6 md:col-span-2 flex flex-col gap-1.5 md:border-l md:border-ink/15 md:pl-4">
-                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">
-                    Subscribers
-                  </p>
-                  <p className="font-mono text-lg font-bold text-ink tabular-nums">
-                    {channel.subscriberCount?.toLocaleString() || 0}
-                  </p>
-                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute mt-2">
-                    Last Update
-                  </p>
-                  <p className="font-mono text-xs text-ink-soft tabular-nums">
-                    {formatMetaDate(channel.latestMessageAt)}
-                  </p>
-                </div>
-
-                {/* Price + Action column */}
-                <div className="col-span-6 md:col-span-2 flex flex-col items-stretch justify-between gap-3">
-                  <div className="text-left md:text-right">
-                    <p className="font-display text-3xl font-black leading-none text-ink">
-                      {channel.monthlyCost}
-                    </p>
-                    <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute mt-1">
-                      积分 / 月
-                    </p>
-                  </div>
-                  <Button
-                    onClick={() => handleSubscribe(channel.id, channel.monthlyCost)}
-                    disabled={subscribing === channel.id || !channel.isActive}
-                    className={`h-9 text-xs font-mono uppercase tracking-widest font-semibold rounded-none border ${
-                      subscribed
-                        ? "bg-paper border-ft-red text-ft-red hover:bg-ft-red hover:text-paper"
-                        : "bg-ink border-ink text-paper hover:bg-ink-soft"
-                    }`}
+      {/* ============ REST ============ */}
+      {channels.length > 1 && (
+        <div className="mt-6">
+          <p className="text-xs uppercase tracking-widest text-muted-foreground mb-3 px-1">
+            更多频道
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {channels
+              .filter((c) => c.id !== featured?.id)
+              .map((channel) => {
+                const subscribed = isSubscribed(channel.id);
+                const loadingThis = subscribing === channel.id;
+                const cantAfford = userPoints < channel.monthlyCost;
+                const palette = pickPalette(channel.id);
+                return (
+                  <Card
+                    key={channel.id}
+                    className={`group relative overflow-hidden transition-all hover:shadow-lg hover:-translate-y-0.5 ${
+                      subscribed ? `ring-2 ${palette.ring}` : ""
+                    } ${!channel.isActive ? "opacity-60" : ""}`}
                   >
-                    {subscribed ? (
-                      <>
-                        Unsubscribe
-                      </>
-                    ) : subscribing === channel.id ? (
-                      "处理中"
-                    ) : userPoints < channel.monthlyCost ? (
-                      "积分不足"
-                    ) : (
-                      <>
-                        Subscribe
-                        <ArrowRight className="w-3 h-3" />
-                      </>
-                    )}
-                  </Button>
-                </div>
-              </div>
-            </article>
-          );
-        })}
-      </div>
-
-      {/* ============ FOOT ============ */}
-      <footer className="mt-12 pt-4 border-t border-ink flex items-baseline justify-between flex-wrap gap-2">
-        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
-          © 海鲸 · Whale · 与顶级私募同频
-        </p>
-        <p className="font-display italic text-xs text-ink-mute">
-          All the news that fits the feed.
-        </p>
-      </footer>
+                    <div
+                      className={`h-24 bg-gradient-to-br ${palette.from} ${palette.to} relative`}
+                    >
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <ChannelBadge
+                          icon={channel.icon}
+                          name={channel.name}
+                          palette={palette}
+                          size="md"
+                        />
+                      </div>
+                      <div className="absolute top-3 right-3 flex flex-col items-end gap-1.5">
+                        {subscribed && (
+                          <Badge className="gap-1 shadow-sm">
+                            <Check className="w-3 h-3" />
+                            已订阅
+                          </Badge>
+                        )}
+                        {!channel.isActive && (
+                          <Badge variant="secondary">暂停</Badge>
+                        )}
+                      </div>
+                    </div>
+                    <CardHeader className="pb-2">
+                      <h3 className="text-lg font-semibold leading-tight">
+                        {channel.name}
+                      </h3>
+                    </CardHeader>
+                    <CardContent className="space-y-3 pb-4">
+                      <p className="text-sm text-muted-foreground line-clamp-2 min-h-[2.5rem]">
+                        {channel.description || "暂无描述"}
+                      </p>
+                      <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                        <span>
+                          <span className="font-semibold text-foreground tabular-nums">
+                            {(channel.subscriberCount ?? 0).toLocaleString()}
+                          </span>{" "}
+                          订阅者
+                        </span>
+                        <span className="text-border">·</span>
+                        <span>更新 {formatMetaDate(channel.latestMessageAt)}</span>
+                      </div>
+                    </CardContent>
+                    <div className="px-6 pb-5 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-2xl font-bold tabular-nums leading-none">
+                          {channel.monthlyCost}
+                          <span className="text-xs font-normal text-muted-foreground ml-1">
+                            积分 / 月
+                          </span>
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant={subscribed ? "outline" : "default"}
+                        onClick={() => handleSubscribe(channel.id, channel.monthlyCost)}
+                        disabled={loadingThis || !channel.isActive || (!subscribed && cantAfford)}
+                      >
+                        {subscribed
+                          ? "已订阅"
+                          : loadingThis
+                            ? "处理中"
+                            : !channel.isActive
+                              ? "暂不可用"
+                              : cantAfford
+                                ? "积分不足"
+                                : "订阅"}
+                        {!subscribed && !loadingThis && channel.isActive && !cantAfford && (
+                          <ArrowRight className="w-3 h-3" />
+                        )}
+                      </Button>
+                    </div>
+                  </Card>
+                );
+              })}
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+function ChannelBadge({
+  icon,
+  name,
+  palette,
+  size,
+}: {
+  icon: string | null;
+  name: string;
+  palette: typeof PALETTES[number];
+  size: "lg" | "md";
+}) {
+  const dim = size === "lg" ? "w-16 h-16 text-2xl" : "w-12 h-12 text-lg";
+  return (
+    <div
+      className={`${dim} rounded-2xl bg-background shadow-md ring-1 ring-border flex items-center justify-center font-semibold ${palette.text}`}
+    >
+      {icon || name.charAt(0)}
+    </div>
+  );
+}
+
+function FeaturedCard({
+  channel,
+  subscribed,
+  subscribing,
+  userPoints,
+  onSubscribe,
+  formatMetaDate,
+}: {
+  channel: Channel;
+  subscribed: boolean;
+  subscribing: boolean;
+  userPoints: number;
+  onSubscribe: (id: string, cost: number) => void;
+  formatMetaDate: (iso: string | null | undefined) => string;
+}) {
+  const palette = pickPalette(channel.id);
+  const cantAfford = userPoints < channel.monthlyCost;
+  return (
+    <Card className="overflow-hidden border-0 shadow-lg">
+      <div className={`relative bg-gradient-to-br ${palette.from} ${palette.to} p-6 md:p-8`}>
+        <div className="absolute top-0 right-0 w-64 h-64 rounded-full bg-gradient-to-br from-white/40 to-transparent blur-2xl pointer-events-none" />
+        <div className="relative flex items-start gap-5">
+          <ChannelBadge icon={channel.icon} name={channel.name} palette={palette} size="lg" />
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+              <h2 className="text-2xl md:text-3xl font-bold tracking-tight">
+                {channel.name}
+              </h2>
+              {subscribed && (
+                <Badge className="gap-1">
+                  <Check className="w-3 h-3" />
+                  已订阅
+                </Badge>
+              )}
+              {!channel.isActive && <Badge variant="secondary">暂停</Badge>}
+            </div>
+            <p className="text-sm md:text-base text-foreground/80 max-w-2xl leading-relaxed">
+              {channel.description || "暂无描述"}
+            </p>
+          </div>
+        </div>
+      </div>
+      <div className="p-6 md:p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="flex items-center gap-6 text-sm">
+          <div>
+            <p className="text-muted-foreground text-xs">订阅者</p>
+            <p className="text-2xl font-bold tabular-nums">
+              {(channel.subscriberCount ?? 0).toLocaleString()}
+            </p>
+          </div>
+          <div className="h-10 w-px bg-border" />
+          <div>
+            <p className="text-muted-foreground text-xs">最近更新</p>
+            <p className="text-base font-semibold tabular-nums">
+              {formatMetaDate(channel.latestMessageAt)}
+            </p>
+          </div>
+          <div className="h-10 w-px bg-border hidden md:block" />
+          <div className="md:hidden h-px w-full bg-border" />
+          <div>
+            <p className="text-muted-foreground text-xs">月费</p>
+            <p className="text-2xl font-bold tabular-nums">
+              {channel.monthlyCost}
+              <span className="text-xs font-normal text-muted-foreground ml-1">
+                积分 / 月
+              </span>
+            </p>
+          </div>
+        </div>
+        <Button
+          size="lg"
+          variant={subscribed ? "outline" : "default"}
+          onClick={() => onSubscribe(channel.id, channel.monthlyCost)}
+          disabled={subscribing || !channel.isActive || (!subscribed && cantAfford)}
+          className="md:min-w-[160px]"
+        >
+          {subscribed
+            ? "已订阅"
+            : subscribing
+              ? "处理中"
+              : !channel.isActive
+                ? "暂不可用"
+                : cantAfford
+                  ? "积分不足"
+                  : "立即订阅"}
+          {!subscribed && !subscribing && channel.isActive && !cantAfford && (
+            <ArrowRight className="w-4 h-4" />
+          )}
+        </Button>
+      </div>
+    </Card>
   );
 }
