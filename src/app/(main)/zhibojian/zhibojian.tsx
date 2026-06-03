@@ -1,21 +1,37 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Clock, Loader2, Menu, X } from "lucide-react";
+import {
+  Clock,
+  Loader2,
+  Menu,
+  X,
+  Rss,
+  MessageSquare,
+  Image as ImageIcon,
+  ChevronRight,
+} from "lucide-react";
 import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
 import { trackAction } from "@/lib/track";
 
 interface BadgeInfo {
   channelId: string;
   channelName: string;
+  channelIcon: string | null;
   hasUnread: boolean;
   lastReadAt: string | null;
   lastMessageAt: string | null;
+}
+
+interface ChannelMeta {
+  name: string;
+  icon: string | null;
+  description: string | null;
 }
 
 interface Message {
@@ -27,6 +43,7 @@ interface Message {
 }
 
 interface ChannelFeed {
+  channel: ChannelMeta | null;
   messages: Message[];
   lastReadAt: string | null;
   pagination: {
@@ -47,6 +64,40 @@ const swrFetcher = async (url: string) => {
   if (!res.ok) throw new Error(`Request failed: ${res.status}`);
   return res.json();
 };
+
+// Format a timestamp as a short relative string ("刚刚", "5 分钟前",
+// "2 小时前", "昨天 14:23", "03-15 09:00"). Same-day uses relative;
+// older uses absolute date+time.
+function formatRelative(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const now = Date.now();
+  const diff = now - d.getTime();
+  if (diff < 0) return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  if (diff < 60_000) return "刚刚";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  const startOfDay = (t: number) => {
+    const x = new Date(t);
+    x.setHours(0, 0, 0, 0);
+    return x.getTime();
+  };
+  const today = startOfDay(now);
+  const that = startOfDay(d.getTime());
+  const dayDiff = Math.round((today - that) / 86_400_000);
+  if (dayDiff === 1) {
+    return `昨天 ${d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
+  }
+  if (dayDiff < 7) {
+    return `${dayDiff} 天前`;
+  }
+  return d.toLocaleDateString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export default function ZhijianPage() {
   const searchParams = useSearchParams();
@@ -168,6 +219,9 @@ export default function ZhijianPage() {
       if (res.ok) {
         const data = (await res.json()) as ChannelFeed;
         setFeed({
+          // Carry over the channel meta from the first page — the API
+          // returns it on every response but we don't need to overwrite.
+          channel: feed.channel ?? data.channel,
           messages: [...feed.messages, ...data.messages],
           lastReadAt: feed.lastReadAt,
           pagination: {
@@ -204,25 +258,12 @@ export default function ZhijianPage() {
     return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
   });
 
-  const formatTime = (isoString: string | null) => {
-    if (!isoString) return "";
-    const d = new Date(isoString);
-    return d.toLocaleString("zh-CN", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
-  };
-
   const formatDate = (isoString: string | null) => {
     if (!isoString) return "";
     const d = new Date(isoString);
-    return d.toLocaleDateString("zh-CN", {
-      month: "short",
-      day: "numeric",
+    return d.toLocaleString("zh-CN", {
+      month: "2-digit",
+      day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
     });
@@ -230,6 +271,21 @@ export default function ZhijianPage() {
 
   // Display messages oldest-first (newest at bottom)
   const displayMessages = feed ? [...feed.messages].reverse() : [];
+
+  // Total unread across all subscribed channels — show in sidebar header.
+  const totalUnread = useMemo(
+    () => sortedBadges.filter((b) => b.hasUnread).length,
+    [sortedBadges]
+  );
+
+  // The selected channel's meta (icon/name/description) for the feed header.
+  // Prefer the feed's own response (newer data), fall back to the badge.
+  const selectedBadge = selectedChannelId
+    ? sortedBadges.find((b) => b.channelId === selectedChannelId)
+    : null;
+  const selectedMeta: ChannelMeta | null = feed?.channel ?? (selectedBadge
+    ? { name: selectedBadge.channelName, icon: selectedBadge.channelIcon, description: null }
+    : null);
 
   return (
     <div className="relative flex h-[calc(100vh-4rem)] bg-gray-50">
@@ -243,62 +299,133 @@ export default function ZhijianPage() {
       )}
 
       {/* Left Sidebar - Channel List */}
-      <div
-        className={`fixed inset-y-16 left-0 z-30 w-64 bg-white border-r border-gray-200 overflow-y-auto transform transition-transform duration-200 md:static md:translate-x-0 md:inset-y-auto ${
+      <aside
+        className={`fixed inset-y-16 left-0 z-30 w-72 bg-white border-r border-gray-200 overflow-y-auto transform transition-transform duration-200 md:static md:translate-x-0 md:inset-y-auto md:flex md:flex-col ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="flex items-center justify-between p-4 border-b border-gray-200">
-          <h2 className="text-lg font-semibold text-gray-900">直播间</h2>
-          <button
-            type="button"
-            onClick={() => setSidebarOpen(false)}
-            className="md:hidden p-1 rounded text-gray-500 hover:bg-gray-100"
-            aria-label="关闭侧栏"
-          >
-            <X className="w-4 h-4" />
-          </button>
+        {/* Sidebar header */}
+        <div className="flex-shrink-0 px-5 pt-5 pb-3 border-b border-gray-100">
+          <div className="flex items-center justify-between mb-1">
+            <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+              <Rss className="w-4 h-4 text-sky-600" />
+              直播间
+            </h2>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              className="md:hidden p-1 rounded text-gray-500 hover:bg-gray-100"
+              aria-label="关闭侧栏"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex items-center gap-3 text-xs text-gray-500">
+            <span>
+              <span className="font-semibold text-gray-900 tabular-nums">
+                {sortedBadges.length}
+              </span>{" "}
+              个频道
+            </span>
+            {totalUnread > 0 && (
+              <>
+                <span className="w-1 h-1 rounded-full bg-gray-300" />
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                  <span className="font-semibold text-red-600 tabular-nums">
+                    {totalUnread}
+                  </span>{" "}
+                  条未读
+                </span>
+              </>
+            )}
+          </div>
         </div>
 
-        <div className="divide-y divide-gray-100">
-          {sortedBadges.map((badge) => (
-            <button
-              key={badge.channelId}
-              onClick={() => handleSelectChannel(badge.channelId)}
-              className={`w-full px-4 py-3 text-left hover:bg-gray-50 transition-colors ${
-                selectedChannelId === badge.channelId ? "bg-blue-50" : ""
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-medium text-gray-900 truncate">
-                  {badge.channelName}
-                </span>
-                {badge.hasUnread && (
-                  <span
-                    className="ml-2 w-2 h-2 rounded-full bg-red-500 flex-shrink-0"
-                    aria-label="有未读消息"
-                  />
-                )}
+        {/* Channel list — 1px scroll region */}
+        <div className="flex-1 overflow-y-auto p-2">
+          {sortedBadges.length > 0 ? (
+            <ul className="space-y-0.5">
+              {sortedBadges.map((badge) => {
+                const isActive = selectedChannelId === badge.channelId;
+                return (
+                  <li key={badge.channelId}>
+                    <button
+                      onClick={() => handleSelectChannel(badge.channelId)}
+                      aria-current={isActive ? "true" : undefined}
+                      className={`group w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
+                        isActive
+                          ? "bg-sky-50 text-sky-900"
+                          : "text-gray-700 hover:bg-gray-50"
+                      }`}
+                    >
+                      <div
+                        className={`relative w-10 h-10 rounded-lg flex items-center justify-center text-lg flex-shrink-0 ${
+                          isActive ? "bg-sky-100" : "bg-gray-100"
+                        }`}
+                      >
+                        <span>{badge.channelIcon || "📢"}</span>
+                        {badge.hasUnread && (
+                          <span
+                            className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white"
+                            aria-label="有未读消息"
+                          />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`truncate text-sm ${
+                              isActive ? "font-semibold" : "font-medium"
+                            }`}
+                          >
+                            {badge.channelName}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 mt-0.5 text-[11px] text-gray-400 tabular-nums">
+                          {badge.lastMessageAt ? (
+                            <>
+                              <Clock className="w-3 h-3 flex-shrink-0" />
+                              <span className="truncate">
+                                {formatRelative(badge.lastMessageAt)}
+                              </span>
+                            </>
+                          ) : (
+                            <span>暂无消息</span>
+                          )}
+                        </div>
+                      </div>
+                      {isActive && (
+                        <ChevronRight className="w-4 h-4 text-sky-500 flex-shrink-0" />
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="text-center py-12 px-4">
+              <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                <MessageSquare className="w-7 h-7 text-gray-400" />
               </div>
-              {badge.lastMessageAt && (
-                <div className="flex items-center gap-1 mt-1 text-xs text-gray-400">
-                  <Clock className="w-3 h-3" />
-                  <span>{formatTime(badge.lastMessageAt)}</span>
-                </div>
-              )}
-            </button>
-          ))}
-
-          {badges.length === 0 && (
-            <div className="p-4 text-center text-sm text-gray-500">
-              暂无可用频道
-              <Link href="/channels" className="block mt-2 text-blue-600 hover:underline">
+              <h3 className="text-sm font-medium text-gray-900 mb-1">
+                还没有订阅频道
+              </h3>
+              <p className="text-xs text-gray-500 mb-4">
+                订阅频道后即可查看最新消息
+              </p>
+              <Link
+                href="/channels"
+                onClick={() => setSidebarOpen(false)}
+                className="inline-flex items-center gap-1 text-sm text-sky-600 hover:text-sky-700 font-medium"
+              >
                 去订阅
+                <ChevronRight className="w-3.5 h-3.5" />
               </Link>
             </div>
           )}
         </div>
-      </div>
+      </aside>
 
       {/* Right Content - Message Feed */}
       <div className="flex-1 flex flex-col min-w-0">
@@ -313,13 +440,15 @@ export default function ZhijianPage() {
           >
             <Menu className="w-4 h-4" />
             频道
-            {badges.some((b) => b.hasUnread) && (
-              <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+            {totalUnread > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full bg-red-500 text-white text-[10px] font-semibold tabular-nums">
+                {totalUnread}
+              </span>
             )}
           </Button>
-          {selectedChannelId && (
+          {selectedMeta && (
             <span className="text-sm text-gray-700 truncate font-medium">
-              {badges.find((b) => b.channelId === selectedChannelId)?.channelName}
+              {selectedMeta.name}
             </span>
           )}
         </div>
@@ -328,36 +457,69 @@ export default function ZhijianPage() {
           <div className="flex items-center justify-center h-full">
             <Loader2 className="w-8 h-8 animate-spin text-gray-400" />
           </div>
-        ) : selectedChannelId && feed ? (
+        ) : selectedChannelId && feed && selectedMeta ? (
           <div className="max-w-3xl mx-auto p-6">
-            <div className="mb-4 pb-4 border-b border-gray-200">
-              <h3 className="text-xl font-semibold text-gray-900">
-                {badges.find((b) => b.channelId === selectedChannelId)?.channelName}
-              </h3>
-              {feed.pagination.total !== null && (
-                <p className="text-sm text-gray-500 mt-1">
-                  共 {feed.pagination.total} 条消息
-                </p>
-              )}
-            </div>
+            {/* Channel header card */}
+            <Card className="p-5 mb-5 border-gray-200">
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-xl bg-sky-50 flex items-center justify-center text-2xl flex-shrink-0">
+                  {selectedMeta.icon || "📢"}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-xl font-bold text-gray-900 leading-tight">
+                    {selectedMeta.name}
+                  </h3>
+                  {selectedMeta.description && (
+                    <p className="text-sm text-gray-500 mt-1 line-clamp-2">
+                      {selectedMeta.description}
+                    </p>
+                  )}
+                  <div className="flex items-center gap-4 mt-2 text-xs text-gray-500">
+                    {feed.pagination.total !== null && (
+                      <span>
+                        共{" "}
+                        <span className="font-semibold text-gray-700 tabular-nums">
+                          {feed.pagination.total.toLocaleString()}
+                        </span>{" "}
+                        条消息
+                      </span>
+                    )}
+                    {selectedBadge?.lastMessageAt && (
+                      <>
+                        <span className="w-1 h-1 rounded-full bg-gray-300" />
+                        <span>
+                          最近更新{" "}
+                          <span className="text-gray-700 tabular-nums">
+                            {formatRelative(selectedBadge.lastMessageAt)}
+                          </span>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </Card>
 
             {feed.pagination.hasMore && (
               <Button
                 variant="outline"
                 size="sm"
-                className="w-full mb-4"
+                className="w-full mb-4 rounded-lg"
                 onClick={handleLoadMore}
                 disabled={loadingMore}
               >
                 {loadingMore ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <>
+                    <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                    加载中
+                  </>
                 ) : (
                   "加载更早消息"
                 )}
               </Button>
             )}
 
-            <div className="space-y-4">
+            <div className="space-y-3">
               {displayMessages.map((msg, idx) => {
                 const prev = displayMessages[idx - 1];
                 const showDivider =
@@ -368,32 +530,41 @@ export default function ZhijianPage() {
                 return (
                   <Fragment key={msg.id}>
                     {showDivider && (
-                      <div className="flex items-center gap-2 my-2 text-xs text-gray-400">
-                        <div className="flex-1 h-px bg-gray-200" />
-                        <span>上次看到这</span>
-                        <div className="flex-1 h-px bg-gray-200" />
+                      <div className="flex items-center gap-3 my-3 text-xs text-sky-600">
+                        <div className="flex-1 h-px bg-sky-200" />
+                        <span className="font-medium px-1">
+                          以下是你上次看到的新消息
+                        </span>
+                        <div className="flex-1 h-px bg-sky-200" />
                       </div>
                     )}
-                    <Card className="p-4">
+                    <Card className="p-4 border-gray-200 hover:border-gray-300 transition-colors">
                       <div className="flex items-start gap-3">
-                        <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-lg flex-shrink-0">
-                          📢
+                        <div className="w-9 h-9 rounded-lg bg-sky-50 flex items-center justify-center text-base flex-shrink-0">
+                          {selectedMeta.icon || "📢"}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <span className="text-sm text-gray-500">
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span className="text-xs text-gray-500 tabular-nums">
                               {formatDate(msg.createdAt)}
                             </span>
                           </div>
-                          <p className="text-gray-900 whitespace-pre-wrap">{msg.content}</p>
+                          {msg.content && (
+                            <p className="text-[15px] text-gray-900 whitespace-pre-wrap leading-relaxed">
+                              {msg.content}
+                            </p>
+                          )}
                           {msg.imagesList && msg.imagesList.length > 0 && (
-                            <div className="mt-2 flex flex-wrap gap-2">
+                            <div className="mt-2.5 flex flex-wrap gap-2">
                               {msg.imagesList.map((img) => (
                                 <div
                                   key={img.imageKey}
-                                  className="bg-gray-100 rounded px-2 py-1 text-xs text-gray-600"
+                                  className="inline-flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-md px-2.5 py-1.5 text-xs text-gray-600"
                                 >
-                                  {img.ocrText || "[图片]"}
+                                  <ImageIcon className="w-3 h-3 text-gray-400" />
+                                  <span className="line-clamp-1 max-w-[260px]">
+                                    {img.ocrText || "[图片]"}
+                                  </span>
                                 </div>
                               ))}
                             </div>
@@ -408,10 +579,33 @@ export default function ZhijianPage() {
             </div>
           </div>
         ) : (
-          <div className="flex items-center justify-center h-full text-gray-400">
-            <div className="text-center">
-              <div className="text-4xl mb-2">📖</div>
-              <p className="text-sm">选择左侧频道查看消息</p>
+          <div className="flex items-center justify-center h-full">
+            <div className="text-center max-w-sm">
+              <div className="w-16 h-16 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                {sortedBadges.length > 0 ? (
+                  <MessageSquare className="w-8 h-8 text-gray-400" />
+                ) : (
+                  <Rss className="w-8 h-8 text-gray-400" />
+                )}
+              </div>
+              <h3 className="text-base font-semibold text-gray-900 mb-1.5">
+                {sortedBadges.length > 0
+                  ? "选择一个频道开始阅读"
+                  : "还没有订阅频道"}
+              </h3>
+              <p className="text-sm text-gray-500 mb-5">
+                {sortedBadges.length > 0
+                  ? "从左侧列表选择频道，查看实时消息"
+                  : "订阅频道后即可查看最新消息"}
+              </p>
+              {sortedBadges.length === 0 && (
+                <Link href="/channels">
+                  <Button size="sm" className="gap-1.5">
+                    去订阅
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </Button>
+                </Link>
+              )}
             </div>
           </div>
         )}

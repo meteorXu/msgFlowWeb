@@ -30,6 +30,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
       return NextResponse.json({ error: "Not subscribed to this channel" }, { status: 403 });
     }
 
+    // Channel meta for the page header (icon, name, description).
+    // Cheap read on a single indexed row — included in the same round trip
+    // so the client doesn't need a second fetch.
+    const channelPromise = prisma.channel.findUnique({
+      where: { id: channelId },
+      select: { name: true, icon: true, description: true },
+    });
+
     // Only compute total on the first page; subsequent pages use hasMore from length
     const messagesPromise = prisma.message.findMany({
       where: { channelId },
@@ -43,15 +51,22 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
       },
     });
 
-    const [messages, total] =
+    const [messages, total, channel] =
       page === 1
-        ? await Promise.all([messagesPromise, prisma.message.count({ where: { channelId } })])
-        : [await messagesPromise, null as number | null];
+        ? await Promise.all([
+            messagesPromise,
+            prisma.message.count({ where: { channelId } }),
+            channelPromise,
+          ])
+        : [await messagesPromise, null as number | null, await channelPromise];
 
     const hasMore =
       total !== null ? page * pageSize < total : messages.length === pageSize;
 
     return NextResponse.json({
+      channel: channel
+        ? { name: channel.name, icon: channel.icon, description: channel.description }
+        : null,
       messages: messages.map((m) => ({
         id: m.id,
         content: m.content,

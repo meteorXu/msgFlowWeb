@@ -16,11 +16,12 @@ export async function GET() {
 
   try {
     const rows = await prisma.$queryRaw<
-      { channelId: string; channelName: string; lastReadAt: Date | null; latestMessageAt: Date | null }[]
+      { channelId: string; channelName: string; channelIcon: string | null; lastReadAt: Date | null; latestMessageAt: Date | null }[]
     >`
       SELECT
         s."channelId",
         c.name AS "channelName",
+        c.icon AS "channelIcon",
         s."lastReadAt",
         (
           SELECT MAX(m."createdAt")
@@ -38,6 +39,7 @@ export async function GET() {
       return {
         channelId: r.channelId,
         channelName: r.channelName,
+        channelIcon: r.channelIcon,
         hasUnread,
         lastMessageAt: r.latestMessageAt?.toISOString() ?? null,
         lastReadAt: r.lastReadAt?.toISOString() ?? null,
