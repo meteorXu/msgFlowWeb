@@ -78,8 +78,7 @@ function LoginForm() {
 
   return (
     <Card className="p-8">
-      <h1 className="text-xl font-semibold text-gray-900 text-center mb-1">欢迎登录</h1>
-      <p className="text-sm text-gray-500 text-center mb-6">飞书频道订阅平台</p>
+      <h1 className="text-xl font-semibold text-gray-900 text-center mb-6">欢迎登录</h1>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
@@ -100,22 +99,6 @@ function LoginForm() {
             )}
           </div>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full h-10 border-2 border-blue-500 text-blue-600 hover:bg-blue-50"
-          onClick={() => signIn("feishu", { callbackUrl: "/dashboard" })}
-        >
-          飞书扫码登录
-        </Button>
-        <div className="relative py-2">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-gray-200" />
-          </div>
-          <div className="relative flex justify-center text-sm">
-            <span className="px-2 bg-white text-gray-500">或使用邮箱登录</span>
-          </div>
-        </div>
         <div className="space-y-2">
           <Label htmlFor="email">邮箱</Label>
           <Input
