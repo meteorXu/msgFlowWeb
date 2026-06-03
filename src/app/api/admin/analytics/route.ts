@@ -1,25 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { verifyAdminToken } from "@/lib/admin-auth";
 
 export const dynamic = "force-dynamic";
 
 // GET /api/admin/analytics
 // Returns aggregated page view + action stats over the last `days` days (default 7).
 export async function GET(req: NextRequest) {
-  const session = await auth();
-  if (!session?.user) {
+  const adminId = await verifyAdminToken();
+  if (!adminId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  // require admin role (mirrors /api/admin/* check pattern)
-  const admin = await prisma.admin.findUnique({
-    where: { id: session.user.id },
-  });
-  // Also allow direct session.role check for admin layout pages
-  // (Admin model is separate from User model; in this codebase admin login
-  //  uses Admin model. Layout pages call this for convenience.)
-  if (!admin && (session.user as any).role !== "admin") {
-    return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 
   const days = Math.max(1, Math.min(90, Number(req.nextUrl.searchParams.get("days") ?? 7)));
