@@ -16,7 +16,14 @@ export async function GET() {
 
   try {
     const rows = await prisma.$queryRaw<
-      { channelId: string; channelName: string; channelIcon: string | null; lastReadAt: Date | null; latestMessageAt: Date | null }[]
+      {
+        channelId: string;
+        channelName: string;
+        channelIcon: string | null;
+        lastReadAt: Date | null;
+        latestMessageAt: Date | null;
+        isStarred: boolean;
+      }[]
     >`
       SELECT
         s."channelId",
@@ -27,9 +34,12 @@ export async function GET() {
           SELECT MAX(m."createdAt")
           FROM "Message" m
           WHERE m."channelId" = s."channelId"
-        ) AS "latestMessageAt"
+        ) AS "latestMessageAt",
+        (cs."userId" IS NOT NULL) AS "isStarred"
       FROM "Subscription" s
       JOIN "Channel" c ON c.id = s."channelId"
+      LEFT JOIN "ChannelStar" cs
+        ON cs."userId" = s."userId" AND cs."channelId" = s."channelId"
       WHERE s."userId" = ${userId}
     `;
 
@@ -41,6 +51,7 @@ export async function GET() {
         channelName: r.channelName,
         channelIcon: r.channelIcon,
         hasUnread,
+        isStarred: r.isStarred,
         lastMessageAt: r.latestMessageAt?.toISOString() ?? null,
         lastReadAt: r.lastReadAt?.toISOString() ?? null,
       };
