@@ -13,7 +13,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-// Render the date in the site timezone (Asia/Shanghai) so the masthead
+// Render the date in the site timezone (Asia/Shanghai) so the subheader
 // shows the correct day regardless of the server's UTC offset.
 const SITE_TZ = "Asia/Shanghai";
 const ISSUE_DATE = new Date().toLocaleDateString("zh-CN", {
@@ -54,33 +54,15 @@ export default async function AdminDashboardPage() {
 
   return (
     <div className="w-full bg-paper text-ink">
-      {/* Masthead */}
-      <header className="border-b-2 border-ink pb-4 mb-6">
-        <div className="flex items-end justify-between mb-3">
-          <div className="flex items-baseline gap-3">
-            <span className="text-ft-red font-display italic text-2xl font-black leading-none">
-              The
-            </span>
-            <h1 className="font-serif-cn text-5xl md:text-6xl font-black tracking-tight leading-none">
-              编辑部
-            </h1>
-            <span className="font-display italic text-ft-red text-2xl font-black leading-none">
-              Desk
-            </span>
-          </div>
-          <p className="font-serif-cn text-xs text-ink-mute hidden sm:block">
-            {ISSUE_DATE}
-          </p>
-        </div>
-        <div className="flex items-center justify-between border-t border-b border-ink py-2">
-          <p className="font-serif-cn text-sm text-ink-soft">
-            系统总览 · 全站关键数据与人员
-          </p>
-          <p className="font-mono text-[11px] text-ink-mute uppercase tracking-wider">
-            Admin · v0.1
-          </p>
-        </div>
-      </header>
+      {/* Page subheader (layout provides the top brand + nav) */}
+      <div className="flex items-end justify-between mb-6 border-b-2 border-ink pb-3">
+        <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
+          系统总览
+        </h1>
+        <p className="font-serif-cn text-xs text-ink-mute hidden sm:block">
+          {ISSUE_DATE}
+        </p>
+      </div>
 
       {/* Dateline stats — 4 columns divided by vertical rules */}
       <section className="mb-10 grid grid-cols-2 lg:grid-cols-4 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
