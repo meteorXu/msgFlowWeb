@@ -25,17 +25,6 @@ interface Subscription {
   expiresAt: string | null;
 }
 
-const TODAY = new Date();
-const VOLUME_NO = `Vol. ${String(TODAY.getFullYear()).slice(-2)} · No. ${Math.floor(
-  (TODAY.getTime() - new Date(TODAY.getFullYear(), 0, 0).getTime()) / 86400000
-)}`;
-const ISSUE_DATE = TODAY.toLocaleDateString("zh-CN", {
-  year: "numeric",
-  month: "long",
-  day: "numeric",
-  weekday: "long",
-});
-
 export default function ChannelsPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
@@ -166,39 +155,6 @@ export default function ChannelsPage() {
 
   return (
     <div className="w-full bg-paper text-ink">
-      {/* ============ MASTHEAD ============ */}
-      <header className="border-b-2 border-ink pb-4 mb-6">
-        <div className="flex items-end justify-between mb-3">
-          <div className="flex items-baseline gap-3">
-            <span className="text-ft-red font-display italic text-2xl font-black leading-none">
-              The
-            </span>
-            <h1 className="font-serif-cn text-5xl md:text-6xl font-black tracking-tight leading-none">
-              海鲸 · Whale
-            </h1>
-            <span className="font-display italic text-ft-red text-2xl font-black leading-none">
-              Times
-            </span>
-          </div>
-          <div className="text-right hidden sm:block">
-            <p className="font-serif-cn text-xs text-ink-mute">{ISSUE_DATE}</p>
-            <p className="font-mono text-[10px] tracking-widest text-ink-pale uppercase mt-0.5">
-              {VOLUME_NO}
-            </p>
-          </div>
-        </div>
-
-        {/* strapline under masthead */}
-        <div className="flex items-center justify-between border-t border-b border-ink py-2">
-          <p className="font-serif-cn text-sm text-ink-soft">
-            精选大V内容，第一时间获取有价值信息
-          </p>
-          <p className="font-mono text-[11px] text-ink-mute uppercase tracking-wider">
-            Channels · 探索 · 订阅
-          </p>
-        </div>
-      </header>
-
       {/* ============ POINTS RIBBON (editorial-style dateline) ============ */}
       <section className="mb-10 grid grid-cols-1 md:grid-cols-3 border-y border-ink divide-y md:divide-y-0 md:divide-x divide-ink">
         <div className="py-5 md:py-6 md:px-6 first:md:pl-0 last:md:pr-0">
