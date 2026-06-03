@@ -15,9 +15,28 @@ export async function DELETE(req: NextRequest) {
       return new Response("Invalid request", { status: 400 });
     }
 
-    await prisma.subscription.delete({
+    const subscription = await prisma.subscription.findUnique({
       where: { id: subscriptionId },
+      select: { userId: true, channelId: true },
     });
+
+    if (!subscription) {
+      return new Response("Subscription not found", { status: 404 });
+    }
+
+    // Drop the star (if any) atomically with the subscription so the
+    // user's sidebar "常用" section doesn't keep a stale entry.
+    await prisma.$transaction([
+      prisma.channelStar.deleteMany({
+        where: {
+          userId: subscription.userId,
+          channelId: subscription.channelId,
+        },
+      }),
+      prisma.subscription.delete({
+        where: { id: subscriptionId },
+      }),
+    ]);
 
     return Response.json({ success: true });
   } catch (error) {

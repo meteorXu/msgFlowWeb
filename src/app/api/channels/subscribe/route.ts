@@ -38,6 +38,11 @@ export async function DELETE(req: Request) {
     }
 
     await prisma.$transaction(async (tx) => {
+      // Clean up the star so the sidebar "常用" section doesn't keep
+      // a stale entry for a channel the user just left.
+      await tx.channelStar.deleteMany({
+        where: { userId: session.user.id, channelId },
+      });
       await tx.subscription.delete({
         where: { id: subscription.id },
       });

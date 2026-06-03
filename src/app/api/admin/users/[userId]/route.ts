@@ -108,6 +108,10 @@ export async function PUT(
           await prisma.subscription.deleteMany({
             where: { userId, channelId },
           });
+          // Drop the star too, mirroring the user-facing unsubscribe path.
+          await prisma.channelStar.deleteMany({
+            where: { userId, channelId },
+          });
         }
       }
     }
