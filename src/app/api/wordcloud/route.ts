@@ -163,29 +163,16 @@ async function recomputeAndPersist(): Promise<{ word: string; count: number }[] 
 }
 
 // In-flight dedup: if a recompute is already running, callers share the
-// same promise instead of triggering N parallel recomputes.
+// same promise instead of triggering N parallel recomputes. (Only useful
+// within a single warm lambda instance — Vercel resets module state on
+// cold start, but the dedup still helps during traffic bursts.)
 let inflight: Promise<{ word: string; count: number }[] | null> | null = null;
 
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 min — recent enough to feel live
-const RECOMPUTE_COOLDOWN_MS = 30 * 1000; // at most one background recompute per 30s
-
-let lastRecomputeStartedAt = 0;
-
-function scheduleBackgroundRecompute(): void {
-  const now = Date.now();
-  if (now - lastRecomputeStartedAt < RECOMPUTE_COOLDOWN_MS) return;
-  if (inflight) return;
-  lastRecomputeStartedAt = now;
-  inflight = recomputeAndPersist()
-    .catch((e) => {
-      console.error("WordCloud background recompute failed:", e);
-      return null;
-    })
-    .finally(() => {
-      inflight = null;
-    });
-  // Don't await — fire and forget.
-}
+// 1-min TTL. The /api/cron/wordcloud Vercel cron (Hobby plan limit: once
+// per day) is too infrequent to keep the cache fresh, so the GET handler
+// is the primary refresh path: any visitor after the TTL triggers a
+// sync recompute (1-3s on a busy day) and is the new cache holder.
+const CACHE_TTL_MS = 60 * 1000;
 
 export async function GET() {
   try {
@@ -220,8 +207,21 @@ export async function GET() {
     // Cache exists but is stale: serve stale immediately + kick off a
     // deduped background recompute. Next visitor after it finishes
     // gets fresh data within CACHE_TTL_MS.
+    if (cloudEntry && updatedAtEntry && !inflight) {
+      // Best-effort fire-and-forget. Vercel may terminate the lambda
+      // after the response, in which case the next visitor's stale
+      // request will fall through to the sync recompute path below.
+      inflight = recomputeAndPersist()
+        .catch((e) => {
+          console.error("WordCloud background recompute failed:", e);
+          return null;
+        })
+        .finally(() => {
+          inflight = null;
+        });
+    }
+
     if (cloudEntry && updatedAtEntry) {
-      scheduleBackgroundRecompute();
       return NextResponse.json(
         {
           words: JSON.parse(cloudEntry.value),
@@ -231,22 +231,42 @@ export async function GET() {
         },
         {
           headers: {
-            // Don't let the CDN pin stale data — let it re-validate.
-            "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60",
+            "Cache-Control": "no-store",
           },
         }
       );
     }
 
-    // No cache at all (first request of the day, or after a wipe):
-    // recompute synchronously so the first visitor gets real data.
-    const words = await recomputeAndPersist();
+    // No cache at all (first request of the day, or after a wipe),
+    // OR the previous background recompute is still running. We can't
+    // dedup across cold starts so the first visitor after a cold start
+    // blocks for the full recompute. Subsequent visitors share inflight.
+    if (inflight) {
+      const words = await inflight;
+      const updatedAtEntryFresh = await prisma.systemSettings.findUnique({
+        where: { key: "word_cloud_updated_at" },
+      });
+      return NextResponse.json(
+        {
+          words: words ?? [],
+          updatedAt: updatedAtEntryFresh?.value ?? new Date().toISOString(),
+          cached: words != null,
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store",
+          },
+        }
+      );
+    }
+
+    const fresh = await recomputeAndPersist();
     const nowIso = new Date().toISOString();
     return NextResponse.json(
-      { words: words ?? [], updatedAt: nowIso, cached: false },
+      { words: fresh ?? [], updatedAt: nowIso, cached: false },
       {
         headers: {
-          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+          "Cache-Control": "no-store",
         },
       }
     );
