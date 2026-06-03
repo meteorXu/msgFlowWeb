@@ -9,6 +9,7 @@ import { MessageSquare, Sparkles, ArrowRight, User } from "lucide-react";
 import { ChevronRight } from "lucide-react";
 import DashboardWidgets from "./widgets";
 import RecentMessages from "./recent-messages";
+import HeroBanner from "./hero-banner";
 
 export const dynamic = "force-dynamic";
 
@@ -19,32 +20,41 @@ export default async function DashboardPage() {
   // Server side: only the small, user-specific reads.
   // Heavy reads (recent messages, stock temp, wordcloud) are now
   // client-side via SWR so the server can return the shell immediately.
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: {
-      id: true,
-      email: true,
-      points: true,
-      subscriptions: {
-        select: {
-          channelId: true,
-          channel: {
-            select: {
-              id: true,
-              name: true,
-              description: true,
-              icon: true,
+  const [user, activeChannelCount] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: {
+        id: true,
+        email: true,
+        points: true,
+        subscriptions: {
+          select: {
+            channelId: true,
+            channel: {
+              select: {
+                id: true,
+                name: true,
+                description: true,
+                icon: true,
+              },
             },
           },
         },
       },
-    },
-  });
+    }),
+    prisma.channel.count({ where: { isActive: true } }),
+  ]);
 
   if (!user) redirect("/login");
 
   return (
     <div className="w-full space-y-8">
+      {/* Onboarding hero — only for new users (0 subscriptions).
+          Auto-dismisses on first subscription; can be closed manually. */}
+      {user.subscriptions.length === 0 && (
+        <HeroBanner channelCount={activeChannelCount} />
+      )}
+
       {/* Welcome Section */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
@@ -78,7 +88,7 @@ export default async function DashboardPage() {
         <Link href="/channels">
           <Button variant="outline" className="w-full h-12 text-base gap-2" size="lg">
             <MessageSquare className="w-4 h-4" />
-            浏览频道
+            选择关注的频道
             <ArrowRight className="w-4 h-4 ml-auto" />
           </Button>
         </Link>
