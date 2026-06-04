@@ -14,6 +14,7 @@ export async function GET() {
         description: string | null;
         icon: string | null;
         monthlyCost: number;
+        weight: number;
         isActive: boolean;
         subscriberCount: bigint;
         latestMessageAt: Date | null;
@@ -25,12 +26,13 @@ export async function GET() {
         c.description,
         c.icon,
         c."monthlyCost",
+        c.weight,
         c."isActive",
         (SELECT COUNT(*) FROM "Subscription" s WHERE s."channelId" = c.id) AS "subscriberCount",
         (SELECT MAX(m."createdAt") FROM "Message" m WHERE m."channelId" = c.id) AS "latestMessageAt"
       FROM "Channel" c
       WHERE c."isActive" = true
-      ORDER BY c."createdAt" DESC
+      ORDER BY c.weight DESC, c."createdAt" ASC
     `;
 
     const result = rows.map((r) => ({
@@ -39,6 +41,7 @@ export async function GET() {
       description: r.description,
       icon: r.icon,
       monthlyCost: r.monthlyCost,
+      weight: r.weight,
       isActive: r.isActive,
       subscriberCount: Number(r.subscriberCount),
       latestMessageAt: r.latestMessageAt?.toISOString() ?? null,

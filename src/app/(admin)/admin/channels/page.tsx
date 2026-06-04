@@ -15,6 +15,7 @@ interface Channel {
   isActive: boolean;
   feishuChatIds: string;
   monthlyCost: number;
+  weight: number;
   initTime: string | null;
 }
 
@@ -47,6 +48,7 @@ export default function AdminChannelsPage() {
     icon: "",
     feishuChatIds: "",
     monthlyCost: 10,
+    weight: 5,
     initTime: "",
   });
   const formRef = useRef<HTMLDivElement>(null);
@@ -131,6 +133,7 @@ export default function AdminChannelsPage() {
       icon: channel.icon || "",
       feishuChatIds: channel.feishuChatIds,
       monthlyCost: channel.monthlyCost,
+      weight: channel.weight ?? 5,
       initTime: channel.initTime || "",
     });
     setShowForm(true);
@@ -138,7 +141,7 @@ export default function AdminChannelsPage() {
 
   function resetForm() {
     setEditingChannel(null);
-    setFormData({ name: "", description: "", icon: "", feishuChatIds: "", monthlyCost: 10, initTime: "" });
+    setFormData({ name: "", description: "", icon: "", feishuChatIds: "", monthlyCost: 10, weight: 5, initTime: "" });
     setShowForm(false);
   }
 
@@ -250,7 +253,7 @@ export default function AdminChannelsPage() {
               />
               <p className="font-mono text-[10px] text-ink-mute">支持JSON数组或单个ID</p>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="space-y-1.5">
                 <Label htmlFor="monthlyCost" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
                   每月费用 · Cost (积分)
@@ -265,6 +268,21 @@ export default function AdminChannelsPage() {
                   onChange={(e) => setFormData({ ...formData, monthlyCost: parseInt(e.target.value) || 0 })}
                   className="h-11 sm:h-8 md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
                 />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="weight" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                  推荐权重 · Weight
+                </Label>
+                <Input
+                  id="weight"
+                  name="weight"
+                  type="number"
+                  inputMode="numeric"
+                  value={formData.weight}
+                  onChange={(e) => setFormData({ ...formData, weight: parseInt(e.target.value) || 0 })}
+                  className="h-11 sm:h-8 md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
+                />
+                <p className="font-mono text-[10px] text-ink-mute">默认 5，越大越靠前</p>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="initTime" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
@@ -357,13 +375,16 @@ export default function AdminChannelsPage() {
                         )}
                       </div>
                     </div>
-                    {/* Price — on mobile: top-right of row 1, small; on desktop: its own column */}
+                    {/* Price + weight — on mobile: top-right of row 1; on desktop: its own column */}
                     <div className="text-right flex-shrink-0">
                       <p className="font-display text-2xl font-black leading-none text-ink">
                         {channel.monthlyCost}
                       </p>
                       <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute mt-1">
                         积分 / 月
+                      </p>
+                      <p className="font-mono text-[10px] uppercase tracking-wider text-ft-red mt-2">
+                        W {channel.weight ?? 5}
                       </p>
                       {channel.initTime && (
                         <p className="font-mono text-[10px] text-ink-pale mt-1 hidden sm:block">

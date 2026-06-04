@@ -10,7 +10,7 @@ export async function GET() {
 
   try {
     const channels = await prisma.channel.findMany({
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ weight: "desc" }, { createdAt: "asc" }],
     });
     return NextResponse.json(channels);
   } catch (error) {
@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const { name, description, icon, feishuChatIds, monthlyCost, initTime } = await req.json();
+    const { name, description, icon, feishuChatIds, monthlyCost, weight, initTime } = await req.json();
 
     if (!name || !feishuChatIds) {
       return NextResponse.json({ error: "Name and feishuChatIds are required" }, { status: 400 });
@@ -38,7 +38,8 @@ export async function POST(req: Request) {
         description: description || null,
         icon: icon || null,
         feishuChatIds,
-        monthlyCost: monthlyCost || 10,
+        monthlyCost: typeof monthlyCost === "number" ? monthlyCost : 10,
+        weight: typeof weight === "number" ? weight : 5,
         initTime: initTime || null,
       },
     });
