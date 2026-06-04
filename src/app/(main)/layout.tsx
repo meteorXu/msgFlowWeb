@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import Header from "@/components/header";
+import SiteFooter from "@/components/site-footer";
 import { TrackProvider } from "./track-provider";
 
 export default async function MainLayout({
@@ -33,11 +34,12 @@ export default async function MainLayout({
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 flex flex-col">
       <Header points={user?.points || 0} email={user?.email} name={user?.name ?? null} />
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
         <TrackProvider>{children}</TrackProvider>
       </main>
+      <SiteFooter />
     </div>
   );
 }
