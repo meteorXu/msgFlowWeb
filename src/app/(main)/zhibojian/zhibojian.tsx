@@ -13,7 +13,6 @@ import {
   X,
   Rss,
   MessageSquare,
-  Image as ImageIcon,
   ChevronRight,
   Star,
 } from "lucide-react";
@@ -592,7 +591,7 @@ export default function ZhijianPage() {
                       <div className="flex items-center gap-3 my-3 text-xs text-sky-600">
                         <div className="flex-1 h-px bg-sky-200" />
                         <span className="font-medium px-1">
-                          以下是你上次看到的新消息
+                          以下为新消息
                         </span>
                         <div className="flex-1 h-px bg-sky-200" />
                       </div>
@@ -612,21 +611,6 @@ export default function ZhijianPage() {
                             <p className="text-[15px] text-gray-900 whitespace-pre-wrap leading-relaxed">
                               {msg.content}
                             </p>
-                          )}
-                          {msg.imagesList && msg.imagesList.length > 0 && (
-                            <div className="mt-2.5 flex flex-wrap gap-2">
-                              {msg.imagesList.map((img) => (
-                                <div
-                                  key={img.imageKey}
-                                  className="inline-flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-md px-2.5 py-1.5 text-xs text-gray-600"
-                                >
-                                  <ImageIcon className="w-3 h-3 text-gray-400" />
-                                  <span className="line-clamp-1 max-w-[260px]">
-                                    {img.ocrText || "[图片]"}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
                           )}
                         </div>
                       </div>
