@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import useSWR from "swr";
 import { Card } from "@/components/ui/card";
 import { Loader2, TrendingUp, TrendingDown, Minus, Sparkles, ArrowUpRight } from "lucide-react";
 import {
@@ -15,6 +16,7 @@ import {
 } from "recharts";
 import stockNamesData from "../../../../stock_names.json";
 import { trackAction } from "@/lib/track";
+import { sleep, jitterMs } from "@/lib/jitterFetch";
 
 interface StockData {
   temperature: number;
@@ -27,12 +29,27 @@ interface StockData {
   limitDown: number;
   limitDownNonST: number;
   buckets: Record<string, number>;
+  updatedAt?: string;
 }
 
 interface WordCloudItem {
   word: string;
   count: number;
 }
+
+interface WordCloudResponse {
+  words: WordCloudItem[];
+  updatedAt: string;
+  cached?: boolean;
+  stale?: boolean;
+}
+
+const swrFetcher = async (url: string) => {
+  await sleep(jitterMs(0, 1000));
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+  return res.json();
+};
 
 const BUCKET_LABELS: Record<string, string> = {
   ge10: "≥10%",
@@ -85,26 +102,33 @@ function getBarColor(label: string): string {
 }
 
 export default function DashboardWidgets() {
-  const [stockData, setStockData] = useState<StockData | null>(null);
-  const [wordCloud, setWordCloud] = useState<WordCloudItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  // SWR with 60s polling — matches the server-side wordcloud cache TTL so
+  // each new request has a chance of hitting fresh data, and the stock
+  // temperature chart keeps ticking as the market moves.
+  const { data: stockRaw, isLoading: stockLoading } = useSWR<StockData>(
+    "/api/stock/temperature",
+    swrFetcher,
+    {
+      refreshInterval: 60_000,
+      revalidateOnFocus: true,
+      dedupingInterval: 5_000,
+    }
+  );
 
-  useEffect(() => {
-    fetch("/api/stock/temperature")
-      .then((res) => res.json())
-      .then((data) => {
-        setStockData(data);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
+  const { data: cloudRaw, isLoading: cloudLoading } = useSWR<WordCloudResponse>(
+    "/api/wordcloud",
+    swrFetcher,
+    {
+      refreshInterval: 60_000,
+      revalidateOnFocus: true,
+      dedupingInterval: 5_000,
+    }
+  );
 
-    fetch("/api/wordcloud")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.words) setWordCloud(data.words);
-      })
-      .catch(() => {});
-  }, []);
+  const stockData = stockRaw ?? null;
+  const wordCloud = cloudRaw?.words ?? [];
+  const loading = stockLoading || cloudLoading;
+  const cloudUpdatedAt = cloudRaw?.updatedAt;
 
   const getTempColor = (temp: number) => {
     if (temp > 65) return "from-red-500 to-orange-500";
@@ -257,6 +281,11 @@ export default function DashboardWidgets() {
             </div>
             <p className="text-[11px] text-ink-mute font-mono uppercase tracking-widest">
               Today · Top {wordCloud.length || 20}
+              {cloudUpdatedAt && (
+                <span className="ml-2 normal-case tracking-normal">
+                  · {formatDateTime(cloudUpdatedAt)}
+                </span>
+              )}
             </p>
           </div>
           {wordCloud.length > 0 && (
@@ -271,9 +300,13 @@ export default function DashboardWidgets() {
           )}
         </div>
 
-        {wordCloud.length === 0 ? (
+        {cloudLoading && wordCloud.length === 0 ? (
           <div className="flex items-center justify-center h-44">
             <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
+          </div>
+        ) : wordCloud.length === 0 ? (
+          <div className="flex items-center justify-center h-44 text-sm text-gray-400">
+            今日暂无词汇数据
           </div>
         ) : (
           <div key={cloudKey}>
