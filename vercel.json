@@ -13,6 +13,15 @@
     },
     "src/app/api/cron/wordcloud/route.ts": {
       "maxDuration": 60
+    },
+    "src/app/api/cron/brief/route.ts": {
+      "maxDuration": 60
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/brief",
+      "schedule": "30 0 * * 1-5"
+    }
+  ]
 }

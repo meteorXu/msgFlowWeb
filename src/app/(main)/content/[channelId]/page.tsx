@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { MessageSquare, ArrowLeft, ExternalLink } from "lucide-react";
+import { MessageSquare, ArrowLeft, ExternalLink, TrendingUp, Loader2 } from "lucide-react";
 
 interface Channel {
   id: string;
@@ -37,6 +37,7 @@ export default function ContentPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<"messages" | "thesis">("messages");
 
   useEffect(() => {
     if (!channelId) return;
@@ -120,6 +121,40 @@ export default function ContentPage() {
         )}
       </div>
 
+      {/* Tabs */}
+      <div className="border-b border-gray-200">
+        <nav className="flex gap-1" aria-label="tabs">
+          <button
+            type="button"
+            onClick={() => setTab("messages")}
+            aria-current={tab === "messages" ? "page" : undefined}
+            className={`inline-flex items-center gap-1.5 px-4 h-10 text-sm font-medium border-b-2 transition-colors ${
+              tab === "messages"
+                ? "border-sky-600 text-sky-700"
+                : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            消息流
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("thesis")}
+            aria-current={tab === "thesis" ? "page" : undefined}
+            className={`inline-flex items-center gap-1.5 px-4 h-10 text-sm font-medium border-b-2 transition-colors ${
+              tab === "thesis"
+                ? "border-sky-600 text-sky-700"
+                : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
+            }`}
+          >
+            <TrendingUp className="w-4 h-4" />
+            近期核心标的
+          </button>
+        </nav>
+      </div>
+
+      {tab === "messages" ? (
+        <>
       {/* Messages */}
       {messages.length === 0 ? (
         <Card className="p-12 text-center">
@@ -153,6 +188,109 @@ export default function ContentPage() {
           ))}
         </div>
       )}
+        </>
+      ) : (
+        <ThesisPanel channelId={channelId} />
+      )}
+    </div>
+  );
+}
+
+// -------- Thesis Tab --------
+
+interface StockMention {
+  name: string;
+  count: number;
+  messages: { id: string; content: string; createdAt: string }[];
+}
+
+interface ThesisResult {
+  channelId: string;
+  channelName: string;
+  windowDays: number;
+  totalMessages: number;
+  topStocks: StockMention[];
+  generatedAt: string;
+}
+
+function ThesisPanel({ channelId }: { channelId: string }) {
+  const [data, setData] = useState<ThesisResult | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/kol/${channelId}/thesis?days=7&top=10`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json: ThesisResult = await res.json();
+        if (!cancelled) setData(json);
+      } catch (e) {
+        console.error("thesis fetch failed:", e);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [channelId]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
+      </div>
+    );
+  }
+
+  if (!data || data.topStocks.length === 0) {
+    return (
+      <Card className="p-12 text-center">
+        <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+          <TrendingUp className="w-7 h-7 text-gray-400" />
+        </div>
+        <h3 className="text-base font-medium text-gray-900 mb-1">该 KOL 近期未提及具体标的</h3>
+        <p className="text-sm text-gray-500">
+          字典覆盖 2000+ A 股名称,若未出现说明确实没聊到具体股票
+        </p>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <span>窗口:近 {data.windowDays} 天</span>
+        <span>·</span>
+        <span>共 {data.totalMessages.toLocaleString()} 条消息</span>
+        <span>·</span>
+        <span>Top {data.topStocks.length} 标的</span>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {data.topStocks.map((s) => (
+          <Card key={s.name} className="p-4">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-gray-900">{s.name}</span>
+                <Badge variant="secondary" className="text-xs">
+                  提及 {s.count} 次
+                </Badge>
+              </div>
+            </div>
+            <div className="space-y-2">
+              {s.messages.map((m) => (
+                <div key={m.id} className="text-sm text-gray-700 border-l-2 border-sky-200 pl-3 py-1">
+                  <p className="line-clamp-3">{m.content}</p>
+                  <p className="text-xs text-gray-400 mt-1">
+                    {new Date(m.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </Card>
+        ))}
+      </div>
     </div>
   );
 }

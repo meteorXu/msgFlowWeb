@@ -10,6 +10,7 @@ import { ChevronRight } from "lucide-react";
 import DashboardWidgets from "./widgets";
 import RecentMessages from "./recent-messages";
 import HeroBanner from "./hero-banner";
+import TodayHighlights from "./today-highlights";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +76,9 @@ export default async function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <DashboardWidgets />
       </div>
+
+      {/* 今日必看 5 条(KOL 标记词,client-side) */}
+      <TodayHighlights />
 
       {/* Action Buttons */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
