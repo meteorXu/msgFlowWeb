@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { Users, Edit2, Check, X, Trash2, ChevronDown, ChevronUp, FileText, Power } from "lucide-react";
+import { Users, Edit2, Check, X, Trash2, ChevronDown, ChevronUp, FileText, Power, ShieldCheck } from "lucide-react";
 
 interface Subscription {
   id: string;
@@ -22,6 +22,7 @@ interface User {
   inviteCode: string;
   createdAt: string;
   isActive: boolean;
+  isVip: boolean;
   subscriptions: { id: string; channelId: string }[];
   invitedCount: number;
   subscriptionDetails?: Subscription[];
@@ -236,6 +237,12 @@ export default function AdminUsersPage() {
                         {!user.isActive && (
                           <span className="font-mono text-[10px] uppercase tracking-widest text-ft-red border border-ft-red/40 px-1.5 py-0.5 flex-shrink-0">
                             Disabled
+                          </span>
+                        )}
+                        {user.isVip && user.isActive && (
+                          <span className="font-mono text-[10px] uppercase tracking-widest text-emerald-700 border border-emerald-600/50 bg-emerald-50 px-1.5 py-0.5 flex-shrink-0 inline-flex items-center gap-1">
+                            <ShieldCheck className="w-2.5 h-2.5" />
+                            VIP
                           </span>
                         )}
                       </div>

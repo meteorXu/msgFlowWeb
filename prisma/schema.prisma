@@ -24,6 +24,9 @@ model User {
   isActive              Boolean         @default(true) // admin can disable
   inviteRewardClaimed   Boolean         @default(false) // invite reward paid out?
   inviteRewardClaimedAt DateTime? // when — used for 24h rate window
+  isVip                 Boolean         @default(false) // 智库 VIP 通行;启用后可访问 /research,不需逐频道订阅
+  vipExpiresAt          DateTime? // null = 永久;非空 = 到期后自动失效(由 jwt TTL 校验)
+  vipGrantedAt          DateTime? // admin 授予时间,审计用
   subscriptions         Subscription[]
   channelStars          ChannelStar[]
   pointsHistory         PointsHistory[]

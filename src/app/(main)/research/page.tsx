@@ -1,21 +1,21 @@
-"use client";
+/**
+ * /(main)/research - 智库专栏(VIP 限定)。
+ *
+ * 设计目标:
+ * - 鉴权:必须登录(由 (main)/layout 强制)
+ * - VIP gate:非 VIP 用户看到"开通 VIP"提示,VIP 用户看到频道列表
+ * - 服务端渲染(原 client 组件改 server component),减少 hydration 开销
+ * - 默认无需逐频道订阅(VIP 通行)
+ *
+ * 数据:src/lib/research-channels.ts(与 /api/channels/research 同源)
+ */
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
+import { auth } from "@/lib/auth";
+import { listResearchChannels } from "@/lib/research-channels";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { BookMarked, ArrowRight, Library } from "lucide-react";
-
-interface Channel {
-  id: string;
-  name: string;
-  description: string | null;
-  icon: string | null;
-  monthlyCost: number;
-  isActive: boolean;
-  subscriberCount?: number;
-  latestMessageAt?: string | null;
-}
+import { BookMarked, ArrowRight, Library, ShieldCheck, Sparkles } from "lucide-react";
+import Link from "next/link";
 
 const PALETTES = [
   { from: "from-slate-500/20", to: "to-zinc-400/10", ring: "ring-slate-500/30", text: "text-slate-700" },
@@ -30,53 +30,110 @@ function pickPalette(id: string) {
   return PALETTES[h % PALETTES.length];
 }
 
-export default function ResearchPage() {
-  const [channels, setChannels] = useState<Channel[]>([]);
-  const [loading, setLoading] = useState(true);
+function formatMetaDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return d.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
-  useEffect(() => {
-    fetchData();
-  }, []);
+export const dynamic = "force-dynamic"; // VIP 状态变化要立即生效,不走 ISR 缓存
 
-  async function fetchData() {
-    try {
-      const res = await fetch("/api/channels/research");
-      if (res.ok) {
-        const data = await res.json();
-        setChannels(data);
-      }
-    } catch (error) {
-      console.error("Failed to fetch research channels:", error);
-    } finally {
-      setLoading(false);
-    }
+export default async function ResearchPage() {
+  const session = await auth();
+  // (main)/layout 已经把未登录用户重定向到 /login,这里 session 一定存在
+  const isVip = session?.user?.isVip === true;
+
+  if (!isVip) {
+    return <VipGate />;
   }
 
-  function formatMetaDate(iso: string | null | undefined): string {
-    if (!iso) return "—";
-    const d = new Date(iso);
-    return d.toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  }
+  const channels = await listResearchChannels();
+  return <ResearchList channels={channels} />;
+}
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-24">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-8 h-8 border-2 border-muted border-t-foreground rounded-full animate-spin" />
-          <p className="text-sm text-muted-foreground">加载中...</p>
+function VipGate() {
+  return (
+    <div className="w-full max-w-3xl mx-auto">
+      {/* HERO — VIP 标识 + 价值主张 */}
+      <div className="relative overflow-hidden rounded-2xl border border-primary/20 p-8 md:p-10 mb-6">
+        <div className="absolute inset-0 bg-gradient-to-br from-indigo-500/10 via-violet-500/5 to-transparent" />
+        <div className="absolute -top-12 -right-12 w-48 h-48 rounded-full bg-gradient-to-br from-indigo-500/20 to-violet-500/20 blur-3xl pointer-events-none" />
+
+        <div className="relative">
+          <div className="flex items-center gap-2 mb-2">
+            <Library className="w-4 h-4 text-primary" />
+            <p className="text-xs font-medium uppercase tracking-widest text-primary">
+              智库 · Research
+            </p>
+            <Badge variant="outline" className="ml-2 gap-1 border-primary/40 text-primary">
+              <ShieldCheck className="w-3 h-3" />
+              VIP 限定
+            </Badge>
+          </div>
+          <h1 className="text-3xl md:text-4xl font-bold tracking-tight mb-2">
+            机构研报与市场深度
+          </h1>
+          <p className="text-sm md:text-base text-muted-foreground max-w-2xl">
+            集中查看 机构研报 / 黑火信息差 / 嗅嗅挖金 等高质量市场信息源
+            —— 5 天滚动保留,无需逐频道订阅。
+          </p>
         </div>
       </div>
-    );
-  }
 
+      {/* 价值卡 + CTA */}
+      <Card>
+        <CardHeader className="pb-2">
+          <h2 className="text-lg font-semibold flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-primary" />
+            开通智库 VIP,享以下权益
+          </h2>
+        </CardHeader>
+        <CardContent className="space-y-3 pb-6">
+          <ul className="text-sm text-muted-foreground space-y-2 leading-relaxed">
+            <li className="flex items-start gap-2">
+              <span className="text-primary font-semibold mt-0.5">·</span>
+              <span>直通 5 个机构 / 深度信息源(机构研报、黑火信息差、嗅嗅挖金 等)</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="text-primary font-semibold mt-0.5">·</span>
+              <span>无需在 /channels 单独订阅对应频道</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="text-primary font-semibold mt-0.5">·</span>
+              <span>后续将开放 LLM 聚合"今日机构聚焦 3-5 个机会"日报</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <span className="text-primary font-semibold mt-0.5">·</span>
+              <span>5 天滚动保留,过期消息不堆积(节省存储与算力)</span>
+            </li>
+          </ul>
+          <div className="pt-3 border-t border-border/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <p className="text-xs text-muted-foreground">
+              VIP 权限由管理员开通。联系 <span className="font-mono text-foreground">admin@msgflow.vip</span> 申请。
+            </p>
+            <Link
+              href="/channels"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-md text-sm font-medium border border-primary/40 text-primary hover:bg-primary/5 transition-colors whitespace-nowrap"
+            >
+              先逛逛公开频道
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function ResearchList({ channels }: { channels: Awaited<ReturnType<typeof listResearchChannels>> }) {
   return (
     <div className="w-full max-w-5xl mx-auto">
-      {/* ============ HERO ============ */}
+      {/* HERO */}
       <div className="relative overflow-hidden rounded-2xl border border-primary/20 p-8 md:p-10 mb-8">
         <div className="absolute inset-0 bg-gradient-to-br from-indigo-500/10 via-violet-500/5 to-transparent" />
         <div className="absolute -top-12 -right-12 w-48 h-48 rounded-full bg-gradient-to-br from-indigo-500/20 to-violet-500/20 blur-3xl pointer-events-none" />
@@ -87,6 +144,10 @@ export default function ResearchPage() {
             <p className="text-xs font-medium uppercase tracking-widest text-primary">
               智库 · Research
             </p>
+            <Badge variant="outline" className="ml-2 gap-1 border-primary/40 text-primary">
+              <ShieldCheck className="w-3 h-3" />
+              VIP 已开通
+            </Badge>
           </div>
           <h1 className="text-3xl md:text-4xl font-bold tracking-tight mb-2 flex items-center gap-2">
             <BookMarked className="w-7 h-7 md:w-8 md:h-8 text-primary flex-shrink-0" />
@@ -108,9 +169,7 @@ export default function ResearchPage() {
             <div>
               <span className="text-muted-foreground">聚合</span>
               <span className="ml-2 text-xl font-bold tabular-nums">
-                {channels
-                  .reduce((sum, c) => sum + (c.subscriberCount ?? 0), 0)
-                  .toLocaleString()}
+                {channels.reduce((sum, c) => sum + c.subscriberCount, 0).toLocaleString()}
                 <span className="text-sm font-normal text-muted-foreground"> 位订阅者</span>
               </span>
             </div>
@@ -118,17 +177,13 @@ export default function ResearchPage() {
         </div>
       </div>
 
-      {/* ============ EMPTY ============ */}
-      {channels.length === 0 && (
+      {channels.length === 0 ? (
         <Card>
           <CardContent className="py-16 text-center text-muted-foreground">
             暂无智库频道,请稍后再试
           </CardContent>
         </Card>
-      )}
-
-      {/* ============ LIST ============ */}
-      {channels.length > 0 && (
+      ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {channels.map((channel) => {
             const palette = pickPalette(channel.id);
@@ -156,9 +211,7 @@ export default function ResearchPage() {
                   </div>
                 </div>
                 <CardHeader className="pb-2">
-                  <h3 className="text-lg font-semibold leading-tight">
-                    {channel.name}
-                  </h3>
+                  <h3 className="text-lg font-semibold leading-tight">{channel.name}</h3>
                 </CardHeader>
                 <CardContent className="space-y-3 pb-4">
                   <p className="text-sm text-muted-foreground line-clamp-2 min-h-[2.5rem]">
@@ -167,7 +220,7 @@ export default function ResearchPage() {
                   <div className="flex items-center gap-4 text-xs text-muted-foreground">
                     <span>
                       <span className="font-semibold text-foreground tabular-nums">
-                        {(channel.subscriberCount ?? 0).toLocaleString()}
+                        {channel.subscriberCount.toLocaleString()}
                       </span>{" "}
                       订阅者
                     </span>

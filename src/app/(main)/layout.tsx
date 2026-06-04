@@ -35,7 +35,12 @@ export default async function MainLayout({
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col">
-      <Header points={user?.points || 0} email={user?.email} name={user?.name ?? null} />
+      <Header
+        points={user?.points || 0}
+        email={user?.email}
+        name={user?.name ?? null}
+        isVip={session.user.isVip === true}
+      />
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
         <TrackProvider>{children}</TrackProvider>
       </main>

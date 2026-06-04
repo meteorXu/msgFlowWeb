@@ -8,6 +8,16 @@ import { claimInviteReward } from "@/lib/inviteClaim";
 // Short enough to kick a disabled user out within this window; long enough
 // to avoid one DB hit per request.
 const ACTIVE_CHECK_TTL_MS = 60 * 1000;
+// Same TTL for isVip — admin can flip the flag and the change is picked up
+// within this window. Aligned with ACTIVE_CHECK_TTL_MS so they re-fetch
+// together (one DB hit instead of two).
+const VIP_CHECK_TTL_MS = 60 * 1000;
+
+function isVipActive(isVip: boolean | undefined, expiresAt: Date | null | undefined): boolean {
+  if (!isVip) return false;
+  if (expiresAt && expiresAt.getTime() <= Date.now()) return false;
+  return true;
+}
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   providers: [
@@ -75,9 +85,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       ) {
         const fresh = await prisma.user.findUnique({
           where: { id: token.id as string },
-          select: { isActive: true },
+          select: { isActive: true, isVip: true, vipExpiresAt: true },
         });
         token.isActive = fresh?.isActive ?? false;
+        token.isVip = isVipActive(fresh?.isVip, fresh?.vipExpiresAt);
+        token.vipExpiresAt = fresh?.vipExpiresAt?.toISOString() ?? null;
         token.activeCheckAt = now;
 
         // On the very first JWT creation (user object present), also try
@@ -103,6 +115,8 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if (session.user) {
         session.user.id = token.id as string;
         session.user.isActive = (token.isActive as boolean | undefined) ?? true;
+        session.user.isVip = (token.isVip as boolean | undefined) ?? false;
+        session.user.vipExpiresAt = (token.vipExpiresAt as string | null | undefined) ?? null;
       }
       return session;
     },

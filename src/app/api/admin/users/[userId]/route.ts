@@ -23,6 +23,9 @@ export async function GET(
         inviteCode: true,
         createdAt: true,
         isActive: true,
+        isVip: true,
+        vipExpiresAt: true,
+        vipGrantedAt: true,
         subscriptions: {
           select: { channelId: true },
         },
@@ -58,6 +61,9 @@ export async function GET(
       inviteCode: user.inviteCode,
       createdAt: user.createdAt.toISOString(),
       isActive: user.isActive,
+      isVip: user.isVip,
+      vipExpiresAt: user.vipExpiresAt?.toISOString() ?? null,
+      vipGrantedAt: user.vipGrantedAt?.toISOString() ?? null,
       invitedCount,
       channels: channelsWithStatus,
     });
@@ -78,7 +84,7 @@ export async function PUT(
 
   const { userId } = await params;
   const body = await req.json();
-  const { points, channelToggles, isActive } = body;
+  const { points, channelToggles, isActive, isVip, vipExpiresAt } = body;
 
   try {
     if (typeof points === "number") {
@@ -92,6 +98,31 @@ export async function PUT(
       await prisma.user.update({
         where: { id: userId },
         data: { isActive },
+      });
+    }
+
+    // VIP 通行开关。
+    // 开启 → 写 isVip=true + vipGrantedAt=now()(若首次)
+    // 关闭 → 写 isVip=false,保留 vipGrantedAt 作审计(不删)
+    // vipExpiresAt 允许 null(永久) 或 ISO 字符串(到期自动失效)
+    if (typeof isVip === "boolean") {
+      const updateData: { isVip: boolean; vipExpiresAt?: Date | null; vipGrantedAt?: Date } = {
+        isVip,
+      };
+      if (isVip) {
+        updateData.vipExpiresAt = vipExpiresAt ? new Date(vipExpiresAt) : null;
+        // 只在首次开通时写 vipGrantedAt,后续 re-enable 不更新
+        const existing = await prisma.user.findUnique({
+          where: { id: userId },
+          select: { vipGrantedAt: true },
+        });
+        if (!existing?.vipGrantedAt) {
+          updateData.vipGrantedAt = new Date();
+        }
+      }
+      await prisma.user.update({
+        where: { id: userId },
+        data: updateData,
       });
     }
 

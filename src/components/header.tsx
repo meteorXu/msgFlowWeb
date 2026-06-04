@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { LogOut, ChevronDown, User, Gift, Zap } from "lucide-react";
+import { LogOut, ChevronDown, User, Gift, Zap, ShieldCheck } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { cn } from "@/lib/utils";
 
@@ -13,9 +13,10 @@ interface HeaderProps {
   points: number;
   email?: string;
   name?: string | null;
+  isVip?: boolean;
 }
 
-export default function Header({ points, email, name }: HeaderProps) {
+export default function Header({ points, email, name, isVip = false }: HeaderProps) {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
 
@@ -97,13 +98,27 @@ export default function Header({ points, email, name }: HeaderProps) {
                     {/* User info */}
                     <div className="px-4 py-3 border-b border-gray-100">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 bg-sky-50 rounded-full flex items-center justify-center flex-shrink-0">
-                          <User className="w-4 h-4 text-sky-700" />
+                        <div className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${
+                          isVip ? "bg-emerald-50" : "bg-sky-50"
+                        }`}>
+                          {isVip ? (
+                            <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                          ) : (
+                            <User className="w-4 h-4 text-sky-700" />
+                          )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-gray-900 truncate">
-                            {displayName}
-                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-sm font-medium text-gray-900 truncate">
+                              {displayName}
+                            </p>
+                            {isVip && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 h-4 text-[9px] font-mono uppercase tracking-wider text-emerald-700 border border-emerald-600/50 bg-emerald-50 rounded-sm flex-shrink-0">
+                                <ShieldCheck className="w-2.5 h-2.5" />
+                                VIP
+                              </span>
+                            )}
+                          </div>
                           {name && email && (
                             <p className="text-xs text-gray-400 truncate">
                               {email}

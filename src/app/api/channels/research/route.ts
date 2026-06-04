@@ -1,55 +1,31 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/db";
+import { auth } from "@/lib/auth";
+import { listResearchChannels } from "@/lib/research-channels";
 
-export const revalidate = 30; // 同 /api/channels,30s ISR
+export const dynamic = "force-dynamic"; // 鉴权后实时返回;VIP 状态变化要立即生效
 
-// GET /api/channels/research - 列出 category="research" 的频道(智库专栏)。
-// 数据形态与 /api/channels 一致,只是多了一个 category 过滤。
+// GET /api/channels/research - 智库频道列表( VIP 限定)。
+//
+// 鉴权:
+//   - 未登录 → 401
+//   - 登录但非 VIP → 403
+//   - VIP → 200
+//
+// 鉴权靠 next-auth session(JWT 里 60s TTL 缓存 isVip),与页面侧 /research 同源。
 export async function GET() {
+  const session = await auth();
+  if (!session?.user) {
+    return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+  }
+  if (!session.user.isVip) {
+    return NextResponse.json({ error: "vip_required" }, { status: 403 });
+  }
+
   try {
-    const rows = await prisma.$queryRaw<
-      {
-        id: string;
-        name: string;
-        description: string | null;
-        icon: string | null;
-        monthlyCost: number;
-        weight: number;
-        isActive: boolean;
-        subscriberCount: bigint;
-        latestMessageAt: Date | null;
-      }[]
-    >`
-      SELECT
-        c.id,
-        c.name,
-        c.description,
-        c.icon,
-        c."monthlyCost",
-        c.weight,
-        c."isActive",
-        (SELECT COUNT(*) FROM "Subscription" s WHERE s."channelId" = c.id) AS "subscriberCount",
-        (SELECT MAX(m."createdAt") FROM "Message" m WHERE m."channelId" = c.id) AS "latestMessageAt"
-      FROM "Channel" c
-      WHERE c."isActive" = true AND c."category" = 'research'
-      ORDER BY c.weight DESC, c."createdAt" ASC
-    `;
-
-    const result = rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      description: r.description,
-      icon: r.icon,
-      monthlyCost: r.monthlyCost,
-      weight: r.weight,
-      isActive: r.isActive,
-      subscriberCount: Number(r.subscriberCount),
-      latestMessageAt: r.latestMessageAt?.toISOString() ?? null,
-    }));
-
-    return NextResponse.json(result, {
+    const channels = await listResearchChannels();
+    return NextResponse.json(channels, {
       headers: {
-        "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+        "Cache-Control": "private, no-store",
       },
     });
   } catch (error) {

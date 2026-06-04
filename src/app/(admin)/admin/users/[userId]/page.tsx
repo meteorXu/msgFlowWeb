@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { ArrowLeft, Save, Power } from "lucide-react";
+import { ArrowLeft, Save, Power, ShieldCheck, ShieldOff } from "lucide-react";
 
 interface ChannelStatus {
   channelId: string;
@@ -20,6 +20,9 @@ interface UserDetail {
   inviteCode: string;
   createdAt: string;
   isActive: boolean;
+  isVip: boolean;
+  vipExpiresAt: string | null;
+  vipGrantedAt: string | null;
   invitedCount: number;
   channels: ChannelStatus[];
 }
@@ -33,6 +36,7 @@ export default function AdminUserDetailPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [toggling, setToggling] = useState(false);
+  const [vipToggling, setVipToggling] = useState(false);
 
   useEffect(() => {
     fetchUserDetail();
@@ -131,6 +135,38 @@ export default function AdminUserDetailPage() {
     }
   }
 
+  async function handleToggleVip() {
+    if (!user) return;
+    const next = !user.isVip;
+    const confirmMsg = next
+      ? "确定要开通该用户的智库 VIP？"
+      : "确定要取消该用户的智库 VIP？取消后 1 分钟内 /research 会被拦截。";
+    if (!confirm(confirmMsg)) return;
+
+    setVipToggling(true);
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isVip: next }),
+      });
+      if (res.ok) {
+        setUser({
+          ...user,
+          isVip: next,
+          vipGrantedAt: next && !user.vipGrantedAt ? new Date().toISOString() : user.vipGrantedAt,
+        });
+        toast.success(next ? "已开通 VIP" : "已取消 VIP");
+      } else {
+        toast.error("操作失败");
+      }
+    } catch {
+      toast.error("发生错误");
+    } finally {
+      setVipToggling(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
@@ -160,7 +196,7 @@ export default function AdminUserDetailPage() {
       </header>
 
       {/* Stats dateline */}
-      <section className="mb-10 grid grid-cols-2 lg:grid-cols-4 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
+      <section className="mb-10 grid grid-cols-2 lg:grid-cols-5 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
         <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Points</p>
           <p className="font-display text-4xl md:text-5xl font-black leading-none">{user.points.toLocaleString()}</p>
@@ -182,6 +218,25 @@ export default function AdminUserDetailPage() {
             {new Date(user.createdAt).toLocaleDateString("zh-CN")}
           </p>
           <p className="font-mono text-xs text-ink-mute mt-1">{user.inviteCode}</p>
+        </div>
+        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
+            <ShieldCheck className="w-3 h-3" />
+            智库 VIP
+          </p>
+          <p
+            className={`font-display text-2xl md:text-3xl font-black leading-none ${
+              user.isVip ? "text-emerald-700" : "text-ink-mute"
+            }`}
+          >
+            {user.isVip ? "已开通" : "未开通"}
+          </p>
+          {user.isVip && user.vipGrantedAt && (
+            <p className="font-mono text-[10px] text-ink-mute mt-1">
+              {new Date(user.vipGrantedAt).toLocaleDateString("zh-CN")} 起
+              {user.vipExpiresAt ? ` · 至 ${new Date(user.vipExpiresAt).toLocaleDateString("zh-CN")}` : " · 永久"}
+            </p>
+          )}
         </div>
       </section>
 
@@ -227,18 +282,37 @@ export default function AdminUserDetailPage() {
       </div>
 
       <div className="mt-8 pt-4 border-t border-ink flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
-        <Button
-          onClick={handleToggleActive}
-          variant="outline"
-          className={`h-11 sm:h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none w-full sm:w-auto ${
-            user.isActive
-              ? "border-ink/30 text-ink-soft hover:border-ft-red hover:text-ft-red"
-              : "border-ft-red bg-ft-red text-paper hover:bg-ft-red/90 hover:border-ft-red"
-          }`}
-        >
-          <Power className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
-          {user.isActive ? "停用该用户" : "启用该用户"}
-        </Button>
+        <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 w-full sm:w-auto">
+          <Button
+            onClick={handleToggleActive}
+            variant="outline"
+            className={`h-11 sm:h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none w-full sm:w-auto ${
+              user.isActive
+                ? "border-ink/30 text-ink-soft hover:border-ft-red hover:text-ft-red"
+                : "border-ft-red bg-ft-red text-paper hover:bg-ft-red/90 hover:border-ft-red"
+            }`}
+          >
+            <Power className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
+            {user.isActive ? "停用该用户" : "启用该用户"}
+          </Button>
+          <Button
+            onClick={handleToggleVip}
+            disabled={vipToggling}
+            variant="outline"
+            className={`h-11 sm:h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none w-full sm:w-auto ${
+              user.isVip
+                ? "border-emerald-600 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-paper hover:border-emerald-600"
+                : "border-ink/30 text-ink-soft hover:border-emerald-600 hover:text-emerald-700"
+            }`}
+          >
+            {user.isVip ? (
+              <ShieldOff className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
+            ) : (
+              <ShieldCheck className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
+            )}
+            {vipToggling ? "..." : user.isVip ? "取消智库 VIP" : "开通智库 VIP"}
+          </Button>
+        </div>
         <Button
           onClick={handleSave}
           disabled={saving}
