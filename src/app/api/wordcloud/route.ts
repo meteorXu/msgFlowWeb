@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import stockNamesData from "../../../../stock_names.json";
 
@@ -95,14 +96,28 @@ async function calculateWordCloud(): Promise<{ word: string; count: number }[]> 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    // Fetch all today's messages in one query
-    const messages = await prisma.message.findMany({
-      where: {
-        createdAt: { gte: today },
-        channel: { name: { notIn: EXCLUDED_CHANNEL_NAMES } },
-      },
-      select: { content: true },
-    });
+    // Fetch all today's messages in one query, joining each row with
+    // string_agg of its successful image-OCR texts. Most 飞书 messages
+    // are screenshots with a short caption ("看图" / "如图" etc.), so
+    // scanning only `content` would just count the boilerplate and
+    // miss the actual market vocabulary living in MessageImage.ocrText.
+    const messages = await prisma.$queryRaw<
+      { content: string | null; ocrText: string | null }[]
+    >`
+      SELECT
+        m."content" AS "content",
+        (
+          SELECT string_agg(mi."ocrText", E'\n')
+          FROM "MessageImage" mi
+          WHERE mi."messageId" = m."id"
+            AND mi."ocrStatus" = 'success'
+            AND mi."ocrText" IS NOT NULL
+        ) AS "ocrText"
+      FROM "Message" m
+      JOIN "Channel" c ON c.id = m."channelId"
+      WHERE m."createdAt" >= ${today}
+        AND c."name" NOT IN (${Prisma.join(EXCLUDED_CHANNEL_NAMES)})
+    `;
 
     if (messages.length === 0) return [];
 
@@ -110,10 +125,13 @@ async function calculateWordCloud(): Promise<{ word: string; count: number }[]> 
 
     // Single pass: extract words and count
     for (const msg of messages) {
-      if (!msg.content) continue;
+      // Concatenate caption + image OCR so the real market vocabulary
+      // hidden inside screenshots gets counted too.
+      const text = [msg.content, msg.ocrText].filter(Boolean).join("\n");
+      if (!text) continue;
 
       // Extract n-grams (2-4 chars)
-      const ngrams = extractWords(msg.content);
+      const ngrams = extractWords(text);
       for (const word of ngrams) {
         if (isValidWord(word)) {
           wordCounts.set(word, (wordCounts.get(word) || 0) + 1);
@@ -121,7 +139,7 @@ async function calculateWordCloud(): Promise<{ word: string; count: number }[]> 
       }
 
       // Also scan with whitelist regex for multi-char phrases that might be missed
-      const matches = msg.content.matchAll(WHITELIST_REGEX);
+      const matches = text.matchAll(WHITELIST_REGEX);
       for (const match of matches) {
         const word = match[0];
         if (word.length >= 2 && !BLOCKLIST.has(word)) {
