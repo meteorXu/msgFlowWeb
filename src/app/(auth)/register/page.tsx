@@ -16,6 +16,7 @@ function RegisterForm() {
   const searchParams = useSearchParams();
   const inviteCode = searchParams.get("code") || "";
   const [email, setEmail] = useState("");
+  const [nickname, setNickname] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
@@ -43,7 +44,7 @@ function RegisterForm() {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, inviteCode: inviteCode || undefined }),
+        body: JSON.stringify({ email, password, nickname: nickname || undefined, inviteCode: inviteCode || undefined }),
       });
 
       let data;
@@ -89,6 +90,20 @@ function RegisterForm() {
         )}
         <div className="space-y-2">
           <EmailInput value={email} onChange={setEmail} />
+        </div>
+        <div className="space-y-2">
+          <div className="flex items-baseline justify-between">
+            <Label htmlFor="nickname">昵称</Label>
+            <span className="text-xs text-gray-400">选填</span>
+          </div>
+          <Input
+            id="nickname"
+            value={nickname}
+            onChange={(e) => setNickname(e.target.value)}
+            maxLength={20}
+            className="h-10"
+            placeholder="留空则使用邮箱前缀"
+          />
         </div>
         <div className="space-y-2">
           <Label htmlFor="password">密码</Label>

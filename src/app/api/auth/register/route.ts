@@ -19,7 +19,7 @@ function generateInviteCode(): string {
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, password, inviteCode } = await req.json();
+    const { email, password, nickname, inviteCode } = await req.json();
 
     if (!email || !password) {
       return NextResponse.json({ message: "邮箱和密码不能为空" }, { status: 400 });
@@ -27,6 +27,15 @@ export async function POST(req: NextRequest) {
 
     if (password.length < 6) {
       return NextResponse.json({ message: "密码至少需要6个字符" }, { status: 400 });
+    }
+
+    let trimmedNickname: string | null = null;
+    if (typeof nickname === "string" && nickname.trim().length > 0) {
+      const n = nickname.trim();
+      if (n.length > 20) {
+        return NextResponse.json({ message: "昵称最多20个字符" }, { status: 400 });
+      }
+      trimmedNickname = n;
     }
 
     // Reject disposable / throwaway email domains up front.
@@ -81,6 +90,7 @@ export async function POST(req: NextRequest) {
       data: {
         email,
         passwordHash,
+        name: trimmedNickname,
         inviteCode: newInviteCode,
         invitedBy: inviterId,
         points: 100,

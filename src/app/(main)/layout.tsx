@@ -23,7 +23,7 @@ export default async function MainLayout({
 
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { points: true, email: true, isActive: true },
+    select: { points: true, email: true, name: true, isActive: true },
   });
 
   // Defensive: if the JWT cache missed the disabled flag, the DB read here
@@ -34,7 +34,7 @@ export default async function MainLayout({
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <Header points={user?.points || 0} email={user?.email} />
+      <Header points={user?.points || 0} email={user?.email} name={user?.name ?? null} />
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <TrackProvider>{children}</TrackProvider>
       </main>

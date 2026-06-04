@@ -12,11 +12,16 @@ import { cn } from "@/lib/utils";
 interface HeaderProps {
   points: number;
   email?: string;
+  name?: string | null;
 }
 
-export default function Header({ points, email }: HeaderProps) {
+export default function Header({ points, email, name }: HeaderProps) {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
+
+  // Display name: 昵称 → 邮箱前缀 → "用户"
+  const emailPrefix = email ? email.split("@")[0] : "";
+  const displayName = (name && name.trim()) || emailPrefix || "用户";
 
   // Shared classes for top-level nav buttons. Mobile keeps the
   // compact h-8 / px-2.5 size; PC bumps to h-11 / px-4 + a slightly
@@ -90,8 +95,13 @@ export default function Header({ points, email }: HeaderProps) {
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium text-gray-900 truncate">
-                            {email || "用户"}
+                            {displayName}
                           </p>
+                          {name && email && (
+                            <p className="text-xs text-gray-400 truncate">
+                              {email}
+                            </p>
+                          )}
                           <p className="text-xs text-gray-500 flex items-center gap-1 mt-0.5">
                             <Zap className="w-3 h-3 text-amber-500" />
                             <span className="tabular-nums">{points}</span> 积分
