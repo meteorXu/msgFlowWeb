@@ -8,26 +8,26 @@ datasource db {
 }
 
 model User {
-  id                      String    @id @default(cuid())
-  email                   String    @unique
-  passwordHash            String?
-  name                    String?
-  points                  Int       @default(100)
-  createdAt               DateTime  @default(now())
-  inviteCode              String    @unique
-  invitedBy               String?
-  role                    String    @default("user")
-  emailVerified           DateTime? // null means not verified
-  verificationToken       String? // token for email verification
-  resetToken              String? // token for password reset
-  resetTokenExpiry        DateTime? // expiry for password reset token
-  isActive                Boolean   @default(true) // admin can disable
-  inviteRewardClaimed     Boolean   @default(false) // invite reward paid out?
-  inviteRewardClaimedAt   DateTime? // when — used for 24h rate window
-  subscriptions           Subscription[]
-  channelStars            ChannelStar[]
-  pointsHistory           PointsHistory[]
-  pageEvents              PageEvent[]
+  id                    String          @id @default(cuid())
+  email                 String          @unique
+  passwordHash          String?
+  name                  String?
+  points                Int             @default(100)
+  createdAt             DateTime        @default(now())
+  inviteCode            String          @unique
+  invitedBy             String?
+  role                  String          @default("user")
+  emailVerified         DateTime? // null means not verified
+  verificationToken     String? // token for email verification
+  resetToken            String? // token for password reset
+  resetTokenExpiry      DateTime? // expiry for password reset token
+  isActive              Boolean         @default(true) // admin can disable
+  inviteRewardClaimed   Boolean         @default(false) // invite reward paid out?
+  inviteRewardClaimedAt DateTime? // when — used for 24h rate window
+  subscriptions         Subscription[]
+  channelStars          ChannelStar[]
+  pointsHistory         PointsHistory[]
+  pageEvents            PageEvent[]
 }
 
 model Admin {
@@ -38,18 +38,19 @@ model Admin {
 }
 
 model Channel {
-  id            String    @id @default(cuid())
+  id            String         @id @default(cuid())
   name          String
   description   String?
   icon          String?
-  isActive      Boolean   @default(true)
+  isActive      Boolean        @default(true)
   feishuChatIds String
-  webhooks      String?   // JSON array of webhook URLs
-  monthlyCost   Int       @default(10)
-  weight        Int       @default(5)  // 推荐权重，值越大展示越靠前
-  initTime      String?   // 同步起始时间，格式：YYYY-MM-DD HH:MM:SS
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  webhooks      String? // JSON array of webhook URLs
+  monthlyCost   Int            @default(10)
+  weight        Int            @default(5) // 推荐权重，值越大展示越靠前
+  initTime      String? // 同步起始时间，格式：YYYY-MM-DD HH:MM:SS
+  category      String? // "research" | "kol" | "macro" | null; header 智库专栏筛选用
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
   subscriptions Subscription[]
   channelStars  ChannelStar[]
   messages      Message[]
@@ -58,14 +59,14 @@ model Channel {
 }
 
 model Subscription {
-  id           String   @id @default(cuid())
+  id           String    @id @default(cuid())
   userId       String
   channelId    String
-  subscribedAt DateTime @default(now())
+  subscribedAt DateTime  @default(now())
   expiresAt    DateTime?
-  lastReadAt   DateTime?  // 用户最后点进该频道的时间，用于badge计算
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  channel      Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  lastReadAt   DateTime? // 用户最后点进该频道的时间，用于badge计算
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel      Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
 
   @@unique([userId, channelId])
 }
@@ -85,26 +86,45 @@ model ChannelStar {
 }
 
 model Message {
-  id          String   @id @default(cuid())
+  id          String         @id @default(cuid())
   channelId   String
-  feishuMsgId String   @unique
+  feishuMsgId String         @unique
   content     String
   images      String?
   createdAt   DateTime
-  channel     Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  channel     Channel        @relation(fields: [channelId], references: [id], onDelete: Cascade)
   imagesList  MessageImage[]
+  links       MessageLink[]
 
   @@index([channelId, createdAt(sort: Desc)])
 }
 
 model MessageImage {
-  id          String   @id @default(cuid())
-  messageId   String
-  imageKey    String   @unique  // Feishu image key like "img_v3_02125_xxx"
-  ocrText     String?           // OCR识别后的文字
-  ocrStatus   String   @default("pending")  // pending/success/failed
-  createdAt   DateTime @default(now())
-  message     Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  id        String   @id @default(cuid())
+  messageId String
+  imageKey  String   @unique // Feishu image key like "img_v3_02125_xxx"
+  ocrText   String? // OCR识别后的文字
+  ocrStatus String   @default("pending") // pending/success/failed
+  createdAt DateTime @default(now())
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+}
+
+// 消息文本中包含的 URL 抓取结果(早盘 brief 信源扩展)。
+// 抓取逻辑见 sync-worker/link_fetcher.py。
+model MessageLink {
+  id            String    @id @default(cuid())
+  messageId     String
+  url           String
+  urlType       String // "youdao" | "docx" | "other"
+  extractedText String? // 抓取后提取的纯文本(你 dao 网页 body / docx 段落); 失败或 skipped 时为 null
+  fetchStatus   String // "success" | "failed" | "skipped" | "needs_password"
+  fetchedAt     DateTime? // 抓取完成时间; skipped/failed 时为 null
+  errorMessage  String?
+  createdAt     DateTime  @default(now())
+  message       Message   @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@index([urlType, fetchStatus])
 }
 
 model PointsHistory {
@@ -126,34 +146,34 @@ model SystemSettings {
 }
 
 model LLMUsage {
-  id          String   @id @default(cuid())
-  channelId   String?
-  model       String   // e.g., "gpt-4o", "claude-3-5-sonnet"
-  inputTokens Int      @default(0)
-  outputTokens Int     @default(0)
-  cost        Float    @default(0)  // 成本金额
-  callTime    DateTime @default(now())
-  channel     Channel? @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  id           String   @id @default(cuid())
+  channelId    String?
+  model        String // e.g., "gpt-4o", "claude-3-5-sonnet"
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  cost         Float    @default(0) // 成本金额
+  callTime     DateTime @default(now())
+  channel      Channel? @relation(fields: [channelId], references: [id], onDelete: SetNull)
 }
 
 model SyncLog {
-  id          String   @id @default(cuid())
-  channelId   String?
-  status      String   // "running" | "success" | "error"
-  messageCount Int    @default(0)
+  id           String    @id @default(cuid())
+  channelId    String?
+  status       String // "running" | "success" | "error"
+  messageCount Int       @default(0)
   errorMessage String?
-  startedAt   DateTime @default(now())
-  finishedAt  DateTime?
-  channel     Channel? @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
+  channel      Channel?  @relation(fields: [channelId], references: [id], onDelete: SetNull)
 }
 
 model PageEvent {
   id         String   @id @default(cuid())
   userId     String
-  eventType  String   // "page_view" | "action" | "page_blur" | "page_focus"
-  path       String   // e.g. "/zhibojian"
-  durationMs Int?     // duration spent on previous page (page_view: time on PREV page; action: ms since last event)
-  meta       String?  // JSON: { actionName, channelId, ... }
+  eventType  String // "page_view" | "action" | "page_blur" | "page_focus"
+  path       String // e.g. "/zhibojian"
+  durationMs Int? // duration spent on previous page (page_view: time on PREV page; action: ms since last event)
+  meta       String? // JSON: { actionName, channelId, ... }
   createdAt  DateTime @default(now())
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 

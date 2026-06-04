@@ -24,6 +24,13 @@
     ]
   },
   "notify_user_id": "oc_efbc1e8c0b56318b00cd75083f7eb0ac",
+  "link_fetcher": {
+    "enabled": true,
+    "per_domain_per_hour": 6,
+    "retry_on_failure": false,
+    "max_text_length": 50000,
+    "max_response_bytes": 2097152
+  },
   "tasks": [
     {
       "group_name": "花月痕",
@@ -224,6 +231,20 @@
       "interval_windows": [],
       "enable": true,
       "fail_count": 0
+    },
+    {
+      "group_name": "机构研报",
+      "init_time": "2026-06-04 00:00:00",
+      "chat_ids": [
+        "oc_63582288d3f981cc3adeb110214d3aea",
+        "oc_8df9cc48e7efc18e730cf575ccd1bebc",
+        "oc_59e60fac5df9004879dcb917f48a49d1"
+      ],
+      "webhooks": [],
+      "interval_windows": [],
+      "enable": true,
+      "fail_count": 0,
+      "retention_days": 5
     }
   ]
 }

@@ -254,38 +254,100 @@ def load_config():
     return tasks
 
 
-def cleanup_old_records(days: int = 30):
-    """Delete records older than `days` days from MessageImage, LLMUsage, SyncLog, Message."""
-    _sw_log(f"[Cleanup] Starting cleanup of records older than {days} days")
+def cleanup_old_records(days: int = 30, retention_groups: list | None = None):
+    """
+    两段清理:
+    1) 全局清理 LLMUsage / SyncLog / MessageImage(用 days 截止)。
+       这些表没有 group 上下文,走全局 cutoff。
+    2) 按 group retention_days 清理 Message(级联带 MessageImage / MessageLink)。
+       retention_groups: [{"chat_ids": [...], "retention_days": N}, ...]
+       没有 retention_days 的 group 不清理(默认保留)。
+    """
+    _sw_log(f"[Cleanup] Starting cleanup (global days={days}, retention_groups={len(retention_groups or [])})")
     cutoff_ts = int(time.time()) - days * 24 * 3600
-    # Use format matching SQLite: 'YYYY-MM-DD HH:MM:SS.000Z' -> 'YYYY-MM-DD HH:MM:SS'
     cutoff_dt = datetime.fromtimestamp(cutoff_ts).strftime("%Y-%m-%d %H:%M:%S")
 
     conn = get_db_connection()
     cursor = conn.cursor()
     total_deleted = 0
-    # Cleanup MessageImage, LLMUsage, SyncLog by createdAt/callTime
+    # --- 全局清理(无 group 上下文的表)---
     for tbl, date_field in [("MessageImage", "createdAt"), ("LLMUsage", "callTime"), ("SyncLog", "startedAt")]:
         try:
             cursor.execute(f"DELETE FROM {tbl} WHERE {date_field} < ?", (cutoff_dt,))
             deleted = cursor.rowcount
             if deleted > 0:
-                _sw_log(f"[Cleanup] Deleted {deleted} old rows from {tbl}")
+                _sw_log(f"[Cleanup] Deleted {deleted} old rows from {tbl} (global)")
                 total_deleted += deleted
         except sqlite3.Error as e:
             _sw_log(f"[Cleanup] Failed to clean {tbl}: {e}", "ERROR")
-    # Cleanup Message by createdAt
-    try:
-        cursor.execute("DELETE FROM Message WHERE createdAt < ?", (cutoff_dt,))
-        deleted = cursor.rowcount
-        if deleted > 0:
-            _sw_log(f"[Cleanup] Deleted {deleted} old rows from Message")
-            total_deleted += deleted
-    except sqlite3.Error as e:
-        _sw_log(f"[Cleanup] Failed to clean Message: {e}", "ERROR")
+    # --- 按 group retention_days 清理 Message(级联)---
+    if retention_groups:
+        for grp in retention_groups:
+            rdays = grp.get("retention_days")
+            cids = grp.get("chat_ids") or []
+            if not rdays or not cids:
+                continue
+            r_cutoff_ts = int(time.time()) - int(rdays) * 24 * 3600
+            r_cutoff_dt = datetime.fromtimestamp(r_cutoff_ts).strftime("%Y-%m-%d %H:%M:%S")
+            # 把 chat_id 列表转成 Channel.id(因为 Message.channelId 存的是 Channel.id)
+            # 简化:对每个 chat_id,找包含它的 Channel 行(逗号或 JSON 形式)
+            channel_ids_to_clean: set[str] = set()
+            for cid in cids:
+                cursor.execute(
+                    "SELECT id, feishuChatIds FROM Channel WHERE feishuChatIds LIKE ?",
+                    (f"%{cid}%",),
+                )
+                for row in cursor.fetchall():
+                    fc = row[1] or ""
+                    # 校验:cid 真的出现在 fc 里(避免子串误中)
+                    if cid in _split_feishu_chat_ids(fc):
+                        channel_ids_to_clean.add(row[0])
+
+            if not channel_ids_to_clean:
+                _sw_log(f"[Cleanup] Retention group rdays={rdays}: no matching Channel rows for {len(cids)} chat_ids")
+                continue
+
+            chan_placeholders = ",".join("?" * len(channel_ids_to_clean))
+            try:
+                cursor.execute(
+                    f"DELETE FROM Message WHERE channelId IN ({chan_placeholders}) AND createdAt < ?",
+                    (*channel_ids_to_clean, r_cutoff_dt),
+                )
+                deleted = cursor.rowcount
+                if deleted > 0:
+                    _sw_log(
+                        f"[Cleanup] Deleted {deleted} old Message rows for retention_days={rdays} "
+                        f"({len(channel_ids_to_clean)} channels)"
+                    )
+                    total_deleted += deleted
+            except sqlite3.Error as e:
+                _sw_log(f"[Cleanup] Failed per-group retention delete: {e}", "ERROR")
+
     conn.commit()
     conn.close()
     _sw_log(f"[Cleanup] Finished. Total rows deleted: {total_deleted}")
+
+
+def _split_feishu_chat_ids(feishu_chat_ids: str) -> list[str]:
+    """Channel.feishuChatIds 可能是 'a,b,c' 或 '["a","b"]' 或 '[{"chat_id":"a"...}]'。
+    返回所有出现的 chat_id(去重保序)。"""
+    if not feishu_chat_ids:
+        return []
+    # 先试 JSON
+    try:
+        obj = json.loads(feishu_chat_ids)
+        if isinstance(obj, list):
+            ids = []
+            for item in obj:
+                if isinstance(item, str):
+                    ids.append(item)
+                elif isinstance(item, dict) and "chat_id" in item:
+                    ids.append(item["chat_id"])
+            return ids
+    except (ValueError, TypeError):
+        pass
+    # 回落到逗号分隔
+    return [s.strip() for s in feishu_chat_ids.split(",") if s.strip()]
 
 
 def extract_text_and_images(body_content):
@@ -405,6 +467,8 @@ def sync_channel_to_db_with_images(channel_id: str, chat_id: str, messages: list
     inserted = 0
     # Collect all images that need OCR
     images_to_process = []  # (image_key, msg_id, msg_internal_id)
+    # Track newly-inserted messages for link_fetcher (post-commit pass)
+    newly_inserted = []  # (msg_internal_id, content)
 
     for msg in messages:
         msg_id = msg.get("message_id", "")
@@ -444,6 +508,7 @@ def sync_channel_to_db_with_images(channel_id: str, chat_id: str, messages: list
             ))
             if cursor.rowcount > 0:
                 inserted += 1
+                newly_inserted.append((msg_internal_id, content))
         except sqlite3.Error as e:
             print(f"DB error inserting message: {e}")
             continue
@@ -466,6 +531,21 @@ def sync_channel_to_db_with_images(channel_id: str, chat_id: str, messages: list
     ocr_count = 0
     if images_to_process:
         ocr_count = process_images_for_ocr(images_to_process, channel_id)
+
+    # Process links for newly-inserted messages (best-effort, per-message isolated)
+    if newly_inserted:
+        try:
+            from link_fetcher import process_message as _process_message_links
+            link_count = 0
+            for msg_id, content in newly_inserted:
+                try:
+                    link_count += _process_message_links(msg_id, content)
+                except Exception as e:
+                    _sw_log(f"link_fetcher error for {msg_id}: {e}", "ERROR")
+            if link_count:
+                _sw_log(f"link_fetcher wrote {link_count} MessageLink rows for channel {channel_id}")
+        except ImportError as e:
+            _sw_log(f"link_fetcher not available: {e}", "WARN")
 
     return inserted, ocr_count
 
@@ -707,8 +787,18 @@ def run_sync_cycle(workers: int = 1):
     """
     _sw_log(f"Sync worker starting (workers={workers})")
 
-    # Cleanup old records (older than 7 days) before sync
-    cleanup_old_records(days=7)
+    # Cleanup old records: 7 天全局(LLMUsage/SyncLog/MessageImage)+
+    # 按 group retention_days 清理 Message(级联 MessageImage/MessageLink)
+    _retention_groups = [
+        {
+            "chat_ids": [c for c in (t.get("chat_ids") or []) if isinstance(c, str)]
+                       + [c.get("chat_id") for c in (t.get("chat_ids") or []) if isinstance(c, dict) and c.get("chat_id")],
+            "retention_days": t.get("retention_days"),
+        }
+        for t in load_config()
+        if t.get("retention_days")
+    ]
+    cleanup_old_records(days=7, retention_groups=_retention_groups)
 
     conn = get_db_connection()
     cursor = conn.cursor()
