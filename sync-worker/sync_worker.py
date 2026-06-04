@@ -707,8 +707,8 @@ def run_sync_cycle(workers: int = 1):
     """
     _sw_log(f"Sync worker starting (workers={workers})")
 
-    # Cleanup old records (older than 30 days) before sync
-    cleanup_old_records(days=30)
+    # Cleanup old records (older than 7 days) before sync
+    cleanup_old_records(days=7)
 
     conn = get_db_connection()
     cursor = conn.cursor()
