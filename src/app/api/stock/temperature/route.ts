@@ -25,7 +25,7 @@ interface SinaStock {
 
 function isTradingHours(now: Date = new Date()): boolean {
   const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
-  const beijing = new Date(utc + 8 * 3600_0000);
+  const beijing = new Date(utc + 8 * 3_600_000);
   const day = beijing.getUTCDay();
   if (day === 0 || day === 6) return false;
   const minutes = beijing.getUTCHours() * 60 + beijing.getUTCMinutes();

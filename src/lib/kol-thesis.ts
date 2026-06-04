@@ -70,7 +70,7 @@ export async function computeKolThesis(
     };
   }
 
-  const since = new Date(Date.now() - windowDays * 24 * 3600_0000);
+  const since = new Date(Date.now() - windowDays * 24 * 3_600_000);
 
   const [totalMessages, messages, { regex }] = await Promise.all([
     prisma.message.count({

@@ -83,7 +83,7 @@ function beijingNow(): Date {
 export function computeBriefWindow(now: Date = beijingNow()): BriefWindow {
   // 用 UTC+8 解释"昨天 18:00 / 今天 08:30"
   const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
-  const bj = new Date(utc + 8 * 3600_0000);
+  const bj = new Date(utc + 8 * 3_600_000);
 
   const y = bj.getUTCFullYear();
   const m = bj.getUTCMonth();
@@ -95,8 +95,8 @@ export function computeBriefWindow(now: Date = beijingNow()): BriefWindow {
   const end = new Date(Date.UTC(y, m, d, 8, 30, 0));
 
   // 重新转回 UTC ISO(用真实时间戳)
-  const startIso = new Date(start.getTime() - 8 * 3600_0000).toISOString();
-  const endIso = new Date(end.getTime() - 8 * 3600_0000).toISOString();
+  const startIso = new Date(start.getTime() - 8 * 3_600_000).toISOString();
+  const endIso = new Date(end.getTime() - 8 * 3_600_000).toISOString();
 
   const fmt = (dt: Date) =>
     `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")} ${String(dt.getUTCHours()).padStart(2, "0")}:${String(dt.getUTCMinutes()).padStart(2, "0")}`;
@@ -196,11 +196,11 @@ async function fetchTopPaths(now: Date = beijingNow()): Promise<BriefTopPath[]> 
   try {
     // 上一交易日:取 today 00:00 之前,统计 page_view 按 path 聚合
     const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
-    const bj = new Date(utc + 8 * 3600_0000);
+    const bj = new Date(utc + 8 * 3_600_000);
     const todayMidnightBj = new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate()));
-    const todayMidnightUtc = new Date(todayMidnightBj.getTime() - 8 * 3600_0000);
+    const todayMidnightUtc = new Date(todayMidnightBj.getTime() - 8 * 3_600_000);
     // 取前一天窗口
-    const startUtc = new Date(todayMidnightUtc.getTime() - 24 * 3600_0000);
+    const startUtc = new Date(todayMidnightUtc.getTime() - 24 * 3_600_000);
     const grouped = await prisma.pageEvent.groupBy({
       by: ["path"],
       where: {
@@ -302,9 +302,9 @@ export async function gatherDashboardHighlights(
 ): Promise<DashboardHighlight[]> {
   // 业务日 0:00 (Asia/Shanghai)
   const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
-  const bj = new Date(utc + 8 * 3600_0000);
+  const bj = new Date(utc + 8 * 3_600_000);
   const midnightBj = new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate()));
-  const midnightUtc = new Date(midnightBj.getTime() - 8 * 3600_0000);
+  const midnightUtc = new Date(midnightBj.getTime() - 8 * 3_600_000);
 
   const targetNames = KOL_MARKER_RULES.map((r) => r.channelName);
   const channels = await prisma.channel.findMany({

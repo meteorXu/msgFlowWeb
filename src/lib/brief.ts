@@ -31,7 +31,7 @@ export interface CachedBrief {
 export function briefKeyForDate(d: Date = new Date()): string {
   // 业务日期 = Asia/Shanghai 的 yyyymmdd
   const utc = d.getTime() + d.getTimezoneOffset() * 60_000;
-  const bj = new Date(utc + 8 * 3600_0000);
+  const bj = new Date(utc + 8 * 3_600_000);
   const y = bj.getUTCFullYear();
   const m = String(bj.getUTCMonth() + 1).padStart(2, "0");
   const dd = String(bj.getUTCDate()).padStart(2, "0");
