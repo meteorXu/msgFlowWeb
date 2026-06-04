@@ -13,14 +13,11 @@ export default async function AdminLayout({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-16">
             <Link href="/admin/dashboard" className="flex items-baseline gap-2">
-              <span className="font-display italic text-ft-red text-2xl font-black leading-none">
-                The
-              </span>
               <span className="font-serif-cn text-2xl font-black tracking-tight leading-none">
-                编辑部
+                海鲸
               </span>
-              <span className="font-display italic text-ft-red text-2xl font-black leading-none">
-                Desk
+              <span className="font-mono text-xs uppercase tracking-widest text-ink-mute leading-none">
+                · 管理台
               </span>
             </Link>
             <nav className="flex items-center gap-1">
