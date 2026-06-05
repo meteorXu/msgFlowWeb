@@ -37,7 +37,7 @@ BASE_DIR = Path(__file__).parent.parent
 DB_PATH = BASE_DIR / "prisma" / "dev.db"
 CONFIG_PATH = BASE_DIR / "sync_config.json"
 STATE_DIR = BASE_DIR / "sync_state"
-API_BASE = "http://localhost:3000/api/admin/sync/logs"
+API_BASE = os.environ.get("SYNC_LOG_API_BASE", "http://localhost:3000/api/admin/sync-logs")
 LOG_DIR = BASE_DIR / "sync-worker" / "logs"
 SYNC_WORKER_SECRET = os.environ.get("SYNC_WORKER_SECRET", "")
 
