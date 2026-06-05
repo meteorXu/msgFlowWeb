@@ -11,6 +11,7 @@ import { readBriefFromCache, briefKeyForDate } from "@/lib/brief";
 import { Card, CardContent } from "@/components/ui/card";
 import { Clock, FileText } from "lucide-react";
 import CopyButton from "./copy-button";
+import SaveImageButton from "./save-image-button";
 import { wechatFormat } from "@/lib/wechat-format";
 
 export const dynamic = "force-dynamic";
@@ -54,16 +55,18 @@ export default async function BriefTodayPage() {
               {brief.window.endLabel} 视角 · 数据窗 {brief.window.startLabel} ~ {brief.window.endLabel}
             </p>
           </div>
-          <CopyButton
-            text={wechatText}
-            label="复制到微信"
-            className="self-start"
-          />
+          <div className="flex items-center gap-2 self-start">
+            <SaveImageButton targetId="brief-capture" filename={`${key}.png`} />
+            <CopyButton
+              text={wechatText}
+              label="复制到微信"
+            />
+          </div>
         </div>
       </header>
 
       {/* Body — 简报正文 */}
-      <article className="bg-white border border-border rounded-md shadow-sm">
+      <article id="brief-capture" className="bg-white border border-border rounded-md shadow-sm">
         <div className="px-6 sm:px-8 py-7">
           <div className="whitespace-pre-wrap text-sm md:text-base leading-relaxed text-ink">
             {brief.content}
@@ -72,7 +75,7 @@ export default async function BriefTodayPage() {
           {/* 简报页脚 — 数据来源 + 风险提示 */}
           <footer className="mt-8 pt-4 border-t border-ink/10">
             <p className="text-[11px] text-ink-mute leading-relaxed">
-              <span className="font-semibold">数据来源</span>:海鲸订阅频道聚合(大V合集 + 复盘哥/小猎豹/大成路 标记词 + 词云 + 温度)
+              <span className="font-semibold">数据来源</span>:海鲸订阅频道聚合(18:00-08:30 窗口,排除黑火信息差/嗅嗅挖金/坦途宏观,叠加词云 + 温度)
             </p>
             <p className="text-[11px] text-ink-mute leading-relaxed mt-1">
               <span className="font-semibold text-ft-red">风险提示</span>:股市有风险,入市需谨慎。本简报内容仅供参考,不构成任何投资建议。

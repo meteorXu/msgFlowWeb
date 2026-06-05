@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
 import { trackAction } from "@/lib/track";
+import { LinkifiedText } from "@/components/linkified-text";
 import { toast } from "sonner";
 
 interface BadgeInfo {
@@ -117,7 +118,7 @@ export default function ZhijianPage() {
     swrFetcher,
     { refreshInterval: 10000, revalidateOnFocus: true, dedupingInterval: 2000 }
   );
-  const badges = badgesData?.badges || [];
+  const badges = useMemo(() => badgesData?.badges ?? [], [badgesData?.badges]);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -170,6 +171,21 @@ export default function ZhijianPage() {
     }
   }, [mutateBadges]);
 
+  const selectRequestedChannel = useCallback(
+    (channelId: string, badge: BadgeInfo | undefined) => {
+      setReadSnapshot(badge?.lastReadAt ?? null);
+      setSelectedChannelId(channelId);
+      setFeed(null);
+      loadFeed(channelId);
+      markRead(channelId);
+      trackAction("open_channel_from_link", {
+        channelId,
+        channelName: badge?.channelName,
+      });
+    },
+    [loadFeed, markRead],
+  );
+
   // If the URL contains ?channelId=... and the badges have loaded,
   // auto-select that channel once.
   const autoSelectedRef = useRef<string | null>(null);
@@ -181,16 +197,11 @@ export default function ZhijianPage() {
     if (!exists) return;
     autoSelectedRef.current = requestedChannelId;
     const badge = badges.find((b) => b.channelId === requestedChannelId);
-    setReadSnapshot(badge?.lastReadAt ?? null);
-    setSelectedChannelId(requestedChannelId);
-    setFeed(null);
-    loadFeed(requestedChannelId);
-    markRead(requestedChannelId);
-    trackAction("open_channel_from_link", {
-      channelId: requestedChannelId,
-      channelName: badge?.channelName,
-    });
-  }, [requestedChannelId, badges, loadFeed, markRead]);
+    const timer = window.setTimeout(() => {
+      selectRequestedChannel(requestedChannelId, badge);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [requestedChannelId, badges, selectRequestedChannel]);
 
   const handleSelectChannel = (channelId: string) => {
     if (channelId === selectedChannelId) return;
@@ -608,9 +619,10 @@ export default function ZhijianPage() {
                             </span>
                           </div>
                           {msg.content && (
-                            <p className="text-[15px] text-gray-900 whitespace-pre-wrap leading-relaxed">
-                              {msg.content}
-                            </p>
+                            <LinkifiedText
+                              text={msg.content}
+                              className="block text-[15px] text-gray-900 leading-relaxed"
+                            />
                           )}
                         </div>
                       </div>

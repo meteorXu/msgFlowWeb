@@ -15,27 +15,64 @@ export async function GET(req: NextRequest) {
   const days = Math.max(1, Math.min(90, Number(req.nextUrl.searchParams.get("days") ?? 7)));
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
-  // Top paths by total page_view events (duration-weighted)
-  const topPaths = await prisma.pageEvent.groupBy({
-    by: ["path"],
-    where: { eventType: "page_view", createdAt: { gte: since } },
-    _count: { _all: true },
-    _sum: { durationMs: true },
-    orderBy: { _count: { path: "desc" } },
-    take: 20,
-  });
+  const [summary] = await prisma.$queryRaw<
+    {
+      total_events: bigint;
+      unique_users: bigint;
+      page_views: bigint;
+      actions: bigint;
+      total_dwell_ms: bigint | null;
+    }[]
+  >`
+    SELECT
+      COUNT(*) AS total_events,
+      COUNT(DISTINCT "userId") AS unique_users,
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view') AS page_views,
+      COUNT(*) FILTER (WHERE "eventType" = 'action') AS actions,
+      COALESCE(SUM("durationMs") FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      ), 0)::bigint AS total_dwell_ms
+    FROM "PageEvent"
+    WHERE "createdAt" >= ${since}
+  `;
+
+  const topPaths = await prisma.$queryRaw<
+    { path: string; views: bigint; total_dur_ms: bigint | null; duration_samples: bigint }[]
+  >`
+    SELECT
+      "path",
+      COUNT(*)::bigint AS views,
+      COALESCE(SUM("durationMs") FILTER (WHERE "durationMs" IS NOT NULL), 0)::bigint AS total_dur_ms,
+      COUNT("durationMs")::bigint AS duration_samples
+    FROM "PageEvent"
+    WHERE "createdAt" >= ${since} AND "eventType" = 'page_view'
+    GROUP BY "path"
+    ORDER BY views DESC
+    LIMIT 20
+  `;
 
   // Daily unique users + total events
   const daily = await prisma.$queryRaw<
-    { day: Date; unique_users: bigint; total_events: bigint; avg_dur_ms: number | null }[]
+    {
+      day: Date;
+      unique_users: bigint;
+      total_events: bigint;
+      page_views: bigint;
+      actions: bigint;
+      avg_dur_ms: number | null;
+    }[]
   >`
     SELECT
       date_trunc('day', "createdAt")::date AS day,
       COUNT(DISTINCT "userId") AS unique_users,
       COUNT(*) AS total_events,
-      AVG("durationMs")::float AS avg_dur_ms
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view') AS page_views,
+      COUNT(*) FILTER (WHERE "eventType" = 'action') AS actions,
+      AVG("durationMs") FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      )::float AS avg_dur_ms
     FROM "PageEvent"
-    WHERE "createdAt" >= ${since} AND "eventType" = 'page_view'
+    WHERE "createdAt" >= ${since}
     GROUP BY 1
     ORDER BY 1 ASC
   `;
@@ -86,16 +123,29 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     days,
+    summary: {
+      totalEvents: Number(summary?.total_events ?? 0),
+      uniqueUsers: Number(summary?.unique_users ?? 0),
+      peakDailyUsers: daily.reduce((max, d) => Math.max(max, Number(d.unique_users)), 0),
+      pageViews: Number(summary?.page_views ?? 0),
+      actions: Number(summary?.actions ?? 0),
+      totalDwellMs: Number(summary?.total_dwell_ms ?? 0),
+    },
     topPaths: topPaths.map((p) => ({
       path: p.path,
-      views: p._count._all,
-      totalDurMs: p._sum.durationMs ?? 0,
-      avgDurMs: p._count._all > 0 ? Math.round((p._sum.durationMs ?? 0) / p._count._all) : 0,
+      views: Number(p.views),
+      totalDurMs: Number(p.total_dur_ms ?? 0),
+      avgDurMs:
+        Number(p.duration_samples) > 0
+          ? Math.round(Number(p.total_dur_ms ?? 0) / Number(p.duration_samples))
+          : 0,
     })),
     daily: daily.map((d) => ({
       day: d.day.toISOString().slice(0, 10),
       uniqueUsers: Number(d.unique_users),
       totalEvents: Number(d.total_events),
+      pageViews: Number(d.page_views),
+      actions: Number(d.actions),
       avgDurMs: d.avg_dur_ms ? Math.round(d.avg_dur_ms) : 0,
     })),
     actions: actionBreakdown.map((a) => ({

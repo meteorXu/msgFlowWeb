@@ -2,12 +2,27 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2, ArrowUpRight, Activity, Users, Clock, MousePointerClick } from "lucide-react";
+import { Activity, Users, Clock, MousePointerClick } from "lucide-react";
 
 interface Analytics {
   days: number;
+  summary: {
+    totalEvents: number;
+    uniqueUsers: number;
+    peakDailyUsers: number;
+    pageViews: number;
+    actions: number;
+    totalDwellMs: number;
+  };
   topPaths: { path: string; views: number; totalDurMs: number; avgDurMs: number }[];
-  daily: { day: string; uniqueUsers: number; totalEvents: number; avgDurMs: number }[];
+  daily: {
+    day: string;
+    uniqueUsers: number;
+    totalEvents: number;
+    pageViews: number;
+    actions: number;
+    avgDurMs: number;
+  }[];
   actions: { path: string; count: number }[];
   dwell: { userId: string; email: string; totalDurMs: number; viewCount: number }[];
   recent: {
@@ -48,7 +63,7 @@ export default function AdminAnalyticsPage() {
   const [days, setDays] = useState(7);
 
   useEffect(() => {
-    setLoading(true);
+    let cancelled = false;
     fetch(`/api/admin/analytics?days=${days}`)
       .then((res) => {
         if (res.ok) return res.json();
@@ -58,9 +73,18 @@ export default function AdminAnalyticsPage() {
         }
         throw new Error("fetch failed");
       })
-      .then((d) => setData(d))
-      .catch(() => setData(null))
-      .finally(() => setLoading(false));
+      .then((d) => {
+        if (!cancelled) setData(d);
+      })
+      .catch(() => {
+        if (!cancelled) setData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [days]);
 
   if (loading) {
@@ -80,10 +104,6 @@ export default function AdminAnalyticsPage() {
     );
   }
 
-  const totalEvents = data.daily.reduce((s, d) => s + d.totalEvents, 0);
-  const totalUniqueUsers = Math.max(0, ...data.daily.map((d) => d.uniqueUsers));
-  const totalDur = data.dwell.reduce((s, d) => s + d.totalDurMs, 0);
-
   return (
     <div className="w-full bg-paper text-ink">
       {/* Header */}
@@ -101,7 +121,10 @@ export default function AdminAnalyticsPage() {
           {TIME_RANGES.map((r) => (
             <button
               key={r.days}
-              onClick={() => setDays(r.days)}
+              onClick={() => {
+                setDays(r.days);
+                setLoading(true);
+              }}
               className={`h-8 px-3 font-mono text-xs uppercase tracking-widest border ${
                 days === r.days
                   ? "bg-ink text-paper border-ink"
@@ -121,27 +144,31 @@ export default function AdminAnalyticsPage() {
             <Activity className="w-3 h-3" /> Events
           </p>
           <p className="font-display text-4xl md:text-5xl font-black leading-none">
-            {totalEvents.toLocaleString()}
+            {data.summary.totalEvents.toLocaleString()}
           </p>
         </div>
         <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
-            <Users className="w-3 h-3" /> Peak DAU
+            <Users className="w-3 h-3" /> Unique Users
           </p>
-          <p className="font-display text-4xl md:text-5xl font-black leading-none">{totalUniqueUsers}</p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none">
+            {data.summary.uniqueUsers.toLocaleString()}
+          </p>
         </div>
         <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
             <Clock className="w-3 h-3" /> Total Dwell
           </p>
-          <p className="font-display text-4xl md:text-5xl font-black leading-none">{formatMs(totalDur)}</p>
+          <p className="font-display text-4xl md:text-5xl font-black leading-none">
+            {formatMs(data.summary.totalDwellMs)}
+          </p>
         </div>
         <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
             <MousePointerClick className="w-3 h-3" /> Actions
           </p>
           <p className="font-display text-4xl md:text-5xl font-black leading-none">
-            {data.actions.reduce((s, a) => s + a.count, 0).toLocaleString()}
+            {data.summary.actions.toLocaleString()}
           </p>
         </div>
       </section>

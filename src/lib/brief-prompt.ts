@@ -62,10 +62,29 @@ function fmtWindow(d: BriefData): string {
   return `时间窗:${d.window.startLabel} ~ ${d.window.endLabel}(Asia/Shanghai)`;
 }
 
-function fmtDaVHeJi(d: BriefData): string {
-  if (!d.daVHeJi.length) return "  (无)";
-  // 截断到 1500 字,避免 prompt 爆
-  return d.daVHeJi
+function fmtSource(d: BriefData): string {
+  const { channelCount, channelNames, messageCount, excludedChannelNames } = d.source;
+  const list = channelNames.length
+    ? channelNames.join("、")
+    : "(无)";
+  const excluded = excludedChannelNames.length
+    ? `, 排除:${excludedChannelNames.join("、")}`
+    : "";
+  return `  共 ${channelCount} 个频道(${list})${excluded};本窗内落地 ${messageCount} 条消息(按 createdAt 倒序,最多 200 条)`;
+}
+
+/**
+ * 消息主体序列化:
+ *   - 每条消息正文截断到 200 字(原 500)以控制 prompt 体积
+ *   - 链接抓取成功的 docx/有道云 摘要带 200 字片段
+ *   - 整体再截断到 18000 字(原 4000),因为现在源是全频道
+ */
+const MESSAGE_BODY_LIMIT = 200;
+const MESSAGE_SECTION_LIMIT = 18_000;
+
+function fmtMessages(d: BriefData): string {
+  if (!d.messages.length) return "  (无)";
+  const block = d.messages
     .map((m) => {
       const linkSummary = m.links
         .map((l) => {
@@ -76,26 +95,15 @@ function fmtDaVHeJi(d: BriefData): string {
           return `    - [${l.urlType}] ${l.url} (${l.fetchStatus})`;
         })
         .join("\n");
-      const body = m.content.length > 500 ? m.content.slice(0, 500) + "…" : m.content;
-      return `- [${m.channelName}] ${m.createdAt}\n  ${body}\n${linkSummary}`;
-    })
-    .join("\n\n")
-    .slice(0, 4000);
-}
-
-function fmtKolMarkers(d: BriefData): string {
-  if (!d.kolMarkers.length) return "  (无)";
-  return d.kolMarkers
-    .map((g) => {
-      const lines = g.messages
-        .map((m) => {
-          const body = m.content.length > 400 ? m.content.slice(0, 400) + "…" : m.content;
-          return `  - ${m.createdAt}\n    ${body}`;
-        })
-        .join("\n");
-      return `### ${g.channelName} (标记词:${g.marker})\n${lines}`;
+      const body = m.content.length > MESSAGE_BODY_LIMIT
+        ? m.content.slice(0, MESSAGE_BODY_LIMIT) + "…"
+        : m.content;
+      return `- [${m.channelName}] ${m.createdAt}\n  ${body}${linkSummary ? "\n" + linkSummary : ""}`;
     })
     .join("\n\n");
+  return block.length > MESSAGE_SECTION_LIMIT
+    ? block.slice(0, MESSAGE_SECTION_LIMIT) + "\n…(后续消息省略)"
+    : block;
 }
 
 function fmtWordCloud(d: BriefData): string {
@@ -116,11 +124,10 @@ function fmtTopPaths(d: BriefData): string {
 export function buildBriefMessages(d: BriefData): { role: "system" | "user"; content: string }[] {
   const user = `# 早盘一页纸 — ${fmtWindow(d)}
 
-## 信源 1:大V合集(${d.daVHeJi.length} 条)
-${fmtDaVHeJi(d)}
+## 信源
+${fmtSource(d)}
 
-## 信源 2:KOL 标记词晚间复盘
-${fmtKolMarkers(d)}
+${fmtMessages(d)}
 
 ## 辅助数据
 - 词云 top10:${fmtWordCloud(d)}

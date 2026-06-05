@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { MessageSquare, ArrowLeft, ExternalLink, TrendingUp, Loader2 } from "lucide-react";
+import { LinkifiedText } from "@/components/linkified-text";
+import { MessageSquare, ArrowLeft, TrendingUp, Loader2 } from "lucide-react";
 
 interface Channel {
   id: string;
@@ -39,12 +40,7 @@ export default function ContentPage() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"messages" | "thesis">("messages");
 
-  useEffect(() => {
-    if (!channelId) return;
-    fetchData();
-  }, [channelId]);
-
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
     try {
       const [channelRes, subscribedRes, contentRes] = await Promise.all([
         fetch(`/api/channels/${channelId}`),
@@ -71,7 +67,15 @@ export default function ContentPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [channelId]);
+
+  useEffect(() => {
+    if (!channelId) return;
+    const timer = window.setTimeout(() => {
+      void fetchData();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [channelId, fetchData]);
 
   function isSubscribed(channelId: string) {
     return subscriptions.some((s) => s.channelId === channelId);
@@ -179,9 +183,10 @@ export default function ContentPage() {
                       {new Date(msg.createdAt).toLocaleString("zh-CN")}
                     </span>
                   </div>
-                  <p className="text-sm text-gray-600 whitespace-pre-wrap break-words">
-                    {msg.content || "暂无内容"}
-                  </p>
+                  <LinkifiedText
+                    text={msg.content || "暂无内容"}
+                    className="block text-sm text-gray-600"
+                  />
                 </div>
               </div>
             </Card>

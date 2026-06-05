@@ -4,11 +4,11 @@
  * 输入时间窗(Asia/Shanghai):
  *   [昨天 18:00, 今天 08:30)
  * 信源:
- *   - 大V合集频道:该窗口内全部消息 + 它们的 MessageLink
- *   - KOL 标记词(同步在该窗口内):
- *       复盘哥:含 "【明日思路】"
- *       小猎豹:含 "夜报"
- *       大成路:以 "明天思路" 开头(允许 "4、明天思路" 这种带编号)
+ *   - 所有激活频道 EXCEPT 黑火信息差 / 嗅嗅挖金 / 坦途宏观
+ *     (这 3 个频道的内容形态不适合作为早盘"今日看点"信源:
+ *      黑火 + 嗅嗅挖金是付费信息差群, 坦途宏观是宏观对冲视角,
+ *      跟"盘前个股/板块"主题不直接对齐。)
+ *   - 每条消息自动带上 MessageLink(已抓取的 docx / 有道云 摘要)
  *   - 词云 top10(SystemSettings.word_cloud)
  *   - 大盘温度(SystemSettings.stock_temperature)
  *   - 上一交易日 PageEvent top5(高互动 path)
@@ -17,6 +17,13 @@
  */
 
 import { prisma } from "@/lib/db";
+
+/**
+ * 早盘简报排除频道(按 channel.name 精确匹配)。
+ * 见文件头注释——这些是结构上不适合早盘"今日看点"视角的信源。
+ * 想再加:在数组里 append,部署后下次 cron 生效。
+ */
+export const EXCLUDED_BRIEF_CHANNELS = ["黑火信息差", "嗅嗅挖金", "坦途宏观"] as const;
 
 export interface BriefWindow {
   startIso: string; // 昨天 18:00
@@ -41,12 +48,6 @@ export interface BriefMessage {
   links: BriefLink[];
 }
 
-export interface KolMarkerGroup {
-  channelName: string;
-  marker: string;
-  messages: BriefMessage[];
-}
-
 export interface BriefWordCloud {
   word: string;
   count: number;
@@ -64,10 +65,21 @@ export interface BriefTopPath {
   totalDurationMs: number;
 }
 
+export interface BriefSourceInfo {
+  /** 实际命中的非排除频道数(用来回显 + 健康检查) */
+  channelCount: number;
+  /** 命中的频道名列表 */
+  channelNames: string[];
+  /** 命中的消息总数(在 take 上限内) */
+  messageCount: number;
+  /** 命中的频道中实际被排除的(理论上应该等于 EXCLUDED_BRIEF_CHANNELS 的命中子集) */
+  excludedChannelNames: string[];
+}
+
 export interface BriefData {
   window: BriefWindow;
-  daVHeJi: BriefMessage[];
-  kolMarkers: KolMarkerGroup[];
+  source: BriefSourceInfo;
+  messages: BriefMessage[];
   wordCloud: BriefWordCloud[];
   temperature: BriefTemperature;
   topPaths: BriefTopPath[];
@@ -152,12 +164,6 @@ async function fetchMessagesWithLinks(
   }));
 }
 
-// -------- 标记词过滤(在已查到的消息集合里做) --------
-
-function filterByMarker(messages: BriefMessage[], test: (content: string) => boolean): BriefMessage[] {
-  return messages.filter((m) => test(m.content));
-}
-
 // -------- 词云 / 温度 / PageEvent --------
 
 async function fetchWordCloud(): Promise<BriefWordCloud[]> {
@@ -224,44 +230,43 @@ async function fetchTopPaths(now: Date = beijingNow()): Promise<BriefTopPath[]> 
 
 // -------- 公开 API --------
 
-const KOL_MARKER_RULES: { channelName: string; marker: string; test: (s: string) => boolean }[] = [
+/**
+ * KOL 标记词规则——目前只供 Dashboard "今日必看 5 条" 使用,
+ * 早盘一页纸已经用"全频道"信源,不再走标记词聚合。
+ * 保留为 export 以便其他模块(消息卡片、未来的研报流)复用。
+ */
+export const KOL_MARKER_RULES: { channelName: string; marker: string; test: (s: string) => boolean }[] = [
   { channelName: "复盘哥", marker: "【明日思路】", test: (s) => s.includes("【明日思路】") },
   { channelName: "小猎豹", marker: "夜报", test: (s) => s.includes("夜报") },
   { channelName: "大成路", marker: "明天思路", test: (s) => /明天思路/.test(s) },
 ];
 
+/**
+ * 早盘一页纸主聚合:
+ *   时间窗 [昨天 18:00, 今天 08:30)
+ *   信源 = 所有激活频道 EXCEPT EXCLUDED_BRIEF_CHANNELS
+ *   上限 200 条(按 createdAt desc)
+ */
+const BRIEF_MESSAGE_LIMIT = 200;
+
 export async function gatherBriefData(now: Date = beijingNow()): Promise<BriefData> {
   const window = computeBriefWindow(now);
 
-  // 解析 4 个信源 Channel
-  const targetNames = ["大V合集", "复盘哥", "小猎豹", "大成路"];
-  const channels = await prisma.channel.findMany({
-    where: { name: { in: targetNames }, isActive: true },
+  // 解析全量激活频道,得到"应排除的 id 集合"和"保留的 id 集合"
+  const allActive = await prisma.channel.findMany({
+    where: { isActive: true },
     select: { id: true, name: true },
   });
-  const byName = new Map(channels.map((c) => [c.name, c.id]));
+  const excludedNames = new Set<string>(EXCLUDED_BRIEF_CHANNELS);
+  const excludedHits = allActive
+    .filter((c) => excludedNames.has(c.name))
+    .map((c) => c.name);
+  const includeChannels = allActive.filter((c) => !excludedNames.has(c.name));
+  const includeIds = includeChannels.map((c) => c.id);
 
-  // 大V合集:直接拉窗口内的消息
-  const daVId = byName.get("大V合集");
-  const daVHeJi = daVId
-    ? await fetchMessagesWithLinks([daVId], window.startIso, window.endIso, 200)
+  const messages = includeIds.length
+    ? await fetchMessagesWithLinks(includeIds, window.startIso, window.endIso, BRIEF_MESSAGE_LIMIT)
     : [];
-
-  // KOL 标记词:每个 channel 拉一次窗口内的消息,再在客户端过滤
-  const kolMarkers: KolMarkerGroup[] = [];
-  for (const rule of KOL_MARKER_RULES) {
-    const cid = byName.get(rule.channelName);
-    if (!cid) continue;
-    const all = await fetchMessagesWithLinks([cid], window.startIso, window.endIso, 200);
-    const matched = filterByMarker(all, rule.test);
-    if (matched.length) {
-      kolMarkers.push({
-        channelName: rule.channelName,
-        marker: rule.marker,
-        messages: matched,
-      });
-    }
-  }
 
   const [wordCloud, temperature, topPaths] = await Promise.all([
     fetchWordCloud(),
@@ -271,8 +276,13 @@ export async function gatherBriefData(now: Date = beijingNow()): Promise<BriefDa
 
   return {
     window,
-    daVHeJi,
-    kolMarkers,
+    source: {
+      channelCount: includeChannels.length,
+      channelNames: includeChannels.map((c) => c.name),
+      messageCount: messages.length,
+      excludedChannelNames: excludedHits,
+    },
+    messages,
     wordCloud,
     temperature,
     topPaths,
