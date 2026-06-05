@@ -11,7 +11,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const user = await prisma.user.findFirst({
-      where: { verificationToken: token },
+      where: {
+        verificationToken: token,
+        verificationTokenExpiry: { gt: new Date() },
+      },
     });
 
     if (!user) {
@@ -27,6 +30,7 @@ export async function GET(req: NextRequest) {
       data: {
         emailVerified: new Date(),
         verificationToken: null,
+        verificationTokenExpiry: null,
       },
     });
 

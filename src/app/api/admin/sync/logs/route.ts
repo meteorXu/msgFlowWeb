@@ -1,9 +1,13 @@
 import { NextRequest } from "next/server";
 import { verifyAdminToken } from "@/lib/admin-auth";
 import { prisma } from "@/lib/db";
+import { requireBearerSecret } from "@/lib/bearer-auth";
 
 // This endpoint is called by the Python sync worker to record sync progress
 export async function POST(req: NextRequest) {
+  const authError = requireBearerSecret(req, "SYNC_WORKER_SECRET");
+  if (authError) return authError;
+
   try {
     const { channelId, status, messageCount, errorMessage } = await req.json();
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { Prisma } from "@prisma/client";
 import { addMonths, differenceInDays } from "date-fns";
 
 export async function DELETE(req: Request) {
@@ -82,60 +83,54 @@ export async function POST(req: Request) {
 
     const { channelId } = await req.json();
 
-    const channel = await prisma.channel.findUnique({
-      where: { id: channelId },
+    const channel = await prisma.channel.findFirst({
+      where: { id: channelId, isActive: true },
     });
 
     if (!channel) {
       return NextResponse.json({ error: "Channel not found" }, { status: 404 });
     }
 
-    const user = await prisma.user.findUnique({
-      where: { id: session.user.id },
-    });
+    try {
+      await prisma.$transaction(async (tx) => {
+        const debit = await tx.user.updateMany({
+          where: {
+            id: session.user.id,
+            points: { gte: channel.monthlyCost },
+          },
+          data: { points: { decrement: channel.monthlyCost } },
+        });
 
-    if (!user) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
+        if (debit.count === 0) {
+          throw new Error("INSUFFICIENT_POINTS");
+        }
+
+        await tx.subscription.create({
+          data: {
+            userId: session.user.id,
+            channelId,
+            expiresAt: addMonths(new Date(), 1),
+          },
+        });
+
+        await tx.pointsHistory.create({
+          data: {
+            userId: session.user.id,
+            amount: -channel.monthlyCost,
+            type: "subscription_cost",
+            remark: `Subscribe to ${channel.name}`,
+          },
+        });
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === "INSUFFICIENT_POINTS") {
+        return NextResponse.json({ error: "Insufficient points" }, { status: 400 });
+      }
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        return NextResponse.json({ error: "Already subscribed" }, { status: 400 });
+      }
+      throw error;
     }
-
-    if (user.points < channel.monthlyCost) {
-      return NextResponse.json({ error: "Insufficient points" }, { status: 400 });
-    }
-
-    const existingSubscription = await prisma.subscription.findUnique({
-      where: {
-        userId_channelId: {
-          userId: session.user.id,
-          channelId,
-        },
-      },
-    });
-
-    if (existingSubscription) {
-      return NextResponse.json({ error: "Already subscribed" }, { status: 400 });
-    }
-
-    await prisma.$transaction([
-      prisma.subscription.create({
-        data: {
-          userId: session.user.id,
-          channelId,
-          expiresAt: addMonths(new Date(), 1),
-        },
-      }),
-      prisma.user.update({
-        where: { id: session.user.id },
-        data: { points: { decrement: channel.monthlyCost } },
-      }),
-      prisma.pointsHistory.create({
-        data: {
-          userId: session.user.id,
-          amount: -channel.monthlyCost,
-          type: "subscription_cost",
-          remark: `Subscribe to ${channel.name}`,
-        },
-      }),
-    ]);
 
     return NextResponse.json({ success: true });
   } catch (error) {

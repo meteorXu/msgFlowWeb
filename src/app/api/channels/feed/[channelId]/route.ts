@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { canAccessChannel } from "@/lib/channel-access";
 
 // GET /api/channels/feed/[channelId] - Get paginated messages for a channel
 export async function GET(req: NextRequest, { params }: { params: Promise<{ channelId: string }> }) {
@@ -12,10 +13,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
   try {
     const { channelId } = await params;
     const { searchParams } = new URL(req.url);
-    const page = parseInt(searchParams.get("page") || "1");
-    const pageSize = parseInt(searchParams.get("pageSize") || "20");
+    const page = Math.max(1, parseInt(searchParams.get("page") || "1"));
+    const pageSize = Math.min(50, Math.max(1, parseInt(searchParams.get("pageSize") || "20")));
 
-    // Verify subscription (also gives us lastReadAt for the response)
+    const allowed = await canAccessChannel(session.user.id, channelId, session.user.isVip);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    // Read lastReadAt when the user has a direct subscription.
     const subscription = await prisma.subscription.findUnique({
       where: {
         userId_channelId: {
@@ -25,10 +31,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
       },
       select: { lastReadAt: true },
     });
-
-    if (!subscription) {
-      return NextResponse.json({ error: "Not subscribed to this channel" }, { status: 403 });
-    }
 
     // Channel meta for the page header (icon, name, description).
     // Cheap read on a single indexed row — included in the same round trip
@@ -77,7 +79,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
           ocrText: img.ocrText,
         })),
       })),
-      lastReadAt: subscription.lastReadAt?.toISOString() ?? null,
+      lastReadAt: subscription?.lastReadAt?.toISOString() ?? null,
       pagination: {
         page,
         pageSize,

@@ -39,6 +39,7 @@ CONFIG_PATH = BASE_DIR / "sync_config.json"
 STATE_DIR = BASE_DIR / "sync_state"
 API_BASE = "http://localhost:3000/api/admin/sync/logs"
 LOG_DIR = BASE_DIR / "sync-worker" / "logs"
+SYNC_WORKER_SECRET = os.environ.get("SYNC_WORKER_SECRET", "")
 
 NPM_BIN = Path(r"C:\Users\Administrator\AppData\Local\npm-cache\_npx\8f08eae71a6e4041\node_modules\.bin")
 
@@ -84,10 +85,14 @@ def report_sync_log(channel_id: str, status: str, message_count: int = 0, error_
             "errorMessage": error_message
         }).encode("utf-8")
 
+        headers = {"Content-Type": "application/json"}
+        if SYNC_WORKER_SECRET:
+            headers["Authorization"] = f"Bearer {SYNC_WORKER_SECRET}"
+
         req = urllib.request.Request(
             API_BASE,
             data=data,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             method="POST"
         )
         with urllib.request.urlopen(req, timeout=5) as resp:

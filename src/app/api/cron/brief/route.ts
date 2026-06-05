@@ -10,17 +10,15 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { getOrGenerateTodayBrief, briefKeyForDate } from "@/lib/brief";
+import { requireBearerSecret } from "@/lib/bearer-auth";
 
 export const dynamic = "force-dynamic";
 // LLM call 30s + DB 5s 留余量
 export const maxDuration = 60;
 
 async function handle(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  const auth = req.headers.get("authorization");
-  if (secret && auth !== `Bearer ${secret}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const authError = requireBearerSecret(req, "CRON_SECRET");
+  if (authError) return authError;
 
   const force = req.nextUrl.searchParams.get("force") === "1";
   const key = briefKeyForDate();

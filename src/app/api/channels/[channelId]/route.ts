@@ -10,6 +10,18 @@ export async function GET(
 
     const channel = await prisma.channel.findUnique({
       where: { id: channelId },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        icon: true,
+        isActive: true,
+        monthlyCost: true,
+        weight: true,
+        category: true,
+        createdAt: true,
+        updatedAt: true,
+      },
     });
 
     if (!channel) {

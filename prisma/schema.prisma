@@ -19,6 +19,7 @@ model User {
   role                  String          @default("user")
   emailVerified         DateTime? // null means not verified
   verificationToken     String? // token for email verification
+  verificationTokenExpiry DateTime? // expiry for email verification token
   resetToken            String? // token for password reset
   resetTokenExpiry      DateTime? // expiry for password reset token
   isActive              Boolean         @default(true) // admin can disable

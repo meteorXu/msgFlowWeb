@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { sendVerificationEmail } from "@/lib/email";
 import { generateVerificationToken } from "@/lib/email";
 
+const VERIFICATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+
 export async function POST(req: NextRequest) {
   try {
     const { email } = await req.json();
@@ -24,7 +26,10 @@ export async function POST(req: NextRequest) {
     const token = generateVerificationToken();
     await prisma.user.update({
       where: { id: user.id },
-      data: { verificationToken: token },
+      data: {
+        verificationToken: token,
+        verificationTokenExpiry: new Date(Date.now() + VERIFICATION_TOKEN_TTL_MS),
+      },
     });
 
     try {

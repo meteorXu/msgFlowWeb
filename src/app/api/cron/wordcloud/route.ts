@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import stockNamesData from "../../../../../stock_names.json";
+import { requireBearerSecret } from "@/lib/bearer-auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -88,18 +89,8 @@ async function recompute(): Promise<{ word: string; count: number }[]> {
 // Called by Vercel cron every 5 min (see vercel.json crons). Bearer-secret
 // protects against random hits; set CRON_SECRET in Vercel project env.
 export async function GET(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  const auth = req.headers.get("authorization");
-  if (secret) {
-    if (auth !== `Bearer ${secret}`) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-  } else {
-    // No secret configured — log loudly so misconfiguration is visible.
-    console.warn(
-      "[wordcloud-cron] CRON_SECRET not set; accepting unauthenticated requests"
-    );
-  }
+  const authError = requireBearerSecret(req, "CRON_SECRET");
+  if (authError) return authError;
 
   try {
     const words = await recompute();

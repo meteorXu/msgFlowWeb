@@ -5,13 +5,9 @@ import { prisma } from "@/lib/db";
 import { generateVerificationToken, sendVerificationEmail } from "@/lib/email";
 import { isDisposableEmail } from "@/lib/disposableEmails";
 
-// Minimum account age (ms) before invite reward becomes claimable.
-// 5 minutes is long enough to catch mass-created-and-immediately-logged-in
-// bot accounts but short enough to feel instant to real users.
-const MIN_ACCOUNT_AGE_MS = 5 * 60 * 1000;
-
 // Per-inviter rate cap: max successful invite rewards paid in a 24h window.
 const INVITE_DAILY_LIMIT = 5;
+const VERIFICATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
 function generateInviteCode(): string {
   return Math.random().toString(36).substring(2, 8).toUpperCase();
@@ -95,6 +91,7 @@ export async function POST(req: NextRequest) {
         invitedBy: inviterId,
         points: 100,
         verificationToken,
+        verificationTokenExpiry: new Date(Date.now() + VERIFICATION_TOKEN_TTL_MS),
       },
     });
 

@@ -4,6 +4,8 @@ import { prisma } from "@/lib/db";
 import fs from "fs";
 import path from "path";
 
+export const runtime = "nodejs";
+
 interface SyncStatus {
   lastSyncTime: string | null;
   isRunning: boolean;
@@ -40,7 +42,7 @@ interface SyncStatus {
   }[];
 }
 
-let syncStatus: SyncStatus = {
+const syncStatus: SyncStatus = {
   lastSyncTime: null,
   isRunning: false,
   syncEnabled: true,
@@ -57,6 +59,14 @@ let daemonProcess: { pid: number } | null = null;
 let syncProcess: { pid: number } | null = null;
 
 const STATE_DIR = path.join(process.cwd(), "sync_state");
+
+function getLocalWorkerConfig(): { scriptPath: string; cwd: string } | null {
+  if (process.env.ENABLE_LOCAL_SYNC_WORKER !== "1") return null;
+  return {
+    scriptPath: process.env.SYNC_WORKER_SCRIPT || path.join(process.cwd(), "sync-worker", "sync_worker.py"),
+    cwd: process.env.SYNC_WORKER_CWD || process.cwd(),
+  };
+}
 
 function readChannelCursors(channelId: string, feishuChatIdsJson: string): string | null {
   let latestCursor: string | null = null;
@@ -219,18 +229,25 @@ export async function POST(req: NextRequest) {
     try {
       const { spawn } = await import("child_process");
 
-      const scriptPath = `D:\\openclaw\\信息流动\\sync-worker\\sync_worker.py`;
+      const worker = getLocalWorkerConfig();
+      if (!worker) {
+        return Response.json(
+          { error: "Local sync worker is disabled. Run the worker as a separate process." },
+          { status: 501 },
+        );
+      }
+
       const pythonCmd = process.platform === "win32" ? "python" : "python3";
 
       const child = spawn(pythonCmd, [
-        scriptPath,
+        worker.scriptPath,
         "--daemon",
         "--interval",
         String(syncStatus.syncFrequencyMinutes),
         "--workers",
         String(syncStatus.daemonWorkers),
       ], {
-        cwd: `D:\\openclaw\\信息流动`,
+        cwd: worker.cwd,
         detached: true,
         stdio: "ignore",
       });
@@ -315,11 +332,19 @@ export async function POST(req: NextRequest) {
   try {
     const { spawn } = await import("child_process");
 
-    const scriptPath = `D:\\openclaw\\信息流动\\sync-worker\\sync_worker.py`;
+    const worker = getLocalWorkerConfig();
+    if (!worker) {
+      syncStatus.isRunning = false;
+      return Response.json(
+        { error: "Local sync worker is disabled. Run the worker as a separate process." },
+        { status: 501 },
+      );
+    }
+
     const pythonCmd = process.platform === "win32" ? "python" : "python3";
 
-    const child = spawn(pythonCmd, [scriptPath, "--workers", String(syncStatus.manualWorkers)], {
-      cwd: `D:\\openclaw\\信息流动`,
+    const child = spawn(pythonCmd, [worker.scriptPath, "--workers", String(syncStatus.manualWorkers)], {
+      cwd: worker.cwd,
       detached: true,
       stdio: "ignore",
     });

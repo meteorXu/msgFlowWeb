@@ -1,8 +1,8 @@
-import { NextRequest } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { createAdminToken } from "@/lib/admin-token";
 
 export async function POST(req: Request) {
   try {
@@ -25,8 +25,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
     }
 
-    // Create signed token with timestamp
-    const token = Buffer.from(`${admin.id}:${Date.now()}`).toString("base64");
+    const token = await createAdminToken(admin.id);
 
     // Set HttpOnly cookie
     const cookieStore = await cookies();

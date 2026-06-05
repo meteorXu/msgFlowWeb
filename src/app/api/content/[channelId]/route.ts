@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { canAccessChannel } from "@/lib/channel-access";
 
 export async function GET(
   req: NextRequest,
@@ -14,24 +15,15 @@ export async function GET(
   try {
     const { channelId } = await params;
 
-    // Check if user is subscribed to this channel
-    const subscription = await prisma.subscription.findUnique({
-      where: {
-        userId_channelId: {
-          userId: session.user.id,
-          channelId,
-        },
-      },
-    });
-
-    if (!subscription) {
-      return new Response("Not subscribed", { status: 403 });
+    const allowed = await canAccessChannel(session.user.id, channelId, session.user.isVip);
+    if (!allowed) {
+      return new Response("Forbidden", { status: 403 });
     }
 
     // Get messages for this channel
     const searchParams = req.nextUrl.searchParams;
-    const page = parseInt(searchParams.get("page") || "1", 10);
-    const pageSize = parseInt(searchParams.get("pageSize") || "20", 10);
+    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
+    const pageSize = Math.min(50, Math.max(1, parseInt(searchParams.get("pageSize") || "20", 10)));
     const skip = (page - 1) * pageSize;
 
     const [messages, total] = await Promise.all([

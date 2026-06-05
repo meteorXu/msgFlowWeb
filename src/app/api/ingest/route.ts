@@ -1,16 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { requireBearerSecret } from "@/lib/bearer-auth";
 
 export async function POST(req: NextRequest) {
-  const authHeader = req.headers.get("authorization");
-  const expectedToken = process.env.INGEST_SECRET;
-
-  if (expectedToken && authHeader !== `Bearer ${expectedToken}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const authError = requireBearerSecret(req, "INGEST_SECRET");
+  if (authError) return authError;
 
   try {
-    const { channelId, messages } = await req.json();
+    const { channelId, messages } = await req.json() as { channelId?: string; messages?: IngestMessage[] };
 
     if (!channelId || !messages || !Array.isArray(messages)) {
       return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
@@ -32,7 +29,6 @@ export async function POST(req: NextRequest) {
       // The OCR fields let us populate MessageImage directly with the text
       // the crawler already extracted, so /content and /feed can render
       // imagesList without a re-OCR pass on msgflowweb's side.
-      type ImageEntry = { imageKey: string; ocrText: string; ocrStatus: "success" | "failed" | "pending" };
       const imageEntries: ImageEntry[] = [];
       if (typeof msg.images === "string" && msg.images.length > 0) {
         try {
@@ -41,11 +37,11 @@ export async function POST(req: NextRequest) {
             for (const item of parsed) {
               if (typeof item === "string" && item) {
                 imageEntries.push({ imageKey: item, ocrText: "", ocrStatus: "pending" });
-              } else if (item && typeof item === "object" && (item as any).imageKey) {
-                const status = (item as any).ocrStatus;
+              } else if (isImageObject(item)) {
+                const status = item.ocrStatus;
                 imageEntries.push({
-                  imageKey: (item as any).imageKey,
-                  ocrText: (item as any).ocrText || "",
+                  imageKey: item.imageKey,
+                  ocrText: item.ocrText || "",
                   ocrStatus: status === "success" || status === "failed" ? status : "pending",
                 });
               }
@@ -87,9 +83,9 @@ export async function POST(req: NextRequest) {
         }
 
         newCount++;
-      } catch (e: any) {
-        if (e?.code !== "P2002") {
-          console.error("Insert error:", e?.message);
+      } catch (e: unknown) {
+        if (!isPrismaDuplicateError(e)) {
+          console.error("Insert error:", e instanceof Error ? e.message : e);
         }
         skipCount++;
       }
@@ -105,4 +101,31 @@ export async function POST(req: NextRequest) {
     console.error("Ingest error:", error);
     return NextResponse.json({ error: "Internal error" }, { status: 500 });
   }
+}
+
+type ImageEntry = { imageKey: string; ocrText: string; ocrStatus: "success" | "failed" | "pending" };
+
+interface IngestMessage {
+  feishuMsgId?: string;
+  content?: string;
+  images?: string | string[];
+  createdAt?: string;
+}
+
+function isImageObject(value: unknown): value is Partial<ImageEntry> & { imageKey: string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "imageKey" in value &&
+    typeof (value as { imageKey?: unknown }).imageKey === "string"
+  );
+}
+
+function isPrismaDuplicateError(value: unknown): value is { code: "P2002" } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "code" in value &&
+    (value as { code?: unknown }).code === "P2002"
+  );
 }

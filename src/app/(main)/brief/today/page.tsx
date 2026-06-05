@@ -7,11 +7,9 @@
  * - 不显示模型/token/费用(数据来源对客户透明即可)
  */
 
-import { marked } from "marked";
 import { readBriefFromCache, briefKeyForDate } from "@/lib/brief";
 import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Clock, FileText, Copy } from "lucide-react";
+import { Clock, FileText } from "lucide-react";
 import CopyButton from "./copy-button";
 import { wechatFormat } from "@/lib/wechat-format";
 
@@ -37,7 +35,6 @@ export default async function BriefTodayPage() {
     );
   }
 
-  const html = marked.parse(brief.content, { async: false }) as string;
   const wechatText = wechatFormat(brief.content);
 
   return (
@@ -68,20 +65,9 @@ export default async function BriefTodayPage() {
       {/* Body — 简报正文 */}
       <article className="bg-white border border-border rounded-md shadow-sm">
         <div className="px-6 sm:px-8 py-7">
-          <div
-            className="prose prose-sm md:prose-base max-w-none
-              prose-headings:font-serif-cn prose-headings:font-bold prose-headings:tracking-tight
-              prose-h2:text-base prose-h2:mt-6 prose-h2:mb-2.5 prose-h2:pb-1.5
-              prose-h2:border-b prose-h2:border-ink/15
-              prose-h3:text-sm prose-h3:mt-4 prose-h3:mb-1.5
-              prose-p:my-1.5 prose-p:leading-relaxed
-              prose-ul:my-2 prose-ul:pl-5
-              prose-li:my-1 prose-li:leading-relaxed
-              prose-strong:text-ink prose-strong:font-semibold
-              prose-a:text-sky-700 prose-a:no-underline hover:prose-a:underline
-              text-ink"
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
+          <div className="whitespace-pre-wrap text-sm md:text-base leading-relaxed text-ink">
+            {brief.content}
+          </div>
 
           {/* 简报页脚 — 数据来源 + 风险提示 */}
           <footer className="mt-8 pt-4 border-t border-ink/10">
