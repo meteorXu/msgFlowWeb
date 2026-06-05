@@ -2,7 +2,7 @@
  * brief-data.ts - 早盘一页纸的数据聚合。
  *
  * 输入时间窗(Asia/Shanghai):
- *   [昨天 18:00, 今天 08:30)
+ *   [昨天 18:00, 今天 09:30)
  * 信源:
  *   - 所有激活频道 EXCEPT 黑火信息差 / 嗅嗅挖金 / 坦途宏观
  *     (这 3 个频道的内容形态不适合作为早盘"今日看点"信源:
@@ -27,9 +27,9 @@ export const EXCLUDED_BRIEF_CHANNELS = ["黑火信息差", "嗅嗅挖金", "坦�
 
 export interface BriefWindow {
   startIso: string; // 昨天 18:00
-  endIso: string;   // 今天 08:30
+  endIso: string;   // 今天 09:30
   startLabel: string; // "2026-06-03 18:00"
-  endLabel: string;   // "2026-06-04 08:30"
+  endLabel: string;   // "2026-06-04 09:30"
 }
 
 export interface BriefLink {
@@ -93,7 +93,7 @@ function beijingNow(): Date {
 }
 
 export function computeBriefWindow(now: Date = beijingNow()): BriefWindow {
-  // 用 UTC+8 解释"昨天 18:00 / 今天 08:30"
+  // 用 UTC+8 解释"昨天 18:00 / 今天 09:30"
   const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
   const bj = new Date(utc + 8 * 3_600_000);
 
@@ -103,8 +103,8 @@ export function computeBriefWindow(now: Date = beijingNow()): BriefWindow {
 
   // 昨天 18:00 (Asia/Shanghai)
   const start = new Date(Date.UTC(y, m, d - 1, 18, 0, 0));
-  // 今天 08:30 (Asia/Shanghai)
-  const end = new Date(Date.UTC(y, m, d, 8, 30, 0));
+  // 今天 09:30 (Asia/Shanghai)
+  const end = new Date(Date.UTC(y, m, d, 9, 30, 0));
 
   // 重新转回 UTC ISO(用真实时间戳)
   const startIso = new Date(start.getTime() - 8 * 3_600_000).toISOString();
@@ -243,7 +243,7 @@ export const KOL_MARKER_RULES: { channelName: string; marker: string; test: (s: 
 
 /**
  * 早盘一页纸主聚合:
- *   时间窗 [昨天 18:00, 今天 08:30)
+ *   时间窗 [昨天 18:00, 今天 09:30)
  *   信源 = 所有激活频道 EXCEPT EXCLUDED_BRIEF_CHANNELS
  *   上限 200 条(按 createdAt desc)
  */

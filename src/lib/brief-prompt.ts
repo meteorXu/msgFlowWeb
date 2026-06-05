@@ -14,7 +14,7 @@
 
 import type { BriefData } from "./brief-data";
 
-const SYSTEM_PROMPT = `你是「海鲸」的早盘 AI 助手。海鲸是一个聚合多个一线 KOL 飞书群消息的 A 股散户信息工具,你每天 08:30(Asia/Shanghai)为订阅用户生成一份「早盘一页纸」。
+const SYSTEM_PROMPT = `你是「海鲸」的早盘 AI 助手。海鲸是一个聚合多个一线 KOL 飞书群消息的 A 股散户信息工具,你每天 09:30(Asia/Shanghai)为订阅用户生成一份「早盘一页纸」。
 
 ## 写作目标
 让一个 A 股散户在开盘前 30 秒内知道"今天要重点看什么"——不是新闻汇编,是有判断、有取舍、有结构。

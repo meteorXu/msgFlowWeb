@@ -8,12 +8,12 @@
  *   4. 缓存到 SystemSettings.brief_yyyymmdd
  *
  * 缓存命中逻辑(供 /api/cron/brief 和 /api/dashboard/brief 共用):
- *   - 今日 brief 已存在且 generatedAt 在今天 08:00 之后 → 直接返回
+ *   - 今日 brief 已存在 → 直接返回
  *   - 否则调 LLM 重新生成
  */
 
 import { prisma } from "@/lib/db";
-import { gatherBriefData, computeBriefWindow, type BriefData } from "./brief-data";
+import { gatherBriefData } from "./brief-data";
 import { buildBriefMessages } from "./brief-prompt";
 import { callLLM } from "./llm";
 

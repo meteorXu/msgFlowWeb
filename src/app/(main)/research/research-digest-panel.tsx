@@ -62,9 +62,9 @@ export default function ResearchDigestPanel() {
       }
       await mutate(json, { revalidate: false });
       toast.success(force ? "智库聚合已刷新" : "智库聚合已生成");
-    } catch (e) {
-      console.error("research digest generation failed:", e);
-      toast.error("生成失败,请稍后重试");
+    } catch (error) {
+      console.error("research digest generation failed:", error);
+      toast.error("生成失败，请稍后重试");
     } finally {
       setGenerating(false);
     }
@@ -78,13 +78,13 @@ export default function ResearchDigestPanel() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-primary">
-              <Sparkles className="w-4 h-4" />
+              <Sparkles className="h-4 w-4" />
               今日智库聚合
             </div>
             <p className="text-xs text-muted-foreground">
               {digest
                 ? `${digest.window.startLabel} ~ ${digest.window.endLabel} · ${digest.sourceCount} 个信源 · ${digest.messageCount} 条消息`
-                : "读取近 36 小时智库消息,由 LLM 压缩成主线、机会、风险和跟踪清单"}
+                : "读取近 36 小时智库消息，由 LLM 压缩成主线、机会、风险和跟踪清单。"}
             </p>
           </div>
           <button
@@ -94,9 +94,9 @@ export default function ResearchDigestPanel() {
             className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
           >
             {generating ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <RefreshCw className="w-4 h-4" />
+              <RefreshCw className="h-4 w-4" />
             )}
             {digest ? "刷新聚合" : "生成聚合"}
           </button>
@@ -105,7 +105,7 @@ export default function ResearchDigestPanel() {
       <CardContent className="pt-0">
         {isLoading ? (
           <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <Loader2 className="h-4 w-4 animate-spin" />
             加载中
           </div>
         ) : error ? (
@@ -116,7 +116,7 @@ export default function ResearchDigestPanel() {
               {digest.content}
             </div>
             <p className="text-[11px] text-muted-foreground">
-              生成于 {formatGeneratedAt(digest.generatedAt)} · {digest.model}
+              生成于 {formatGeneratedAt(digest.generatedAt)}
             </p>
           </div>
         ) : (

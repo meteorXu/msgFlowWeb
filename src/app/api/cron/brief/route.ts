@@ -1,7 +1,7 @@
 /**
  * /api/cron/brief - Vercel cron 触发的早盘一页纸生成。
  *
- * 计划:每天 08:30 Asia/Shanghai 调一次(在 vercel.json 里配)。
+ * 计划:每天 09:30 Asia/Shanghai 调一次(在 vercel.json 里配)。
  * 幂等:今日 brief 已在缓存里则跳过,只返回状态。
  * 鉴权:读 CRON_SECRET(env),与 /api/cron/wordcloud 一致。
  *

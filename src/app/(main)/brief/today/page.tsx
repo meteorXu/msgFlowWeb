@@ -28,7 +28,7 @@ export default async function BriefTodayPage() {
             <FileText className="w-10 h-10 mx-auto text-muted-foreground/50" />
             <p className="text-sm">今日早盘一页纸尚未生成</p>
             <p className="text-xs text-muted-foreground/70">
-              每天 08:30(Asia/Shanghai)由 cron 自动生成,生成后刷新即可查看
+              每天 09:30(Asia/Shanghai)由 cron 自动生成,生成后刷新即可查看
             </p>
           </CardContent>
         </Card>
@@ -75,7 +75,7 @@ export default async function BriefTodayPage() {
           {/* 简报页脚 — 数据来源 + 风险提示 */}
           <footer className="mt-8 pt-4 border-t border-ink/10">
             <p className="text-[11px] text-ink-mute leading-relaxed">
-              <span className="font-semibold">数据来源</span>:海鲸订阅频道聚合(18:00-08:30 窗口,排除黑火信息差/嗅嗅挖金/坦途宏观,叠加词云 + 温度)
+              <span className="font-semibold">数据来源</span>:海鲸订阅频道聚合(18:00-09:30 窗口,排除黑火信息差/嗅嗅挖金/坦途宏观,叠加词云 + 温度)
             </p>
             <p className="text-[11px] text-ink-mute leading-relaxed mt-1">
               <span className="font-semibold text-ft-red">风险提示</span>:股市有风险,入市需谨慎。本简报内容仅供参考,不构成任何投资建议。

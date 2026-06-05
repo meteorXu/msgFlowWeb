@@ -171,6 +171,7 @@ export async function getOrGenerateResearchDigest(
     messages: buildResearchDigestMessages({ window, messages }),
     temperature: 0.25,
     maxTokens: 2400,
+    timeoutMs: 90_000,
     purpose: "research_digest",
   });
 

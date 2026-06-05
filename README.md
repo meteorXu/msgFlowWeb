@@ -21,7 +21,8 @@ The web process should not own long-running sync work in production. Use an exte
 - `SYNC_WORKER_SECRET`: bearer token required by `/api/admin/sync/logs`.
 - `CRON_SECRET`: bearer token required by cron endpoints.
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`: email delivery.
-- `LLM_ENDPOINT`, `LLM_MODEL`, `MINIMAX_API_KEY`: optional LLM/brief generation settings.
+- `LLM_PROVIDER`, `LLM_ENDPOINT`, `LLM_MODEL`, `MINIMAX_API_KEY`: optional primary LLM settings.
+- `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_ENDPOINT`, `LLM_FALLBACK_MODEL`, `OPENAI_API_KEY`: optional fallback LLM settings. Verified compatible fallback is `https://anytokens.cc` with model `gpt-5.5`.
 
 Optional local-only worker controls:
 
