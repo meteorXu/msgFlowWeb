@@ -30,7 +30,7 @@ export async function GET(
     const [access] = await prisma.$queryRaw<{ allowed: boolean }[]>`
       SELECT
         (
-          (s.id IS NOT NULL AND (s."expiresAt" IS NULL OR s."expiresAt" > NOW()))
+          (c."isListed" = true AND s.id IS NOT NULL AND (s."expiresAt" IS NULL OR s."expiresAt" > NOW()))
           OR (${session.user.isVip === true} AND c.category = 'research')
         ) AS allowed
       FROM "Channel" c
@@ -39,7 +39,6 @@ export async function GET(
        AND s."channelId" = c.id
       WHERE c.id = ${channelId}
         AND c."isActive" = true
-        AND c."isListed" = true
       LIMIT 1
     `;
     if (!access?.allowed) {

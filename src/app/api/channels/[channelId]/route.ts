@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
+import { auth } from "@/lib/auth";
 
 export async function GET(
   req: NextRequest,
@@ -25,8 +26,16 @@ export async function GET(
       },
     });
 
-    if (!channel || !channel.isListed) {
+    if (!channel) {
       return new Response("Channel not found", { status: 404 });
+    }
+    if (!channel.isListed) {
+      const session = await auth();
+      const canViewResearch =
+        session?.user?.isVip === true && channel.category === "research";
+      if (!canViewResearch) {
+        return new Response("Channel not found", { status: 404 });
+      }
     }
 
     return Response.json(channel);

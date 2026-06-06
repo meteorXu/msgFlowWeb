@@ -6,11 +6,12 @@ export async function canAccessChannel(
   isVip: boolean | undefined,
 ): Promise<boolean> {
   const channel = await prisma.channel.findUnique({
-    where: { id: channelId, isActive: true, isListed: true },
-    select: { category: true },
+    where: { id: channelId, isActive: true },
+    select: { category: true, isListed: true },
   });
   if (!channel) return false;
   if (isVip && channel.category === "research") return true;
+  if (!channel.isListed) return false;
 
   const subscription = await prisma.subscription.findUnique({
     where: { userId_channelId: { userId, channelId } },
