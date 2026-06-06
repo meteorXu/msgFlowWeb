@@ -4,6 +4,10 @@ import { prisma } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { addMonths, differenceInDays } from "date-fns";
 
+function annualCost(monthlyCost: number): number {
+  return Math.floor(monthlyCost * 12 * 0.8);
+}
+
 export async function DELETE(req: Request) {
   try {
     const session = await auth();
@@ -34,7 +38,14 @@ export async function DELETE(req: Request) {
     if (subscription.expiresAt && subscription.expiresAt > now) {
       remainingDays = differenceInDays(subscription.expiresAt, now);
       if (remainingDays > 0) {
-        refundAmount = Math.floor((subscription.channel.monthlyCost / 30) * remainingDays);
+        const totalDays = Math.max(
+          1,
+          differenceInDays(subscription.expiresAt, subscription.subscribedAt),
+        );
+        const cycleCost = totalDays >= 300
+          ? annualCost(subscription.channel.monthlyCost)
+          : subscription.channel.monthlyCost;
+        refundAmount = Math.floor((cycleCost / totalDays) * remainingDays);
       }
     }
 
@@ -81,7 +92,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { channelId } = await req.json();
+    const { channelId, billingCycle } = await req.json();
+    const cycle = billingCycle === "annual" ? "annual" : "monthly";
 
     const channel = await prisma.channel.findFirst({
       where: { id: channelId, isActive: true },
@@ -91,34 +103,65 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Channel not found" }, { status: 404 });
     }
 
+    const existing = await prisma.subscription.findUnique({
+      where: {
+        userId_channelId: {
+          userId: session.user.id,
+          channelId,
+        },
+      },
+      select: { expiresAt: true },
+    });
+    if (existing && (!existing.expiresAt || existing.expiresAt > new Date())) {
+      return NextResponse.json({ error: "Already subscribed" }, { status: 400 });
+    }
+
+    const cost = cycle === "annual" ? annualCost(channel.monthlyCost) : channel.monthlyCost;
+    const durationMonths = cycle === "annual" ? 12 : 1;
+
     try {
       await prisma.$transaction(async (tx) => {
         const debit = await tx.user.updateMany({
           where: {
             id: session.user.id,
-            points: { gte: channel.monthlyCost },
+            points: { gte: cost },
           },
-          data: { points: { decrement: channel.monthlyCost } },
+          data: { points: { decrement: cost } },
         });
 
         if (debit.count === 0) {
           throw new Error("INSUFFICIENT_POINTS");
         }
 
-        await tx.subscription.create({
-          data: {
+        const now = new Date();
+        await tx.subscription.upsert({
+          where: {
+            userId_channelId: {
+              userId: session.user.id,
+              channelId,
+            },
+          },
+          update: {
+            subscribedAt: now,
+            expiresAt: addMonths(now, durationMonths),
+            lastReadAt: null,
+          },
+          create: {
             userId: session.user.id,
             channelId,
-            expiresAt: addMonths(new Date(), 1),
+            subscribedAt: now,
+            expiresAt: addMonths(now, durationMonths),
           },
         });
 
         await tx.pointsHistory.create({
           data: {
             userId: session.user.id,
-            amount: -channel.monthlyCost,
-            type: "subscription_cost",
-            remark: `Subscribe to ${channel.name}`,
+            amount: -cost,
+            type: cycle === "annual" ? "subscription_annual_cost" : "subscription_monthly_cost",
+            remark: cycle === "annual"
+              ? `年度订阅 ${channel.name}，8折价 ${cost} 积分`
+              : `月度订阅 ${channel.name}`,
           },
         });
       });
@@ -132,7 +175,7 @@ export async function POST(req: Request) {
       throw error;
     }
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, cost, billingCycle: cycle });
   } catch (error) {
     console.error("Failed to subscribe:", error);
     return NextResponse.json(

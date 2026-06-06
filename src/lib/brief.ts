@@ -50,7 +50,7 @@ export async function readBriefFromCache(key: string): Promise<CachedBrief | nul
   }
 }
 
-async function writeBriefToCache(key: string, brief: CachedBrief): Promise<void> {
+export async function writeBriefToCache(key: string, brief: CachedBrief): Promise<void> {
   await prisma.systemSettings.upsert({
     where: { key },
     update: { value: JSON.stringify(brief) },
@@ -69,6 +69,44 @@ export interface GenerateBriefResult {
   regenerated: boolean;
 }
 
+export async function generateTodayBrief(
+  opts: { now?: Date; endAt?: Date } = {},
+): Promise<GenerateBriefResult> {
+  const now = opts.now ?? new Date();
+  const data = await gatherBriefData(now, { endAt: opts.endAt });
+  const messages = buildBriefMessages(data);
+
+  const llmRes = await callLLM({
+    messages,
+    temperature: 0.3,
+    maxTokens: 2048,
+  });
+
+  if (!llmRes.ok) {
+    return {
+      ok: false,
+      brief: null,
+      error: llmRes.error,
+      regenerated: false,
+    };
+  }
+
+  return {
+    ok: true,
+    brief: {
+      content: llmRes.content,
+      generatedAt: new Date().toISOString(),
+      model: llmRes.model,
+      window: data.window,
+      inputTokens: llmRes.inputTokens,
+      outputTokens: llmRes.outputTokens,
+      cost: llmRes.cost,
+      latencyMs: llmRes.latencyMs,
+    },
+    regenerated: true,
+  };
+}
+
 /**
  * 读取今日 brief,不存在或过期则生成。
  * - force=true 时强制重生成(调试用)
@@ -82,34 +120,16 @@ export async function getOrGenerateTodayBrief(
     return { ok: true, brief: existing, regenerated: false };
   }
 
-  const data = await gatherBriefData();
-  const messages = buildBriefMessages(data);
-
-  const llmRes = await callLLM({
-    messages,
-    temperature: 0.3,
-    maxTokens: 2048,
-  });
-
-  if (!llmRes.ok) {
+  const generated = await generateTodayBrief();
+  if (!generated.ok || !generated.brief) {
     return {
       ok: false,
       brief: existing, // 失败时返回旧版本(如果有)
-      error: llmRes.error,
+      error: generated.error,
       regenerated: false,
     };
   }
 
-  const brief: CachedBrief = {
-    content: llmRes.content,
-    generatedAt: new Date().toISOString(),
-    model: llmRes.model,
-    window: data.window,
-    inputTokens: llmRes.inputTokens,
-    outputTokens: llmRes.outputTokens,
-    cost: llmRes.cost,
-    latencyMs: llmRes.latencyMs,
-  };
-  await writeBriefToCache(key, brief);
-  return { ok: true, brief, regenerated: true };
+  await writeBriefToCache(key, generated.brief);
+  return { ok: true, brief: generated.brief, regenerated: true };
 }

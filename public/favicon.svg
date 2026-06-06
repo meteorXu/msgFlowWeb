@@ -1,22 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="海鲸 Whale">
   <defs>
-    <linearGradient id="w" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0c4a6e"/>
-      <stop offset="100%" stop-color="#020617"/>
+    <linearGradient id="sea" x1="10" y1="8" x2="54" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#0f172a"/>
     </linearGradient>
   </defs>
-  <rect width="32" height="32" rx="6" fill="#020617"/>
-  <path
-    d="M5 20
-       C 7 13, 13 10, 19 12
-       C 23 13, 26 15, 28 14
-       L 29 16
-       L 28 17
-       C 26 18, 23 20, 19 21
-       C 13 23, 8 23, 6 23
-       Z"
-    fill="url(#w)"
-  />
-  <path d="M28 14 L 29 12 L 27 13.5 Z M28 14 L 27 17 L 29 17 Z" fill="url(#w)"/>
-  <circle cx="9" cy="18" r="0.7" fill="#fef3c7"/>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#f8fafc"/>
+  <path d="M9 42c4-13 18-20 31-15 6 2 10 5 15 4l3 4-3 3c-5 1-9 5-16 7-12 4-24 3-30-3Z" fill="url(#sea)"/>
+  <path d="M55 31l5-7-8 4ZM55 38l7 4-6-9Z" fill="#0f172a"/>
+  <path d="M15 45c9 4 25 4 38-3" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="18" cy="36" r="2" fill="#fef3c7"/>
+  <path d="M35 17c-2 4-2 7 0 10M42 14c-1 5 0 8 2 11" fill="none" stroke="#0ea5e9" stroke-width="3" stroke-linecap="round"/>
 </svg>

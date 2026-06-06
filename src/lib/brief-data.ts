@@ -2,7 +2,7 @@
  * brief-data.ts - 盘前早知道的数据聚合。
  *
  * 输入时间窗(Asia/Shanghai):
- *   [昨天 18:00, 今天 09:30)
+ *   [昨天 18:00, 今天 09:00)
  * 信源:
  *   - 所有激活频道 EXCEPT 黑火信息差 / 嗅嗅挖金 / 坦途宏观
  *     (这 3 个频道的内容形态不适合作为早盘"今日看点"信源:
@@ -27,9 +27,9 @@ export const EXCLUDED_BRIEF_CHANNELS = ["黑火信息差", "嗅嗅挖金", "坦�
 
 export interface BriefWindow {
   startIso: string; // 昨天 18:00
-  endIso: string;   // 今天 09:30
+  endIso: string;   // 今天 09:00,手动生成时为点击时刻
   startLabel: string; // "2026-06-03 18:00"
-  endLabel: string;   // "2026-06-04 09:30"
+  endLabel: string;   // "2026-06-04 09:00"
 }
 
 export interface BriefLink {
@@ -87,37 +87,53 @@ export interface BriefData {
 
 // -------- 时间窗 --------
 
+const BRIEF_START_HOUR = 18;
+const BRIEF_END_HOUR = 9;
+const BRIEF_END_MINUTE = 0;
+
 function beijingNow(): Date {
   // 与 app 其他地方一致:server 用 UTC 字段,业务用 Asia/Shanghai 解释
   return new Date();
 }
 
-export function computeBriefWindow(now: Date = beijingNow()): BriefWindow {
-  // 用 UTC+8 解释"昨天 18:00 / 今天 09:30"
-  const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
-  const bj = new Date(utc + 8 * 3_600_000);
+function toBeijingWallClock(date: Date): Date {
+  const utc = date.getTime() + date.getTimezoneOffset() * 60_000;
+  return new Date(utc + 8 * 3_600_000);
+}
+
+function formatBeijingWallClock(dt: Date): string {
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")} ${String(dt.getUTCHours()).padStart(2, "0")}:${String(dt.getUTCMinutes()).padStart(2, "0")}`;
+}
+
+export function computeBriefWindow(
+  now: Date = beijingNow(),
+  opts: { endAt?: Date } = {},
+): BriefWindow {
+  // 用 UTC+8 解释"昨天 18:00 / 今天 09:00"。
+  // 手动生成时,endAt = 点击时刻,数据窗变为 [昨天 18:00, 点击时刻)。
+  const bj = toBeijingWallClock(now);
 
   const y = bj.getUTCFullYear();
   const m = bj.getUTCMonth();
   const d = bj.getUTCDate();
 
   // 昨天 18:00 (Asia/Shanghai)
-  const start = new Date(Date.UTC(y, m, d - 1, 18, 0, 0));
-  // 今天 09:30 (Asia/Shanghai)
-  const end = new Date(Date.UTC(y, m, d, 9, 30, 0));
+  const start = new Date(Date.UTC(y, m, d - 1, BRIEF_START_HOUR, 0, 0));
+  // 今天 09:00 (Asia/Shanghai),或手动点击时刻
+  const scheduledEnd = new Date(Date.UTC(y, m, d, BRIEF_END_HOUR, BRIEF_END_MINUTE, 0));
+  const end = opts.endAt ? toBeijingWallClock(opts.endAt) : scheduledEnd;
 
   // 重新转回 UTC ISO(用真实时间戳)
   const startIso = new Date(start.getTime() - 8 * 3_600_000).toISOString();
-  const endIso = new Date(end.getTime() - 8 * 3_600_000).toISOString();
-
-  const fmt = (dt: Date) =>
-    `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")} ${String(dt.getUTCHours()).padStart(2, "0")}:${String(dt.getUTCMinutes()).padStart(2, "0")}`;
+  const endIso = opts.endAt
+    ? opts.endAt.toISOString()
+    : new Date(end.getTime() - 8 * 3_600_000).toISOString();
 
   return {
     startIso,
     endIso,
-    startLabel: fmt(start),
-    endLabel: fmt(end),
+    startLabel: formatBeijingWallClock(start),
+    endLabel: formatBeijingWallClock(end),
   };
 }
 
@@ -230,14 +246,17 @@ async function fetchTopPaths(now: Date = beijingNow()): Promise<BriefTopPath[]> 
 
 /**
  * 盘前早知道主聚合:
- *   时间窗 [昨天 18:00, 今天 09:30)
+ *   时间窗 [昨天 18:00, 今天 09:00)
  *   信源 = 所有激活频道 EXCEPT EXCLUDED_BRIEF_CHANNELS
  *   上限 200 条(按 createdAt desc)
  */
 const BRIEF_MESSAGE_LIMIT = 200;
 
-export async function gatherBriefData(now: Date = beijingNow()): Promise<BriefData> {
-  const window = computeBriefWindow(now);
+export async function gatherBriefData(
+  now: Date = beijingNow(),
+  opts: { endAt?: Date } = {},
+): Promise<BriefData> {
+  const window = computeBriefWindow(now, opts);
 
   // 解析全量激活频道,得到"应排除的 id 集合"和"保留的 id 集合"
   const allActive = await prisma.channel.findMany({

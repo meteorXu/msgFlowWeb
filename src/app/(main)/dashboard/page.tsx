@@ -25,6 +25,12 @@ export default async function DashboardPage() {
       email: true,
       points: true,
       subscriptions: {
+        where: {
+          OR: [
+            { expiresAt: null },
+            { expiresAt: { gt: new Date() } },
+          ],
+        },
         select: {
           channelId: true,
           channel: {
@@ -85,7 +91,7 @@ export default async function DashboardPage() {
                 <Sunrise className="h-5 w-5" />
               </div>
               <span className="rounded-full border border-amber-200 bg-white/80 px-2.5 py-1 text-xs font-medium text-amber-800">
-                09:30
+                09:00
               </span>
             </div>
             <div>

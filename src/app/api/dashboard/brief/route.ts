@@ -2,7 +2,7 @@
  * /api/dashboard/brief - 读取今日盘前早知道。
  *
  * 不调 LLM，只读 SystemSettings.brief_yyyymmdd。
- * 没生成过则返回 200，由前端展示空态并提示等待 09:30 cron。
+ * 没生成过则返回 200，由前端展示空态并提示等待 09:00 cron。
  */
 
 import { NextResponse } from "next/server";
@@ -21,7 +21,7 @@ export async function GET() {
   const brief = await readBriefFromCache(key);
   if (!brief) {
     return NextResponse.json(
-      { key, brief: null, message: "今日 brief 尚未生成，09:30 后刷新" },
+      { key, brief: null, message: "今日 brief 尚未生成，09:00 后刷新" },
       { status: 200 },
     );
   }

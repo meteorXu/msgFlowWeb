@@ -10,7 +10,13 @@ export async function GET() {
     }
 
     const subscriptions = await prisma.subscription.findMany({
-      where: { userId: session.user.id },
+      where: {
+        userId: session.user.id,
+        OR: [
+          { expiresAt: null },
+          { expiresAt: { gt: new Date() } },
+        ],
+      },
       select: { channelId: true, expiresAt: true },
     });
 

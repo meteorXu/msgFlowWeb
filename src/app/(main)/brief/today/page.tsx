@@ -8,28 +8,46 @@
  */
 
 import { readBriefFromCache, briefKeyForDate } from "@/lib/brief";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { Card, CardContent } from "@/components/ui/card";
 import { Clock, FileText } from "lucide-react";
 import CopyButton from "./copy-button";
 import SaveImageButton from "./save-image-button";
+import GenerateBriefButton from "./generate-brief-button";
 import { wechatFormat } from "@/lib/wechat-format";
 
 export const dynamic = "force-dynamic";
 
 export default async function BriefTodayPage() {
+  const session = await auth();
   const key = briefKeyForDate();
-  const brief = await readBriefFromCache(key);
+  const [brief, user] = await Promise.all([
+    readBriefFromCache(key),
+    session?.user
+      ? prisma.user.findUnique({
+          where: { id: session.user.id },
+          select: { points: true },
+        })
+      : null,
+  ]);
+  const points = user?.points ?? 0;
 
   if (!brief) {
     return (
       <div className="w-full max-w-3xl mx-auto py-12">
         <Card>
-          <CardContent className="py-16 text-center text-muted-foreground space-y-3">
+          <CardContent className="py-16 text-center text-muted-foreground space-y-4">
             <FileText className="w-10 h-10 mx-auto text-muted-foreground/50" />
-            <p className="text-sm">今日盘前早知道尚未生成</p>
-            <p className="text-xs text-muted-foreground/70">
-              每天 09:30(Asia/Shanghai)由 cron 自动生成,生成后刷新即可查看
-            </p>
+            <div className="space-y-1">
+              <p className="text-sm text-foreground">今日盘前早知道尚未生成</p>
+              <p className="text-xs text-muted-foreground/70">
+                每天 09:00(Asia/Shanghai)由 cron 自动生成；也可手动生成，数据窗截止点击时刻
+              </p>
+            </div>
+            <div className="flex justify-center">
+              <GenerateBriefButton hasBrief={false} points={points} />
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -56,6 +74,7 @@ export default async function BriefTodayPage() {
             </p>
           </div>
           <div className="flex items-center gap-2 self-start">
+            <GenerateBriefButton hasBrief points={points} />
             <SaveImageButton targetId="brief-capture" filename={`${key}.png`} />
             <CopyButton
               text={wechatText}
@@ -75,7 +94,7 @@ export default async function BriefTodayPage() {
           {/* 简报页脚 — 数据来源 + 风险提示 */}
           <footer className="mt-8 pt-4 border-t border-ink/10">
             <p className="text-[11px] text-ink-mute leading-relaxed">
-              <span className="font-semibold">数据来源</span>:海鲸订阅频道聚合(18:00-09:30 窗口,排除黑火信息差/嗅嗅挖金/坦途宏观,叠加词云 + 温度)
+              <span className="font-semibold">数据来源</span>:海鲸订阅频道聚合({brief.window.startLabel} ~ {brief.window.endLabel} 窗口,排除黑火信息差/嗅嗅挖金/坦途宏观,叠加词云 + 温度)
             </p>
             <p className="text-[11px] text-ink-mute leading-relaxed mt-1">
               <span className="font-semibold text-ft-red">风险提示</span>:股市有风险,入市需谨慎。本简报内容仅供参考,不构成任何投资建议。

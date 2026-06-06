@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Check, ArrowRight, Sparkles, Activity, Flame } from "lucide-react";
+import { Check, ArrowRight, Sparkles, Activity, Flame, BadgePercent } from "lucide-react";
 import { trackAction } from "@/lib/track";
 
 interface Channel {
@@ -28,6 +28,8 @@ interface Subscription {
   expiresAt: string | null;
 }
 
+type BillingCycle = "monthly" | "annual";
+
 const PALETTES = [
   { from: "from-rose-500/20", to: "to-orange-400/10", ring: "ring-rose-500/30", text: "text-rose-600", solid: "bg-rose-500" },
   { from: "from-amber-500/20", to: "to-yellow-400/10", ring: "ring-amber-500/30", text: "text-amber-600", solid: "bg-amber-500" },
@@ -43,6 +45,10 @@ function pickPalette(id: string) {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
   return PALETTES[h % PALETTES.length];
+}
+
+function getAnnualCost(monthlyCost: number): number {
+  return Math.floor(monthlyCost * 12 * 0.8);
 }
 
 // Hero carousel slides — 3 value props cycled on the channels page header.
@@ -107,7 +113,7 @@ export default function ChannelsPage() {
     }
   }
 
-  async function handleSubscribe(channelId: string, cost: number) {
+  async function handleSubscribe(channelId: string, cost: number, billingCycle: BillingCycle = "monthly") {
     const subscribed = isSubscribed(channelId);
     const channelName = channels.find((c) => c.id === channelId)?.name || "";
 
@@ -140,7 +146,8 @@ export default function ChannelsPage() {
       return;
     }
 
-    if (userPoints < cost) {
+    const actualCost = billingCycle === "annual" ? getAnnualCost(cost) : cost;
+    if (userPoints < actualCost) {
       toast.error("积分不足");
       return;
     }
@@ -150,12 +157,18 @@ export default function ChannelsPage() {
       const res = await fetch("/api/channels/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channelId }),
+        body: JSON.stringify({ channelId, billingCycle }),
       });
 
       if (res.ok) {
-        toast.success("订阅成功！");
-        trackAction("subscribe", { channelId, channelName, cost });
+        const data = await res.json();
+        toast.success(billingCycle === "annual" ? "年度订阅成功，已享 8 折" : "订阅成功！");
+        trackAction("subscribe", {
+          channelId,
+          channelName,
+          cost: data.cost ?? actualCost,
+          billingCycle,
+        });
         fetchData();
       } else {
         const data = await res.json();
@@ -338,8 +351,9 @@ export default function ChannelsPage() {
               .map((channel) => {
                 const subscribed = isSubscribed(channel.id);
                 const loadingThis = subscribing === channel.id;
-                const cantAfford = userPoints < channel.monthlyCost;
                 const palette = pickPalette(channel.id);
+                const annual = getAnnualCost(channel.monthlyCost);
+                const annualSaving = channel.monthlyCost * 12 - annual;
                 return (
                   <Card
                     key={channel.id}
@@ -398,26 +412,18 @@ export default function ChannelsPage() {
                             积分 / 月
                           </span>
                         </p>
+                        <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-amber-700">
+                          <BadgePercent className="h-3 w-3" />
+                          年付 {annual} 分 · 8折省 {annualSaving}
+                        </p>
                       </div>
-                      <Button
-                        size="sm"
-                        variant={subscribed ? "outline" : "default"}
-                        onClick={() => handleSubscribe(channel.id, channel.monthlyCost)}
-                        disabled={loadingThis || !channel.isActive || (!subscribed && cantAfford)}
-                      >
-                        {subscribed
-                          ? "已订阅"
-                          : loadingThis
-                            ? "处理中"
-                            : !channel.isActive
-                              ? "暂不可用"
-                              : cantAfford
-                                ? "积分不足"
-                                : "订阅"}
-                        {!subscribed && !loadingThis && channel.isActive && !cantAfford && (
-                          <ArrowRight className="w-3 h-3" />
-                        )}
-                      </Button>
+                      <SubscribeButtons
+                        channel={channel}
+                        subscribed={subscribed}
+                        subscribing={loadingThis}
+                        userPoints={userPoints}
+                        onSubscribe={handleSubscribe}
+                      />
                     </div>
                   </Card>
                 );
@@ -462,11 +468,12 @@ function FeaturedCard({
   subscribed: boolean;
   subscribing: boolean;
   userPoints: number;
-  onSubscribe: (id: string, cost: number) => void;
+  onSubscribe: (id: string, cost: number, billingCycle?: BillingCycle) => void;
   formatMetaDate: (iso: string | null | undefined) => string;
 }) {
   const palette = pickPalette(channel.id);
-  const cantAfford = userPoints < channel.monthlyCost;
+  const annual = getAnnualCost(channel.monthlyCost);
+  const annualSaving = channel.monthlyCost * 12 - annual;
   return (
     <Card className="overflow-hidden border-0 shadow-lg">
       <div className={`relative bg-gradient-to-br ${palette.from} ${palette.to} p-6 md:p-8`}>
@@ -517,29 +524,87 @@ function FeaturedCard({
                 积分 / 月
               </span>
             </p>
+            <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-amber-700">
+              <BadgePercent className="h-3 w-3" />
+              年付 8折：{annual} 积分，立省 {annualSaving}
+            </p>
           </div>
         </div>
-        <Button
-          size="lg"
-          variant={subscribed ? "outline" : "default"}
-          onClick={() => onSubscribe(channel.id, channel.monthlyCost)}
-          disabled={subscribing || !channel.isActive || (!subscribed && cantAfford)}
-          className="md:min-w-[160px]"
-        >
-          {subscribed
-            ? "已订阅"
-            : subscribing
-              ? "处理中"
-              : !channel.isActive
-                ? "暂不可用"
-                : cantAfford
-                  ? "积分不足"
-                  : "立即订阅"}
-          {!subscribed && !subscribing && channel.isActive && !cantAfford && (
-            <ArrowRight className="w-4 h-4" />
-          )}
-        </Button>
+        <SubscribeButtons
+          channel={channel}
+          subscribed={subscribed}
+          subscribing={subscribing}
+          userPoints={userPoints}
+          onSubscribe={onSubscribe}
+          featured
+        />
       </div>
     </Card>
+  );
+}
+
+function SubscribeButtons({
+  channel,
+  subscribed,
+  subscribing,
+  userPoints,
+  onSubscribe,
+  featured = false,
+}: {
+  channel: Channel;
+  subscribed: boolean;
+  subscribing: boolean;
+  userPoints: number;
+  onSubscribe: (id: string, cost: number, billingCycle?: BillingCycle) => void;
+  featured?: boolean;
+}) {
+  const monthlyCantAfford = userPoints < channel.monthlyCost;
+  const annual = getAnnualCost(channel.monthlyCost);
+  const annualCantAfford = userPoints < annual;
+  const size = featured ? "lg" : "sm";
+
+  if (subscribed) {
+    return (
+      <Button
+        size={size}
+        variant="outline"
+        onClick={() => onSubscribe(channel.id, channel.monthlyCost)}
+        disabled={subscribing}
+        className={featured ? "md:min-w-[160px]" : ""}
+      >
+        {subscribing ? "处理中" : "取消订阅"}
+      </Button>
+    );
+  }
+
+  if (!channel.isActive) {
+    return (
+      <Button size={size} disabled className={featured ? "md:min-w-[160px]" : ""}>
+        暂不可用
+      </Button>
+    );
+  }
+
+  return (
+    <div className={`flex gap-2 ${featured ? "flex-col sm:flex-row" : "flex-col"}`}>
+      <Button
+        size={size}
+        variant="outline"
+        onClick={() => onSubscribe(channel.id, channel.monthlyCost, "monthly")}
+        disabled={subscribing || monthlyCantAfford}
+        className={featured ? "sm:min-w-[128px]" : ""}
+      >
+        {subscribing ? "处理中" : monthlyCantAfford ? "月付积分不足" : "月付订阅"}
+      </Button>
+      <Button
+        size={size}
+        onClick={() => onSubscribe(channel.id, channel.monthlyCost, "annual")}
+        disabled={subscribing || annualCantAfford}
+        className={`gap-1.5 bg-amber-600 hover:bg-amber-700 ${featured ? "sm:min-w-[148px]" : ""}`}
+      >
+        {annualCantAfford ? "年付积分不足" : "年付8折"}
+        {!annualCantAfford && <ArrowRight className="w-3.5 h-3.5" />}
+      </Button>
+    </div>
   );
 }

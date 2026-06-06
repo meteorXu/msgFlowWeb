@@ -88,9 +88,28 @@ export async function PUT(
 
   try {
     if (typeof points === "number") {
-      await prisma.user.update({
-        where: { id: userId },
-        data: { points },
+      await prisma.$transaction(async (tx) => {
+        const before = await tx.user.findUnique({
+          where: { id: userId },
+          select: { points: true },
+        });
+        if (!before) throw new Error("USER_NOT_FOUND");
+
+        await tx.user.update({
+          where: { id: userId },
+          data: { points },
+        });
+        const diff = points - before.points;
+        if (diff !== 0) {
+          await tx.pointsHistory.create({
+            data: {
+              userId,
+              amount: diff,
+              type: "admin_adjustment",
+              remark: `Admin ${adminId} adjusted points from ${before.points} to ${points}`,
+            },
+          });
+        }
       });
     }
 
@@ -149,6 +168,9 @@ export async function PUT(
 
     return Response.json({ success: true });
   } catch (error) {
+    if (error instanceof Error && error.message === "USER_NOT_FOUND") {
+      return new Response("User not found", { status: 404 });
+    }
     console.error("Failed to update user:", error);
     return new Response("Failed to update", { status: 500 });
   }

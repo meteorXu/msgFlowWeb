@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { LogOut, ChevronDown, User, Gift, Zap, ShieldCheck } from "lucide-react";
+import { LogOut, ChevronDown, User, Gift, Zap, ShieldCheck, ReceiptText } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { cn } from "@/lib/utils";
 
@@ -145,6 +145,15 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
                       >
                         <Gift className="w-4 h-4 text-gray-400" />
                         邀请好友赚积分
+                      </Link>
+                      <Link
+                        href="/points/history"
+                        role="menuitem"
+                        className="flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-amber-50 hover:text-amber-700 transition-colors"
+                        onClick={() => setOpen(false)}
+                      >
+                        <ReceiptText className="w-4 h-4 text-gray-400" />
+                        积分明细
                       </Link>
                       <button
                         role="menuitem"

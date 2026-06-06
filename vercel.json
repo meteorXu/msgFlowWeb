@@ -16,12 +16,15 @@
     },
     "src/app/api/cron/brief/route.ts": {
       "maxDuration": 60
+    },
+    "src/app/api/brief/today/generate/route.ts": {
+      "maxDuration": 60
     }
   },
   "crons": [
     {
       "path": "/api/cron/brief",
-      "schedule": "30 1 * * 1-5"
+      "schedule": "0 1 * * 1-5"
     }
   ]
 }
