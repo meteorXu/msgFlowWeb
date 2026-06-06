@@ -1,15 +1,47 @@
 import nodemailer from "nodemailer";
 import { randomBytes } from "crypto";
 
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST || "smtp.gmail.com",
-  port: parseInt(process.env.SMTP_PORT || "587"),
-  secure: false,
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
-  },
-});
+function readEnv(name: string): string {
+  const value = process.env[name]?.trim() ?? "";
+  if (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    return value.slice(1, -1).trim();
+  }
+  return value;
+}
+
+function createTransporter() {
+  const host = readEnv("SMTP_HOST") || "smtp.gmail.com";
+  const port = Number.parseInt(readEnv("SMTP_PORT") || "587", 10);
+  const user = readEnv("SMTP_USER");
+  const pass = readEnv("SMTP_PASS");
+
+  if (!Number.isFinite(port)) {
+    throw new Error("SMTP_PORT is invalid");
+  }
+
+  if (!user || !pass) {
+    throw new Error("SMTP_USER or SMTP_PASS is missing");
+  }
+
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    auth: {
+      user,
+      pass,
+    },
+  });
+}
+
+function getFromAddress(): string {
+  const from = readEnv("SMTP_FROM");
+  const user = readEnv("SMTP_USER");
+  return from || `"海鲸 Whale" <${user}>`;
+}
 
 function generateVerificationToken(): string {
   return randomBytes(32).toString("base64url");
@@ -20,8 +52,9 @@ function generateVerificationCode(): string {
 }
 
 async function sendVerificationEmail(email: string, code: string) {
+  const transporter = createTransporter();
   await transporter.sendMail({
-    from: `"海鲸 Whale" <${process.env.SMTP_USER}>`,
+    from: getFromAddress(),
     to: email,
     subject: "您的 海鲸 · Whale 注册验证码",
     html: `
@@ -37,8 +70,9 @@ async function sendVerificationEmail(email: string, code: string) {
 }
 
 async function sendPasswordResetCodeEmail(email: string, code: string) {
+  const transporter = createTransporter();
   await transporter.sendMail({
-    from: `"海鲸 Whale" <${process.env.SMTP_USER}>`,
+    from: getFromAddress(),
     to: email,
     subject: "您的 海鲸 · Whale 密码重置验证码",
     html: `

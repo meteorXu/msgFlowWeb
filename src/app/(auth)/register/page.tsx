@@ -202,10 +202,13 @@ function RegisterForm() {
         </Button>
       </form>
 
-      <div className="mt-4 p-3 bg-blue-50 rounded-lg text-sm text-blue-700">
-        <p className="flex items-center gap-1.5">
-          <Sparkles className="w-4 h-4" />
-          新用户注册即送 <strong>100 积分</strong>，邀请好友再获 <strong>50 积分</strong>！
+      <div className="mt-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-700">
+        <p className="flex items-start gap-2 leading-6">
+          <Sparkles className="mt-0.5 h-4 w-4 flex-shrink-0" />
+          <span className="min-w-0">
+            新用户注册即送 <strong className="whitespace-nowrap">100 积分</strong>，邀请好友再获{" "}
+            <strong className="whitespace-nowrap">50 积分</strong>！
+          </span>
         </p>
       </div>
 

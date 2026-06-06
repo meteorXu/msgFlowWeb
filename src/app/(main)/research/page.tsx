@@ -76,10 +76,10 @@ function VipGate() {
             </Badge>
           </div>
           <h1 className="mb-2 text-3xl font-bold tracking-tight md:text-4xl">
-            机构研报与市场深度
+            机构信息与市场深度
           </h1>
           <p className="max-w-2xl text-sm text-muted-foreground md:text-base">
-            集中查看机构研报、黑火信息差、嗅嗅挖金等高质量市场信息源，附带聚合摘要与最近来源时间线。
+            集中查看机构信息、机构小密圈、黑火信息差、嗅嗅挖金等高质量市场信息源，附带聚合摘要与最近来源时间线。
           </p>
         </div>
       </div>
@@ -153,7 +153,7 @@ function ResearchList({
 
           <h1 className="mb-2 flex items-center gap-2 text-3xl font-bold tracking-tight md:text-4xl">
             <BookMarked className="h-7 w-7 flex-shrink-0 text-primary md:h-8 md:w-8" />
-            机构研报与市场深度
+            机构信息与市场深度
           </h1>
           <p className="max-w-2xl text-sm text-muted-foreground md:text-base">
             上方看今日智库聚合，下方按时间树回看各 research channel 的原始来源活动。

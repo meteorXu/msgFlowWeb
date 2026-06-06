@@ -115,6 +115,9 @@ export async function POST(req: NextRequest) {
         await sendVerificationEmail(normalizedEmail, verificationCode);
       } catch (emailError) {
         console.error("Failed to send verification email:", emailError);
+        await prisma.systemSettings.deleteMany({
+          where: { key },
+        });
         return NextResponse.json({ message: "验证码发送失败，请稍后重试" }, { status: 500 });
       }
 
