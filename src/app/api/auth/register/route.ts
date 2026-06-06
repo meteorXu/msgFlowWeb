@@ -1,28 +1,157 @@
 import { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
+import { createHash } from "crypto";
 import { prisma } from "@/lib/db";
-import { generateVerificationToken, sendVerificationEmail } from "@/lib/email";
+import { generateVerificationCode, sendVerificationEmail } from "@/lib/email";
 import { isDisposableEmail } from "@/lib/disposableEmails";
 
 // Per-inviter rate cap: max successful invite rewards paid in a 24h window.
 const INVITE_DAILY_LIMIT = 5;
-const VERIFICATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const VERIFICATION_CODE_TTL_MS = 15 * 60 * 1000;
+const RESEND_COOLDOWN_MS = 60 * 1000;
+
+interface RegisterCodePayload {
+  code: string;
+  email: string;
+  expiresAt: number;
+  sentAt?: number;
+}
 
 function generateInviteCode(): string {
   return Math.random().toString(36).substring(2, 8).toUpperCase();
 }
 
+function registerCodeKey(email: string): string {
+  const hash = createHash("sha256").update(email).digest("hex").slice(0, 24);
+  return `register_code:${hash}`;
+}
+
+function parseRegisterCode(value: string): RegisterCodePayload | null {
+  try {
+    const parsed = JSON.parse(value) as Partial<RegisterCodePayload>;
+    if (
+      typeof parsed.code !== "string" ||
+      typeof parsed.email !== "string" ||
+      typeof parsed.expiresAt !== "number"
+    ) {
+      return null;
+    }
+    return {
+      code: parsed.code,
+      email: parsed.email,
+      expiresAt: parsed.expiresAt,
+      sentAt: typeof parsed.sentAt === "number" ? parsed.sentAt : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const { email, password, nickname, inviteCode } = await req.json();
+    const { action, email, code, password, nickname, inviteCode } = await req.json();
+    const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+    const passwordValue = typeof password === "string" ? password : "";
+    const inviteCodeValue = typeof inviteCode === "string" ? inviteCode.trim().toUpperCase() : "";
 
-    if (!email || !password) {
-      return NextResponse.json({ message: "邮箱和密码不能为空" }, { status: 400 });
+    if (!normalizedEmail) {
+      return NextResponse.json({ message: "邮箱不能为空" }, { status: 400 });
     }
 
-    if (password.length < 6) {
+    // Reject disposable / throwaway email domains up front.
+    // Bots can register thousands per minute against these — see disposableEmails.ts.
+    if (isDisposableEmail(normalizedEmail)) {
+      return NextResponse.json(
+        { message: "该邮箱域名不被支持，请使用真实邮箱" },
+        { status: 400 }
+      );
+    }
+
+    const existing = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (existing?.emailVerified) {
+      return NextResponse.json({ message: "该邮箱已被注册" }, { status: 400 });
+    }
+
+    if (action === "send-code") {
+      const key = registerCodeKey(normalizedEmail);
+      const existingCodeRow = await prisma.systemSettings.findUnique({
+        where: { key },
+        select: { value: true },
+      });
+      const existingCode = parseRegisterCode(existingCodeRow?.value ?? "");
+      if (existingCode?.sentAt && Date.now() - existingCode.sentAt < RESEND_COOLDOWN_MS) {
+        return NextResponse.json(
+          { message: "验证码发送过于频繁，请稍后再试" },
+          { status: 429 },
+        );
+      }
+
+      const verificationCode = generateVerificationCode();
+      const payload = {
+        code: verificationCode,
+        email: normalizedEmail,
+        expiresAt: Date.now() + VERIFICATION_CODE_TTL_MS,
+        sentAt: Date.now(),
+      } satisfies RegisterCodePayload;
+
+      await prisma.systemSettings.upsert({
+        where: { key },
+        update: {
+          value: JSON.stringify(payload),
+          description: "Pending registration verification code",
+        },
+        create: {
+          key,
+          value: JSON.stringify(payload),
+          description: "Pending registration verification code",
+        },
+      });
+
+      try {
+        await sendVerificationEmail(normalizedEmail, verificationCode);
+      } catch (emailError) {
+        console.error("Failed to send verification email:", emailError);
+        return NextResponse.json({ message: "验证码发送失败，请稍后重试" }, { status: 500 });
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: "验证码已发送，请查收邮箱。",
+      });
+    }
+
+    if (!passwordValue) {
+      return NextResponse.json({ message: "密码不能为空" }, { status: 400 });
+    }
+
+    if (passwordValue.length < 6) {
       return NextResponse.json({ message: "密码至少需要6个字符" }, { status: 400 });
+    }
+
+    const normalizedCode = typeof code === "string" ? code.trim() : "";
+    if (!/^\d{6}$/.test(normalizedCode)) {
+      return NextResponse.json(
+        { message: "请输入6位邮箱验证码" },
+        { status: 400 },
+      );
+    }
+
+    const codeRow = await prisma.systemSettings.findUnique({
+      where: { key: registerCodeKey(normalizedEmail) },
+      select: { value: true },
+    });
+    const codePayload = parseRegisterCode(codeRow?.value ?? "");
+    if (
+      !codePayload ||
+      codePayload.email !== normalizedEmail ||
+      codePayload.code !== normalizedCode ||
+      codePayload.expiresAt < Date.now()
+    ) {
+      return NextResponse.json({ message: "验证码无效或已过期" }, { status: 400 });
     }
 
     let trimmedNickname: string | null = null;
@@ -34,31 +163,12 @@ export async function POST(req: NextRequest) {
       trimmedNickname = n;
     }
 
-    // Reject disposable / throwaway email domains up front.
-    // Bots can register thousands per minute against these — see disposableEmails.ts.
-    if (isDisposableEmail(email)) {
-      return NextResponse.json(
-        { message: "该邮箱域名不被支持，请使用真实邮箱" },
-        { status: 400 }
-      );
-    }
-
-    const existing = await prisma.user.findUnique({
-      where: { email },
-    });
-
-    if (existing) {
-      return NextResponse.json({ message: "该邮箱已被注册" }, { status: 400 });
-    }
-
-    const passwordHash = await bcrypt.hash(password, 12);
-    const newInviteCode = generateInviteCode();
-    const verificationToken = generateVerificationToken();
+    const passwordHash = await bcrypt.hash(passwordValue, 12);
 
     let inviterId: string | null = null;
-    if (inviteCode) {
+    if (inviteCodeValue) {
       const inviter = await prisma.user.findUnique({
-        where: { inviteCode: inviteCode.toUpperCase() },
+        where: { inviteCode: inviteCodeValue },
       });
       inviterId = inviter?.id ?? null;
 
@@ -82,27 +192,41 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const user = await prisma.user.create({
-      data: {
-        email,
-        passwordHash,
-        name: trimmedNickname,
-        inviteCode: newInviteCode,
-        invitedBy: inviterId,
-        points: 100,
-        verificationToken,
-        verificationTokenExpiry: new Date(Date.now() + VERIFICATION_TOKEN_TTL_MS),
-      },
-    });
+    const user = existing
+      ? await prisma.user.update({
+          where: { id: existing.id },
+          data: {
+            passwordHash,
+            name: trimmedNickname,
+            emailVerified: new Date(),
+            verificationToken: null,
+            verificationTokenExpiry: null,
+          },
+        })
+      : await prisma.user.create({
+          data: {
+            email: normalizedEmail,
+            passwordHash,
+            name: trimmedNickname,
+            inviteCode: generateInviteCode(),
+            invitedBy: inviterId,
+            points: 100,
+            emailVerified: new Date(),
+            verificationToken: null,
+            verificationTokenExpiry: null,
+          },
+        });
 
-    await prisma.pointsHistory.create({
-      data: {
-        userId: user.id,
-        amount: 100,
-        type: "initial",
-        remark: "New user registration bonus",
-      },
-    });
+    if (!existing) {
+      await prisma.pointsHistory.create({
+        data: {
+          userId: user.id,
+          amount: 100,
+          type: "initial",
+          remark: "New user registration bonus",
+        },
+      });
+    }
 
     // NOTE: Invite rewards (inviter +50, invitee +20) are NO LONGER paid here.
     // They are claimed on the invitee's first successful login, gated by:
@@ -111,18 +235,15 @@ export async function POST(req: NextRequest) {
     //   - inviter's 24h reward count < INVITE_DAILY_LIMIT
     // See src/lib/auth.ts → onFirstLoginInviteClaim.
 
-    // Send verification email
-    try {
-      await sendVerificationEmail(email, verificationToken);
-    } catch (emailError) {
-      console.error("Failed to send verification email:", emailError);
-      // Don't fail registration if email fails
-    }
+    await prisma.systemSettings.deleteMany({
+      where: { key: registerCodeKey(normalizedEmail) },
+    });
 
     return Response.json({
       success: true,
-      message: "Registration successful. Please check your email to verify your account.",
-      needsVerification: true,
+      message: "注册成功，请登录。",
+      needsVerification: false,
+      email: normalizedEmail,
     });
   } catch (error) {
     console.error("Registration error:", error);

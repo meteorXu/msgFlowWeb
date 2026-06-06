@@ -19,10 +19,39 @@ function RegisterForm() {
   const [nickname, setNickname] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [resending, setResending] = useState(false);
-  const [resent, setResent] = useState(false);
+  const [sendingCode, setSendingCode] = useState(false);
+  const [codeSent, setCodeSent] = useState(false);
+
+  async function handleSendCode() {
+    setError("");
+    if (!email) {
+      setError("请先输入邮箱地址");
+      return;
+    }
+
+    setSendingCode(true);
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "send-code", email }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.message || "验证码发送失败");
+        return;
+      }
+      setCodeSent(true);
+      setError("");
+    } catch {
+      setError("验证码发送失败");
+    } finally {
+      setSendingCode(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -38,13 +67,24 @@ function RegisterForm() {
       return;
     }
 
+    if (!/^\d{6}$/.test(code.trim())) {
+      setError("请输入邮箱收到的6位验证码");
+      return;
+    }
+
     setLoading(true);
 
     try {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, nickname: nickname || undefined, inviteCode: inviteCode || undefined }),
+        body: JSON.stringify({
+          email,
+          code,
+          password,
+          nickname: nickname || undefined,
+          inviteCode: inviteCode || undefined,
+        }),
       });
 
       let data;
@@ -57,12 +97,12 @@ function RegisterForm() {
 
       if (!res.ok) {
         if (data.message === "该邮箱已被注册") {
-          setError("该邮箱已注册，请直接登录或点击下方链接重发验证邮件");
+          setError("该邮箱已注册，请直接登录");
         } else {
           setError(data.message || "注册失败");
         }
       } else {
-        router.push("/register/success");
+        router.push("/login?registered=1");
       }
     } catch {
       setError("发生错误");
@@ -89,7 +129,36 @@ function RegisterForm() {
           </div>
         )}
         <div className="space-y-2">
-          <EmailInput value={email} onChange={setEmail} />
+          <EmailInput value={email} onChange={(value) => {
+            setEmail(value);
+            setCodeSent(false);
+          }} />
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full h-10"
+            onClick={handleSendCode}
+            disabled={sendingCode || !email}
+          >
+            {sendingCode ? "发送中..." : codeSent ? "重新发送验证码" : "发送邮箱验证码"}
+          </Button>
+          {codeSent && (
+            <p className="text-xs text-emerald-700">验证码已发送，请在15分钟内回填。</p>
+          )}
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="code">邮箱验证码</Label>
+          <Input
+            id="code"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={6}
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            required
+            className="h-10 text-center font-mono tracking-[0.35em]"
+            placeholder="6位验证码"
+          />
         </div>
         <div className="space-y-2">
           <div className="flex items-baseline justify-between">

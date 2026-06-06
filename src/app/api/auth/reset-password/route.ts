@@ -5,30 +5,38 @@ import { prisma } from "@/lib/db";
 
 export async function POST(req: NextRequest) {
   try {
-    const { token, password } = await req.json();
+    const { token, email, code, password } = await req.json();
+    const tokenValue = typeof token === "string" ? token.trim() : "";
+    const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+    const normalizedCode = typeof code === "string" ? code.trim() : "";
+    const passwordValue = typeof password === "string" ? password : "";
 
-    if (!token || !password) {
-      return NextResponse.json({ message: "Token和密码不能为空" }, { status: 400 });
+    if ((!tokenValue && (!normalizedEmail || !normalizedCode)) || !passwordValue) {
+      return NextResponse.json({ message: "邮箱、验证码和密码不能为空" }, { status: 400 });
     }
 
-    if (password.length < 6) {
+    if (passwordValue.length < 6) {
       return NextResponse.json({ message: "密码至少需要6个字符" }, { status: 400 });
     }
 
     const user = await prisma.user.findFirst({
-      where: {
-        resetToken: token,
-        resetTokenExpiry: {
-          gt: new Date(),
-        },
-      },
+      where: tokenValue
+        ? {
+            resetToken: tokenValue,
+            resetTokenExpiry: { gt: new Date() },
+          }
+        : {
+            email: normalizedEmail,
+            resetToken: normalizedCode,
+            resetTokenExpiry: { gt: new Date() },
+          },
     });
 
     if (!user) {
-      return NextResponse.json({ message: "无效或已过期的重置链接" }, { status: 400 });
+      return NextResponse.json({ message: "验证码无效或已过期" }, { status: 400 });
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHash = await bcrypt.hash(passwordValue, 12);
 
     await prisma.user.update({
       where: { id: user.id },

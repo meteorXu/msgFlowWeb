@@ -3,6 +3,14 @@ import { prisma } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createAdminToken } from "@/lib/admin-token";
+import {
+  checkAdminLoginRateLimit,
+  clearAdminLoginFailure,
+  recordAdminLoginFailure,
+} from "@/lib/admin-login-rate-limit";
+
+const INVALID_LOGIN_RESPONSE = { error: "Invalid credentials" };
+const DUMMY_ADMIN_HASH = "$2a$12$QvA4cvY8aB3.C8tg8euOR.2XrOOXYR6my/LcUd8wwWwvzbo8Kp9ku";
 
 export async function POST(req: Request) {
   try {
@@ -12,18 +20,40 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Username and password required" }, { status: 400 });
     }
 
+    const normalizedUsername = String(username).trim();
+    const passwordValue = String(password);
+
+    const limit = await checkAdminLoginRateLimit(req, normalizedUsername);
+    if (limit.limited) {
+      return NextResponse.json(
+        { error: "Too many attempts", retryAfter: limit.retryAfterSec ?? 900 },
+        {
+          status: 429,
+          headers: { "Retry-After": String(limit.retryAfterSec ?? 900) },
+        },
+      );
+    }
+
     const admin = await prisma.admin.findUnique({
-      where: { username },
+      where: { username: normalizedUsername },
     });
 
-    if (!admin) {
-      return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
+    const valid = await bcrypt.compare(passwordValue, admin?.passwordHash ?? DUMMY_ADMIN_HASH);
+    if (!admin || !valid) {
+      const failure = await recordAdminLoginFailure(req, normalizedUsername);
+      if (failure.limited) {
+        return NextResponse.json(
+          { error: "Too many attempts", retryAfter: failure.retryAfterSec ?? 900 },
+          {
+            status: 429,
+            headers: { "Retry-After": String(failure.retryAfterSec ?? 900) },
+          },
+        );
+      }
+      return NextResponse.json(INVALID_LOGIN_RESPONSE, { status: 401 });
     }
 
-    const valid = await bcrypt.compare(password, admin.passwordHash);
-    if (!valid) {
-      return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
-    }
+    await clearAdminLoginFailure(req, normalizedUsername);
 
     const token = await createAdminToken(admin.id);
 

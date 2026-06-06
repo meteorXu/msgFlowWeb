@@ -56,7 +56,8 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
               current={pathname === "/channels"}
               className={navBtn}
             >
-              频道
+              <span className="hidden sm:inline">订阅资源</span>
+              <span className="sm:hidden">订阅</span>
             </NavLink>
             {isVip && (
               <NavLink

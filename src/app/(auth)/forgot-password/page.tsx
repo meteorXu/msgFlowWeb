@@ -2,15 +2,23 @@
 
 import { useState, Suspense } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { EmailInput } from "../_components/EmailInput";
 
 function ForgotPasswordForm() {
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [sent, setSent] = useState(false);
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -27,6 +35,7 @@ function ForgotPasswordForm() {
 
       if (res.ok) {
         setSent(true);
+        toast.success("验证码已发送");
       } else {
         toast.error(data.message || "请求失败");
       }
@@ -37,23 +46,41 @@ function ForgotPasswordForm() {
     }
   }
 
-  if (sent) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-        <Card className="p-8 text-center max-w-md">
-          <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
-            <span className="text-3xl">📬</span>
-          </div>
-          <h2 className="text-xl font-semibold text-gray-900 mb-2">邮件已发送</h2>
-          <p className="text-gray-500 mb-6">
-            如果该邮箱已注册，您将收到一封重置密码邮件。请在1小时内点击邮件中的链接重置密码。
-          </p>
-          <Link href="/login">
-            <Button variant="outline" className="w-full">返回登录</Button>
-          </Link>
-        </Card>
-      </div>
-    );
+  async function handleReset(e: React.FormEvent) {
+    e.preventDefault();
+
+    if (!/^\d{6}$/.test(code.trim())) {
+      toast.error("请输入6位验证码");
+      return;
+    }
+    if (password.length < 6) {
+      toast.error("密码至少需要6个字符");
+      return;
+    }
+    if (password !== confirmPassword) {
+      toast.error("两次密码输入不一致");
+      return;
+    }
+
+    setResetting(true);
+    try {
+      const res = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, code, password }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toast.success("密码已重置，请登录");
+        router.push("/login");
+      } else {
+        toast.error(data.message || "重置失败");
+      }
+    } catch {
+      toast.error("重置失败");
+    } finally {
+      setResetting(false);
+    }
   }
 
   return (
@@ -71,14 +98,62 @@ function ForgotPasswordForm() {
 
         <Card className="p-8">
           <h1 className="text-xl font-semibold text-gray-900 text-center mb-1">忘记密码</h1>
-          <p className="text-sm text-gray-500 text-center mb-6">输入您注册的邮箱，我们会发送重置链接</p>
+          <p className="text-sm text-gray-500 text-center mb-6">输入邮箱获取验证码，然后设置新密码</p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <EmailInput value={email} onChange={setEmail} />
             <Button type="submit" className="w-full h-10" disabled={loading}>
-              {loading ? "发送中..." : "发送重置链接"}
+              {loading ? "发送中..." : sent ? "重新发送验证码" : "发送邮箱验证码"}
             </Button>
           </form>
+
+          {sent && (
+            <form onSubmit={handleReset} className="mt-5 space-y-4 border-t border-gray-100 pt-5">
+              <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">
+                如果该邮箱已注册，验证码已发送。请在15分钟内回填。
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="resetCode">邮箱验证码</Label>
+                <Input
+                  id="resetCode"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={6}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  className="h-10 text-center font-mono tracking-[0.35em]"
+                  placeholder="6位验证码"
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="newPassword">新密码</Label>
+                <Input
+                  id="newPassword"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="h-10"
+                  placeholder="至少6个字符"
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="confirmNewPassword">确认密码</Label>
+                <Input
+                  id="confirmNewPassword"
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="h-10"
+                  required
+                />
+              </div>
+              <Button type="submit" className="w-full h-10" disabled={resetting}>
+                {resetting ? "重置中..." : "重置密码"}
+              </Button>
+            </form>
+          )}
           <div className="mt-6 text-center text-sm">
             <Link href="/login" className="text-gray-500 hover:text-gray-700 hover:underline">
               返回登录

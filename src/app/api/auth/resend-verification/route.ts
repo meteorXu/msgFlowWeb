@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { sendVerificationEmail } from "@/lib/email";
-import { generateVerificationToken } from "@/lib/email";
+import { generateVerificationCode, sendVerificationEmail } from "@/lib/email";
 
-const VERIFICATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const VERIFICATION_CODE_TTL_MS = 15 * 60 * 1000;
 
 export async function POST(req: NextRequest) {
   try {
@@ -23,23 +22,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ message: "该邮箱已验证，请直接登录" }, { status: 400 });
     }
 
-    const token = generateVerificationToken();
+    const code = generateVerificationCode();
     await prisma.user.update({
       where: { id: user.id },
       data: {
-        verificationToken: token,
-        verificationTokenExpiry: new Date(Date.now() + VERIFICATION_TOKEN_TTL_MS),
+        verificationToken: code,
+        verificationTokenExpiry: new Date(Date.now() + VERIFICATION_CODE_TTL_MS),
       },
     });
 
     try {
-      await sendVerificationEmail(email, token);
+      await sendVerificationEmail(email, code);
     } catch (e) {
       console.error("Failed to send email:", e);
       return NextResponse.json({ message: "发送失败，请稍后重试" }, { status: 500 });
     }
 
-    return NextResponse.json({ success: true, message: "验证邮件已发送" });
+    return NextResponse.json({ success: true, message: "验证码已发送" });
   } catch (error) {
     console.error("Resend verification error:", error);
     return NextResponse.json({ message: "发生错误" }, { status: 500 });
