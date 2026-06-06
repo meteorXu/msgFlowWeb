@@ -4,13 +4,10 @@ import { redirect } from "next/navigation";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
-import { MessageSquare, Sparkles, ArrowRight, User } from "lucide-react";
-import { ChevronRight } from "lucide-react";
+import { ArrowRight, ChevronRight, Radio, Sparkles, Sunrise, User } from "lucide-react";
 import DashboardWidgets from "./widgets";
 import RecentMessages from "./recent-messages";
 import HeroBanner from "./hero-banner";
-import TodayHighlights from "./today-highlights";
 
 export const dynamic = "force-dynamic";
 
@@ -21,32 +18,32 @@ export default async function DashboardPage() {
   // Server side: only the small, user-specific reads.
   // Heavy reads (recent messages, stock temp, wordcloud) are now
   // client-side via SWR so the server can return the shell immediately.
-  const [user, activeChannelCount] = await Promise.all([
-    prisma.user.findUnique({
-      where: { id: session.user.id },
-      select: {
-        id: true,
-        email: true,
-        points: true,
-        subscriptions: {
-          select: {
-            channelId: true,
-            channel: {
-              select: {
-                id: true,
-                name: true,
-                description: true,
-                icon: true,
-              },
+  const user = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: {
+      id: true,
+      email: true,
+      points: true,
+      subscriptions: {
+        select: {
+          channelId: true,
+          channel: {
+            select: {
+              id: true,
+              name: true,
+              description: true,
+              icon: true,
             },
           },
         },
       },
-    }),
-    prisma.channel.count({ where: { isActive: true } }),
-  ]);
+    },
+  });
 
   if (!user) redirect("/login");
+  const activeChannelCount = user.subscriptions.length === 0
+    ? await prisma.channel.count({ where: { isActive: true } })
+    : 0;
 
   return (
     <div className="w-full space-y-8">
@@ -77,24 +74,62 @@ export default async function DashboardPage() {
         <DashboardWidgets />
       </div>
 
-      {/* 今日必看 5 条(KOL 标记词,client-side) */}
-      <TodayHighlights />
-
-      {/* Action Buttons */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Link href="/zhibojian">
-          <Button className="w-full h-12 text-base gap-2" size="lg">
-            <Sparkles className="w-4 h-4" />
-            进入直播间
-            <ArrowRight className="w-4 h-4 ml-auto" />
-          </Button>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Link
+          href="/brief/today"
+          className="group relative min-h-36 overflow-hidden rounded-lg border border-amber-200 bg-[linear-gradient(135deg,#fff8e6_0%,#fff_58%,#f7fbff_100%)] p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+        >
+          <div className="flex h-full flex-col justify-between gap-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex h-11 w-11 items-center justify-center rounded-md bg-amber-500 text-white shadow-sm">
+                <Sunrise className="h-5 w-5" />
+              </div>
+              <span className="rounded-full border border-amber-200 bg-white/80 px-2.5 py-1 text-xs font-medium text-amber-800">
+                09:30
+              </span>
+            </div>
+            <div>
+              <div className="mb-2 flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-amber-500" />
+                <span className="text-xs font-semibold uppercase tracking-[0.16em] text-amber-700">
+                  Morning Brief
+                </span>
+              </div>
+              <div className="flex items-end justify-between gap-4">
+                <div>
+                  <h2 className="text-xl font-semibold text-gray-950">盘前早知道</h2>
+                  <p className="mt-1 text-sm text-gray-600">开盘前的重点线索和板块温度</p>
+                </div>
+                <ArrowRight className="h-5 w-5 shrink-0 text-amber-600 transition-transform group-hover:translate-x-1" />
+              </div>
+            </div>
+          </div>
         </Link>
-        <Link href="/channels">
-          <Button variant="outline" className="w-full h-12 text-base gap-2" size="lg">
-            <MessageSquare className="w-4 h-4" />
-            选择关注的频道
-            <ArrowRight className="w-4 h-4 ml-auto" />
-          </Button>
+
+        <Link
+          href="/zhibojian"
+          className="group relative min-h-36 overflow-hidden rounded-lg border border-sky-800 bg-[radial-gradient(circle_at_18%_20%,rgba(56,189,248,0.26),transparent_28%),linear-gradient(135deg,#082f49_0%,#0f172a_74%)] p-5 text-white shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-500 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+        >
+          <div className="flex h-full flex-col justify-between gap-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex h-11 w-11 items-center justify-center rounded-md bg-white/10 text-sky-100 ring-1 ring-white/15">
+                <Radio className="h-5 w-5" />
+              </div>
+              <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-xs font-medium text-sky-100">
+                Live
+              </span>
+            </div>
+            <div>
+              <div className="mb-2 h-1 w-16 rounded-full bg-sky-300" />
+              <div className="flex items-end justify-between gap-4">
+                <div>
+                  <h2 className="text-xl font-semibold">进入直播间</h2>
+                  <p className="mt-1 text-sm text-sky-100/80">订阅频道的实时消息流</p>
+                </div>
+                <ArrowRight className="h-5 w-5 shrink-0 text-sky-200 transition-transform group-hover:translate-x-1" />
+              </div>
+            </div>
+          </div>
         </Link>
       </div>
 

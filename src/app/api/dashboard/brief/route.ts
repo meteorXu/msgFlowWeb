@@ -1,5 +1,5 @@
 /**
- * /api/dashboard/brief - 读取今日早盘一页纸。
+ * /api/dashboard/brief - 读取今日盘前早知道。
  *
  * 不调 LLM，只读 SystemSettings.brief_yyyymmdd。
  * 没生成过则返回 200，由前端展示空态并提示等待 09:30 cron。

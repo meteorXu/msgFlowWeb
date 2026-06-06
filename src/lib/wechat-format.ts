@@ -14,7 +14,7 @@
  * - `### sub` → `\n▎ Sub\n`(竖线标记,适合排版)
  * - `- item` → `• item`
  * - `[text](url)` → `text`(微信需要手动加链接;为安全起见,直接剥掉 URL,避免被反垃圾)
- * - 顶部加 masthead(海鲸 · 早盘一页纸 · 日期)
+ * - 顶部加 masthead(海鲸 · 盘前早知道 · 日期)
  * - 底部加 data source + 风险提示
  */
 
@@ -82,7 +82,7 @@ export function wechatFormat(markdown: string): string {
   }
 
   // 头尾包装
-  const head = "海鲸 · 盘前必看";
+  const head = "海鲸 · 盘前早知道";
   const foot = "\n——\n数据来源:海鲸 · 风险提示:股市有风险,入市需谨慎";
 
   return head + "\n\n" + compact.join("\n").trim() + foot;

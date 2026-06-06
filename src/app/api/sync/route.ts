@@ -242,17 +242,42 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const channels = await prisma.channel.findMany({ where: { isActive: true } });
-  const stats = await Promise.all(
-    channels.map(async (ch) => {
-      const count = await prisma.message.count({ where: { channelId: ch.id } });
-      const lastLog = await prisma.syncLog.findFirst({
-        where: { channelId: ch.id },
-        orderBy: { finishedAt: "desc" },
-      });
-      return { channelId: ch.id, name: ch.name, icon: ch.icon, messageCount: count, lastSync: lastLog?.finishedAt };
-    })
-  );
+  const stats = await prisma.$queryRaw<
+    {
+      channelId: string;
+      name: string;
+      icon: string | null;
+      messageCount: bigint;
+      lastSync: Date | null;
+    }[]
+  >`
+    SELECT
+      c.id AS "channelId",
+      c.name,
+      c.icon,
+      COALESCE(ms."messageCount", 0)::bigint AS "messageCount",
+      sl."lastSync"
+    FROM "Channel" c
+    LEFT JOIN (
+      SELECT "channelId", COUNT(*) AS "messageCount"
+      FROM "Message"
+      GROUP BY "channelId"
+    ) ms ON ms."channelId" = c.id
+    LEFT JOIN (
+      SELECT "channelId", MAX("finishedAt") AS "lastSync"
+      FROM "SyncLog"
+      WHERE "finishedAt" IS NOT NULL
+      GROUP BY "channelId"
+    ) sl ON sl."channelId" = c.id
+    WHERE c."isActive" = true
+    ORDER BY c.weight DESC, c."createdAt" ASC
+  `;
 
-  return NextResponse.json(stats);
+  return NextResponse.json(stats.map((s) => ({
+    channelId: s.channelId,
+    name: s.name,
+    icon: s.icon,
+    messageCount: Number(s.messageCount),
+    lastSync: s.lastSync,
+  })));
 }

@@ -1,7 +1,19 @@
 import { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { canAccessChannel } from "@/lib/channel-access";
+
+type MessageWithOcr = {
+  imagesList: { imageKey: string; ocrText: string | null }[];
+};
+
+function hasOcrImages(message: unknown): message is MessageWithOcr {
+  return (
+    typeof message === "object" &&
+    message !== null &&
+    "imagesList" in message &&
+    Array.isArray((message as MessageWithOcr).imagesList)
+  );
+}
 
 export async function GET(
   req: NextRequest,
@@ -15,8 +27,21 @@ export async function GET(
   try {
     const { channelId } = await params;
 
-    const allowed = await canAccessChannel(session.user.id, channelId, session.user.isVip);
-    if (!allowed) {
+    const [access] = await prisma.$queryRaw<{ allowed: boolean }[]>`
+      SELECT
+        (
+          (s.id IS NOT NULL AND (s."expiresAt" IS NULL OR s."expiresAt" > NOW()))
+          OR (${session.user.isVip === true} AND c.category = 'research')
+        ) AS allowed
+      FROM "Channel" c
+      LEFT JOIN "Subscription" s
+        ON s."userId" = ${session.user.id}
+       AND s."channelId" = c.id
+      WHERE c.id = ${channelId}
+        AND c."isActive" = true
+      LIMIT 1
+    `;
+    if (!access?.allowed) {
       return new Response("Forbidden", { status: 403 });
     }
 
@@ -24,29 +49,46 @@ export async function GET(
     const searchParams = req.nextUrl.searchParams;
     const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
     const pageSize = Math.min(50, Math.max(1, parseInt(searchParams.get("pageSize") || "20", 10)));
+    const includeTotal = searchParams.get("includeTotal") === "1";
+    const includeOcr = searchParams.get("includeOcr") === "1";
     const skip = (page - 1) * pageSize;
 
-    const [messages, total] = await Promise.all([
-      prisma.message.findMany({
-        where: { channelId },
-        orderBy: { createdAt: "desc" },
-        skip,
-        take: pageSize,
-        include: {
-          imagesList: {
-            where: { ocrStatus: "success" },
-            select: { imageKey: true, ocrText: true },
+    const messagesPromise = includeOcr
+      ? prisma.message.findMany({
+          where: { channelId },
+          orderBy: { createdAt: "desc" },
+          skip,
+          take: pageSize + 1,
+          include: {
+            imagesList: {
+              where: { ocrStatus: "success" },
+              select: { imageKey: true, ocrText: true },
+            },
           },
-        },
-      }),
-      prisma.message.count({ where: { channelId } }),
+        })
+      : prisma.message.findMany({
+          where: { channelId },
+          orderBy: { createdAt: "desc" },
+          skip,
+          take: pageSize + 1,
+        });
+
+    const [messages, total] = await Promise.all([
+      messagesPromise,
+      includeTotal
+        ? prisma.message.count({ where: { channelId } })
+        : Promise.resolve(null as number | null),
     ]);
+    const hasMore = total !== null ? page * pageSize < total : messages.length > pageSize;
+    const pageMessages = messages.slice(0, pageSize);
 
     // Append OCR text to message content
-    const messagesWithOcr = messages.map((msg) => {
-      const ocrTexts = msg.imagesList
-        .filter((img) => img.ocrText)
-        .map((img) => img.ocrText);
+    const messagesWithOcr = pageMessages.map((msg) => {
+      const ocrTexts = includeOcr
+        ? (hasOcrImages(msg) ? msg.imagesList : [])
+            .filter((img) => img.ocrText)
+            .map((img) => img.ocrText)
+        : [];
 
       let content = msg.content || "";
       if (ocrTexts.length > 0) {
@@ -66,7 +108,8 @@ export async function GET(
       total,
       page,
       pageSize,
-      totalPages: Math.ceil(total / pageSize),
+      totalPages: total !== null ? Math.ceil(total / pageSize) : null,
+      hasMore,
     });
   } catch (error) {
     console.error("Failed to fetch content:", error);

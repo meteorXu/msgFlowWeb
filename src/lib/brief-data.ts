@@ -1,5 +1,5 @@
 /**
- * brief-data.ts - 早盘一页纸的数据聚合。
+ * brief-data.ts - 盘前早知道的数据聚合。
  *
  * 输入时间窗(Asia/Shanghai):
  *   [昨天 18:00, 今天 09:30)
@@ -228,21 +228,8 @@ async function fetchTopPaths(now: Date = beijingNow()): Promise<BriefTopPath[]> 
   }
 }
 
-// -------- 公开 API --------
-
 /**
- * KOL 标记词规则——目前只供 Dashboard "今日必看 5 条" 使用,
- * 早盘一页纸已经用"全频道"信源,不再走标记词聚合。
- * 保留为 export 以便其他模块(消息卡片、未来的研报流)复用。
- */
-export const KOL_MARKER_RULES: { channelName: string; marker: string; test: (s: string) => boolean }[] = [
-  { channelName: "复盘哥", marker: "【明日思路】", test: (s) => s.includes("【明日思路】") },
-  { channelName: "小猎豹", marker: "夜报", test: (s) => s.includes("夜报") },
-  { channelName: "大成路", marker: "明天思路", test: (s) => /明天思路/.test(s) },
-];
-
-/**
- * 早盘一页纸主聚合:
+ * 盘前早知道主聚合:
  *   时间窗 [昨天 18:00, 今天 09:30)
  *   信源 = 所有激活频道 EXCEPT EXCLUDED_BRIEF_CHANNELS
  *   上限 200 条(按 createdAt desc)
@@ -287,70 +274,4 @@ export async function gatherBriefData(now: Date = beijingNow()): Promise<BriefDa
     temperature,
     topPaths,
   };
-}
-
-// -------- Dashboard "今日必看 5 条" 用的轻量聚合 --------
-
-export interface DashboardHighlight {
-  messageId: string;
-  channelId: string;
-  channelName: string;
-  channelIcon: string | null;
-  content: string;
-  createdAt: string;
-  marker: string;
-}
-
-/**
- * 复用 brief-data 的 KOL 标记词规则(复盘哥/小猎豹/大成路),
- * 拉今天 00:00 之后命中标记词的消息,按时间倒序取前 5 条。
- * 比 gatherBriefData 轻:不抓大V合集、词云、温度、PageEvent。
- */
-export async function gatherDashboardHighlights(
-  now: Date = beijingNow(),
-  limit = 5,
-): Promise<DashboardHighlight[]> {
-  // 业务日 0:00 (Asia/Shanghai)
-  const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
-  const bj = new Date(utc + 8 * 3_600_000);
-  const midnightBj = new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate()));
-  const midnightUtc = new Date(midnightBj.getTime() - 8 * 3_600_000);
-
-  const targetNames = KOL_MARKER_RULES.map((r) => r.channelName);
-  const channels = await prisma.channel.findMany({
-    where: { name: { in: targetNames }, isActive: true },
-    select: { id: true, name: true, icon: true },
-  });
-  if (!channels.length) return [];
-  const channelIds = channels.map((c) => c.id);
-  const channelById = new Map(channels.map((c) => [c.id, c]));
-
-  const rows = await prisma.message.findMany({
-    where: {
-      channelId: { in: channelIds },
-      createdAt: { gte: midnightUtc },
-    },
-    include: { channel: { select: { name: true, icon: true } } },
-    orderBy: { createdAt: "desc" },
-    take: 200, // 先取一批,客户端规则过滤后取 top
-  });
-
-  const highlights: DashboardHighlight[] = [];
-  for (const m of rows) {
-    const rule = KOL_MARKER_RULES.find((r) => r.channelName === m.channel.name);
-    if (!rule) continue;
-    if (!rule.test(m.content)) continue;
-    const ch = channelById.get(m.channelId);
-    highlights.push({
-      messageId: m.id,
-      channelId: m.channelId,
-      channelName: m.channel.name,
-      channelIcon: ch?.icon ?? m.channel.icon ?? null,
-      content: m.content,
-      createdAt: m.createdAt.toISOString(),
-      marker: rule.marker,
-    });
-    if (highlights.length >= limit) break;
-  }
-  return highlights;
 }

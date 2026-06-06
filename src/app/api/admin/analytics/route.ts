@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   const days = Math.max(1, Math.min(90, Number(req.nextUrl.searchParams.get("days") ?? 7)));
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
-  const [summary] = await prisma.$queryRaw<
+  const summaryPromise = prisma.$queryRaw<
     {
       total_events: bigint;
       unique_users: bigint;
@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
     WHERE "createdAt" >= ${since}
   `;
 
-  const topPaths = await prisma.$queryRaw<
+  const topPathsPromise = prisma.$queryRaw<
     { path: string; views: bigint; total_dur_ms: bigint | null; duration_samples: bigint }[]
   >`
     SELECT
@@ -52,7 +52,7 @@ export async function GET(req: NextRequest) {
   `;
 
   // Daily unique users + total events
-  const daily = await prisma.$queryRaw<
+  const dailyPromise = prisma.$queryRaw<
     {
       day: Date;
       unique_users: bigint;
@@ -78,7 +78,7 @@ export async function GET(req: NextRequest) {
   `;
 
   // Action breakdown
-  const actionBreakdown = await prisma.pageEvent.groupBy({
+  const actionBreakdownPromise = prisma.pageEvent.groupBy({
     by: ["path"],
     where: { eventType: "action", createdAt: { gte: since } },
     _count: { _all: true },
@@ -87,7 +87,7 @@ export async function GET(req: NextRequest) {
   });
 
   // Recent activity — most recent events for activity feed
-  const recent = await prisma.pageEvent.findMany({
+  const recentPromise = prisma.pageEvent.findMany({
     where: { createdAt: { gte: since } },
     orderBy: { createdAt: "desc" },
     take: 50,
@@ -103,7 +103,7 @@ export async function GET(req: NextRequest) {
   });
 
   // Aggregate dwell time per user — who's on which page the most
-  const dwell = await prisma.$queryRaw<
+  const dwellPromise = prisma.$queryRaw<
     { userId: string; email: string; total_dur_ms: bigint; view_count: bigint }[]
   >`
     SELECT
@@ -120,6 +120,16 @@ export async function GET(req: NextRequest) {
     ORDER BY total_dur_ms DESC
     LIMIT 30
   `;
+
+  const [[summary], topPaths, daily, actionBreakdown, recent, dwell] =
+    await Promise.all([
+      summaryPromise,
+      topPathsPromise,
+      dailyPromise,
+      actionBreakdownPromise,
+      recentPromise,
+      dwellPromise,
+    ]);
 
   return NextResponse.json({
     days,

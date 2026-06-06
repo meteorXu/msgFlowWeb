@@ -1,5 +1,5 @@
 /**
- * brief-prompt.ts - 早盘一页纸的 prompt 模板。
+ * brief-prompt.ts - 盘前早知道的 prompt 模板。
  *
  * 翻译/借鉴 equity-research.morning-note skill:
  *   - system:定义海鲸人设 + 输出结构(Markdown 5 段)+ 合规边界
@@ -14,7 +14,7 @@
 
 import type { BriefData } from "./brief-data";
 
-const SYSTEM_PROMPT = `你是「海鲸」的早盘 AI 助手。海鲸是一个聚合多个一线 KOL 飞书群消息的 A 股散户信息工具,你每天 09:30(Asia/Shanghai)为订阅用户生成一份「早盘一页纸」。
+const SYSTEM_PROMPT = `你是「海鲸」的早盘 AI 助手。海鲸是一个聚合多个一线 KOL 飞书群消息的 A 股散户信息工具,你每天 09:30(Asia/Shanghai)为订阅用户生成一份「盘前早知道」。
 
 ## 写作目标
 让一个 A 股散户在开盘前 30 秒内知道"今天要重点看什么"——不是新闻汇编,是有判断、有取舍、有结构。
@@ -122,7 +122,7 @@ function fmtTopPaths(d: BriefData): string {
 }
 
 export function buildBriefMessages(d: BriefData): { role: "system" | "user"; content: string }[] {
-  const user = `# 早盘一页纸 — ${fmtWindow(d)}
+  const user = `# 盘前早知道 — ${fmtWindow(d)}
 
 ## 信源
 ${fmtSource(d)}

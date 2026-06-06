@@ -30,17 +30,21 @@ export async function GET() {
         c.name AS "channelName",
         c.icon AS "channelIcon",
         s."lastReadAt",
-        (
-          SELECT MAX(m."createdAt")
-          FROM "Message" m
-          WHERE m."channelId" = s."channelId"
-        ) AS "latestMessageAt",
+        latest."createdAt" AS "latestMessageAt",
         (cs."userId" IS NOT NULL) AS "isStarred"
       FROM "Subscription" s
       JOIN "Channel" c ON c.id = s."channelId"
+      LEFT JOIN LATERAL (
+        SELECT m."createdAt"
+        FROM "Message" m
+        WHERE m."channelId" = s."channelId"
+        ORDER BY m."createdAt" DESC
+        LIMIT 1
+      ) latest ON true
       LEFT JOIN "ChannelStar" cs
         ON cs."userId" = s."userId" AND cs."channelId" = s."channelId"
       WHERE s."userId" = ${userId}
+        AND (s."expiresAt" IS NULL OR s."expiresAt" > NOW())
     `;
 
     const badges = rows.map((r) => {

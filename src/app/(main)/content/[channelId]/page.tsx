@@ -45,7 +45,7 @@ export default function ContentPage() {
       const [channelRes, subscribedRes, contentRes] = await Promise.all([
         fetch(`/api/channels/${channelId}`),
         fetch("/api/channels/subscribed"),
-        fetch(`/api/content/${channelId}`),
+        fetch(`/api/content/${channelId}?includeOcr=1`),
       ]);
 
       if (channelRes.ok) {

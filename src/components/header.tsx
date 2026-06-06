@@ -58,13 +58,15 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
             >
               频道
             </NavLink>
-            <NavLink
-              href="/research"
-              current={pathname === "/research"}
-              className={navBtn}
-            >
-              智库
-            </NavLink>
+            {isVip && (
+              <NavLink
+                href="/research"
+                current={pathname === "/research"}
+                className={navBtn}
+              >
+                智库
+              </NavLink>
+            )}
 
             {/* My Dropdown */}
             <div className="relative">

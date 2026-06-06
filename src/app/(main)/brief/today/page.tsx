@@ -1,5 +1,5 @@
 /**
- * /brief/today - 早盘一页纸渲染页。
+ * /brief/today - 盘前早知道渲染页。
  *
  * 设计目标:
  * - 简报风格(克制、清晰、像卖方 morning note),不堆 markdown chrome
@@ -26,7 +26,7 @@ export default async function BriefTodayPage() {
         <Card>
           <CardContent className="py-16 text-center text-muted-foreground space-y-3">
             <FileText className="w-10 h-10 mx-auto text-muted-foreground/50" />
-            <p className="text-sm">今日早盘一页纸尚未生成</p>
+            <p className="text-sm">今日盘前早知道尚未生成</p>
             <p className="text-xs text-muted-foreground/70">
               每天 09:30(Asia/Shanghai)由 cron 自动生成,生成后刷新即可查看
             </p>
@@ -48,7 +48,7 @@ export default async function BriefTodayPage() {
               海鲸 · Whale
             </p>
             <h1 className="font-serif-cn text-2xl font-black tracking-tight mt-1">
-              盘前必看
+              盘前早知道
             </h1>
             <p className="text-xs text-ink-soft mt-1.5 flex items-center gap-1.5">
               <Clock className="w-3 h-3" />

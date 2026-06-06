@@ -16,54 +16,78 @@ export async function GET(req: NextRequest) {
   }
   const userId = session.user.id;
 
-  // Pull the user's subscription channel ids first (small list).
-  // Then the message lookup uses the (channelId, createdAt desc) index
-  // for each channel — no cross-channel sort, so no heap merge.
-  const subs = await prisma.subscription.findMany({
-    where: { userId },
-    select: { channelId: true },
-  });
-  if (subs.length === 0) {
-    return NextResponse.json({ messages: [] });
-  }
-  const channelIds = subs.map((s) => s.channelId);
-
   // Read ?limit= and clamp.
   const requested = Number(req.nextUrl.searchParams.get("limit") ?? LIMIT);
-  const perChannel = Math.max(1, Math.min(20, requested));
+  const limit = Math.max(1, Math.min(20, requested));
 
-  // For each subscribed channel, take N most recent. Sort client-side.
-  // This is cheap because:
-  //  - channelIds is small (subscriptions of a single user, typically <20)
-  //  - per-channel findMany uses the (channelId, createdAt desc) index
-  //  - merging 5-20 short arrays in memory
-  const grouped = await prisma.message.findMany({
-    where: { channelId: { in: channelIds } },
-    orderBy: { createdAt: "desc" },
-    take: perChannel * channelIds.length, // cap total work
-    include: {
-      channel: { select: { id: true, name: true, icon: true } },
-      imagesList: {
-        select: { imageKey: true, ocrText: true },
-        take: 1,
-      },
-    },
-  });
-
-  // Sort by createdAt desc and trim
-  const sorted = grouped
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-    .slice(0, perChannel);
+  const rows = await prisma.$queryRaw<
+    {
+      id: string;
+      content: string;
+      createdAt: Date;
+      channelId: string;
+      channelName: string;
+      channelIcon: string | null;
+      imageKey: string | null;
+      ocrText: string | null;
+    }[]
+  >`
+    WITH subscribed AS (
+      SELECT "channelId"
+      FROM "Subscription"
+      WHERE "userId" = ${userId}
+        AND ("expiresAt" IS NULL OR "expiresAt" > NOW())
+    ),
+    candidates AS (
+      SELECT
+        m.id,
+        m.content,
+        m."createdAt",
+        m."channelId"
+      FROM subscribed s
+      JOIN LATERAL (
+        SELECT id, content, "createdAt", "channelId"
+        FROM "Message"
+        WHERE "channelId" = s."channelId"
+        ORDER BY "createdAt" DESC
+        LIMIT ${limit}
+      ) m ON true
+    )
+    SELECT
+      m.id,
+      m.content,
+      m."createdAt",
+      m."channelId",
+      c.name AS "channelName",
+      c.icon AS "channelIcon",
+      img."imageKey",
+      img."ocrText"
+    FROM candidates m
+    JOIN "Channel" c ON c.id = m."channelId"
+    LEFT JOIN LATERAL (
+      SELECT "imageKey", "ocrText"
+      FROM "MessageImage"
+      WHERE "messageId" = m.id
+      ORDER BY "createdAt" ASC
+      LIMIT 1
+    ) img ON true
+    ORDER BY m."createdAt" DESC
+    LIMIT ${limit}
+  `;
 
   return NextResponse.json({
-    messages: sorted.map((m) => ({
+    messages: rows.map((m) => ({
       id: m.id,
       content: m.content,
       createdAt: m.createdAt.toISOString(),
       channelId: m.channelId,
-      channel: m.channel,
-      firstImage: m.imagesList[0]
-        ? { imageKey: m.imagesList[0].imageKey, ocrText: m.imagesList[0].ocrText }
+      channel: {
+        id: m.channelId,
+        name: m.channelName,
+        icon: m.channelIcon,
+      },
+      firstImage: m.imageKey
+        ? { imageKey: m.imageKey, ocrText: m.ocrText }
         : null,
     })),
   });

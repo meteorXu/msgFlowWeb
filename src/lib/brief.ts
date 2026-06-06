@@ -1,5 +1,5 @@
 /**
- * brief.ts - 早盘一页纸生成器。
+ * brief.ts - 盘前早知道生成器。
  *
  * 串联 brief-data + brief-prompt + llm:
  *   1. gatherBriefData(): 拉数据
@@ -57,7 +57,7 @@ async function writeBriefToCache(key: string, brief: CachedBrief): Promise<void>
     create: {
       key,
       value: JSON.stringify(brief),
-      description: `早盘一页纸 ${brief.window.endLabel} 生成`,
+      description: `盘前早知道 ${brief.window.endLabel} 生成`,
     },
   });
 }

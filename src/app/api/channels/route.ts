@@ -28,9 +28,20 @@ export async function GET() {
         c."monthlyCost",
         c.weight,
         c."isActive",
-        (SELECT COUNT(*) FROM "Subscription" s WHERE s."channelId" = c.id) AS "subscriberCount",
-        (SELECT MAX(m."createdAt") FROM "Message" m WHERE m."channelId" = c.id) AS "latestMessageAt"
+        COALESCE(subs."subscriberCount", 0)::bigint AS "subscriberCount",
+        latest."latestMessageAt"
       FROM "Channel" c
+      LEFT JOIN (
+        SELECT "channelId", COUNT(*) AS "subscriberCount"
+        FROM "Subscription"
+        WHERE "expiresAt" IS NULL OR "expiresAt" > NOW()
+        GROUP BY "channelId"
+      ) subs ON subs."channelId" = c.id
+      LEFT JOIN (
+        SELECT "channelId", MAX("createdAt") AS "latestMessageAt"
+        FROM "Message"
+        GROUP BY "channelId"
+      ) latest ON latest."channelId" = c.id
       WHERE c."isActive" = true
       ORDER BY c.weight DESC, c."createdAt" ASC
     `;
