@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { ArrowLeft, Save, Power, ShieldCheck, ShieldOff } from "lucide-react";
+import { RESEARCH_VIP_ANNUAL_COST } from "@/lib/subscription-display";
 
 interface ChannelStatus {
   channelId: string;
@@ -144,7 +145,7 @@ export default function AdminUserDetailPage() {
     if (!user) return;
     const next = !user.isVip;
     const confirmMsg = next
-      ? "确定要开通该贵宾客户的智库 VIP？"
+      ? `确定要开通该贵宾客户的智库 VIP？将扣除 ${RESEARCH_VIP_ANNUAL_COST.toLocaleString()} 积分，有效期 1 年。`
       : "确定要取消该贵宾客户的智库 VIP？取消后 1 分钟内 /research 会被拦截。";
     if (!confirm(confirmMsg)) return;
 
@@ -156,14 +157,19 @@ export default function AdminUserDetailPage() {
         body: JSON.stringify({ isVip: next }),
       });
       if (res.ok) {
+        const vipExpiresAt = next ? new Date() : null;
+        vipExpiresAt?.setFullYear(vipExpiresAt.getFullYear() + 1);
         setUser({
           ...user,
+          points: next ? user.points - RESEARCH_VIP_ANNUAL_COST : user.points,
           isVip: next,
           vipGrantedAt: next && !user.vipGrantedAt ? new Date().toISOString() : user.vipGrantedAt,
+          vipExpiresAt: next ? vipExpiresAt?.toISOString() ?? null : user.vipExpiresAt,
         });
         toast.success(next ? "已开通 VIP" : "已取消 VIP");
       } else {
-        toast.error("操作失败");
+        const message = await res.text();
+        toast.error(message || "操作失败");
       }
     } catch {
       toast.error("发生错误");

@@ -13,83 +13,62 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
     }
 
-    let newCount = 0;
-    let skipCount = 0;
+    const parsedMessages = messages
+      .filter((msg) => Boolean(msg.feishuMsgId && msg.content))
+      .map((msg) => {
+        const imageEntries = parseImageEntries(msg.images);
+        const imageKeys = imageEntries.map((entry) => entry.imageKey);
+        return {
+          feishuMsgId: msg.feishuMsgId as string,
+          content: msg.content as string,
+          createdAt: msg.createdAt ? new Date(msg.createdAt) : new Date(),
+          images: imageKeys.length > 0 ? JSON.stringify(imageKeys) : null,
+          imageEntries,
+        };
+      });
 
-    for (const msg of messages) {
-      if (!msg.feishuMsgId || !msg.content) {
-        skipCount++;
-        continue;
-      }
+    const uniqueMessages = Array.from(
+      new Map(parsedMessages.map((msg) => [msg.feishuMsgId, msg])).values(),
+    );
 
-      // msg.images is a JSON string from msgflowtrading. Two producer shapes
-      // are accepted:
-      //   - "[<key>...]"  legacy / bare keys
-      //   - "[{imageKey, ocrText, ocrStatus}...]"  current
-      // The OCR fields let us populate MessageImage directly with the text
-      // the crawler already extracted, so /content and /feed can render
-      // imagesList without a re-OCR pass on msgflowweb's side.
-      const imageEntries: ImageEntry[] = [];
-      if (typeof msg.images === "string" && msg.images.length > 0) {
-        try {
-          const parsed = JSON.parse(msg.images);
-          if (Array.isArray(parsed)) {
-            for (const item of parsed) {
-              if (typeof item === "string" && item) {
-                imageEntries.push({ imageKey: item, ocrText: "", ocrStatus: "pending" });
-              } else if (isImageObject(item)) {
-                const status = item.ocrStatus;
-                imageEntries.push({
-                  imageKey: item.imageKey,
-                  ocrText: item.ocrText || "",
-                  ocrStatus: status === "success" || status === "failed" ? status : "pending",
-                });
-              }
-            }
-          }
-        } catch {
-          // malformed JSON — fall through with empty images
-        }
-      } else if (Array.isArray(msg.images)) {
-        for (const k of msg.images) {
-          if (typeof k === "string" && k) imageEntries.push({ imageKey: k, ocrText: "", ocrStatus: "pending" });
-        }
-      }
+    const newCount = uniqueMessages.length === 0 ? 0 : await prisma.$transaction(async (tx) => {
+      const created = await tx.message.createMany({
+        data: uniqueMessages.map((msg) => ({
+          channelId,
+          feishuMsgId: msg.feishuMsgId,
+          content: msg.content,
+          images: msg.images,
+          createdAt: msg.createdAt,
+        })),
+        skipDuplicates: true,
+      });
 
-      const imageKeys = imageEntries.map((e) => e.imageKey);
+      const rows = await tx.message.findMany({
+        where: { feishuMsgId: { in: uniqueMessages.map((msg) => msg.feishuMsgId) } },
+        select: { id: true, feishuMsgId: true },
+      });
+      const idByFeishuMsgId = new Map(rows.map((row) => [row.feishuMsgId, row.id]));
+      const imageRows = uniqueMessages.flatMap((msg) => {
+        const messageId = idByFeishuMsgId.get(msg.feishuMsgId);
+        if (!messageId) return [];
+        return msg.imageEntries.map((entry) => ({
+          messageId,
+          imageKey: entry.imageKey,
+          ocrText: entry.ocrText || null,
+          ocrStatus: entry.ocrStatus,
+        }));
+      });
 
-      try {
-        const created = await prisma.message.create({
-          data: {
-            channelId,
-            feishuMsgId: msg.feishuMsgId,
-            content: msg.content,
-            images: imageKeys.length > 0 ? JSON.stringify(imageKeys) : null,
-            createdAt: msg.createdAt ? new Date(msg.createdAt) : new Date(),
-          },
+      if (imageRows.length > 0) {
+        await tx.messageImage.createMany({
+          data: imageRows,
+          skipDuplicates: true,
         });
-
-        // Per-image rows: imageKey (unique) + OCR text + status from producer.
-        if (imageEntries.length > 0) {
-          await prisma.messageImage.createMany({
-            data: imageEntries.map((e) => ({
-              messageId: created.id,
-              imageKey: e.imageKey,
-              ocrText: e.ocrText || null,
-              ocrStatus: e.ocrStatus,
-            })),
-            skipDuplicates: true,
-          });
-        }
-
-        newCount++;
-      } catch (e: unknown) {
-        if (!isPrismaDuplicateError(e)) {
-          console.error("Insert error:", e instanceof Error ? e.message : e);
-        }
-        skipCount++;
       }
-    }
+
+      return created.count;
+    });
+    const skipCount = messages.length - newCount;
 
     return NextResponse.json({
       success: true,
@@ -121,11 +100,39 @@ function isImageObject(value: unknown): value is Partial<ImageEntry> & { imageKe
   );
 }
 
-function isPrismaDuplicateError(value: unknown): value is { code: "P2002" } {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "code" in value &&
-    (value as { code?: unknown }).code === "P2002"
-  );
+function parseImageEntries(images: IngestMessage["images"]): ImageEntry[] {
+  const imageEntries: ImageEntry[] = [];
+  const appendStringKey = (imageKey: string) => {
+    if (imageKey) {
+      imageEntries.push({ imageKey, ocrText: "", ocrStatus: "pending" });
+    }
+  };
+
+  if (typeof images === "string" && images.length > 0) {
+    try {
+      const parsed = JSON.parse(images);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === "string") {
+            appendStringKey(item);
+          } else if (isImageObject(item)) {
+            const status = item.ocrStatus;
+            imageEntries.push({
+              imageKey: item.imageKey,
+              ocrText: item.ocrText || "",
+              ocrStatus: status === "success" || status === "failed" ? status : "pending",
+            });
+          }
+        }
+      }
+    } catch {
+      return imageEntries;
+    }
+  } else if (Array.isArray(images)) {
+    for (const item of images) {
+      if (typeof item === "string") appendStringKey(item);
+    }
+  }
+
+  return imageEntries;
 }

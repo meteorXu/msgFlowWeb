@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyAdminToken } from "@/lib/admin-auth";
+import { addOneYear, RESEARCH_VIP_ANNUAL_COST } from "@/lib/subscription-display";
 
 export async function GET(
   req: NextRequest,
@@ -126,23 +127,47 @@ export async function PUT(
     // 关闭 → 写 isVip=false,保留 vipGrantedAt 作审计(不删)
     // vipExpiresAt 允许 null(永久) 或 ISO 字符串(到期自动失效)
     if (typeof isVip === "boolean") {
-      const updateData: { isVip: boolean; vipExpiresAt?: Date | null; vipGrantedAt?: Date } = {
-        isVip,
-      };
-      if (isVip) {
-        updateData.vipExpiresAt = vipExpiresAt ? new Date(vipExpiresAt) : null;
-        // 只在首次开通时写 vipGrantedAt,后续 re-enable 不更新
-        const existing = await prisma.user.findUnique({
+      await prisma.$transaction(async (tx) => {
+        const existing = await tx.user.findUnique({
           where: { id: userId },
-          select: { vipGrantedAt: true },
+          select: { points: true, isVip: true, vipGrantedAt: true },
         });
-        if (!existing?.vipGrantedAt) {
-          updateData.vipGrantedAt = new Date();
+        if (!existing) throw new Error("USER_NOT_FOUND");
+
+        const now = new Date();
+        const updateData: { isVip: boolean; vipExpiresAt?: Date | null; vipGrantedAt?: Date } = {
+          isVip,
+        };
+
+        if (isVip) {
+          updateData.vipExpiresAt = vipExpiresAt ? new Date(vipExpiresAt) : addOneYear(now);
+          if (!existing.vipGrantedAt) {
+            updateData.vipGrantedAt = now;
+          }
+
+          if (!existing.isVip) {
+            if (existing.points < RESEARCH_VIP_ANNUAL_COST) {
+              throw new Error("INSUFFICIENT_POINTS_FOR_RESEARCH_VIP");
+            }
+            await tx.user.update({
+              where: { id: userId },
+              data: { points: { decrement: RESEARCH_VIP_ANNUAL_COST } },
+            });
+            await tx.pointsHistory.create({
+              data: {
+                userId,
+                amount: -RESEARCH_VIP_ANNUAL_COST,
+                type: "research_vip_annual_cost",
+                remark: `Admin ${adminId} opened Research VIP for 1 year`,
+              },
+            });
+          }
         }
-      }
-      await prisma.user.update({
-        where: { id: userId },
-        data: updateData,
+
+        await tx.user.update({
+          where: { id: userId },
+          data: updateData,
+        });
       });
     }
 
@@ -171,6 +196,9 @@ export async function PUT(
   } catch (error) {
     if (error instanceof Error && error.message === "USER_NOT_FOUND") {
       return new Response("User not found", { status: 404 });
+    }
+    if (error instanceof Error && error.message === "INSUFFICIENT_POINTS_FOR_RESEARCH_VIP") {
+      return new Response("Insufficient points for Research VIP", { status: 400 });
     }
     console.error("Failed to update user:", error);
     return new Response("Failed to update", { status: 500 });

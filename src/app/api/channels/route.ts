@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 
 export const revalidate = 30; // public channel list — serve from ISR for 30s
 
-// GET /api/channels - Public list of active channels with subscriber + latest message.
+// GET /api/channels - Public list of active non-research channels with subscriber + latest message.
 // Single round-trip with correlated subqueries.
 export async function GET() {
   try {
@@ -39,12 +39,15 @@ export async function GET() {
         WHERE "expiresAt" IS NULL OR "expiresAt" > NOW()
         GROUP BY "channelId"
       ) subs ON subs."channelId" = c.id
-      LEFT JOIN (
-        SELECT "channelId", MAX("createdAt") AS "latestMessageAt"
-        FROM "Message"
-        GROUP BY "channelId"
-      ) latest ON latest."channelId" = c.id
+      LEFT JOIN LATERAL (
+        SELECT m."createdAt" AS "latestMessageAt"
+        FROM "Message" m
+        WHERE m."channelId" = c.id
+        ORDER BY m."createdAt" DESC
+        LIMIT 1
+      ) latest ON true
       WHERE c."isActive" = true AND c."isListed" = true
+        AND c.category IS DISTINCT FROM 'research'
       ORDER BY c.weight DESC, c."createdAt" ASC
     `;
 

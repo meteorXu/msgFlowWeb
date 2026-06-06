@@ -67,6 +67,7 @@ model Channel {
   syncLogs      SyncLog[]
 
   @@index([isListed, isActive, weight])
+  @@index([category, isActive, isListed, weight])
 }
 
 model Subscription {

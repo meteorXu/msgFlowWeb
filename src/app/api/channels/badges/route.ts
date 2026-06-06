@@ -47,6 +47,7 @@ export async function GET() {
         AND (s."expiresAt" IS NULL OR s."expiresAt" > NOW())
         AND c."isActive" = true
         AND c."isListed" = true
+        AND c.category IS DISTINCT FROM 'research'
     `;
 
     const badges = rows.map((r) => {

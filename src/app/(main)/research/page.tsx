@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import ResearchDigestPanel from "./research-digest-panel";
+import { RESEARCH_VIP_ANNUAL_COST } from "@/lib/subscription-display";
 
 export const dynamic = "force-dynamic";
 
@@ -97,6 +98,9 @@ function VipGate() {
             <li>支持最近 5 天来源时间树，快速回看每个 channel 的信息脉络。</li>
             <li>保留 5 天滚动内容，减少无效堆积。</li>
           </ul>
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            智库 VIP 年费 {RESEARCH_VIP_ANNUAL_COST.toLocaleString()} 积分，开通后按高级 VIP 权限访问智库频道。
+          </div>
           <div className="flex flex-col gap-3 border-t border-border/60 pt-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-muted-foreground">
               VIP 权限由管理员开通。联系 <span className="font-mono text-foreground">admin@msgflow.vip</span> 申请。
@@ -180,11 +184,64 @@ function ResearchList({
         </Card>
       ) : (
         <div className="space-y-8">
+          <ResearchChannelGrid channels={channels} />
           <ResearchDigestPanel />
           <SourceTimeline timeline={timeline} />
         </div>
       )}
     </div>
+  );
+}
+
+function ResearchChannelGrid({
+  channels,
+}: {
+  channels: Awaited<ReturnType<typeof listResearchChannels>>;
+}) {
+  return (
+    <section className="space-y-4">
+      <div>
+        <p className="text-xs font-medium uppercase tracking-[0.22em] text-primary">
+          Research Channels
+        </p>
+        <h2 className="mt-1 text-2xl font-semibold tracking-tight">智库频道</h2>
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        {channels.map((channel) => (
+          <Card key={channel.id} className="overflow-hidden border-primary/10">
+            <CardContent className="p-5">
+              <div className="flex items-start gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-border bg-background text-base font-semibold">
+                  {channel.icon || channel.name.slice(0, 1)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="truncate text-base font-semibold text-foreground">{channel.name}</h3>
+                    <Badge variant="outline" className="text-[10px]">
+                      VIP
+                    </Badge>
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-sm leading-6 text-muted-foreground">
+                    {channel.description || "暂无描述"}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                    <span>订阅 {channel.subscriberCount.toLocaleString()}</span>
+                    <span>更新 {formatMetaDate(channel.latestMessageAt)}</span>
+                  </div>
+                </div>
+                <Link
+                  href={`/content/${channel.id}`}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-primary/30 px-3 text-xs font-medium text-primary transition-colors hover:bg-primary/5"
+                >
+                  查看
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+              </div>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+    </section>
   );
 }
 

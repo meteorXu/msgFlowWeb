@@ -10,7 +10,14 @@ export async function GET() {
   try {
     const users = await prisma.user.findMany({
       orderBy: { createdAt: "desc" },
-      include: {
+      select: {
+        id: true,
+        email: true,
+        points: true,
+        inviteCode: true,
+        createdAt: true,
+        isActive: true,
+        isVip: true,
         subscriptions: { select: { id: true } },
       },
     });

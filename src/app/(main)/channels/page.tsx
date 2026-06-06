@@ -25,7 +25,10 @@ interface Channel {
 
 interface Subscription {
   channelId: string;
+  subscribedAt: string;
   expiresAt: string | null;
+  billingCycle: "monthly" | "annual" | "lifetime";
+  membershipLabel: string;
 }
 
 type BillingCycle = "monthly" | "annual";
@@ -185,6 +188,10 @@ export default function ChannelsPage() {
     return subscriptions.some((s) => s.channelId === channelId);
   }
 
+  function getMembershipLabel(channelId: string) {
+    return subscriptions.find((s) => s.channelId === channelId)?.membershipLabel ?? "已订阅";
+  }
+
   function formatMetaDate(iso: string | null | undefined): string {
     if (!iso) return "—";
     const d = new Date(iso);
@@ -332,6 +339,7 @@ export default function ChannelsPage() {
         <FeaturedCard
           channel={featured}
           subscribed={isSubscribed(featured.id)}
+          membershipLabel={getMembershipLabel(featured.id)}
           subscribing={subscribing === featured.id}
           userPoints={userPoints}
           onSubscribe={handleSubscribe}
@@ -350,6 +358,7 @@ export default function ChannelsPage() {
               .filter((c) => c.id !== featured?.id)
               .map((channel) => {
                 const subscribed = isSubscribed(channel.id);
+                const membershipLabel = getMembershipLabel(channel.id);
                 const loadingThis = subscribing === channel.id;
                 const palette = pickPalette(channel.id);
                 const annual = getAnnualCost(channel.monthlyCost);
@@ -376,7 +385,7 @@ export default function ChannelsPage() {
                         {subscribed && (
                           <Badge className="gap-1 shadow-sm">
                             <Check className="w-3 h-3" />
-                            已订阅
+                            {membershipLabel}
                           </Badge>
                         )}
                         {!channel.isActive && (
@@ -417,10 +426,11 @@ export default function ChannelsPage() {
                           年付 {annual} 分 · 8折省 {annualSaving}
                         </p>
                       </div>
-                      <SubscribeButtons
-                        channel={channel}
-                        subscribed={subscribed}
-                        subscribing={loadingThis}
+                        <SubscribeButtons
+                          channel={channel}
+                          subscribed={subscribed}
+                          membershipLabel={membershipLabel}
+                          subscribing={loadingThis}
                         userPoints={userPoints}
                         onSubscribe={handleSubscribe}
                       />
@@ -459,6 +469,7 @@ function ChannelBadge({
 function FeaturedCard({
   channel,
   subscribed,
+  membershipLabel,
   subscribing,
   userPoints,
   onSubscribe,
@@ -466,6 +477,7 @@ function FeaturedCard({
 }: {
   channel: Channel;
   subscribed: boolean;
+  membershipLabel: string;
   subscribing: boolean;
   userPoints: number;
   onSubscribe: (id: string, cost: number, billingCycle?: BillingCycle) => void;
@@ -488,7 +500,7 @@ function FeaturedCard({
               {subscribed && (
                 <Badge className="gap-1">
                   <Check className="w-3 h-3" />
-                  已订阅
+                  {membershipLabel}
                 </Badge>
               )}
               {!channel.isActive && <Badge variant="secondary">暂停</Badge>}
@@ -533,6 +545,7 @@ function FeaturedCard({
         <SubscribeButtons
           channel={channel}
           subscribed={subscribed}
+          membershipLabel={membershipLabel}
           subscribing={subscribing}
           userPoints={userPoints}
           onSubscribe={onSubscribe}
@@ -546,6 +559,7 @@ function FeaturedCard({
 function SubscribeButtons({
   channel,
   subscribed,
+  membershipLabel,
   subscribing,
   userPoints,
   onSubscribe,
@@ -553,6 +567,7 @@ function SubscribeButtons({
 }: {
   channel: Channel;
   subscribed: boolean;
+  membershipLabel: string;
   subscribing: boolean;
   userPoints: number;
   onSubscribe: (id: string, cost: number, billingCycle?: BillingCycle) => void;
@@ -572,7 +587,7 @@ function SubscribeButtons({
         disabled={subscribing}
         className={featured ? "md:min-w-[160px]" : ""}
       >
-        {subscribing ? "处理中" : "取消订阅"}
+        {subscribing ? "处理中" : `${membershipLabel} · 取消`}
       </Button>
     );
   }

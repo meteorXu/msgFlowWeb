@@ -50,11 +50,13 @@ export async function listResearchChannels(): Promise<ResearchChannel[]> {
       WHERE "expiresAt" IS NULL OR "expiresAt" > NOW()
       GROUP BY "channelId"
     ) subs ON subs."channelId" = c.id
-    LEFT JOIN (
-      SELECT "channelId", MAX("createdAt") AS "latestMessageAt"
-      FROM "Message"
-      GROUP BY "channelId"
-    ) latest ON latest."channelId" = c.id
+    LEFT JOIN LATERAL (
+      SELECT m."createdAt" AS "latestMessageAt"
+      FROM "Message" m
+      WHERE m."channelId" = c.id
+      ORDER BY m."createdAt" DESC
+      LIMIT 1
+    ) latest ON true
     WHERE c."isActive" = true AND c."isListed" = true AND c."category" = 'research'
     ORDER BY c.weight DESC, c."createdAt" ASC
   `;

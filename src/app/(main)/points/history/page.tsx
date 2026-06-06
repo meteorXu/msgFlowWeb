@@ -15,6 +15,7 @@ const TYPE_LABELS: Record<string, string> = {
   subscription_monthly_cost: "月度订阅",
   subscription_annual_cost: "年度订阅",
   subscription_refund: "订阅退款",
+  research_vip_annual_cost: "智库 VIP 年费",
   brief_manual_generate: "手动简报",
   admin_adjustment: "后台调整",
 };

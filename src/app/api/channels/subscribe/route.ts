@@ -3,10 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { addMonths, differenceInDays } from "date-fns";
-
-function annualCost(monthlyCost: number): number {
-  return Math.floor(monthlyCost * 12 * 0.8);
-}
+import { annualCost } from "@/lib/subscription-display";
 
 export async function DELETE(req: Request) {
   try {
@@ -107,6 +104,13 @@ export async function POST(req: Request) {
     }
     if (!channel.isListed) {
       return NextResponse.json({ error: "该渠道已下架，暂不可订阅" }, { status: 400 });
+    }
+
+    if (channel.category === "research") {
+      return NextResponse.json(
+        { error: "智库频道不支持单独订阅，请开通智库 VIP" },
+        { status: 400 },
+      );
     }
 
     const existing = await prisma.subscription.findUnique({
