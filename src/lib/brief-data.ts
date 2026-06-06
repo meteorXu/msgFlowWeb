@@ -260,7 +260,7 @@ export async function gatherBriefData(
 
   // 解析全量激活频道,得到"应排除的 id 集合"和"保留的 id 集合"
   const allActive = await prisma.channel.findMany({
-    where: { isActive: true },
+    where: { isActive: true, isListed: true },
     select: { id: true, name: true },
   });
   const excludedNames = new Set<string>(EXCLUDED_BRIEF_CHANNELS);

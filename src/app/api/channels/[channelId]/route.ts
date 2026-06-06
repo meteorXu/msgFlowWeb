@@ -16,6 +16,7 @@ export async function GET(
         description: true,
         icon: true,
         isActive: true,
+        isListed: true,
         monthlyCost: true,
         weight: true,
         category: true,
@@ -24,7 +25,7 @@ export async function GET(
       },
     });
 
-    if (!channel) {
+    if (!channel || !channel.isListed) {
       return new Response("Channel not found", { status: 404 });
     }
 

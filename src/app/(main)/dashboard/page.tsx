@@ -30,6 +30,10 @@ export default async function DashboardPage() {
             { expiresAt: null },
             { expiresAt: { gt: new Date() } },
           ],
+          channel: {
+            isActive: true,
+            isListed: true,
+          },
         },
         select: {
           channelId: true,
@@ -48,7 +52,7 @@ export default async function DashboardPage() {
 
   if (!user) redirect("/login");
   const activeChannelCount = user.subscriptions.length === 0
-    ? await prisma.channel.count({ where: { isActive: true } })
+    ? await prisma.channel.count({ where: { isActive: true, isListed: true } })
     : 0;
 
   return (

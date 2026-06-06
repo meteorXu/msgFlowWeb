@@ -10,7 +10,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 
   try {
     const { id } = await params;
-    const { name, description, icon, feishuChatIds, monthlyCost, weight, isActive, initTime, category } = await req.json();
+    const { name, description, icon, feishuChatIds, monthlyCost, weight, isActive, isListed, initTime, category } = await req.json();
 
     // Input validation
     if (!name || !feishuChatIds) {
@@ -27,6 +27,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         monthlyCost: typeof monthlyCost === "number" ? monthlyCost : 10,
         weight: typeof weight === "number" ? weight : 5,
         isActive: typeof isActive === "boolean" ? isActive : true,
+        isListed: typeof isListed === "boolean" ? isListed : true,
         initTime: initTime || null,
         category: category ?? null,
       },

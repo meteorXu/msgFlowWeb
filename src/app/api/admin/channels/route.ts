@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const { name, description, icon, feishuChatIds, monthlyCost, weight, initTime, category } = await req.json();
+    const { name, description, icon, feishuChatIds, monthlyCost, weight, isListed, initTime, category } = await req.json();
 
     if (!name || !feishuChatIds) {
       return NextResponse.json({ error: "Name and feishuChatIds are required" }, { status: 400 });
@@ -40,6 +40,7 @@ export async function POST(req: Request) {
         feishuChatIds,
         monthlyCost: typeof monthlyCost === "number" ? monthlyCost : 10,
         weight: typeof weight === "number" ? weight : 5,
+        isListed: typeof isListed === "boolean" ? isListed : true,
         initTime: initTime || null,
         category: category || null,
       },

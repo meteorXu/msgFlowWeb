@@ -16,6 +16,10 @@ export async function GET() {
           { expiresAt: null },
           { expiresAt: { gt: new Date() } },
         ],
+        channel: {
+          isActive: true,
+          isListed: true,
+        },
       },
       select: { channelId: true, expiresAt: true },
     });

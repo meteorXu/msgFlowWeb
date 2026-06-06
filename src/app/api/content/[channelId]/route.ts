@@ -39,6 +39,7 @@ export async function GET(
        AND s."channelId" = c.id
       WHERE c.id = ${channelId}
         AND c."isActive" = true
+        AND c."isListed" = true
       LIMIT 1
     `;
     if (!access?.allowed) {

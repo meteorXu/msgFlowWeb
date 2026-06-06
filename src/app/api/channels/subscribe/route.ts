@@ -95,12 +95,18 @@ export async function POST(req: Request) {
     const { channelId, billingCycle } = await req.json();
     const cycle = billingCycle === "annual" ? "annual" : "monthly";
 
-    const channel = await prisma.channel.findFirst({
-      where: { id: channelId, isActive: true },
+    const channel = await prisma.channel.findUnique({
+      where: { id: channelId },
     });
 
     if (!channel) {
       return NextResponse.json({ error: "Channel not found" }, { status: 404 });
+    }
+    if (!channel.isActive) {
+      return NextResponse.json({ error: "该渠道暂不可用" }, { status: 400 });
+    }
+    if (!channel.isListed) {
+      return NextResponse.json({ error: "该渠道已下架，暂不可订阅" }, { status: 400 });
     }
 
     const existing = await prisma.subscription.findUnique({

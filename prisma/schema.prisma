@@ -51,6 +51,7 @@ model Channel {
   description   String?
   icon          String?
   isActive      Boolean        @default(true)
+  isListed      Boolean        @default(true) // 用户端是否上架展示/可订阅
   feishuChatIds String
   webhooks      String? // JSON array of webhook URLs
   monthlyCost   Int            @default(10)
@@ -64,6 +65,8 @@ model Channel {
   messages      Message[]
   llmUsages     LLMUsage[]
   syncLogs      SyncLog[]
+
+  @@index([isListed, isActive, weight])
 }
 
 model Subscription {

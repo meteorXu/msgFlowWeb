@@ -116,6 +116,8 @@ async function calculateWordCloud(): Promise<{ word: string; count: number }[]> 
       FROM "Message" m
       JOIN "Channel" c ON c.id = m."channelId"
       WHERE m."createdAt" >= ${today}
+        AND c."isActive" = true
+        AND c."isListed" = true
         AND c."name" NOT IN (${Prisma.join(EXCLUDED_CHANNEL_NAMES)})
     `;
 

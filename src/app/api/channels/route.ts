@@ -16,6 +16,7 @@ export async function GET() {
         monthlyCost: number;
         weight: number;
         isActive: boolean;
+        isListed: boolean;
         subscriberCount: bigint;
         latestMessageAt: Date | null;
       }[]
@@ -28,6 +29,7 @@ export async function GET() {
         c."monthlyCost",
         c.weight,
         c."isActive",
+        c."isListed",
         COALESCE(subs."subscriberCount", 0)::bigint AS "subscriberCount",
         latest."latestMessageAt"
       FROM "Channel" c
@@ -42,7 +44,7 @@ export async function GET() {
         FROM "Message"
         GROUP BY "channelId"
       ) latest ON latest."channelId" = c.id
-      WHERE c."isActive" = true
+      WHERE c."isActive" = true AND c."isListed" = true
       ORDER BY c.weight DESC, c."createdAt" ASC
     `;
 
@@ -54,6 +56,7 @@ export async function GET() {
       monthlyCost: r.monthlyCost,
       weight: r.weight,
       isActive: r.isActive,
+      isListed: r.isListed,
       subscriberCount: Number(r.subscriberCount),
       latestMessageAt: r.latestMessageAt?.toISOString() ?? null,
     }));

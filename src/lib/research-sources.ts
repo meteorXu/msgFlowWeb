@@ -33,7 +33,7 @@ function formatDateLabel(date: Date): string {
 
 export async function listResearchSourceTimeline(): Promise<ResearchSourceDayGroup[]> {
   const channels = await prisma.channel.findMany({
-    where: { isActive: true, category: "research" },
+    where: { isActive: true, isListed: true, category: "research" },
     select: { id: true, name: true, icon: true },
   });
   if (!channels.length) return [];

@@ -33,10 +33,13 @@ export async function GET(req: NextRequest) {
     }[]
   >`
     WITH subscribed AS (
-      SELECT "channelId"
-      FROM "Subscription"
-      WHERE "userId" = ${userId}
-        AND ("expiresAt" IS NULL OR "expiresAt" > NOW())
+      SELECT s."channelId"
+      FROM "Subscription" s
+      JOIN "Channel" c ON c.id = s."channelId"
+      WHERE s."userId" = ${userId}
+        AND (s."expiresAt" IS NULL OR s."expiresAt" > NOW())
+        AND c."isActive" = true
+        AND c."isListed" = true
     ),
     candidates AS (
       SELECT

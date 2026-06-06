@@ -45,6 +45,8 @@ export async function GET() {
         ON cs."userId" = s."userId" AND cs."channelId" = s."channelId"
       WHERE s."userId" = ${userId}
         AND (s."expiresAt" IS NULL OR s."expiresAt" > NOW())
+        AND c."isActive" = true
+        AND c."isListed" = true
     `;
 
     const badges = rows.map((r) => {

@@ -40,6 +40,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
        AND s."channelId" = c.id
       WHERE c.id = ${channelId}
         AND c."isActive" = true
+        AND c."isListed" = true
       LIMIT 1
     `;
 

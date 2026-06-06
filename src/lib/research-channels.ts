@@ -55,7 +55,7 @@ export async function listResearchChannels(): Promise<ResearchChannel[]> {
       FROM "Message"
       GROUP BY "channelId"
     ) latest ON latest."channelId" = c.id
-    WHERE c."isActive" = true AND c."category" = 'research'
+    WHERE c."isActive" = true AND c."isListed" = true AND c."category" = 'research'
     ORDER BY c.weight DESC, c."createdAt" ASC
   `;
 

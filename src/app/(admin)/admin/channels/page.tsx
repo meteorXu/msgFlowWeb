@@ -13,6 +13,7 @@ interface Channel {
   description: string | null;
   icon: string | null;
   isActive: boolean;
+  isListed: boolean;
   feishuChatIds: string;
   monthlyCost: number;
   weight: number;
@@ -49,6 +50,8 @@ export default function AdminChannelsPage() {
     feishuChatIds: "",
     monthlyCost: 10,
     weight: 5,
+    isActive: true,
+    isListed: true,
     initTime: "",
   });
   const formRef = useRef<HTMLDivElement>(null);
@@ -134,6 +137,8 @@ export default function AdminChannelsPage() {
       feishuChatIds: channel.feishuChatIds,
       monthlyCost: channel.monthlyCost,
       weight: channel.weight ?? 5,
+      isActive: channel.isActive,
+      isListed: channel.isListed,
       initTime: channel.initTime || "",
     });
     setShowForm(true);
@@ -141,7 +146,17 @@ export default function AdminChannelsPage() {
 
   function resetForm() {
     setEditingChannel(null);
-    setFormData({ name: "", description: "", icon: "", feishuChatIds: "", monthlyCost: 10, weight: 5, initTime: "" });
+    setFormData({
+      name: "",
+      description: "",
+      icon: "",
+      feishuChatIds: "",
+      monthlyCost: 10,
+      weight: 5,
+      isActive: true,
+      isListed: true,
+      initTime: "",
+    });
     setShowForm(false);
   }
 
@@ -165,7 +180,7 @@ export default function AdminChannelsPage() {
             </h1>
           </div>
           <p className="font-serif-cn text-sm text-ink-mute mt-2">
-            共 {channels.length} 个频道 · {channels.filter(c => c.isActive).length} 活跃
+            共 {channels.length} 个频道 · {channels.filter(c => c.isListed).length} 上架 · {channels.filter(c => c.isActive).length} 启用
           </p>
         </div>
         <Button
@@ -298,6 +313,40 @@ export default function AdminChannelsPage() {
                 />
               </div>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="flex items-start gap-3 border border-ink/15 bg-paper-tint px-4 py-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formData.isListed}
+                  onChange={(e) => setFormData({ ...formData, isListed: e.target.checked })}
+                  className="mt-1 h-4 w-4 accent-ink"
+                />
+                <span>
+                  <span className="block font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                    上架状态 · Listed
+                  </span>
+                  <span className="mt-1 block text-sm text-ink-soft">
+                    上架后才会在用户端展示并允许订阅
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-3 border border-ink/15 bg-paper-tint px-4 py-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formData.isActive}
+                  onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
+                  className="mt-1 h-4 w-4 accent-ink"
+                />
+                <span>
+                  <span className="block font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                    启用状态 · Active
+                  </span>
+                  <span className="mt-1 block text-sm text-ink-soft">
+                    停用后同步和访问都会视为不可用
+                  </span>
+                </span>
+              </label>
+            </div>
             <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-ink/10">
               <Button
                 type="submit"
@@ -334,7 +383,7 @@ export default function AdminChannelsPage() {
               <article
                 key={channel.id}
                 className={`group relative border-b border-ink/15 hover:bg-paper-tint transition-colors ${
-                  !channel.isActive ? "opacity-50" : ""
+                  !channel.isActive || !channel.isListed ? "opacity-50" : ""
                 }`}
               >
                 <div className="py-4 sm:py-5 px-1">
@@ -352,6 +401,15 @@ export default function AdminChannelsPage() {
                         {!channel.isActive && (
                           <span className="font-mono text-[10px] uppercase tracking-widest text-ink-mute border border-ink-mute/40 px-1.5 py-0.5">
                             Inactive
+                          </span>
+                        )}
+                        {channel.isListed ? (
+                          <span className="font-mono text-[10px] uppercase tracking-widest text-emerald-700 border border-emerald-600/40 bg-emerald-50 px-1.5 py-0.5">
+                            上架
+                          </span>
+                        ) : (
+                          <span className="font-mono text-[10px] uppercase tracking-widest text-ft-red border border-ft-red/40 bg-ft-red/5 px-1.5 py-0.5">
+                            下架
                           </span>
                         )}
                       </div>
