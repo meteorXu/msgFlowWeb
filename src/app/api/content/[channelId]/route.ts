@@ -51,7 +51,25 @@ export async function GET(
     const pageSize = Math.min(50, Math.max(1, parseInt(searchParams.get("pageSize") || "20", 10)));
     const includeTotal = searchParams.get("includeTotal") === "1";
     const includeOcr = searchParams.get("includeOcr") === "1";
-    const skip = (page - 1) * pageSize;
+    const targetMessageId = searchParams.get("messageId");
+
+    let effectivePage = page;
+    if (targetMessageId) {
+      const target = await prisma.message.findFirst({
+        where: { id: targetMessageId, channelId },
+        select: { createdAt: true },
+      });
+      if (target) {
+        const newerCount = await prisma.message.count({
+          where: {
+            channelId,
+            createdAt: { gt: target.createdAt },
+          },
+        });
+        effectivePage = Math.floor(newerCount / pageSize) + 1;
+      }
+    }
+    const skip = (effectivePage - 1) * pageSize;
 
     const messagesPromise = includeOcr
       ? prisma.message.findMany({
@@ -79,7 +97,7 @@ export async function GET(
         ? prisma.message.count({ where: { channelId } })
         : Promise.resolve(null as number | null),
     ]);
-    const hasMore = total !== null ? page * pageSize < total : messages.length > pageSize;
+    const hasMore = total !== null ? effectivePage * pageSize < total : messages.length > pageSize;
     const pageMessages = messages.slice(0, pageSize);
 
     // Append OCR text to message content
@@ -106,10 +124,11 @@ export async function GET(
     return Response.json({
       messages: messagesWithOcr,
       total,
-      page,
+      page: effectivePage,
       pageSize,
       totalPages: total !== null ? Math.ceil(total / pageSize) : null,
       hasMore,
+      targetMessageId,
     });
   } catch (error) {
     console.error("Failed to fetch content:", error);

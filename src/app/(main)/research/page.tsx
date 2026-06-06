@@ -304,10 +304,10 @@ function SourceTimeline({
                       <div className="text-sm leading-6 text-foreground/88">{clip(item.content)}</div>
                       <div className="flex items-center md:justify-end">
                         <Link
-                          href={`/content/${item.channelId}`}
+                          href={`/content/${item.channelId}?messageId=${item.id}`}
                           className="inline-flex items-center gap-1 text-xs font-medium text-primary transition-colors hover:text-primary/80"
                         >
-                          查看频道
+                          查看此条
                           <ArrowRight className="h-3 w-3" />
                         </Link>
                       </div>

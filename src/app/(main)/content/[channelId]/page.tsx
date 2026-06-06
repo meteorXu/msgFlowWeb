@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,7 +32,9 @@ interface Subscription {
 export default function ContentPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const channelId = params.channelId as string;
+  const targetMessageId = searchParams.get("messageId");
 
   const [channel, setChannel] = useState<Channel | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -45,7 +47,11 @@ export default function ContentPage() {
       const [channelRes, subscribedRes, contentRes] = await Promise.all([
         fetch(`/api/channels/${channelId}`),
         fetch("/api/channels/subscribed"),
-        fetch(`/api/content/${channelId}?includeOcr=1`),
+        fetch(
+          `/api/content/${channelId}?includeOcr=1${
+            targetMessageId ? `&messageId=${encodeURIComponent(targetMessageId)}` : ""
+          }`,
+        ),
       ]);
 
       if (channelRes.ok) {
@@ -67,7 +73,7 @@ export default function ContentPage() {
     } finally {
       setLoading(false);
     }
-  }, [channelId]);
+  }, [channelId, targetMessageId]);
 
   useEffect(() => {
     if (!channelId) return;
@@ -76,6 +82,13 @@ export default function ContentPage() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [channelId, fetchData]);
+
+  useEffect(() => {
+    if (!targetMessageId || loading) return;
+    const el = document.getElementById(`message-${targetMessageId}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [loading, messages, targetMessageId]);
 
   function isSubscribed(channelId: string) {
     return subscriptions.some((s) => s.channelId === channelId);
@@ -171,7 +184,13 @@ export default function ContentPage() {
       ) : (
         <div className="space-y-4">
           {messages.map((msg) => (
-            <Card key={msg.id} className="p-4">
+            <Card
+              key={msg.id}
+              id={`message-${msg.id}`}
+              className={`scroll-mt-24 p-4 transition-colors ${
+                msg.id === targetMessageId ? "border-sky-400 bg-sky-50/70" : ""
+              }`}
+            >
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-lg flex-shrink-0">
                   {channel.icon || "📢"}
