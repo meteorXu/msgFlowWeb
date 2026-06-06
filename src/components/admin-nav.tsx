@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 const NAV_ITEMS = [
   { href: "/admin/dashboard", label: "总览", short: "总览", icon: LayoutDashboard },
   { href: "/admin/channels", label: "资源", short: "资源", icon: MessageSquare },
-  { href: "/admin/users", label: "用户", short: "用户", icon: Users },
+  { href: "/admin/users", label: "贵宾", short: "贵宾", icon: Users },
   { href: "/admin/analytics", label: "分析", short: "分析", icon: Activity },
   { href: "/admin/settings", label: "设置", short: "设置", icon: Settings },
 ];

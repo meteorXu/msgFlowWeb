@@ -1,0 +1,216 @@
+"use client";
+
+import { useEffect, useState, type ReactNode } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, Clock, MousePointerClick, Route, Sparkles } from "lucide-react";
+
+interface ClientTrace {
+  days: number;
+  user: {
+    id: string;
+    email: string;
+    name: string | null;
+    points: number;
+    isVip: boolean;
+    createdAt: string;
+  };
+  summary: {
+    totalEvents: number;
+    totalDwellMs: number;
+    pageViews: number;
+    actions: number;
+  };
+  topPaths: { path: string; views: number; totalDurMs: number }[];
+  eventTypes: { eventType: string; count: number }[];
+  events: {
+    id: string;
+    eventType: string;
+    path: string;
+    durationMs: number | null;
+    meta: Record<string, unknown> | null;
+    createdAt: string;
+  }[];
+}
+
+function formatMs(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)}m`;
+  return `${(ms / 3_600_000).toFixed(1)}h`;
+}
+
+function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export default function AdminClientTracePage() {
+  const params = useParams();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const userId = params.userId as string;
+  const days = Number(searchParams.get("days") ?? 7);
+  const [data, setData] = useState<ClientTrace | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetch(`/api/admin/analytics/users/${userId}?days=${days}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((trace) => {
+        if (!cancelled) setData(trace);
+      })
+      .catch(() => {
+        if (!cancelled) setData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, days]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[400px]">
+        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-ink" />
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="border border-ink py-16 text-center">
+        <p className="font-display italic text-3xl text-ink-mute mb-2">No Trace</p>
+        <p className="font-serif-cn text-sm text-ink-mute">没有找到该贵宾客户的轨迹数据</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full bg-paper text-ink">
+      <header className="border-b-2 border-ink pb-4 mb-6">
+        <button
+          onClick={() => router.back()}
+          className="inline-flex items-center gap-1 h-9 px-2 -ml-2 font-mono text-[10px] uppercase tracking-widest text-ink-mute hover:text-ink mb-3"
+        >
+          <ArrowLeft className="w-3 h-3" />
+          Back
+        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
+            贵宾客户轨迹
+          </h1>
+          {data.user.isVip && (
+            <span className="font-mono text-[10px] uppercase tracking-widest text-emerald-700 border border-emerald-600/50 bg-emerald-50 px-1.5 py-0.5 inline-flex items-center gap-1">
+              <Sparkles className="w-2.5 h-2.5" />
+              VIP
+            </span>
+          )}
+        </div>
+        <p className="font-serif-cn text-sm text-ink-mute mt-2 break-all">
+          {data.user.name ? `${data.user.name} · ` : ""}{data.user.email} · 最近 {data.days} 天
+        </p>
+      </header>
+
+      <section className="mb-10 grid grid-cols-2 lg:grid-cols-4 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
+        <Metric label="Events" value={data.summary.totalEvents.toLocaleString()} icon={<Route className="w-3 h-3" />} />
+        <Metric label="Page Views" value={data.summary.pageViews.toLocaleString()} icon={<Route className="w-3 h-3" />} />
+        <Metric label="Actions" value={data.summary.actions.toLocaleString()} icon={<MousePointerClick className="w-3 h-3" />} />
+        <Metric label="Dwell" value={formatMs(data.summary.totalDwellMs)} icon={<Clock className="w-3 h-3" />} />
+      </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <section>
+          <h2 className="font-serif-cn text-2xl font-bold mb-4">常访问路径</h2>
+          <div className="border-t border-ink">
+            {data.topPaths.length === 0 ? (
+              <p className="py-8 border-b border-ink/15 text-sm text-ink-mute">暂无路径数据</p>
+            ) : (
+              data.topPaths.map((path, idx) => (
+                <div key={path.path} className="grid grid-cols-[32px_1fr_auto] gap-3 py-3 border-b border-ink/15 sm:grid-cols-12">
+                  <span className="font-display italic text-xl sm:col-span-1">{String(idx + 1).padStart(2, "0")}</span>
+                  <span className="min-w-0 font-mono text-sm truncate sm:col-span-7">{path.path}</span>
+                  <span className="text-right font-mono text-sm font-bold tabular-nums sm:col-span-2">{path.views}</span>
+                  <span className="col-start-2 text-right font-mono text-xs text-ink-mute tabular-nums sm:col-span-2 sm:col-start-auto">{formatMs(path.totalDurMs)}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        <section>
+          <h2 className="font-serif-cn text-2xl font-bold mb-4">事件结构</h2>
+          <div className="border-t border-ink">
+            {data.eventTypes.map((event) => (
+              <div key={event.eventType} className="flex items-center justify-between py-3 border-b border-ink/15">
+                <span className="font-mono text-xs uppercase tracking-widest text-ink-soft">{event.eventType}</span>
+                <span className="font-mono text-lg font-bold tabular-nums">{event.count.toLocaleString()}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <section className="mt-12">
+        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold mb-4">时间线 · Timeline</h2>
+        <div className="border-t border-ink">
+          {data.events.length === 0 ? (
+            <div className="border-b border-ink/15 py-12 text-center text-sm text-ink-mute">最近没有行为记录</div>
+          ) : (
+            data.events.map((event) => (
+              <div
+                key={event.id}
+                className="grid grid-cols-[86px_1fr] gap-x-3 gap-y-1 py-2.5 border-b border-ink/10 text-sm items-start hover:bg-paper-tint transition-colors sm:grid-cols-12"
+              >
+                <span className="font-mono text-xs text-ink-mute tabular-nums sm:col-span-3">
+                  {formatDateTime(event.createdAt)}
+                </span>
+                <span
+                  className={`font-mono text-[10px] uppercase tracking-widest sm:col-span-2 ${
+                    event.eventType === "action" ? "text-ft-red" : "text-ink-soft"
+                  }`}
+                >
+                  {event.eventType}
+                </span>
+                <span className="col-span-2 font-mono text-xs text-ink break-all sm:col-span-4">{event.path}</span>
+                <span className="col-start-2 text-left font-mono text-xs text-ink-mute sm:col-span-1 sm:col-start-auto sm:text-right">
+                  {event.durationMs ? formatMs(event.durationMs) : ""}
+                </span>
+                <span className="col-span-2 font-mono text-[10px] text-ink-pale break-all sm:col-span-2">
+                  {event.meta ? JSON.stringify(event.meta).slice(0, 80) : ""}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function Metric({
+  label,
+  value,
+  icon,
+}: {
+  label: string;
+  value: string;
+  icon: ReactNode;
+}) {
+  return (
+    <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+      <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
+        {icon}
+        {label}
+      </p>
+      <p className="font-display text-4xl md:text-5xl font-black leading-none">{value}</p>
+    </div>
+  );
+}

@@ -65,7 +65,7 @@ export default function AdminLoginPage() {
               Private operations desk
             </p>
             <h1 className="mt-4 max-w-xl font-serif-cn text-5xl font-black leading-tight tracking-tight">
-              内容源、订阅和用户状态在这里集中处理。
+              内容源、订阅和贵宾客户状态在这里集中处理。
             </h1>
             <p className="mt-5 max-w-md font-serif-cn text-sm leading-7 text-ink-mute">
               登录失败会被按访问来源和账号组合限流。请使用管理员账号进入后台。

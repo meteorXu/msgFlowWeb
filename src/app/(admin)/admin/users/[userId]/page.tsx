@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { ArrowLeft, Save, Power, ShieldCheck, ShieldOff } from "lucide-react";
 
@@ -49,11 +50,11 @@ export default function AdminUserDetailPage() {
         const data = await res.json();
         setUser(data);
       } else if (res.status === 404) {
-        toast.error("用户不存在");
+        toast.error("贵宾客户不存在");
         router.back();
       }
     } catch (error) {
-      console.error("获取用户详情失败:", error);
+      console.error("获取贵宾客户详情失败:", error);
     } finally {
       setLoading(false);
     }
@@ -90,6 +91,10 @@ export default function AdminUserDetailPage() {
 
   async function handleSave() {
     if (!user) return;
+    if (!Number.isInteger(user.points) || user.points < 0) {
+      toast.error("请输入有效的积分数量");
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch(`/api/admin/users/${userId}`, {
@@ -98,7 +103,7 @@ export default function AdminUserDetailPage() {
         body: JSON.stringify({ points: user.points }),
       });
       if (res.ok) {
-        toast.success("保存成功");
+        toast.success("贵宾客户资料已保存");
         router.back();
       } else {
         toast.error("保存失败");
@@ -114,8 +119,8 @@ export default function AdminUserDetailPage() {
     if (!user) return;
     const next = !user.isActive;
     const confirmMsg = next
-      ? "确定要启用该用户？"
-      : "确定要停用该用户？停用后该用户将在 1 分钟内被强制下线。";
+      ? "确定要启用该贵宾客户？"
+      : "确定要停用该贵宾客户？停用后该客户将在 1 分钟内被强制下线。";
     if (!confirm(confirmMsg)) return;
 
     try {
@@ -139,8 +144,8 @@ export default function AdminUserDetailPage() {
     if (!user) return;
     const next = !user.isVip;
     const confirmMsg = next
-      ? "确定要开通该用户的智库 VIP？"
-      : "确定要取消该用户的智库 VIP？取消后 1 分钟内 /research 会被拦截。";
+      ? "确定要开通该贵宾客户的智库 VIP？"
+      : "确定要取消该贵宾客户的智库 VIP？取消后 1 分钟内 /research 会被拦截。";
     if (!confirm(confirmMsg)) return;
 
     setVipToggling(true);
@@ -190,7 +195,7 @@ export default function AdminUserDetailPage() {
           Back
         </button>
         <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
-          用户详情
+          贵宾客户档案
         </h1>
         <p className="font-serif-cn text-sm text-ink-mute mt-2 break-all">{user.email}</p>
       </header>
@@ -199,7 +204,18 @@ export default function AdminUserDetailPage() {
       <section className="mb-10 grid grid-cols-2 lg:grid-cols-5 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
         <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Points</p>
-          <p className="font-display text-4xl md:text-5xl font-black leading-none">{user.points.toLocaleString()}</p>
+          <Input
+            type="number"
+            inputMode="numeric"
+            min="0"
+            value={user.points}
+            onChange={(e) => {
+              const next = Number.parseInt(e.target.value, 10);
+              setUser({ ...user, points: Number.isNaN(next) ? 0 : next });
+            }}
+            className="h-12 rounded-none border-ink font-display text-3xl md:text-4xl font-black tabular-nums"
+            aria-label="编辑积分"
+          />
         </div>
         <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Subscribed</p>
@@ -242,9 +258,14 @@ export default function AdminUserDetailPage() {
 
       {/* Channel permissions */}
       <div className="flex items-baseline justify-between mb-4">
-        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
-          频道权限 · Channel Access
-        </h2>
+        <div>
+          <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
+            频道权限 · Channel Access
+          </h2>
+          <p className="mt-1 text-sm text-ink-mute">
+            用于后台直接授予或移除该贵宾客户对已上架频道的订阅权限；开启后无需客户自行扣积分订阅即可访问该频道。
+          </p>
+        </div>
       </div>
 
       <div className="border-t border-ink">
@@ -293,7 +314,7 @@ export default function AdminUserDetailPage() {
             }`}
           >
             <Power className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
-            {user.isActive ? "停用该用户" : "启用该用户"}
+            {user.isActive ? "停用该贵宾客户" : "启用该贵宾客户"}
           </Button>
           <Button
             onClick={handleToggleVip}

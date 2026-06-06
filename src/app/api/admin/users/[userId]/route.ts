@@ -41,6 +41,7 @@ export async function GET(
     });
 
     const allChannels = await prisma.channel.findMany({
+      where: { isListed: true },
       select: { id: true, name: true, icon: true },
       orderBy: { name: "asc" },
     });

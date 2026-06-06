@@ -115,7 +115,7 @@ export default function AdminAnalyticsPage() {
               行为分析
             </h1>
           </div>
-          <p className="font-serif-cn text-sm text-ink-mute mt-2">读者在站内的访问路径、停留时长与点击</p>
+          <p className="font-serif-cn text-sm text-ink-mute mt-2">贵宾客户在站内的访问路径、停留时长与点击</p>
         </div>
         <div className="flex gap-1">
           {TIME_RANGES.map((r) => (
@@ -149,7 +149,7 @@ export default function AdminAnalyticsPage() {
         </div>
         <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
-            <Users className="w-3 h-3" /> Unique Users
+            <Users className="w-3 h-3" /> VIP Clients
           </p>
           <p className="font-display text-4xl md:text-5xl font-black leading-none">
             {data.summary.uniqueUsers.toLocaleString()}
@@ -186,7 +186,7 @@ export default function AdminAnalyticsPage() {
       {data.topPaths.length === 0 ? (
         <div className="border border-ink py-12 text-center">
           <p className="font-display italic text-2xl text-ink-mute">No Data Yet</p>
-          <p className="font-serif-cn text-xs text-ink-mute mt-2">用户开始访问后会出现在这里</p>
+          <p className="font-serif-cn text-xs text-ink-mute mt-2">贵宾客户开始访问后会出现在这里</p>
         </div>
       ) : (
         <div className="border-t border-ink">
@@ -218,7 +218,7 @@ export default function AdminAnalyticsPage() {
       {/* Top users by dwell */}
       <div className="flex items-baseline justify-between mt-12 mb-4">
         <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
-          深度读者 · Top by Dwell
+          深度贵宾 · Top by Dwell
         </h2>
         <p className="font-mono text-[11px] text-ink-mute uppercase tracking-wider">
           who spent the most time
@@ -236,7 +236,7 @@ export default function AdminAnalyticsPage() {
             return (
               <Link
                 key={u.userId}
-                href={`/admin/users/${u.userId}`}
+                href={`/admin/analytics/users/${u.userId}?days=${days}`}
                 className="grid grid-cols-12 gap-4 py-3 border-b border-ink/15 hover:bg-paper-tint transition-colors items-center"
               >
                 <span className="col-span-1 font-display italic text-2xl text-ink leading-none">{num}</span>
@@ -311,7 +311,7 @@ export default function AdminAnalyticsPage() {
           © 编辑部 · Analytics
         </p>
         <p className="font-display italic text-xs text-ink-mute">
-          What the reader does is the news.
+          What the VIP client does is the signal.
         </p>
       </footer>
     </div>

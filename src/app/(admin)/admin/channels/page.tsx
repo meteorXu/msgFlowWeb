@@ -326,7 +326,7 @@ export default function AdminChannelsPage() {
                     上架状态 · Listed
                   </span>
                   <span className="mt-1 block text-sm text-ink-soft">
-                    上架后才会在用户端展示并允许订阅
+                    上架后才会在客户端展示并允许订阅
                   </span>
                 </span>
               </label>
