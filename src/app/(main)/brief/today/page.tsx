@@ -1,16 +1,16 @@
-/**
- * /brief/today - 盘前早知道渲染页。
- *
- * 设计目标:
- * - 简报风格(克制、清晰、像卖方 morning note),不堆 markdown chrome
- * - 一键复制 → 微信富文本兼容(粘贴后群里可读)
- * - 不显示模型/token/费用(数据来源对客户透明即可)
- */
-
 import { readBriefFromCache, briefKeyForDate } from "@/lib/brief";
 import { auth } from "@/lib/auth";
-import { Card, CardContent } from "@/components/ui/card";
-import { Clock, FileText, Sparkles } from "lucide-react";
+import {
+  Activity,
+  BarChart3,
+  Clock,
+  FileText,
+  Gauge,
+  Radio,
+  ShieldAlert,
+  Sparkles,
+  type LucideIcon,
+} from "lucide-react";
 import CopyButton from "./copy-button";
 import SaveImageButton from "./save-image-button";
 import GenerateBriefButton from "./generate-brief-button";
@@ -18,81 +18,209 @@ import { wechatFormat } from "@/lib/wechat-format";
 
 export const dynamic = "force-dynamic";
 
+function formatGeneratedAt(value: string): string {
+  return new Date(value).toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export default async function BriefTodayPage() {
-  const session = await auth();
+  await auth();
   const key = briefKeyForDate();
   const brief = await readBriefFromCache(key);
 
   if (!brief) {
     return (
-      <div className="w-full max-w-3xl mx-auto py-12">
-        <Card className="border-dashed">
-          <CardContent className="py-16 text-center space-y-5">
-            <div className="mx-auto w-14 h-14 rounded-full bg-ink/5 flex items-center justify-center">
-              <Sparkles className="w-6 h-6 text-ink/40" />
+      <div className="mx-auto w-full max-w-5xl">
+        <section className="overflow-hidden rounded-lg border border-amber-200 bg-[linear-gradient(135deg,#fff9ea_0%,#ffffff_58%,#f2f8fc_100%)] shadow-sm">
+          <div className="grid gap-8 px-6 py-10 md:grid-cols-[1fr_280px] md:px-10 md:py-12">
+            <div className="space-y-6">
+              <div className="inline-flex items-center gap-2 border border-amber-300/70 bg-white/70 px-3 py-1 text-xs font-semibold uppercase tracking-[0.22em] text-amber-800">
+                <Sparkles className="h-3.5 w-3.5" />
+                Pre-Market Brief
+              </div>
+              <div className="max-w-2xl space-y-3">
+                <h1 className="text-3xl font-semibold tracking-tight text-gray-950 md:text-5xl">
+                  今日盘前策略简报尚未生成
+                </h1>
+                <p className="text-sm leading-7 text-gray-600 md:text-base">
+                  系统将在 09:00 自动汇总隔夜信源、板块温度与高频主题，也可手动触发生成当前窗口的盘前要点。
+                </p>
+              </div>
+              <GenerateBriefButton hasBrief={false} compact />
             </div>
-            <div className="space-y-2">
-              <p className="text-base font-medium text-foreground">今日盘前早知道尚未生成</p>
-              <p className="text-sm text-muted-foreground max-w-sm mx-auto leading-relaxed">
-                每天 09:00 自动生成，也可手动生成
-              </p>
+
+            <div className="grid content-start gap-3">
+              <MetricTile icon={Clock} label="生成节奏" value="09:00" />
+              <MetricTile icon={Radio} label="覆盖对象" value="订阅信源" />
+              <MetricTile icon={Gauge} label="输出格式" value="策略简报" />
             </div>
-            <div className="flex justify-center pt-2">
-              <GenerateBriefButton hasBrief={false} />
-            </div>
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       </div>
     );
   }
 
   const wechatText = wechatFormat(brief.content);
+  const generatedAt = formatGeneratedAt(brief.generatedAt);
 
   return (
-    <div className="w-full max-w-3xl mx-auto">
-      {/* Header */}
-      <header className="mb-6 pb-4">
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-              海鲸 · Whale
-            </p>
-            <h1 className="text-2xl font-bold tracking-tight mt-1">
-              盘前早知道
-            </h1>
-            <p className="text-xs text-muted-foreground mt-1.5 flex items-center gap-1.5">
-              <Clock className="w-3 h-3" />
-              {brief.window.endLabel} 视角 · 数据窗 {brief.window.startLabel} ~ {brief.window.endLabel}
-            </p>
-          </div>
-          <div className="flex items-center gap-2 pt-1">
-            <GenerateBriefButton hasBrief />
-            <SaveImageButton targetId="brief-capture" filename={`${key}.png`} />
-            <CopyButton
-              text={wechatText}
-              label="复制到微信"
-            />
-          </div>
-        </div>
-      </header>
-
-      {/* Body */}
-      <article id="brief-capture" className="bg-white border border-border rounded-lg shadow-sm">
-        <div className="px-6 sm:px-8 py-7">
-          <div className="whitespace-pre-wrap text-sm md:text-base leading-relaxed">
-            {brief.content}
+    <div className="mx-auto w-full max-w-6xl space-y-6">
+      <section className="overflow-hidden rounded-lg border border-gray-200 bg-[linear-gradient(135deg,#0f172a_0%,#16415d_48%,#f7f0db_49%,#ffffff_100%)] shadow-sm">
+        <div className="grid gap-6 p-5 md:grid-cols-[minmax(0,1fr)_360px] md:p-6">
+          <div className="min-h-56 p-3 text-white md:p-5">
+            <div className="mb-5 inline-flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.22em] text-sky-100">
+              <BarChart3 className="h-3.5 w-3.5" />
+              MSGFLOW MORNING NOTE
+            </div>
+            <div className="max-w-2xl">
+              <h1 className="text-3xl font-semibold tracking-tight md:text-5xl">
+                今日盘前策略简报
+              </h1>
+              <p className="mt-4 max-w-xl text-sm leading-7 text-sky-50/82 md:text-base">
+                聚合隔夜机构信源、主题催化、市场温度与高频关注路径，形成开盘前可复盘、可追踪的交易情报摘要。
+              </p>
+            </div>
           </div>
 
-          <footer className="mt-8 pt-4 border-t">
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              <span className="font-medium">数据来源</span>:海鲸订阅频道聚合({brief.window.startLabel} ~ {brief.window.endLabel} 窗口,排除黑火信息差/嗅嗅挖金/坦途宏观,叠加词云 + 温度)
-            </p>
-            <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
-              <span className="font-medium text-red-600">风险提示</span>:股市有风险,入市需谨慎。本简报内容仅供参考,不构成任何投资建议。
-            </p>
-          </footer>
+          <div className="grid gap-3 rounded-lg border border-white/70 bg-white/88 p-4 shadow-sm backdrop-blur">
+            <MetricTile icon={Clock} label="数据窗口" value={`${brief.window.startLabel} - ${brief.window.endLabel}`} />
+            <MetricTile icon={Activity} label="生成时间" value={generatedAt} />
+            <MetricTile icon={FileText} label="简报编号" value={key.replace("brief_", "")} />
+          </div>
         </div>
+      </section>
+
+      <div className="flex flex-col gap-3 border-y border-gray-200 bg-white px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3 text-sm text-gray-600">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-gray-950 text-white">
+            <Radio className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-medium text-gray-950">盘前情报工作台</p>
+            <p className="truncate text-xs text-gray-500">
+              微信富文本复制、策略简报存图、当前窗口刷新
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <GenerateBriefButton hasBrief compact />
+          <SaveImageButton
+            targetId="brief-capture"
+            filename={`${key}.png`}
+            className="border-gray-300 bg-white text-gray-900 hover:bg-gray-50"
+          />
+          <CopyButton
+            text={wechatText}
+            label="复制到微信"
+            className="bg-sky-900 hover:bg-sky-950 focus:ring-sky-900/20"
+          />
+        </div>
+      </div>
+
+      <article id="brief-capture" className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
+        <header className="border-b border-gray-200 bg-[linear-gradient(90deg,#fffaf0_0%,#ffffff_54%,#f7fbff_100%)] px-6 py-6 md:px-8">
+          <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.24em] text-amber-700">
+                Pre-Market Strategy
+              </p>
+              <h2 className="mt-2 text-2xl font-semibold tracking-tight text-gray-950 md:text-3xl">
+                盘前早知道
+              </h2>
+              <p className="mt-2 text-sm text-gray-600">
+                {brief.window.endLabel} 视角 · 数据窗口 {brief.window.startLabel} 至 {brief.window.endLabel}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+              <ReportChip label="信源" value="多渠道聚合" />
+              <ReportChip label="口径" value="盘前策略" />
+              <ReportChip label="状态" value="已生成" />
+            </div>
+          </div>
+        </header>
+
+        <div className="grid lg:grid-cols-[220px_minmax(0,1fr)]">
+          <aside className="border-b border-gray-200 bg-gray-50/75 p-5 lg:border-b-0 lg:border-r">
+            <div className="space-y-5 text-sm">
+              <SideMeta label="数据截止" value={brief.window.endLabel} />
+              <SideMeta label="生成时间" value={generatedAt} />
+              <SideMeta label="输出场景" value="晨会 / 微信群发" />
+            </div>
+            <div className="mt-6 border-t border-gray-200 pt-5">
+              <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-red-700">
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Risk Notice
+              </div>
+              <p className="text-xs leading-6 text-gray-500">
+                本简报仅供市场信息跟踪与研究复盘，不构成任何投资建议。权益市场波动较高，请结合自身风险承受能力审慎决策。
+              </p>
+            </div>
+          </aside>
+
+          <section className="p-6 md:p-8">
+            <div className="mb-6 flex items-center justify-between gap-4 border-b border-gray-200 pb-3">
+              <p className="text-xs font-semibold uppercase tracking-[0.22em] text-gray-500">
+                Analyst Note
+              </p>
+              <p className="text-xs tabular-nums text-gray-400">{key.replace("brief_", "")}</p>
+            </div>
+            <div className="whitespace-pre-wrap text-[15px] leading-8 text-gray-900 md:text-base md:leading-8">
+              {brief.content}
+            </div>
+          </section>
+        </div>
+
+        <footer className="border-t border-gray-200 bg-gray-50 px-6 py-4 text-[11px] leading-6 text-gray-500 md:px-8">
+          <p>
+            <span className="font-semibold text-gray-700">数据来源：</span>
+            MsgFlow 订阅频道聚合，覆盖 {brief.window.startLabel} 至 {brief.window.endLabel} 窗口，并结合词云、市场温度与高频访问路径。
+          </p>
+        </footer>
       </article>
+    </div>
+  );
+}
+
+function MetricTile({
+  icon: Icon,
+  label,
+  value,
+}: {
+  icon: LucideIcon;
+  label: string;
+  value: string;
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-3 rounded-md border border-gray-200/80 bg-white/82 px-3 py-3 shadow-sm">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-gray-950 text-white">
+        <Icon className="h-4 w-4" />
+      </div>
+      <div className="min-w-0">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-500">{label}</p>
+        <p className="mt-0.5 truncate text-sm font-semibold text-gray-950">{value}</p>
+      </div>
+    </div>
+  );
+}
+
+function ReportChip({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="border border-gray-200 bg-white px-3 py-2">
+      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-400">{label}</p>
+      <p className="mt-0.5 whitespace-nowrap text-xs font-semibold text-gray-900">{value}</p>
+    </div>
+  );
+}
+
+function SideMeta({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-400">{label}</p>
+      <p className="mt-1 text-sm font-medium leading-6 text-gray-900">{value}</p>
     </div>
   );
 }
