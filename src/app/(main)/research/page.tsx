@@ -1,6 +1,6 @@
 import { auth } from "@/lib/auth";
-import { listResearchChannels } from "@/lib/research-channels";
 import { listResearchSourceTimeline } from "@/lib/research-sources";
+import { isAudioUrl } from "@/lib/message-artifacts";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -9,8 +9,10 @@ import {
   CalendarClock,
   ExternalLink,
   Library,
+  Link as LinkIcon,
   ShieldCheck,
   Sparkles,
+  Volume2,
 } from "lucide-react";
 import Link from "next/link";
 import ResearchDigestPanel from "./research-digest-panel";
@@ -18,17 +20,6 @@ import { RESEARCH_VIP_ANNUAL_COST } from "@/lib/subscription-display";
 import { LinkifiedText } from "@/components/linkified-text";
 
 export const dynamic = "force-dynamic";
-
-function formatMetaDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
 
 function formatMessageTime(iso: string): string {
   return new Date(iso).toLocaleString("zh-CN", {
@@ -44,6 +35,22 @@ function clip(text: string, max = 140): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+function buildResearchStats(timeline: Awaited<ReturnType<typeof listResearchSourceTimeline>>) {
+  const items = timeline.flatMap((group) => group.items);
+  const links = items.flatMap((item) => item.links);
+  const latestUpdate = items
+    .map((item) => item.createdAt)
+    .sort()
+    .at(-1);
+
+  return {
+    messageCount: items.length,
+    linkCount: links.length,
+    audioLinkCount: links.filter((link) => isAudioUrl(link.url)).length,
+    latestUpdate,
+  };
+}
+
 export default async function ResearchPage() {
   const session = await auth();
   const isVip = session?.user?.isVip === true;
@@ -52,12 +59,10 @@ export default async function ResearchPage() {
     return <VipGate />;
   }
 
-  const [channels, timeline] = await Promise.all([
-    listResearchChannels(),
-    listResearchSourceTimeline(),
-  ]);
+  const timeline = await listResearchSourceTimeline();
+  const stats = buildResearchStats(timeline);
 
-  return <ResearchList channels={channels} timeline={timeline} />;
+  return <ResearchList timeline={timeline} stats={stats} />;
 }
 
 function VipGate() {
@@ -123,19 +128,12 @@ function VipGate() {
 }
 
 function ResearchList({
-  channels,
   timeline,
+  stats,
 }: {
-  channels: Awaited<ReturnType<typeof listResearchChannels>>;
   timeline: Awaited<ReturnType<typeof listResearchSourceTimeline>>;
+  stats: ReturnType<typeof buildResearchStats>;
 }) {
-  const totalSubscribers = channels.reduce((sum, channel) => sum + channel.subscriberCount, 0);
-  const latestUpdate = channels
-    .map((channel) => channel.latestMessageAt)
-    .filter((value): value is string => Boolean(value))
-    .sort()
-    .at(-1);
-
   return (
     <div className="mx-auto w-full max-w-5xl">
       <div className="relative mb-8 overflow-hidden rounded-2xl border border-primary/20 p-8 md:p-10">
@@ -162,89 +160,46 @@ function ResearchList({
             上方查看今日智库聚合，下方按信源脉络回溯各研究频道的原始信息流。
           </p>
 
-          <div className="mt-6 grid gap-3 sm:grid-cols-3">
+          <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-white/50 bg-white/70 p-4 backdrop-blur">
-              <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">信源数量</div>
-              <div className="mt-2 text-2xl font-bold tabular-nums">{channels.length}</div>
+              <div className="flex items-center gap-1.5 text-xs uppercase tracking-[0.18em] text-muted-foreground">
+                <BookMarked className="h-3.5 w-3.5" />
+                近5日消息
+              </div>
+              <div className="mt-2 text-2xl font-bold tabular-nums">{stats.messageCount}</div>
             </div>
             <div className="rounded-xl border border-white/50 bg-white/70 p-4 backdrop-blur">
-              <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">累计订阅</div>
-              <div className="mt-2 text-2xl font-bold tabular-nums">{totalSubscribers.toLocaleString()}</div>
+              <div className="flex items-center gap-1.5 text-xs uppercase tracking-[0.18em] text-muted-foreground">
+                <LinkIcon className="h-3.5 w-3.5" />
+                原始链接
+              </div>
+              <div className="mt-2 text-2xl font-bold tabular-nums">{stats.linkCount}</div>
             </div>
             <div className="rounded-xl border border-white/50 bg-white/70 p-4 backdrop-blur">
-              <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">最近更新</div>
-              <div className="mt-2 text-sm font-semibold">{formatMetaDate(latestUpdate)}</div>
+              <div className="flex items-center gap-1.5 text-xs uppercase tracking-[0.18em] text-muted-foreground">
+                <Volume2 className="h-3.5 w-3.5" />
+                音频材料
+              </div>
+              <div className="mt-2 text-2xl font-bold tabular-nums">{stats.audioLinkCount}</div>
+            </div>
+            <div className="rounded-xl border border-white/50 bg-white/70 p-4 backdrop-blur">
+              <div className="flex items-center gap-1.5 text-xs uppercase tracking-[0.18em] text-muted-foreground">
+                <CalendarClock className="h-3.5 w-3.5" />
+                最近更新
+              </div>
+              <div className="mt-2 text-sm font-semibold">
+                {stats.latestUpdate ? formatMessageTime(stats.latestUpdate) : "—"}
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {channels.length === 0 ? (
-        <Card>
-          <CardContent className="py-16 text-center text-muted-foreground">
-            暂无智库频道，请稍后再试。
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="space-y-8">
-          <ResearchChannelGrid channels={channels} />
-          <ResearchDigestPanel />
-          <SourceTimeline timeline={timeline} />
-        </div>
-      )}
+      <div className="space-y-8">
+        <ResearchDigestPanel />
+        <SourceTimeline timeline={timeline} />
+      </div>
     </div>
-  );
-}
-
-function ResearchChannelGrid({
-  channels,
-}: {
-  channels: Awaited<ReturnType<typeof listResearchChannels>>;
-}) {
-  return (
-    <section className="space-y-4">
-      <div>
-        <p className="text-xs font-medium uppercase tracking-[0.22em] text-primary">
-          Research Channels
-        </p>
-        <h2 className="mt-1 text-2xl font-semibold tracking-tight">智库频道</h2>
-      </div>
-      <div className="grid gap-4 md:grid-cols-2">
-        {channels.map((channel) => (
-          <Card key={channel.id} className="overflow-hidden border-primary/10">
-            <CardContent className="p-5">
-              <div className="flex items-start gap-4">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-border bg-background text-base font-semibold">
-                  {channel.icon || channel.name.slice(0, 1)}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="truncate text-base font-semibold text-foreground">{channel.name}</h3>
-                    <Badge variant="outline" className="text-[10px]">
-                      VIP
-                    </Badge>
-                  </div>
-                  <p className="mt-1 line-clamp-2 text-sm leading-6 text-muted-foreground">
-                    {channel.description || "暂无描述"}
-                  </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                    <span>订阅 {channel.subscriberCount.toLocaleString()}</span>
-                    <span>更新 {formatMetaDate(channel.latestMessageAt)}</span>
-                  </div>
-                </div>
-                <Link
-                  href={`/content/${channel.id}`}
-                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-primary/30 px-3 text-xs font-medium text-primary transition-colors hover:bg-primary/5"
-                >
-                  查看
-                  <ArrowRight className="h-3 w-3" />
-                </Link>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    </section>
   );
 }
 

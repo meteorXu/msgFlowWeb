@@ -6,6 +6,8 @@ import { logInfo, logWarn } from "@/lib/server-log";
 
 const AUDIO_URL_PATTERN = /\.(mp3|m4a|wav|webm|aac|flac|ogg)(?:[?#].*)?$/i;
 const AUDIO_TEXT_LIMIT = 24_000;
+const AUDIO_TRANSCRIPT_REQUIRED_MESSAGE =
+  "audio transcript missing; MiniMax-M3 public chat/file APIs do not reliably accept mp3 audio input, waiting for ASR/extracted text";
 
 export function isAudioUrl(url: string): boolean {
   return AUDIO_URL_PATTERN.test(url);
@@ -99,7 +101,7 @@ export async function processAudioLinkSummaries(opts: {
           where: { id: summaryArtifact.id },
           data: {
             status: "pending_transcript",
-            errorMessage: "audio transcript missing; waiting for async ASR worker",
+            errorMessage: AUDIO_TRANSCRIPT_REQUIRED_MESSAGE,
             finishedAt: new Date(),
           },
         });
@@ -110,7 +112,7 @@ export async function processAudioLinkSummaries(opts: {
             linkId: link.id,
             kind: "audio_summary",
             status: "pending_transcript",
-            errorMessage: "audio transcript missing; waiting for async ASR worker",
+            errorMessage: AUDIO_TRANSCRIPT_REQUIRED_MESSAGE,
             finishedAt: new Date(),
           },
         });
