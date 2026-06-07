@@ -19,8 +19,8 @@ export const dynamic = "force-dynamic";
 
 function formatMetaDate(iso: string | null | undefined): string {
   if (!iso) return "—";
-  const date = new Date(iso);
-  return date.toLocaleString("zh-CN", {
+  return new Date(iso).toLocaleString("zh-CN", {
+    timeZone: "Asia/Shanghai",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -30,6 +30,7 @@ function formatMetaDate(iso: string | null | undefined): string {
 
 function formatMessageTime(iso: string): string {
   return new Date(iso).toLocaleString("zh-CN", {
+    timeZone: "Asia/Shanghai",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",

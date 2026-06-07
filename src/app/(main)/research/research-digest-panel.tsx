@@ -38,6 +38,7 @@ function hasDigestContent(digest: ResearchDigest | null | undefined): digest is 
 
 function formatGeneratedAt(iso: string): string {
   return new Date(iso).toLocaleString("zh-CN", {
+    timeZone: "Asia/Shanghai",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",

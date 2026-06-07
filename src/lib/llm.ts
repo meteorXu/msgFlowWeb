@@ -95,21 +95,27 @@ function normalizeEndpoint(endpoint: string): string {
   return endpoint.trim().replace(/\/+$/, "");
 }
 
+/** Read env var, treating empty/whitespace-only as absent (returns null). */
+function envStr(name: string): string | null {
+  const v = process.env[name]?.trim();
+  return v || null;
+}
+
 // ---- provider config resolution ----
 
 function resolvePrimaryConfig(opts: CallLLMOptions): ResolvedProviderConfig {
   const provider = (opts.provider
-    ?? process.env.LLM_PROVIDER?.trim().toLowerCase()
+    ?? envStr("LLM_PROVIDER")?.toLowerCase()
     ?? DEFAULT_PRIMARY_PROVIDER) as LLMProvider;
 
   if (provider === "anthropic") {
     return {
       provider,
       endpoint: normalizeEndpoint(
-        opts.endpoint ?? process.env.LLM_ENDPOINT?.trim() ?? DEFAULT_PRIMARY_ENDPOINT,
+        opts.endpoint ?? envStr("LLM_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
       ),
-      model: opts.model ?? process.env.LLM_MODEL?.trim() ?? DEFAULT_PRIMARY_MODEL,
-      apiKey: opts.apiKey ?? process.env.LLM_API_KEY?.trim() ?? process.env.ANTHROPIC_AUTH_TOKEN?.trim() ?? "",
+      model: opts.model ?? envStr("LLM_MODEL") ?? DEFAULT_PRIMARY_MODEL,
+      apiKey: opts.apiKey ?? envStr("LLM_API_KEY") ?? envStr("ANTHROPIC_AUTH_TOKEN") ?? "",
     };
   }
 
@@ -117,9 +123,9 @@ function resolvePrimaryConfig(opts: CallLLMOptions): ResolvedProviderConfig {
     return {
       provider,
       endpoint: normalizeEndpoint(
-        opts.endpoint ?? process.env.LLM_ENDPOINT?.trim() ?? DEFAULT_FALLBACK_ENDPOINT,
+        opts.endpoint ?? envStr("LLM_ENDPOINT") ?? DEFAULT_FALLBACK_ENDPOINT,
       ),
-      model: opts.model ?? process.env.LLM_MODEL?.trim() ?? DEFAULT_FALLBACK_MODEL,
+      model: opts.model ?? envStr("LLM_MODEL") ?? DEFAULT_FALLBACK_MODEL,
       apiKey: opts.apiKey ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) ?? "",
     };
   }
@@ -128,15 +134,15 @@ function resolvePrimaryConfig(opts: CallLLMOptions): ResolvedProviderConfig {
   return {
     provider: "openai",
     endpoint: normalizeEndpoint(
-      opts.endpoint ?? process.env.LLM_ENDPOINT?.trim() ?? DEFAULT_PRIMARY_ENDPOINT,
+      opts.endpoint ?? envStr("LLM_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
     ),
-    model: opts.model ?? process.env.LLM_MODEL?.trim() ?? DEFAULT_PRIMARY_MODEL,
-    apiKey: opts.apiKey ?? process.env.LLM_API_KEY?.trim() ?? process.env.OPENAI_API_KEY?.trim() ?? "",
+    model: opts.model ?? envStr("LLM_MODEL") ?? DEFAULT_PRIMARY_MODEL,
+    apiKey: opts.apiKey ?? envStr("LLM_API_KEY") ?? envStr("OPENAI_API_KEY") ?? "",
   };
 }
 
 function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | null {
-  const envProvider = process.env.LLM_FALLBACK_PROVIDER?.trim().toLowerCase();
+  const envProvider = envStr("LLM_FALLBACK_PROVIDER")?.toLowerCase();
   // No fallback if explicitly disabled
   if (envProvider === "none" || envProvider === "off") return null;
 
@@ -146,10 +152,10 @@ function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | n
     return {
       provider,
       endpoint: normalizeEndpoint(
-        process.env.LLM_FALLBACK_ENDPOINT?.trim() || DEFAULT_FALLBACK_ENDPOINT,
+        envStr("LLM_FALLBACK_ENDPOINT") ?? DEFAULT_FALLBACK_ENDPOINT,
       ),
-      model: process.env.LLM_FALLBACK_MODEL?.trim() || DEFAULT_FALLBACK_MODEL,
-      apiKey: process.env.LLM_FALLBACK_API_KEY?.trim()
+      model: envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_FALLBACK_MODEL,
+      apiKey: envStr("LLM_FALLBACK_API_KEY")
         ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
         ?? "",
     };
@@ -159,10 +165,10 @@ function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | n
     return {
       provider,
       endpoint: normalizeEndpoint(
-        process.env.LLM_FALLBACK_ENDPOINT?.trim() || DEFAULT_PRIMARY_ENDPOINT,
+        envStr("LLM_FALLBACK_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
       ),
-      model: process.env.LLM_FALLBACK_MODEL?.trim() || DEFAULT_PRIMARY_MODEL,
-      apiKey: process.env.LLM_FALLBACK_API_KEY?.trim() ?? process.env.ANTHROPIC_AUTH_TOKEN?.trim() ?? "",
+      model: envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
+      apiKey: envStr("LLM_FALLBACK_API_KEY") ?? envStr("ANTHROPIC_AUTH_TOKEN") ?? "",
     };
   }
 
@@ -170,10 +176,10 @@ function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | n
   return {
     provider: "openai",
     endpoint: normalizeEndpoint(
-      process.env.LLM_FALLBACK_ENDPOINT?.trim() || DEFAULT_PRIMARY_ENDPOINT,
+      envStr("LLM_FALLBACK_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
     ),
-    model: process.env.LLM_FALLBACK_MODEL?.trim() || DEFAULT_PRIMARY_MODEL,
-    apiKey: process.env.LLM_FALLBACK_API_KEY?.trim() ?? process.env.OPENAI_API_KEY?.trim() ?? "",
+    model: envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
+    apiKey: envStr("LLM_FALLBACK_API_KEY") ?? envStr("OPENAI_API_KEY") ?? "",
   };
 }
 
