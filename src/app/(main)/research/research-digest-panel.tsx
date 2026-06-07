@@ -1,7 +1,7 @@
 "use client";
 
 import useSWR from "swr";
-import { Clock, Loader2, Sparkles } from "lucide-react";
+import { BarChart3, Clock, FileText, Loader2, Sparkles } from "lucide-react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 
 interface ResearchDigest {
@@ -51,27 +51,52 @@ export default function ResearchDigestPanel() {
   const digest = hasDigestContent(data?.digest) ? data.digest : null;
 
   return (
-    <Card className="mb-8 overflow-hidden border-primary/20">
-      <CardHeader className="pb-3 pt-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <Card className="mb-8 overflow-hidden border-primary/15 shadow-sm">
+      <CardHeader className="border-b border-border/70 bg-[linear-gradient(135deg,#f8fbff_0%,#ffffff_54%,#fff8ed_100%)] pb-4 pt-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-primary">
-              <Sparkles className="h-4 w-4" />
+            <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-primary">
+              <BarChart3 className="h-4 w-4" />
               今日智库聚合
             </div>
-            <p className="text-xs text-muted-foreground">
+            <h2 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+              机构信息研究摘要
+            </h2>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
               {digest
-                ? `${digest.window.startLabel} ~ ${digest.window.endLabel} · ${digest.sourceCount} 个信源 · ${digest.messageCount} 条消息 · ${digest.chunkCount ?? 1} 个分块`
+                ? "按上一交易日至当前时点的智库信源生成，保留主线、分歧、催化与跟踪清单。"
                 : "后台每日 08:00 汇总上一个交易日至当前时间点的智库频道内容。"}
             </p>
           </div>
-          <div className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-primary/25 bg-primary/5 px-3.5 text-sm font-medium text-primary">
+          <div className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border border-primary/25 bg-white/80 px-3.5 text-sm font-medium text-primary shadow-sm">
             <Clock className="h-4 w-4" />
             后台每日 08:00 更新
           </div>
         </div>
+        {digest && (
+          <div className="mt-4 grid gap-2 text-xs sm:grid-cols-3">
+            <div className="rounded-md border border-border/70 bg-white/75 px-3 py-2">
+              <span className="text-muted-foreground">窗口</span>
+              <div className="mt-1 truncate font-medium text-foreground">
+                {digest.window.startLabel} - {digest.window.endLabel}
+              </div>
+            </div>
+            <div className="rounded-md border border-border/70 bg-white/75 px-3 py-2">
+              <span className="text-muted-foreground">信源</span>
+              <div className="mt-1 font-medium text-foreground">
+                {digest.sourceCount} 个频道 / {digest.messageCount} 条消息
+              </div>
+            </div>
+            <div className="rounded-md border border-border/70 bg-white/75 px-3 py-2">
+              <span className="text-muted-foreground">处理</span>
+              <div className="mt-1 font-medium text-foreground">
+                {digest.chunkCount ?? 1} 个分块 · {digest.model}
+              </div>
+            </div>
+          </div>
+        )}
       </CardHeader>
-      <CardContent className="pt-0">
+      <CardContent className="bg-white pt-0">
         {isLoading ? (
           <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -80,8 +105,12 @@ export default function ResearchDigestPanel() {
         ) : error ? (
           <p className="py-6 text-sm text-muted-foreground">暂时无法读取智库聚合</p>
         ) : digest ? (
-          <div className="space-y-3">
-            <div className="whitespace-pre-wrap rounded-md bg-paper px-4 py-4 text-sm leading-relaxed text-ink">
+          <div className="space-y-3 py-4">
+            <div className="flex items-center gap-2 border-b border-border/70 pb-3 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+              <FileText className="h-3.5 w-3.5" />
+              Research Memo
+            </div>
+            <div className="whitespace-pre-wrap rounded-md border border-slate-200 bg-slate-50/70 px-4 py-4 text-sm leading-7 text-slate-950 sm:px-5 sm:py-5 sm:text-[15px]">
               {digest.content}
             </div>
             <p className="text-[11px] text-muted-foreground">

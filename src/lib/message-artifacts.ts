@@ -4,7 +4,7 @@ import { callLLM } from "@/lib/llm";
 import { finishReportRun, startReportRun } from "@/lib/report-run";
 import { logInfo, logWarn } from "@/lib/server-log";
 
-const AUDIO_URL_PATTERN = /\.(mp3|m4a|wav|aac|flac|ogg)(?:[?#].*)?$/i;
+const AUDIO_URL_PATTERN = /\.(mp3|m4a|wav|webm|aac|flac|ogg)(?:[?#].*)?$/i;
 const AUDIO_TEXT_LIMIT = 24_000;
 
 export function isAudioUrl(url: string): boolean {
@@ -51,6 +51,7 @@ export async function processAudioLinkSummaries(opts: {
         { url: { contains: ".mp3", mode: "insensitive" } },
         { url: { contains: ".m4a", mode: "insensitive" } },
         { url: { contains: ".wav", mode: "insensitive" } },
+        { url: { contains: ".webm", mode: "insensitive" } },
         { url: { contains: ".aac", mode: "insensitive" } },
         { url: { contains: ".flac", mode: "insensitive" } },
         { url: { contains: ".ogg", mode: "insensitive" } },
@@ -66,9 +67,8 @@ export async function processAudioLinkSummaries(opts: {
     },
     include: {
       artifacts: {
-        where: { kind: "audio_summary" },
+        where: { kind: { in: ["audio_summary", "audio_transcript"] } },
         orderBy: { updatedAt: "desc" },
-        take: 1,
       },
     },
     orderBy: { createdAt: "desc" },
@@ -86,38 +86,35 @@ export async function processAudioLinkSummaries(opts: {
 
   for (const link of rows) {
     if (!isAudioUrl(link.url)) continue;
-    const rawText = link.extractedText?.trim() ?? "";
+    const transcriptArtifact = link.artifacts.find(
+      (item) => item.kind === "audio_transcript" && item.status === "success",
+    );
+    const summaryArtifact = link.artifacts.find((item) => item.kind === "audio_summary");
+    const rawText = transcriptArtifact?.rawText?.trim() || link.extractedText?.trim() || "";
     const hash = rawText ? sourceHash(rawText) : null;
-    const existing = link.artifacts[0];
 
     if (!rawText) {
-      await prisma.messageArtifact.upsert({
-        where: { id: existing?.id ?? "__new_audio_artifact__" },
-        update: {
-          status: "pending_transcript",
-          errorMessage: "audio transcript missing; configure async ASR before LLM summary",
-          finishedAt: new Date(),
-        },
-        create: {
-          messageId: link.messageId,
-          linkId: link.id,
-          kind: "audio_summary",
-          status: "pending_transcript",
-          errorMessage: "audio transcript missing; configure async ASR before LLM summary",
-          finishedAt: new Date(),
-        },
-      }).catch(async () => {
+      if (summaryArtifact) {
+        await prisma.messageArtifact.update({
+          where: { id: summaryArtifact.id },
+          data: {
+            status: "pending_transcript",
+            errorMessage: "audio transcript missing; waiting for async ASR worker",
+            finishedAt: new Date(),
+          },
+        });
+      } else {
         await prisma.messageArtifact.create({
           data: {
             messageId: link.messageId,
             linkId: link.id,
             kind: "audio_summary",
             status: "pending_transcript",
-            errorMessage: "audio transcript missing; configure async ASR before LLM summary",
+            errorMessage: "audio transcript missing; waiting for async ASR worker",
             finishedAt: new Date(),
           },
         });
-      });
+      }
       pendingTranscript += 1;
       logWarn("message_artifacts", "audio_transcript_missing", {
         linkId: link.id,
@@ -127,14 +124,14 @@ export async function processAudioLinkSummaries(opts: {
       continue;
     }
 
-    if (existing?.status === "success" && existing.sourceHash === hash) {
+    if (summaryArtifact?.status === "success" && summaryArtifact.sourceHash === hash) {
       success += 1;
       continue;
     }
 
-    const artifact = existing
+    const artifact = summaryArtifact
       ? await prisma.messageArtifact.update({
-          where: { id: existing.id },
+          where: { id: summaryArtifact.id },
           data: {
             status: "running",
             rawText,

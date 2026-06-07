@@ -161,6 +161,10 @@ model MessageArtifact {
   cost         Float        @default(0)
   errorMessage String?
   sourceHash   String?
+  sequence     Int?
+  startSec     Float?
+  endSec       Float?
+  meta         String?
   startedAt    DateTime?
   finishedAt   DateTime?
   createdAt    DateTime     @default(now())
