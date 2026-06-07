@@ -16,6 +16,7 @@ import { prisma } from "@/lib/db";
 import { gatherBriefData } from "./brief-data";
 import { buildBriefMessages } from "./brief-prompt";
 import { callLLM } from "./llm";
+import { finishReportRun, startReportRun } from "./report-run";
 import { logInfo, logWarn } from "./server-log";
 
 export interface CachedBrief {
@@ -149,7 +150,7 @@ export async function generateTodayBrief(
  * - force=true 时强制重生成(调试用)
  */
 export async function getOrGenerateTodayBrief(
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; trigger?: string } = {},
 ): Promise<GenerateBriefResult> {
   const key = briefKeyForDate();
   const existing = await readBriefFromCache(key);
@@ -158,12 +159,21 @@ export async function getOrGenerateTodayBrief(
     return { ok: true, brief: existing, regenerated: false };
   }
 
+  const runId = await startReportRun({
+    reportType: "brief_today",
+    reportKey: key,
+    trigger: opts.trigger ?? "api",
+  });
   const generated = await generateTodayBrief();
   if (!generated.ok || !generated.brief) {
     logWarn("brief", "generate_failed_with_cache_fallback", {
       key,
       hasExisting: Boolean(existing),
       error: generated.error,
+    });
+    await finishReportRun(runId, {
+      status: "error",
+      errorMessage: generated.error ?? "generate_failed",
     });
     return {
       ok: false,
@@ -174,6 +184,12 @@ export async function getOrGenerateTodayBrief(
   }
 
   await writeBriefToCache(key, generated.brief);
+  await finishReportRun(runId, {
+    status: "success",
+    inputTokens: generated.brief.inputTokens,
+    outputTokens: generated.brief.outputTokens,
+    cost: generated.brief.cost,
+  });
   logInfo("brief", "cache_written", { key, model: generated.brief.model });
   return { ok: true, brief: generated.brief, regenerated: true };
 }

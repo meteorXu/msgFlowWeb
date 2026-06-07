@@ -1,0 +1,231 @@
+import { callLLM, type LLMMessage } from "@/lib/llm";
+import { logInfo, logWarn } from "@/lib/server-log";
+
+export interface SummaryChunk {
+  index: number;
+  text: string;
+}
+
+export interface MapReduceSummaryResult {
+  ok: boolean;
+  content: string;
+  model: string;
+  provider: string;
+  inputTokens: number;
+  outputTokens: number;
+  cost: number;
+  latencyMs: number;
+  chunkCount: number;
+  error?: string;
+}
+
+export function chunkTextBlocks(blocks: string[], maxChars: number): SummaryChunk[] {
+  const chunks: SummaryChunk[] = [];
+  let current: string[] = [];
+  let currentLen = 0;
+
+  const flush = () => {
+    if (current.length === 0) return;
+    chunks.push({ index: chunks.length + 1, text: current.join("\n\n") });
+    current = [];
+    currentLen = 0;
+  };
+
+  for (const block of blocks) {
+    const text = block.trim();
+    if (!text) continue;
+    if (text.length > maxChars) {
+      flush();
+      for (let offset = 0; offset < text.length; offset += maxChars) {
+        chunks.push({
+          index: chunks.length + 1,
+          text: text.slice(offset, offset + maxChars),
+        });
+      }
+      continue;
+    }
+    if (currentLen + text.length + 2 > maxChars) flush();
+    current.push(text);
+    currentLen += text.length + 2;
+  }
+
+  flush();
+  return chunks;
+}
+
+export async function runMapReduceSummary(input: {
+  purpose: string;
+  systemPrompt: string;
+  chunkPrompt: string;
+  mergePrompt: string;
+  blocks: string[];
+  chunkMaxChars?: number;
+  maxChunkTokens?: number;
+  maxMergeTokens?: number;
+  chunkConcurrency?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}): Promise<MapReduceSummaryResult> {
+  const chunks = chunkTextBlocks(input.blocks, input.chunkMaxChars ?? 14_000);
+  if (chunks.length === 0) {
+    return {
+      ok: false,
+      content: "",
+      model: "",
+      provider: "",
+      inputTokens: 0,
+      outputTokens: 0,
+      cost: 0,
+      latencyMs: 0,
+      chunkCount: 0,
+      error: "no_input_blocks",
+    };
+  }
+
+  logInfo("map_reduce_summary", "chunks_prepared", {
+    purpose: input.purpose,
+    chunkCount: chunks.length,
+    chunkMaxChars: input.chunkMaxChars ?? 14_000,
+  });
+
+  const partials: string[] = new Array(chunks.length);
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  let totalCost = 0;
+  let totalLatencyMs = 0;
+  let lastModel = "";
+  let lastProvider = "";
+  let failed: MapReduceSummaryResult | null = null;
+  let nextIndex = 0;
+  const workerCount = Math.min(
+    Math.max(1, input.chunkConcurrency ?? 3),
+    chunks.length,
+  );
+
+  async function summarizeChunk(chunk: SummaryChunk) {
+    const messages: LLMMessage[] = [
+      { role: "system", content: input.systemPrompt },
+      {
+        role: "user",
+        content: `${input.chunkPrompt}\n\n# 分块 ${chunk.index}/${chunks.length}\n${chunk.text}`,
+      },
+    ];
+    const result = await callLLM({
+      messages,
+      temperature: input.temperature ?? 0.25,
+      maxTokens: input.maxChunkTokens ?? 1800,
+      timeoutMs: input.timeoutMs ?? 90_000,
+      purpose: `${input.purpose}:chunk`,
+    });
+    if (!result.ok) {
+      logWarn("map_reduce_summary", "chunk_failed", {
+        purpose: input.purpose,
+        chunkIndex: chunk.index,
+        error: result.error,
+        model: result.model,
+        provider: result.provider,
+      });
+      failed = {
+        ok: false,
+        content: "",
+        model: result.model,
+        provider: result.provider,
+        inputTokens: totalInputTokens,
+        outputTokens: totalOutputTokens,
+        cost: totalCost,
+        latencyMs: totalLatencyMs + result.latencyMs,
+        chunkCount: chunks.length,
+        error: result.error,
+      };
+      return;
+    }
+
+    partials[chunk.index - 1] = result.content.trim();
+    totalInputTokens += result.inputTokens;
+    totalOutputTokens += result.outputTokens;
+    totalCost += result.cost;
+    totalLatencyMs += result.latencyMs;
+    lastModel = result.model;
+    lastProvider = result.provider;
+    logInfo("map_reduce_summary", "chunk_completed", {
+      purpose: input.purpose,
+      chunkIndex: chunk.index,
+      chunkCount: chunks.length,
+      model: result.model,
+      provider: result.provider,
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      latencyMs: result.latencyMs,
+    });
+  }
+
+  async function worker() {
+    while (!failed) {
+      const chunk = chunks[nextIndex];
+      nextIndex += 1;
+      if (!chunk) return;
+      await summarizeChunk(chunk);
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (failed) return failed;
+
+  if (partials.length === 1) {
+    return {
+      ok: true,
+      content: partials[0],
+      model: lastModel,
+      provider: lastProvider,
+      inputTokens: totalInputTokens,
+      outputTokens: totalOutputTokens,
+      cost: totalCost,
+      latencyMs: totalLatencyMs,
+      chunkCount: chunks.length,
+    };
+  }
+
+  const merge = await callLLM({
+    messages: [
+      { role: "system", content: input.systemPrompt },
+      {
+        role: "user",
+        content: `${input.mergePrompt}\n\n${partials
+          .map((partial, index) => `# 分块摘要 ${index + 1}\n${partial}`)
+          .join("\n\n")}`,
+      },
+    ],
+    temperature: input.temperature ?? 0.25,
+    maxTokens: input.maxMergeTokens ?? 2600,
+    timeoutMs: input.timeoutMs ?? 90_000,
+    purpose: `${input.purpose}:merge`,
+  });
+
+  totalLatencyMs += merge.latencyMs;
+  if (!merge.ok) {
+    return {
+      ok: false,
+      content: "",
+      model: merge.model,
+      provider: merge.provider,
+      inputTokens: totalInputTokens,
+      outputTokens: totalOutputTokens,
+      cost: totalCost,
+      latencyMs: totalLatencyMs,
+      chunkCount: chunks.length,
+      error: merge.error,
+    };
+  }
+
+  return {
+    ok: true,
+    content: merge.content.trim(),
+    model: merge.model,
+    provider: merge.provider,
+    inputTokens: totalInputTokens + merge.inputTokens,
+    outputTokens: totalOutputTokens + merge.outputTokens,
+    cost: totalCost + merge.cost,
+    latencyMs: totalLatencyMs,
+    chunkCount: chunks.length,
+  };
+}

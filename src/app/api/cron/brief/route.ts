@@ -24,7 +24,7 @@ async function handle(req: NextRequest) {
   const key = briefKeyForDate();
   const startedAt = new Date().toISOString();
 
-  const result = await getOrGenerateTodayBrief({ force });
+  const result = await getOrGenerateTodayBrief({ force, trigger: "cron" });
 
   return NextResponse.json({
     ok: result.ok,

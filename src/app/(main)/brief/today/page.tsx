@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import CopyButton from "./copy-button";
 import SaveImageButton from "./save-image-button";
-import GenerateBriefButton from "./generate-brief-button";
 import { wechatFormat } from "@/lib/wechat-format";
 
 export const dynamic = "force-dynamic";
@@ -50,7 +49,9 @@ export default async function BriefTodayPage() {
                   系统将在 09:00 自动汇总隔夜信源、板块温度与高频主题，也可手动触发生成当前窗口的盘前要点。
                 </p>
               </div>
-              <GenerateBriefButton hasBrief={false} compact />
+              <p className="inline-flex items-center gap-2 rounded-md border border-amber-200 bg-white/75 px-3 py-2 text-xs font-medium text-amber-900">
+                后台每日 08:00 自动生成
+              </p>
             </div>
 
             <div className="grid content-start gap-3">
@@ -107,7 +108,6 @@ export default async function BriefTodayPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <GenerateBriefButton hasBrief compact />
           <SaveImageButton
             targetId="brief-capture"
             filename={`${key}.png`}

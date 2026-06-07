@@ -15,7 +15,13 @@
       "maxDuration": 60
     },
     "src/app/api/cron/brief/route.ts": {
-      "maxDuration": 60
+      "maxDuration": 180
+    },
+    "src/app/api/cron/research-digest/route.ts": {
+      "maxDuration": 300
+    },
+    "src/app/api/cron/media-summaries/route.ts": {
+      "maxDuration": 300
     },
     "src/app/api/brief/today/generate/route.ts": {
       "maxDuration": 60
@@ -23,8 +29,16 @@
   },
   "crons": [
     {
+      "path": "/api/cron/media-summaries",
+      "schedule": "40 23 * * 0-4"
+    },
+    {
       "path": "/api/cron/brief",
-      "schedule": "0 1 * * 1-5"
+      "schedule": "0 0 * * 1-5"
+    },
+    {
+      "path": "/api/cron/research-digest",
+      "schedule": "0 0 * * 1-5"
     }
   ]
 }
