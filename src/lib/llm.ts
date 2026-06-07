@@ -24,9 +24,9 @@ const DEFAULT_PRIMARY_PROVIDER = "minimax" as const;
 const DEFAULT_PRIMARY_ENDPOINT = "https://api.minimaxi.com/v1/text/chatcompletion_v2";
 const DEFAULT_PRIMARY_MODEL = "MiniMax-Text-01";
 
-const DEFAULT_FALLBACK_PROVIDER = "openai" as const;
-const DEFAULT_FALLBACK_ENDPOINT = "https://anytokens.cc";
-const DEFAULT_FALLBACK_MODEL = "gpt-5.5";
+const DEFAULT_FALLBACK_PROVIDER = "anthropic" as const;
+const DEFAULT_FALLBACK_ENDPOINT = "https://qianfan.baidubce.com/anthropic/coding/v1/messages";
+const DEFAULT_FALLBACK_MODEL = "glm-5.1";
 
 // ---- 超时 / 费用 ----
 
@@ -248,18 +248,28 @@ function parseMinimaxResponse(data: Record<string, unknown>): {
   outputTokens: number;
 } {
   const choices = Array.isArray(data.choices) ? data.choices : [];
-  const text = choices
+  const choiceText = choices
     .map((c: Record<string, unknown>) => {
       const msg = c.message as Record<string, unknown> | undefined;
       return typeof msg?.content === "string" ? msg.content : "";
     })
     .join("");
+  const text = choiceText || (typeof data.reply === "string" ? data.reply : "");
   const usage = (data.usage ?? {}) as Record<string, unknown>;
   return {
     content: text,
     inputTokens: Number(usage.total_tokens ?? usage.prompt_tokens ?? 0),
     outputTokens: Number(usage.completion_tokens ?? 0),
   };
+}
+
+function minimaxBusinessError(data: Record<string, unknown>): string | null {
+  const baseResp = data.base_resp as Record<string, unknown> | undefined;
+  if (!baseResp) return null;
+  const statusCode = Number(baseResp.status_code ?? 0);
+  if (!statusCode) return null;
+  const statusMsg = typeof baseResp.status_msg === "string" ? baseResp.status_msg : "unknown";
+  return `MiniMax business status ${statusCode}: ${statusMsg}`;
 }
 
 // ---- cost estimation ----
@@ -315,6 +325,10 @@ function shouldFallback(error: string): boolean {
     n.includes("quota") ||
     n.includes("insufficient") ||
     n.includes("rate limit") ||
+    n.includes("usage limit") ||
+    n.includes("weekly usage") ||
+    n.includes("business status 2056") ||
+    n.includes("empty llm content") ||
     n.includes("余额") ||
     n.includes("超限") ||
     n.includes("timeout")
@@ -405,9 +419,50 @@ async function callProvider(
       }
 
       const data = await res.json() as Record<string, unknown>;
+      if (config.provider === "minimax") {
+        const businessError = minimaxBusinessError(data);
+        if (businessError) {
+          lastErr = businessError;
+          logWarn("llm", "provider_call_business_error", {
+            reqId,
+            attempt: attempt + 1,
+            provider: config.provider,
+            model: config.model,
+            error: businessError,
+            responsePreview: JSON.stringify(data).slice(0, 320),
+            latencyMs: Date.now() - start,
+          });
+          return {
+            ok: false,
+            error: businessError,
+            model: config.model,
+            latencyMs: Date.now() - start,
+            provider: config.provider,
+          };
+        }
+      }
       const parsed = config.provider === "anthropic"
         ? parseAnthropicResponse(data)
         : parseMinimaxResponse(data);
+      if (!parsed.content.trim()) {
+        lastErr = "empty LLM content";
+        logWarn("llm", "provider_call_empty_content", {
+          reqId,
+          attempt: attempt + 1,
+          provider: config.provider,
+          model: config.model,
+          purpose: opts.purpose ?? "unspecified",
+          responsePreview: JSON.stringify(data).slice(0, 320),
+          latencyMs: Date.now() - start,
+        });
+        return {
+          ok: false,
+          error: lastErr,
+          model: config.model,
+          latencyMs: Date.now() - start,
+          provider: config.provider,
+        };
+      }
       logInfo("llm", "provider_call_success", {
         reqId,
         provider: config.provider,
