@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireBearerSecret } from "@/lib/bearer-auth";
+import { requireAnyBearerSecret } from "@/lib/bearer-auth";
 import { getOrGenerateResearchDigest, researchDigestKeyForDate } from "@/lib/research-digest";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 async function handle(req: NextRequest) {
-  const authError = requireBearerSecret(req, "CRON_SECRET");
+  const authError = requireAnyBearerSecret(req, ["CRON_SECRET", "INGEST_SECRET"]);
   if (authError) return authError;
 
   const force = req.nextUrl.searchParams.get("force") === "1";

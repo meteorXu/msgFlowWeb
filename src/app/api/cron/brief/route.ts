@@ -1,29 +1,17 @@
-/**
- * /api/cron/brief - Vercel cron 触发的盘前早知道生成。
- *
- * 计划:每天 09:00 Asia/Shanghai 调一次(在 vercel.json 里配)。
- * 幂等:今日 brief 已在缓存里则跳过,只返回状态。
- * 鉴权:读 CRON_SECRET(env),与 /api/cron/wordcloud 一致。
- *
- * 调试:?force=1 强制重生成(仍然走 CRON_SECRET)。
- */
-
 import { NextRequest, NextResponse } from "next/server";
-import { getOrGenerateTodayBrief, briefKeyForDate } from "@/lib/brief";
-import { requireBearerSecret } from "@/lib/bearer-auth";
+import { requireAnyBearerSecret } from "@/lib/bearer-auth";
+import { briefKeyForDate, getOrGenerateTodayBrief } from "@/lib/brief";
 
 export const dynamic = "force-dynamic";
-// LLM call 30s + DB 5s 留余量
-export const maxDuration = 60;
+export const maxDuration = 180;
 
 async function handle(req: NextRequest) {
-  const authError = requireBearerSecret(req, "CRON_SECRET");
+  const authError = requireAnyBearerSecret(req, ["CRON_SECRET", "INGEST_SECRET"]);
   if (authError) return authError;
 
   const force = req.nextUrl.searchParams.get("force") === "1";
   const key = briefKeyForDate();
   const startedAt = new Date().toISOString();
-
   const result = await getOrGenerateTodayBrief({ force, trigger: "cron" });
 
   return NextResponse.json({

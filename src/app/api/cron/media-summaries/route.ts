@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireBearerSecret } from "@/lib/bearer-auth";
+import { requireAnyBearerSecret } from "@/lib/bearer-auth";
 import { processAudioLinkSummaries } from "@/lib/message-artifacts";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 async function handle(req: NextRequest) {
-  const authError = requireBearerSecret(req, "CRON_SECRET");
+  const authError = requireAnyBearerSecret(req, ["CRON_SECRET", "INGEST_SECRET"]);
   if (authError) return authError;
 
   const limit = Math.min(50, Math.max(1, Number(req.nextUrl.searchParams.get("limit") ?? 20)));
