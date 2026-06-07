@@ -16,6 +16,7 @@ import { prisma } from "@/lib/db";
 import { gatherBriefData } from "./brief-data";
 import { buildBriefMessages } from "./brief-prompt";
 import { callLLM } from "./llm";
+import { logInfo, logWarn } from "./server-log";
 
 export interface CachedBrief {
   content: string;
@@ -76,13 +77,28 @@ export async function generateTodayBrief(
   const data = await gatherBriefData(now, { endAt: opts.endAt });
   const messages = buildBriefMessages(data);
 
+  logInfo("brief", "input_prepared", {
+    channelCount: data.source.channelCount,
+    messageCount: data.source.messageCount,
+    linkCount: data.messages.reduce((sum, message) => sum + message.links.length, 0),
+    windowStart: data.window.startIso,
+    windowEnd: data.window.endIso,
+  });
+
   const llmRes = await callLLM({
     messages,
     temperature: 0.3,
     maxTokens: 2048,
+    purpose: "brief_today",
   });
 
   if (!llmRes.ok) {
+    logWarn("brief", "llm_failed", {
+      error: llmRes.error,
+      provider: llmRes.provider,
+      model: llmRes.model,
+      latencyMs: llmRes.latencyMs,
+    });
     return {
       ok: false,
       brief: null,
@@ -92,6 +108,11 @@ export async function generateTodayBrief(
   }
 
   if (!llmRes.content.trim()) {
+    logWarn("brief", "empty_content", {
+      provider: llmRes.provider,
+      model: llmRes.model,
+      latencyMs: llmRes.latencyMs,
+    });
     return {
       ok: false,
       brief: null,
@@ -100,7 +121,7 @@ export async function generateTodayBrief(
     };
   }
 
-  return {
+  const result = {
     ok: true,
     brief: {
       content: llmRes.content,
@@ -114,6 +135,13 @@ export async function generateTodayBrief(
     },
     regenerated: true,
   };
+  logInfo("brief", "generated", {
+    model: result.brief.model,
+    inputTokens: result.brief.inputTokens,
+    outputTokens: result.brief.outputTokens,
+    latencyMs: result.brief.latencyMs,
+  });
+  return result;
 }
 
 /**
@@ -126,11 +154,17 @@ export async function getOrGenerateTodayBrief(
   const key = briefKeyForDate();
   const existing = await readBriefFromCache(key);
   if (existing && !opts.force) {
+    logInfo("brief", "cache_hit", { key, model: existing.model });
     return { ok: true, brief: existing, regenerated: false };
   }
 
   const generated = await generateTodayBrief();
   if (!generated.ok || !generated.brief) {
+    logWarn("brief", "generate_failed_with_cache_fallback", {
+      key,
+      hasExisting: Boolean(existing),
+      error: generated.error,
+    });
     return {
       ok: false,
       brief: existing, // 失败时返回旧版本(如果有)
@@ -140,5 +174,6 @@ export async function getOrGenerateTodayBrief(
   }
 
   await writeBriefToCache(key, generated.brief);
+  logInfo("brief", "cache_written", { key, model: generated.brief.model });
   return { ok: true, brief: generated.brief, regenerated: true };
 }

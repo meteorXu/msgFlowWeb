@@ -16,16 +16,17 @@
  */
 
 import { prisma } from "@/lib/db";
+import { logError, logInfo, logWarn, requestId } from "@/lib/server-log";
 
 // ---- 默认 provider 配置 ----
 
-const DEFAULT_PRIMARY_PROVIDER = "anthropic" as const;
-const DEFAULT_PRIMARY_ENDPOINT = "https://qianfan.baidubce.com/anthropic/coding/v1/messages";
-const DEFAULT_PRIMARY_MODEL = "glm-5.1";
+const DEFAULT_PRIMARY_PROVIDER = "minimax" as const;
+const DEFAULT_PRIMARY_ENDPOINT = "https://api.minimaxi.com/v1/text/chatcompletion_v2";
+const DEFAULT_PRIMARY_MODEL = "MiniMax-Text-01";
 
-const DEFAULT_FALLBACK_PROVIDER = "minimax" as const;
-const DEFAULT_FALLBACK_ENDPOINT = "https://api.minimaxi.com/v1/text/chatcompletion_v2";
-const DEFAULT_FALLBACK_MODEL = "MiniMax-Text-01";
+const DEFAULT_FALLBACK_PROVIDER = "openai" as const;
+const DEFAULT_FALLBACK_ENDPOINT = "https://anytokens.cc";
+const DEFAULT_FALLBACK_MODEL = "gpt-5.5";
 
 // ---- 超时 / 费用 ----
 
@@ -123,9 +124,9 @@ function resolvePrimaryConfig(opts: CallLLMOptions): ResolvedProviderConfig {
     return {
       provider,
       endpoint: normalizeEndpoint(
-        opts.endpoint ?? envStr("LLM_ENDPOINT") ?? DEFAULT_FALLBACK_ENDPOINT,
+        opts.endpoint ?? envStr("LLM_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
       ),
-      model: opts.model ?? envStr("LLM_MODEL") ?? DEFAULT_FALLBACK_MODEL,
+      model: opts.model ?? envStr("LLM_MODEL") ?? DEFAULT_PRIMARY_MODEL,
       apiKey: opts.apiKey ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) ?? "",
     };
   }
@@ -302,6 +303,15 @@ function shouldFallback(error: string): boolean {
   const n = error.toLowerCase();
   return (
     n.includes("http 429") ||
+    n.includes("http 401") ||
+    n.includes("http 403") ||
+    n.includes("http 500") ||
+    n.includes("http 502") ||
+    n.includes("http 503") ||
+    n.includes("http 504") ||
+    n.includes("unauthorized") ||
+    n.includes("forbidden") ||
+    n.includes("api key") ||
     n.includes("quota") ||
     n.includes("insufficient") ||
     n.includes("rate limit") ||
@@ -317,6 +327,7 @@ async function callProvider(
   config: ResolvedProviderConfig,
   opts: CallLLMOptions,
 ): Promise<LLMResult> {
+  const reqId = requestId("llm");
   const start = Date.now();
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxTokens = opts.maxTokens ?? 2048;
@@ -327,6 +338,17 @@ async function callProvider(
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
+      logInfo("llm", "provider_call_start", {
+        reqId,
+        attempt: attempt + 1,
+        provider: config.provider,
+        model: config.model,
+        endpoint: config.endpoint,
+        purpose: opts.purpose ?? "unspecified",
+        messageCount: opts.messages.length,
+        maxTokens,
+        timeoutMs,
+      });
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       let body: string;
 
@@ -363,6 +385,15 @@ async function callProvider(
       if (!res.ok) {
         const respBody = await res.text().catch(() => "");
         lastErr = `HTTP ${res.status}: ${respBody.slice(0, 400)}`;
+        logWarn("llm", "provider_call_http_error", {
+          reqId,
+          attempt: attempt + 1,
+          provider: config.provider,
+          model: config.model,
+          status: res.status,
+          bodyPreview: respBody.slice(0, 240),
+          latencyMs: Date.now() - start,
+        });
         if (res.status >= 500 && attempt === 0) continue;
         return {
           ok: false,
@@ -377,6 +408,16 @@ async function callProvider(
       const parsed = config.provider === "anthropic"
         ? parseAnthropicResponse(data)
         : parseMinimaxResponse(data);
+      logInfo("llm", "provider_call_success", {
+        reqId,
+        provider: config.provider,
+        model: config.model,
+        purpose: opts.purpose ?? "unspecified",
+        inputTokens: parsed.inputTokens,
+        outputTokens: parsed.outputTokens,
+        contentLength: parsed.content.length,
+        latencyMs: Date.now() - start,
+      });
 
       await recordUsage(
         `${config.provider}:${config.model}`,
@@ -402,6 +443,15 @@ async function callProvider(
       if (error instanceof Error && error.name === "AbortError") {
         lastErr = "timeout";
       }
+      logError("llm", "provider_call_exception", error, {
+        reqId,
+        attempt: attempt + 1,
+        provider: config.provider,
+        model: config.model,
+        purpose: opts.purpose ?? "unspecified",
+        lastErr,
+        latencyMs: Date.now() - start,
+      });
     }
   }
 
@@ -422,8 +472,18 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
   try {
     primary = resolvePrimaryConfig(opts);
     if (!primary.apiKey) throw new Error("Primary API key not configured");
+    logInfo("llm", "primary_resolved", {
+      provider: primary.provider,
+      model: primary.model,
+      endpoint: primary.endpoint,
+      purpose: opts.purpose ?? "unspecified",
+    });
   } catch (error) {
     primaryConfigError = error instanceof Error ? error.message : String(error);
+    logWarn("llm", "primary_unavailable", {
+      purpose: opts.purpose ?? "unspecified",
+      error: primaryConfigError,
+    });
   }
 
   let primaryResult: LLMResult | null = null;
@@ -437,7 +497,9 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
   try {
     fallback = resolveFallbackConfig(opts);
   } catch (error) {
-    console.error("[llm] fallback config resolution failed:", error);
+    logError("llm", "fallback_config_resolution_failed", error, {
+      purpose: opts.purpose ?? "unspecified",
+    });
   }
 
   // Skip fallback if same provider+model as primary (would just fail again)
@@ -457,9 +519,24 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
 
   // Only fallback on retryable errors (429, timeout, quota) or if primary was unconfigured
   if (primaryResult && !shouldFallback(primaryResult.error) && !primaryConfigError) {
+    logWarn("llm", "fallback_skipped_non_retryable", {
+      purpose: opts.purpose ?? "unspecified",
+      provider: primaryResult.provider,
+      model: primaryResult.model,
+      error: primaryResult.error,
+    });
     return primaryResult;
   }
 
+  if (fallback) {
+    logInfo("llm", "fallback_attempt", {
+      purpose: opts.purpose ?? "unspecified",
+      provider: fallback.provider,
+      model: fallback.model,
+      endpoint: fallback.endpoint,
+      primaryError: primaryResult?.ok === false ? primaryResult.error : primaryConfigError,
+    });
+  }
   const fallbackResult = await callProvider(fallback, opts);
   if (fallbackResult.ok) return fallbackResult;
 

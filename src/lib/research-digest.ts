@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { callLLM } from "@/lib/llm";
 import { listResearchChannels } from "@/lib/research-channels";
+import { logInfo, logWarn } from "@/lib/server-log";
 
 export interface CachedResearchDigest {
   content: string;
@@ -131,12 +132,14 @@ export async function getOrGenerateResearchDigest(
   const key = researchDigestKeyForDate();
   const existing = await readResearchDigestFromCache(key);
   if (existing && !opts.force) {
+    logInfo("research_digest", "cache_hit", { key, model: existing.model });
     return { ok: true, key, digest: existing, regenerated: false };
   }
 
   const channels = await listResearchChannels();
   const channelIds = channels.map((c) => c.id);
   if (channelIds.length === 0) {
+    logWarn("research_digest", "no_research_channels", { key });
     return { ok: false, key, digest: existing, regenerated: false, error: "no_research_channels" };
   }
 
@@ -152,6 +155,7 @@ export async function getOrGenerateResearchDigest(
       content: true,
       createdAt: true,
       channel: { select: { name: true } },
+      links: { select: { url: true, urlType: true, fetchStatus: true } },
     },
   });
 
@@ -160,10 +164,24 @@ export async function getOrGenerateResearchDigest(
     .map((m) => ({
       channelName: m.channel.name,
       createdAt: formatChina(m.createdAt),
-      content: m.content.trim().slice(0, MAX_CONTENT_CHARS),
+      content: [
+        m.content.trim(),
+        ...m.links.map((link) => `[${link.urlType}:${link.fetchStatus}] ${link.url}`),
+      ].join("\n").slice(0, MAX_CONTENT_CHARS),
     }));
 
+  logInfo("research_digest", "input_prepared", {
+    key,
+    channelCount: channels.length,
+    rawRows: rows.length,
+    messageCount: messages.length,
+    messagesWithLinks: rows.filter((m) => m.links.length > 0).length,
+    linkCount: rows.reduce((sum, m) => sum + m.links.length, 0),
+    force: opts.force === true,
+  });
+
   if (messages.length === 0) {
+    logWarn("research_digest", "no_recent_messages", { key, channelCount: channels.length });
     return { ok: false, key, digest: existing, regenerated: false, error: "no_recent_messages" };
   }
 
@@ -176,6 +194,13 @@ export async function getOrGenerateResearchDigest(
   });
 
   if (!llmRes.ok) {
+    logWarn("research_digest", "llm_failed", {
+      key,
+      error: llmRes.error,
+      model: llmRes.model,
+      provider: llmRes.provider,
+      latencyMs: llmRes.latencyMs,
+    });
     return {
       ok: false,
       key,
@@ -187,6 +212,7 @@ export async function getOrGenerateResearchDigest(
 
   const content = llmRes.content.trim();
   if (!content) {
+    logWarn("research_digest", "empty_digest_content", { key, model: llmRes.model });
     return {
       ok: false,
       key,
@@ -215,5 +241,14 @@ export async function getOrGenerateResearchDigest(
   };
 
   await writeResearchDigestToCache(key, digest);
+  logInfo("research_digest", "generated", {
+    key,
+    model: digest.model,
+    messageCount: digest.messageCount,
+    sourceCount: digest.sourceCount,
+    inputTokens: digest.inputTokens,
+    outputTokens: digest.outputTokens,
+    latencyMs: digest.latencyMs,
+  });
   return { ok: true, key, digest, regenerated: true };
 }

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { logInfo } from "@/lib/server-log";
 
 const LOOKBACK_DAYS = 5;
 const MAX_MESSAGES = 160;
@@ -10,6 +11,12 @@ export interface ResearchSourceItem {
   channelIcon: string | null;
   content: string;
   createdAt: string;
+  links: {
+    id: string;
+    url: string;
+    urlType: string;
+    fetchStatus: string;
+  }[];
 }
 
 export interface ResearchSourceDayGroup {
@@ -53,7 +60,21 @@ export async function listResearchSourceTimeline(): Promise<ResearchSourceDayGro
       channelId: true,
       content: true,
       createdAt: true,
+      links: {
+        select: {
+          id: true,
+          url: true,
+          urlType: true,
+          fetchStatus: true,
+        },
+      },
     },
+  });
+
+  logInfo("research_sources", "timeline_query", {
+    channelCount: channels.length,
+    messageCount: messages.length,
+    messagesWithLinks: messages.filter((message) => message.links.length > 0).length,
   });
 
   const grouped = new Map<string, ResearchSourceDayGroup>();
@@ -68,6 +89,7 @@ export async function listResearchSourceTimeline(): Promise<ResearchSourceDayGro
       channelIcon: channel?.icon ?? null,
       content: message.content.trim(),
       createdAt: message.createdAt.toISOString(),
+      links: message.links,
     };
 
     if (existing) {

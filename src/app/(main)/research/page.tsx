@@ -7,6 +7,7 @@ import {
   ArrowRight,
   BookMarked,
   CalendarClock,
+  ExternalLink,
   Library,
   ShieldCheck,
   Sparkles,
@@ -14,6 +15,7 @@ import {
 import Link from "next/link";
 import ResearchDigestPanel from "./research-digest-panel";
 import { RESEARCH_VIP_ANNUAL_COST } from "@/lib/subscription-display";
+import { LinkifiedText } from "@/components/linkified-text";
 
 export const dynamic = "force-dynamic";
 
@@ -302,7 +304,27 @@ function SourceTimeline({
                           <div className="text-xs text-muted-foreground">{formatMessageTime(item.createdAt)}</div>
                         </div>
                       </div>
-                      <div className="text-sm leading-6 text-foreground/88">{clip(item.content)}</div>
+                      <div className="min-w-0 space-y-2 text-sm leading-6 text-foreground/88">
+                        <LinkifiedText text={clip(item.content)} />
+                        {item.links.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {item.links.map((link, index) => (
+                              <a
+                                key={link.id}
+                                href={link.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-2.5 text-xs font-medium text-sky-800 transition-colors hover:border-sky-300 hover:bg-sky-100"
+                              >
+                                <ExternalLink className="h-3 w-3 shrink-0" />
+                                <span className="truncate">
+                                  {link.urlType === "docx" ? "研报原文" : `原始链接 ${index + 1}`}
+                                </span>
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                       <div className="flex items-center md:justify-end">
                         <Link
                           href={`/content/${item.channelId}?messageId=${item.id}`}

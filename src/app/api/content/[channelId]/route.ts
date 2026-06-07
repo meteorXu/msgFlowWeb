@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { logError, logInfo, requestId } from "@/lib/server-log";
 
 type MessageWithOcr = {
   imagesList: { imageKey: string; ocrText: string | null }[];
@@ -20,8 +21,10 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ channelId: string }> }
 ) {
+  const reqId = requestId("content");
   const session = await auth();
   if (!session?.user) {
+    logInfo("content_api", "denied", { reqId, reason: "unauthenticated" });
     return new Response("Unauthorized", { status: 401 });
   }
 
@@ -43,6 +46,7 @@ export async function GET(
       LIMIT 1
     `;
     if (!access?.allowed) {
+      logInfo("content_api", "denied", { reqId, reason: "forbidden", channelId });
       return new Response("Forbidden", { status: 403 });
     }
 
@@ -130,6 +134,18 @@ export async function GET(
       };
     });
 
+    logInfo("content_api", "completed", {
+      reqId,
+      channelId,
+      page: effectivePage,
+      pageSize,
+      returned: messagesWithOcr.length,
+      includeOcr,
+      targetMessageId,
+      messagesWithLinks: messagesWithOcr.filter((msg) => (msg.links?.length ?? 0) > 0).length,
+      linkCount: messagesWithOcr.reduce((sum, msg) => sum + (msg.links?.length ?? 0), 0),
+    });
+
     return Response.json({
       messages: messagesWithOcr,
       total,
@@ -140,7 +156,7 @@ export async function GET(
       targetMessageId,
     });
   } catch (error) {
-    console.error("Failed to fetch content:", error);
+    logError("content_api", "failed", error, { reqId });
     return new Response("Failed to fetch", { status: 500 });
   }
 }
