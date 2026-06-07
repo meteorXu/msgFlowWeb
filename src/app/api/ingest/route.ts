@@ -3,6 +3,21 @@ import { prisma } from "@/lib/db";
 import { requireBearerSecret } from "@/lib/bearer-auth";
 import { logError, logInfo, requestId } from "@/lib/server-log";
 
+const PROMO_PATTERNS = [
+  /(?:加|添加|联系)\s*(?:微信|vx|v信)\s*[：:]?\s*[A-Za-z0-9_-]{4,}/gi,
+  /\bprp\d{4,}\b/gi,
+  /防断更\s*\\?\+?\s*(?:微信|小植物VX)/gi,
+  /\b(?:522513733|1980845116)\b/g,
+];
+
+function isPromotionalContent(content: string) {
+  return PROMO_PATTERNS.some((pattern) => pattern.test(content));
+}
+
+function cleanPromotionalContent(content: string) {
+  return PROMO_PATTERNS.reduce((text, pattern) => text.replace(pattern, ""), content).trim();
+}
+
 export async function POST(req: NextRequest) {
   const reqId = requestId("ingest");
   const authError = requireBearerSecret(req, "INGEST_SECRET");
@@ -31,21 +46,37 @@ export async function POST(req: NextRequest) {
       withImages: messages.filter((msg) => parseImageEntries(msg.images).length > 0).length,
     });
 
-    const parsedMessages = messages
-      .filter((msg) => Boolean(msg.feishuMsgId && msg.content))
+    const validMessages = messages.filter((msg) => Boolean(msg.feishuMsgId && msg.content));
+    const cleanedCount = validMessages.filter((msg) => {
+      if (isPromotionalContent(String(msg.content ?? ""))) return true;
+      return parseImageEntries(msg.images).some((entry) => isPromotionalContent(entry.ocrText ?? ""));
+    }).length;
+    if (cleanedCount > 0) {
+      logInfo("ingest", "promo_content_cleaned", {
+        reqId,
+        channelId,
+        cleaned: cleanedCount,
+      });
+    }
+
+    const parsedMessages = validMessages
       .map((msg) => {
-        const imageEntries = parseImageEntries(msg.images);
+        const imageEntries = parseImageEntries(msg.images).map((entry) => ({
+          ...entry,
+          ocrText: cleanPromotionalContent(entry.ocrText || ""),
+        }));
         const imageKeys = imageEntries.map((entry) => entry.imageKey);
         const linkEntries = parseLinkEntries(msg.links);
         return {
           feishuMsgId: msg.feishuMsgId as string,
-          content: msg.content as string,
+          content: cleanPromotionalContent(msg.content as string),
           createdAt: msg.createdAt ? new Date(msg.createdAt) : new Date(),
           images: imageKeys.length > 0 ? JSON.stringify(imageKeys) : null,
           imageEntries,
           linkEntries,
         };
-      });
+      })
+      .filter((msg) => msg.content.length > 0);
 
     const uniqueMessages = Array.from(
       new Map(parsedMessages.map((msg) => [msg.feishuMsgId, msg])).values(),
@@ -131,6 +162,7 @@ export async function POST(req: NextRequest) {
       channelId,
       newCount,
       skipCount,
+      cleanedCount,
       total: messages.length,
     });
 
