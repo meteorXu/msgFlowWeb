@@ -79,13 +79,13 @@ function RegisterForm() {
 
   async function handleSendCode() {
     setError("");
-    if (password.length < 6) {
-      setError("请先设置至少6个字符的密码");
+    if (!email) {
+      setError("请输入邮箱地址");
       return;
     }
 
-    if (!email) {
-      setError("请输入邮箱地址");
+    if (password.length < 6) {
+      setError("请先设置至少6个字符的密码");
       return;
     }
 
@@ -189,23 +189,23 @@ function RegisterForm() {
           </div>
         )}
         <div className="space-y-2">
-          <Label htmlFor="password">设置密码</Label>
-          <Input
-            id="password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            className="h-10"
-            placeholder="至少6个字符"
-            autoComplete="new-password"
-          />
-        </div>
-        <div className="space-y-2">
           <EmailInput value={email} onChange={(value) => {
             setEmail(value);
             setCodeSent(false);
           }} />
+          <div className="space-y-2">
+            <Label htmlFor="password">设置密码</Label>
+            <Input
+              id="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              className="h-10"
+              placeholder="至少6个字符"
+              autoComplete="new-password"
+            />
+          </div>
           {turnstileSiteKey && (
             <>
               <Script
