@@ -79,6 +79,7 @@ export interface BriefSourceInfo {
 export interface BriefData {
   window: BriefWindow;
   source: BriefSourceInfo;
+  bigVMessages: BriefMessage[];
   messages: BriefMessage[];
   wordCloud: BriefWordCloud[];
   temperature: BriefTemperature;
@@ -251,6 +252,12 @@ async function fetchTopPaths(now: Date = beijingNow()): Promise<BriefTopPath[]> 
  *   上限 200 条(按 createdAt desc)
  */
 const BRIEF_MESSAGE_LIMIT = 200;
+const BIGV_MESSAGE_LIMIT = 1000;
+const BIGV_WINDOW_EXTRA_HOURS = 18;
+
+function isBigVChannelName(name: string): boolean {
+  return /大V合集|大v合集|大Ｖ合集/i.test(name);
+}
 
 export async function gatherBriefData(
   now: Date = beijingNow(),
@@ -268,10 +275,19 @@ export async function gatherBriefData(
     .filter((c) => excludedNames.has(c.name))
     .map((c) => c.name);
   const includeChannels = allActive.filter((c) => !excludedNames.has(c.name));
-  const includeIds = includeChannels.map((c) => c.id);
+  const bigVChannels = includeChannels.filter((c) => isBigVChannelName(c.name));
+  const regularChannels = includeChannels.filter((c) => !isBigVChannelName(c.name));
+  const includeIds = regularChannels.map((c) => c.id);
+  const bigVIds = bigVChannels.map((c) => c.id);
 
   const messages = includeIds.length
     ? await fetchMessagesWithLinks(includeIds, window.startIso, window.endIso, BRIEF_MESSAGE_LIMIT)
+    : [];
+  const bigVStartIso = new Date(
+    new Date(window.startIso).getTime() - BIGV_WINDOW_EXTRA_HOURS * 3_600_000,
+  ).toISOString();
+  const bigVMessages = bigVIds.length
+    ? await fetchMessagesWithLinks(bigVIds, bigVStartIso, window.endIso, BIGV_MESSAGE_LIMIT)
     : [];
 
   return {
@@ -279,9 +295,10 @@ export async function gatherBriefData(
     source: {
       channelCount: includeChannels.length,
       channelNames: includeChannels.map((c) => c.name),
-      messageCount: messages.length,
+      messageCount: messages.length + bigVMessages.length,
       excludedChannelNames: excludedHits,
     },
+    bigVMessages,
     messages,
     wordCloud: [],
     temperature: { raw: null, summary: null },

@@ -71,6 +71,22 @@ export interface GenerateBriefResult {
   regenerated: boolean;
 }
 
+function buildBigVSourceIndex(data: Awaited<ReturnType<typeof gatherBriefData>>): string {
+  if (!data.bigVMessages.length) return "";
+  const items = data.bigVMessages.map((message, index) => {
+    const lines = message.content
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const title = lines.slice(0, 2).join(" ").slice(0, 120) || "未命名材料";
+    return [
+      `- 大V-${index + 1}《${title}》 ${message.createdAt}`,
+      `  原文: ${message.content.trim()}`,
+    ].join("\n");
+  });
+  return `\n\n## 大V合集原文索引\n${items.join("\n\n")}`;
+}
+
 export async function generateTodayBrief(
   opts: { now?: Date; endAt?: Date } = {},
 ): Promise<GenerateBriefResult> {
@@ -122,10 +138,12 @@ export async function generateTodayBrief(
     };
   }
 
+  const content = `${llmRes.content.trim()}${buildBigVSourceIndex(data)}`;
+
   const result = {
     ok: true,
     brief: {
-      content: llmRes.content,
+      content,
       generatedAt: new Date().toISOString(),
       model: llmRes.model,
       window: data.window,
