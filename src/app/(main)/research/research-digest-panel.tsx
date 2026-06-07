@@ -32,6 +32,10 @@ async function fetcher(url: string): Promise<DigestResponse> {
   return res.json();
 }
 
+function hasDigestContent(digest: ResearchDigest | null | undefined): digest is ResearchDigest {
+  return typeof digest?.content === "string" && digest.content.trim().length > 0;
+}
+
 function formatGeneratedAt(iso: string): string {
   return new Date(iso).toLocaleString("zh-CN", {
     month: "2-digit",
@@ -57,7 +61,7 @@ export default function ResearchDigestPanel() {
         method: "POST",
       });
       const json = (await res.json()) as DigestResponse;
-      if (!res.ok && !json.digest) {
+      if (!res.ok || !hasDigestContent(json.digest)) {
         throw new Error(json.error || `HTTP ${res.status}`);
       }
       await mutate(json, { revalidate: false });
@@ -70,11 +74,11 @@ export default function ResearchDigestPanel() {
     }
   }
 
-  const digest = data?.digest ?? null;
+  const digest = hasDigestContent(data?.digest) ? data.digest : null;
 
   return (
     <Card className="mb-8 overflow-hidden border-primary/20">
-      <CardHeader className="pb-3">
+      <CardHeader className="pb-3 pt-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-primary">

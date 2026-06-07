@@ -79,7 +79,7 @@ function VipGate() {
             机构信息与市场深度
           </h1>
           <p className="max-w-2xl text-sm text-muted-foreground md:text-base">
-            集中查看机构信息、机构小密圈、黑火信息差、嗅嗅挖金等高质量市场信息源，附带聚合摘要与最近来源时间线。
+            集中跟踪机构研判、产业链线索、主题催化与市场情绪，附带聚合摘要与信源脉络回溯。
           </p>
         </div>
       </div>
@@ -93,10 +93,10 @@ function VipGate() {
         </CardHeader>
         <CardContent className="space-y-3 pb-6">
           <ul className="space-y-2 text-sm leading-relaxed text-muted-foreground">
-            <li>直达多个高质量研究/信息源，无需逐个频道订阅。</li>
-            <li>支持今日智库聚合，自动压缩主线、机会、风险与跟踪项。</li>
-            <li>支持最近 5 天来源时间树，快速回看每个 channel 的信息脉络。</li>
-            <li>保留 5 天滚动内容，减少无效堆积。</li>
+            <li>直达多类机构级研究信源，无需逐个订阅。</li>
+            <li>支持今日智库聚合，自动提炼交易主线、催化因素、风险敞口与跟踪清单。</li>
+            <li>支持最近 5 天信源脉络回溯，快速定位每个研究信源的原始信息底稿。</li>
+            <li>保留 5 天滚动内容，降低低效噪声堆积。</li>
           </ul>
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             智库 VIP 年费 {RESEARCH_VIP_ANNUAL_COST.toLocaleString()} 积分，开通后按高级 VIP 权限访问智库频道。
@@ -156,7 +156,7 @@ function ResearchList({
             机构信息与市场深度
           </h1>
           <p className="max-w-2xl text-sm text-muted-foreground md:text-base">
-            上方看今日智库聚合，下方按时间树回看各 research channel 的原始来源活动。
+            上方查看今日智库聚合，下方按信源脉络回溯各研究频道的原始信息流。
           </p>
 
           <div className="mt-6 grid gap-3 sm:grid-cols-3">
@@ -257,9 +257,9 @@ function SourceTimeline({
           <p className="text-xs font-medium uppercase tracking-[0.22em] text-primary">
             Source Timeline
           </p>
-          <h2 className="mt-1 text-2xl font-semibold tracking-tight">最近来源时间树</h2>
+          <h2 className="mt-1 text-2xl font-semibold tracking-tight">信源脉络回溯</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            按日期收起各智库 channel 的最近消息来源，用于追溯聚合下方的信息底稿。
+            按日期归档各智库信源的新增材料，用于校验聚合结论背后的原始信息底稿。
           </p>
         </div>
       </div>
@@ -267,21 +267,21 @@ function SourceTimeline({
       {timeline.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center text-sm text-muted-foreground">
-            近 5 天暂无智库来源消息。
+            近 5 天暂无智库信源更新。
           </CardContent>
         </Card>
       ) : (
         <div className="space-y-4">
           {timeline.map((group) => (
             <Card key={group.dateKey} className="overflow-hidden border-primary/10">
-              <CardHeader className="border-b border-border/60 bg-[linear-gradient(90deg,rgba(2,132,199,0.06),transparent)] pb-4">
+              <CardHeader className="border-b border-border/60 bg-[linear-gradient(90deg,rgba(2,132,199,0.06),transparent)] pb-4 pt-4">
                 <div className="flex items-center gap-3">
                   <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary">
                     <CalendarClock className="h-4 w-4" />
                   </div>
                   <div>
                     <h3 className="text-lg font-semibold">{group.dateLabel}</h3>
-                    <p className="text-xs text-muted-foreground">{group.items.length} 条来源消息</p>
+                    <p className="text-xs text-muted-foreground">{group.items.length} 条信源更新</p>
                   </div>
                 </div>
               </CardHeader>

@@ -2,8 +2,8 @@ import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { MessageSquare, Gift, Sparkles, TrendingUp, Radio, Waves } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Radio, Sparkles, Waves } from "lucide-react";
 import { Brand } from "@/components/brand";
 
 export default async function HomePage() {
@@ -39,8 +39,8 @@ export default async function HomePage() {
             "The first to feel the tide."
           </p>
           <p className="text-base md:text-lg text-ink-soft mb-10 max-w-2xl mx-auto">
-            春江水暖鸭先知 — 顶级游资与私募，最先感知市场的潮汐。<br/>
-            海鲸把他们同款的信号源汇聚一处，订阅即可同步接收。
+            聚合买方资金动向、卖方研究线索与产业链高频信息。<br/>
+            将分散信源沉淀为可跟踪、可复盘、可执行的市场情报流。
           </p>
           <Link href="/register">
             <Button size="lg" className="text-lg px-10 h-12 bg-sky-900 hover:bg-sky-950">
@@ -55,27 +55,27 @@ export default async function HomePage() {
             <div className="w-12 h-12 bg-sky-100 rounded-xl flex items-center justify-center mx-auto mb-4">
               <Radio className="w-6 h-6 text-sky-700" />
             </div>
-            <h3 className="font-semibold text-gray-900 mb-2">同频道 · Same Channel</h3>
+            <h3 className="font-semibold text-gray-900 mb-2">机构信号源接入</h3>
             <p className="text-gray-600 text-sm">
-              订阅即可进入与顶级游资相同的飞书信号源 — 同样的消息，更早的判断
+              聚合高净值资金、私募投研与活跃交易席位关注的信息源，缩短信号发现到交易验证的路径。
             </p>
           </Card>
           <Card className="p-6 text-center">
             <div className="w-12 h-12 bg-emerald-100 rounded-xl flex items-center justify-center mx-auto mb-4">
               <Waves className="w-6 h-6 text-emerald-600" />
             </div>
-            <h3 className="font-semibold text-gray-900 mb-2">行情温度</h3>
+            <h3 className="font-semibold text-gray-900 mb-2">市场宽度监测</h3>
             <p className="text-gray-600 text-sm">
-              A股温度计实时显示涨跌分布、涨停跌停家数，一眼看清当下冷热
+              追踪涨跌家数、涨跌停结构与情绪温度，辅助判断指数背离、风险偏好和短线拥挤度。
             </p>
           </Card>
           <Card className="p-6 text-center">
-            <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center mx-auto mb-4">
-              <Gift className="w-6 h-6 text-purple-600" />
+            <div className="w-12 h-12 bg-amber-100 rounded-xl flex items-center justify-center mx-auto mb-4">
+              <Sparkles className="w-6 h-6 text-amber-700" />
             </div>
-            <h3 className="font-semibold text-gray-900 mb-2">邀请攒积分</h3>
+            <h3 className="font-semibold text-gray-900 mb-2">智库研究中枢</h3>
             <p className="text-gray-600 text-sm">
-              邀请好友注册，双方都能获得积分奖励。新用户立得 100 积分
+              汇总机构观点、产业趋势、主题催化与风险提示，形成每日研究摘要与信源脉络。
             </p>
           </Card>
         </div>

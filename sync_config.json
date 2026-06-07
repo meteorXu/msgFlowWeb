@@ -242,7 +242,8 @@
       "interval_windows": [],
       "enable": true,
       "fail_count": 0,
-      "retention_days": 5
+      "retention_days": 15,
+      "worker_timeout_sec": 600
     },
     {
       "group_name": "机构小密圈",
@@ -254,7 +255,8 @@
       "interval_windows": [],
       "enable": true,
       "fail_count": 0,
-      "retention_days": 5
+      "retention_days": 15,
+      "worker_timeout_sec": 600
     },
     {
       "group_name": "格兰投研",
@@ -265,7 +267,9 @@
       "webhooks": [],
       "interval_windows": [],
       "enable": true,
-      "fail_count": 0
+      "fail_count": 0,
+      "retention_days": 15,
+      "worker_timeout_sec": 600
     },
     {
       "group_name": "盘前解读",
@@ -276,7 +280,9 @@
       "webhooks": [],
       "interval_windows": [],
       "enable": true,
-      "fail_count": 0
+      "fail_count": 0,
+      "retention_days": 15,
+      "worker_timeout_sec": 600
     },
     {
       "group_name": "全能的野人",
@@ -287,7 +293,9 @@
       "webhooks": [],
       "interval_windows": [],
       "enable": true,
-      "fail_count": 0
+      "fail_count": 0,
+      "retention_days": 15,
+      "worker_timeout_sec": 600
     }
   ]
 }

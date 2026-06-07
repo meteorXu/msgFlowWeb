@@ -16,7 +16,7 @@ const CHANNELS = [
     weight: 8,
     icon: "🏛️",
     description: "机构信息",
-    retentionDays: 5,
+    retentionDays: 15,
   },
   {
     name: "机构小密圈",
@@ -27,11 +27,12 @@ const CHANNELS = [
     weight: 7,
     icon: "🏛️",
     description: "机构小密圈",
-    retentionDays: 5,
+    retentionDays: 15,
   },
   {
     name: "格兰投研",
     chatId: "oc_59e60fac5df9004879dcb917f48a49d1",
+    retentionDays: 15,
     category: null,
     isListed: true,
     monthlyCost: 10,
@@ -42,6 +43,7 @@ const CHANNELS = [
   {
     name: "盘前解读",
     chatId: "oc_be6f0e1f0b64526e1d23ca017d5f4030",
+    retentionDays: 15,
     category: null,
     isListed: true,
     monthlyCost: 10,
@@ -52,6 +54,7 @@ const CHANNELS = [
   {
     name: "全能的野人",
     chatId: "oc_58e33a4a0624faea8076320f9b907a97",
+    retentionDays: 15,
     category: null,
     isListed: true,
     monthlyCost: 10,
@@ -135,7 +138,10 @@ function replaceConfigTasks(config, channels, includeUuid) {
       fail_count: 0,
     };
     if (includeUuid) task.channelUuid = byName.get(spec.name).id;
-    if (spec.retentionDays) task.retention_days = spec.retentionDays;
+    if (spec.retentionDays) {
+      task.retention_days = spec.retentionDays;
+      task.worker_timeout_sec = 600;
+    }
     config.tasks.push(task);
   }
 }

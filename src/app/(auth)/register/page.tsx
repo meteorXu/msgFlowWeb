@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, Suspense } from "react";
+import { useEffect, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import Script from "next/script";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +12,25 @@ import { Gift, Sparkles } from "lucide-react";
 import { EmailInput } from "../_components/EmailInput";
 import { Brand } from "@/components/brand";
 
+const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        container: HTMLElement,
+        options: {
+          sitekey: string;
+          callback: (token: string) => void;
+          "expired-callback": () => void;
+          "error-callback": () => void;
+        },
+      ) => string;
+      reset?: (widgetId?: string) => void;
+    };
+  }
+}
+
 function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -18,17 +38,59 @@ function RegisterForm() {
   const [email, setEmail] = useState("");
   const [nickname, setNickname] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [sendingCode, setSendingCode] = useState(false);
   const [codeSent, setCodeSent] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaError, setCaptchaError] = useState("");
+  const [turnstileReady, setTurnstileReady] = useState(false);
+  const turnstileRef = useRef<HTMLDivElement>(null);
+  const turnstileWidgetId = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!turnstileSiteKey || !turnstileReady || !turnstileRef.current || !window.turnstile) {
+      return;
+    }
+    if (turnstileWidgetId.current) return;
+
+    turnstileWidgetId.current = window.turnstile.render(turnstileRef.current, {
+      sitekey: turnstileSiteKey,
+      callback: (token: string) => {
+        setCaptchaToken(token);
+        setCaptchaError("");
+      },
+      "expired-callback": () => setCaptchaToken(""),
+      "error-callback": () => {
+        setCaptchaToken("");
+        setCaptchaError("人机验证失败，请刷新后重试");
+      },
+    });
+  }, [turnstileReady]);
+
+  function resetCaptcha() {
+    if (!turnstileSiteKey) return;
+    setCaptchaToken("");
+    if (turnstileWidgetId.current) {
+      window.turnstile?.reset?.(turnstileWidgetId.current);
+    }
+  }
 
   async function handleSendCode() {
     setError("");
+    if (password.length < 6) {
+      setError("请先设置至少6个字符的密码");
+      return;
+    }
+
     if (!email) {
-      setError("请先输入邮箱地址");
+      setError("请输入邮箱地址");
+      return;
+    }
+
+    if (turnstileSiteKey && !captchaToken) {
+      setError("请先完成人机验证");
       return;
     }
 
@@ -37,17 +99,20 @@ function RegisterForm() {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "send-code", email }),
+        body: JSON.stringify({ action: "send-code", email, password, captchaToken }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.message || "验证码发送失败");
+        resetCaptcha();
         return;
       }
       setCodeSent(true);
       setError("");
+      resetCaptcha();
     } catch {
       setError("验证码发送失败");
+      resetCaptcha();
     } finally {
       setSendingCode(false);
     }
@@ -56,11 +121,6 @@ function RegisterForm() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-
-    if (password !== confirmPassword) {
-      setError("两次密码输入不一致");
-      return;
-    }
 
     if (password.length < 6) {
       setError("密码至少需要6个字符");
@@ -129,16 +189,40 @@ function RegisterForm() {
           </div>
         )}
         <div className="space-y-2">
+          <Label htmlFor="password">设置密码</Label>
+          <Input
+            id="password"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            className="h-10"
+            placeholder="至少6个字符"
+            autoComplete="new-password"
+          />
+        </div>
+        <div className="space-y-2">
           <EmailInput value={email} onChange={(value) => {
             setEmail(value);
             setCodeSent(false);
           }} />
+          {turnstileSiteKey && (
+            <>
+              <Script
+                src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
+                strategy="afterInteractive"
+                onLoad={() => setTurnstileReady(true)}
+              />
+              <div ref={turnstileRef} className="min-h-[65px]" />
+              {captchaError && <p className="text-xs text-red-600">{captchaError}</p>}
+            </>
+          )}
           <Button
             type="button"
             variant="outline"
             className="w-full h-10"
             onClick={handleSendCode}
-            disabled={sendingCode || !email}
+            disabled={sendingCode || !email || password.length < 6 || Boolean(turnstileSiteKey && !captchaToken)}
           >
             {sendingCode ? "发送中..." : codeSent ? "重新发送验证码" : "发送邮箱验证码"}
           </Button>
@@ -172,29 +256,6 @@ function RegisterForm() {
             maxLength={20}
             className="h-10"
             placeholder="留空则使用邮箱前缀"
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="password">密码</Label>
-          <Input
-            id="password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            className="h-10"
-            placeholder="至少6个字符"
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="confirmPassword">确认密码</Label>
-          <Input
-            id="confirmPassword"
-            type="password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            required
-            className="h-10"
           />
         </div>
         <Button type="submit" className="w-full h-10" disabled={loading}>

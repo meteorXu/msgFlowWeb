@@ -15,6 +15,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
     const page = Math.max(1, parseInt(searchParams.get("page") || "1"));
     const pageSize = Math.min(50, Math.max(1, parseInt(searchParams.get("pageSize") || "20")));
     const includeTotal = searchParams.get("includeTotal") === "1";
+    const beforeParam = searchParams.get("before");
+    const beforeDate = beforeParam ? new Date(beforeParam) : null;
+    const useCursor = beforeDate instanceof Date && !Number.isNaN(beforeDate.getTime());
 
     const [access] = await prisma.$queryRaw<
       {
@@ -48,9 +51,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
     }
 
     const messagesPromise = prisma.message.findMany({
-      where: { channelId },
+      where: useCursor
+        ? { channelId, createdAt: { lt: beforeDate } }
+        : { channelId },
       orderBy: { createdAt: "desc" },
-      skip: (page - 1) * pageSize,
+      skip: useCursor ? 0 : (page - 1) * pageSize,
       take: pageSize + 1,
       select: {
         id: true,
@@ -76,6 +81,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
     const hasMore =
       total !== null ? page * pageSize < total : messages.length > pageSize;
     const pageMessages = messages.slice(0, pageSize);
+    const nextCursor = hasMore
+      ? pageMessages.at(-1)?.createdAt.toISOString() ?? null
+      : null;
 
     return NextResponse.json({
       channel: channel
@@ -95,6 +103,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
         total,
         totalPages: total !== null ? Math.ceil(total / pageSize) : null,
         hasMore,
+        nextCursor,
       },
     });
   } catch (error) {

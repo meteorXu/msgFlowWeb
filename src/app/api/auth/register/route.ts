@@ -10,6 +10,7 @@ import { isDisposableEmail } from "@/lib/disposableEmails";
 const INVITE_DAILY_LIMIT = 5;
 const VERIFICATION_CODE_TTL_MS = 15 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
+const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 interface RegisterCodePayload {
   code: string;
@@ -48,12 +49,37 @@ function parseRegisterCode(value: string): RegisterCodePayload | null {
   }
 }
 
+async function verifyTurnstileToken(token: string, remoteIp: string | null): Promise<boolean> {
+  const secret = process.env.TURNSTILE_SECRET_KEY;
+  if (!secret) return true;
+  if (!token) return false;
+
+  const body = new URLSearchParams({
+    secret,
+    response: token,
+  });
+  if (remoteIp) body.set("remoteip", remoteIp);
+
+  try {
+    const res = await fetch(TURNSTILE_VERIFY_URL, {
+      method: "POST",
+      body,
+    });
+    const json = (await res.json()) as { success?: boolean };
+    return json.success === true;
+  } catch (error) {
+    console.error("Turnstile verification failed:", error);
+    return false;
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const { action, email, code, password, nickname, inviteCode } = await req.json();
+    const { action, email, code, password, nickname, inviteCode, captchaToken } = await req.json();
     const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
     const passwordValue = typeof password === "string" ? password : "";
     const inviteCodeValue = typeof inviteCode === "string" ? inviteCode.trim().toUpperCase() : "";
+    const captchaTokenValue = typeof captchaToken === "string" ? captchaToken : "";
 
     if (!normalizedEmail) {
       return NextResponse.json({ message: "邮箱不能为空" }, { status: 400 });
@@ -77,6 +103,16 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "send-code") {
+      if (passwordValue.length < 6) {
+        return NextResponse.json({ message: "请先设置至少6个字符的密码" }, { status: 400 });
+      }
+
+      const remoteIp = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
+      const captchaOk = await verifyTurnstileToken(captchaTokenValue, remoteIp);
+      if (!captchaOk) {
+        return NextResponse.json({ message: "人机验证失败，请重新验证后再试" }, { status: 400 });
+      }
+
       const key = registerCodeKey(normalizedEmail);
       const existingCodeRow = await prisma.systemSettings.findUnique({
         where: { key },

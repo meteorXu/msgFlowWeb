@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LinkifiedText } from "@/components/linkified-text";
-import { MessageSquare, ArrowLeft, TrendingUp, Loader2 } from "lucide-react";
+import { ExternalLink, MessageSquare, ArrowLeft, TrendingUp, Loader2 } from "lucide-react";
 
 interface Channel {
   id: string;
@@ -22,6 +22,7 @@ interface Message {
   images: string | null;
   createdAt: string;
   feishuMsgId: string;
+  links?: { id: string; url: string; urlType: string; fetchStatus: string }[];
 }
 
 interface Subscription {
@@ -206,6 +207,22 @@ export default function ContentPage() {
                     text={msg.content || "暂无内容"}
                     className="block text-sm text-gray-600"
                   />
+                  {msg.links && msg.links.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {msg.links.map((link, index) => (
+                        <a
+                          key={link.id}
+                          href={link.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-3 text-xs font-medium text-sky-800 transition-colors hover:border-sky-300 hover:bg-sky-100"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          {link.urlType === "docx" ? "研报原文" : `关联链接 ${index + 1}`}
+                        </a>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </Card>

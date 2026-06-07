@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 
 type MessageWithOcr = {
   imagesList: { imageKey: string; ocrText: string | null }[];
+  links?: { id: string; url: string; urlType: string; fetchStatus: string }[];
 };
 
 function hasOcrImages(message: unknown): message is MessageWithOcr {
@@ -82,6 +83,9 @@ export async function GET(
               where: { ocrStatus: "success" },
               select: { imageKey: true, ocrText: true },
             },
+            links: {
+              select: { id: true, url: true, urlType: true, fetchStatus: true },
+            },
           },
         })
       : prisma.message.findMany({
@@ -89,6 +93,11 @@ export async function GET(
           orderBy: { createdAt: "desc" },
           skip,
           take: pageSize + 1,
+          include: {
+            links: {
+              select: { id: true, url: true, urlType: true, fetchStatus: true },
+            },
+          },
         });
 
     const [messages, total] = await Promise.all([

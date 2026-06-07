@@ -355,8 +355,45 @@ def _split_feishu_chat_ids(feishu_chat_ids: str) -> list[str]:
     return [s.strip() for s in feishu_chat_ids.split(",") if s.strip()]
 
 
+def _append_image_key(node, image_keys, seen_image_keys):
+    attrs = node.get("attrs") if isinstance(node.get("attrs"), dict) else {}
+    image_key = node.get("image_key") or attrs.get("image_key")
+    if image_key and image_key not in seen_image_keys:
+        seen_image_keys.add(image_key)
+        image_keys.append(image_key)
+
+
+def _extract_rich_parts(node, text_parts, image_keys, seen_image_keys):
+    if isinstance(node, list):
+        for item in node:
+            _extract_rich_parts(item, text_parts, image_keys, seen_image_keys)
+        return
+
+    if not isinstance(node, dict):
+        return
+
+    tag = node.get("tag")
+    if tag == "text":
+        text_parts.append(node.get("text", ""))
+    elif tag == "img":
+        _append_image_key(node, image_keys, seen_image_keys)
+    elif tag == "a":
+        attrs = node.get("attrs") if isinstance(node.get("attrs"), dict) else {}
+        label = node.get("text", "")
+        href = attrs.get("href") or node.get("href") or ""
+        text_parts.append(f"{label} {href}".strip() if href else label)
+    elif tag == "hr":
+        text_parts.append("-----")
+    elif node.get("image_key"):
+        _append_image_key(node, image_keys, seen_image_keys)
+
+    for value in node.values():
+        if isinstance(value, (dict, list)):
+            _extract_rich_parts(value, text_parts, image_keys, seen_image_keys)
+
+
 def extract_text_and_images(body_content):
-    """Extract text and image keys from Feishu message body content."""
+    """Extract text, links and image keys from Feishu message body content."""
     if not body_content:
         return [], []
     try:
@@ -366,30 +403,7 @@ def extract_text_and_images(body_content):
 
     text_parts = []
     image_keys = []
-    content = obj.get("content", [])
-    for group in content:
-        if not isinstance(group, list):
-            continue
-        for inner in group:
-            if not isinstance(inner, list):
-                if isinstance(inner, dict):
-                    tag = inner.get("tag")
-                    if tag == "text":
-                        text_parts.append(inner.get("text", ""))
-                    elif tag == "img":
-                        ik = inner.get("image_key", "")
-                        if ik:
-                            image_keys.append(ik)
-            else:
-                for seg in inner:
-                    if isinstance(seg, dict):
-                        tag = seg.get("tag")
-                        if tag == "text":
-                            text_parts.append(seg.get("text", ""))
-                        elif tag == "img":
-                            ik = seg.get("image_key", "")
-                            if ik:
-                                image_keys.append(ik)
+    _extract_rich_parts(obj.get("content", obj), text_parts, image_keys, set())
     return text_parts, image_keys
 
 

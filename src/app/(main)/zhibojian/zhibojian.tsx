@@ -55,6 +55,7 @@ interface ChannelFeed {
     total: number | null;
     totalPages: number | null;
     hasMore: boolean;
+    nextCursor: string | null;
   };
 }
 
@@ -116,7 +117,7 @@ export default function ZhijianPage() {
   const { data: badgesData, mutate: mutateBadges } = useSWR<{ badges: BadgeInfo[] }>(
     "/api/channels/badges",
     swrFetcher,
-    { refreshInterval: 10000, revalidateOnFocus: true, dedupingInterval: 2000 }
+    { refreshInterval: 15000, revalidateOnFocus: true, dedupingInterval: 4000 }
   );
   const badges = useMemo(() => badgesData?.badges ?? [], [badgesData?.badges]);
 
@@ -289,8 +290,11 @@ export default function ZhijianPage() {
     setLoadingMore(true);
     try {
       const nextPage = feed.pagination.page + 1;
+      const cursor = feed.pagination.nextCursor ?? feed.messages.at(-1)?.createdAt;
       const res = await jitterFetch(
-        `/api/channels/feed/${selectedChannelId}?page=${nextPage}&pageSize=${PAGE_SIZE}`,
+        `/api/channels/feed/${selectedChannelId}?page=${nextPage}&pageSize=${PAGE_SIZE}${
+          cursor ? `&before=${encodeURIComponent(cursor)}` : ""
+        }`,
         undefined,
         { min: 0, max: 500 }
       );

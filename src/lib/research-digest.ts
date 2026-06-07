@@ -70,7 +70,7 @@ export async function readResearchDigestFromCache(
     const row = await prisma.systemSettings.findUnique({ where: { key } });
     if (!row) return null;
     const obj = JSON.parse(row.value);
-    if (typeof obj?.content !== "string") return null;
+    if (typeof obj?.content !== "string" || obj.content.trim().length === 0) return null;
     return obj as CachedResearchDigest;
   } catch {
     return null;
@@ -185,8 +185,19 @@ export async function getOrGenerateResearchDigest(
     };
   }
 
+  const content = llmRes.content.trim();
+  if (!content) {
+    return {
+      ok: false,
+      key,
+      digest: existing,
+      regenerated: false,
+      error: "empty_digest_content",
+    };
+  }
+
   const digest: CachedResearchDigest = {
-    content: llmRes.content,
+    content,
     generatedAt: new Date().toISOString(),
     model: llmRes.model,
     window: {
