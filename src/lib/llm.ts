@@ -195,6 +195,7 @@ function buildAnthropicBody(
     model,
     max_tokens: maxTokens,
     temperature,
+    thinking: { type: "disabled" },
     ...(system ? { system } : {}),
     messages: chatMessages,
   };
