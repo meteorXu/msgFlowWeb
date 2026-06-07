@@ -39,7 +39,7 @@ export default async function AdminDashboardPage() {
     ]);
 
   const stats = [
-    { label: "VIP Clients · 贵宾客户", value: userCount, icon: Users, href: "/admin/users" },
+    { label: "Users · 用户", value: userCount, icon: Users, href: "/admin/users" },
     { label: "Resources · 资源", value: channelCount, icon: MessageSquare, href: "/admin/channels" },
     { label: "Subscriptions · 订阅", value: subscriptionCount, icon: Gift, href: "/admin/users" },
     { label: "Messages · 消息", value: messageCount, icon: FileText, href: "/admin/channels" },
@@ -47,8 +47,8 @@ export default async function AdminDashboardPage() {
 
   const sections = [
     { label: "资源管理", desc: "维护可订阅信息源，配置费用、权重和同步入口", icon: MessageSquare, href: "/admin/channels" },
-    { label: "贵宾客户管理", desc: "查看和管理贵宾客户账户，修改积分余额", icon: UserCog, href: "/admin/users" },
-    { label: "访问分析", desc: "页面热度、停留时长、客户分布", icon: Activity, href: "/admin/analytics" },
+    { label: "用户管理", desc: "查看和管理用户账户，修改积分余额", icon: UserCog, href: "/admin/users" },
+    { label: "访问分析", desc: "页面热度、停留时长、用户分布", icon: Activity, href: "/admin/analytics" },
     { label: "系统设置", desc: "配置系统参数", icon: Settings, href: "/admin/settings" },
   ];
 
@@ -132,17 +132,17 @@ export default async function AdminDashboardPage() {
         })}
       </div>
 
-      {/* Recent VIP clients */}
+      {/* Recent users */}
       <div className="flex items-baseline justify-between mt-12 mb-6">
         <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
-          最新贵宾客户 · Latest Clients
+          最新用户 · Latest Users
         </h2>
       </div>
 
       <div className="border-t border-ink">
         {recentUsers.length === 0 ? (
           <div className="border-b border-ink/15 py-12 text-center">
-            <p className="font-display italic text-2xl text-ink-mute">No VIP Clients</p>
+            <p className="font-display italic text-2xl text-ink-mute">No Users</p>
           </div>
         ) : (
           recentUsers.map((u, idx) => {

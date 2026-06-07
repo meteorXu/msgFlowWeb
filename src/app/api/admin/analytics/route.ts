@@ -5,15 +5,18 @@ import { verifyAdminToken } from "@/lib/admin-auth";
 export const dynamic = "force-dynamic";
 
 // GET /api/admin/analytics
-// Returns aggregated page view + action stats over the last `days` days (default 7).
+// Returns aggregated page view + action stats over the last `days` days (default 1).
 export async function GET(req: NextRequest) {
   const adminId = await verifyAdminToken();
   if (!adminId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const days = Math.max(1, Math.min(90, Number(req.nextUrl.searchParams.get("days") ?? 7)));
+  const days = Math.max(1, Math.min(90, Number(req.nextUrl.searchParams.get("days") ?? 1)));
+  const recentPage = Math.max(1, Number(req.nextUrl.searchParams.get("recentPage") ?? 1));
+  const recentPageSize = 30;
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  const recentWhere = { createdAt: { gte: since } };
 
   const summaryPromise = prisma.$queryRaw<
     {
@@ -88,9 +91,10 @@ export async function GET(req: NextRequest) {
 
   // Recent activity — most recent events for activity feed
   const recentPromise = prisma.pageEvent.findMany({
-    where: { createdAt: { gte: since } },
+    where: recentWhere,
     orderBy: { createdAt: "desc" },
-    take: 50,
+    skip: (recentPage - 1) * recentPageSize,
+    take: recentPageSize,
     select: {
       id: true,
       eventType: true,
@@ -98,36 +102,52 @@ export async function GET(req: NextRequest) {
       durationMs: true,
       meta: true,
       createdAt: true,
-      user: { select: { email: true } },
+      user: { select: { email: true, name: true } },
     },
   });
 
   // Aggregate dwell time per user — who's on which page the most
+  const recentTotalPromise = prisma.pageEvent.count({
+    where: recentWhere,
+  });
+
   const dwellPromise = prisma.$queryRaw<
-    { userId: string; email: string; total_dur_ms: bigint; view_count: bigint }[]
+    {
+      userId: string;
+      email: string;
+      username: string | null;
+      total_dur_ms: bigint;
+      view_count: bigint;
+      event_count: bigint;
+      last_seen_at: Date;
+    }[]
   >`
     SELECT
       pe."userId",
       u.email,
-      SUM(pe."durationMs")::bigint AS total_dur_ms,
-      COUNT(*)::bigint AS view_count
+      u.name AS username,
+      COALESCE(SUM(pe."durationMs") FILTER (
+        WHERE pe."eventType" = 'page_view' AND pe."durationMs" IS NOT NULL
+      ), 0)::bigint AS total_dur_ms,
+      COUNT(*) FILTER (WHERE pe."eventType" = 'page_view')::bigint AS view_count,
+      COUNT(*)::bigint AS event_count,
+      MAX(pe."createdAt") AS last_seen_at
     FROM "PageEvent" pe
     JOIN "User" u ON u.id = pe."userId"
-    WHERE pe."eventType" = 'page_view'
-      AND pe."createdAt" >= ${since}
-      AND pe."durationMs" IS NOT NULL
-    GROUP BY pe."userId", u.email
-    ORDER BY total_dur_ms DESC
+    WHERE pe."createdAt" >= ${since}
+    GROUP BY pe."userId", u.email, u.name
+    ORDER BY total_dur_ms DESC, event_count DESC, last_seen_at DESC
     LIMIT 30
   `;
 
-  const [[summary], topPaths, daily, actionBreakdown, recent, dwell] =
+  const [[summary], topPaths, daily, actionBreakdown, recent, recentTotal, dwell] =
     await Promise.all([
       summaryPromise,
       topPathsPromise,
       dailyPromise,
       actionBreakdownPromise,
       recentPromise,
+      recentTotalPromise,
       dwellPromise,
     ]);
 
@@ -165,18 +185,28 @@ export async function GET(req: NextRequest) {
     dwell: dwell.map((d) => ({
       userId: d.userId,
       email: d.email,
+      username: d.username,
       totalDurMs: Number(d.total_dur_ms),
       viewCount: Number(d.view_count),
+      eventCount: Number(d.event_count),
+      lastSeenAt: d.last_seen_at.toISOString(),
     })),
-    recent: recent.map((r) => ({
-      id: r.id,
-      eventType: r.eventType,
-      path: r.path,
-      durationMs: r.durationMs,
-      meta: r.meta ? safeParse(r.meta) : null,
-      email: r.user.email,
-      createdAt: r.createdAt.toISOString(),
-    })),
+    recent: {
+      page: recentPage,
+      pageSize: recentPageSize,
+      total: recentTotal,
+      totalPages: Math.max(1, Math.ceil(recentTotal / recentPageSize)),
+      items: recent.map((r) => ({
+        id: r.id,
+        eventType: r.eventType,
+        path: r.path,
+        durationMs: r.durationMs,
+        meta: r.meta ? safeParse(r.meta) : null,
+        email: r.user.email,
+        username: r.user.name,
+        createdAt: r.createdAt.toISOString(),
+      })),
+    },
   });
 }
 

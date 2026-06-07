@@ -75,8 +75,10 @@ async function verifyTurnstileToken(token: string, remoteIp: string | null): Pro
 
 export async function POST(req: NextRequest) {
   try {
-    const { action, email, code, password, nickname, inviteCode, captchaToken } = await req.json();
+    const { action, email, code, password, username, inviteCode, captchaToken } = await req.json();
     const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+    const normalizedUsername = typeof username === "string" ? username.trim().toLowerCase() : "";
+    const nickname = normalizedUsername;
     const passwordValue = typeof password === "string" ? password : "";
     const inviteCodeValue = typeof inviteCode === "string" ? inviteCode.trim().toUpperCase() : "";
     const captchaTokenValue = typeof captchaToken === "string" ? captchaToken : "";
@@ -100,6 +102,19 @@ export async function POST(req: NextRequest) {
 
     if (existing?.emailVerified) {
       return NextResponse.json({ message: "该邮箱已被注册" }, { status: 400 });
+    }
+
+    if (!/^[a-z0-9_]{3,20}$/.test(normalizedUsername)) {
+      return NextResponse.json({ message: "用户名需为3-20位字母、数字或下划线" }, { status: 400 });
+    }
+
+    const existingUsername = await prisma.user.findFirst({
+      where: { name: normalizedUsername },
+      select: { id: true, email: true },
+    });
+
+    if (existingUsername && existingUsername.email !== normalizedEmail) {
+      return NextResponse.json({ message: "用户名已被占用" }, { status: 400 });
     }
 
     if (action === "send-code") {

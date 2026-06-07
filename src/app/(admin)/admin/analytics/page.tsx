@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import Link from "next/link";
-import { Activity, Users, Clock, MousePointerClick } from "lucide-react";
+import { Activity, ChevronLeft, ChevronRight, Clock, MousePointerClick, Users } from "lucide-react";
 
 interface Analytics {
   days: number;
@@ -24,22 +25,37 @@ interface Analytics {
     avgDurMs: number;
   }[];
   actions: { path: string; count: number }[];
-  dwell: { userId: string; email: string; totalDurMs: number; viewCount: number }[];
-  recent: {
-    id: string;
-    eventType: string;
-    path: string;
-    durationMs: number | null;
-    meta: Record<string, unknown> | null;
+  dwell: {
+    userId: string;
     email: string;
-    createdAt: string;
+    username: string | null;
+    totalDurMs: number;
+    viewCount: number;
+    eventCount: number;
+    lastSeenAt: string;
   }[];
+  recent: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+    items: {
+      id: string;
+      eventType: string;
+      path: string;
+      durationMs: number | null;
+      meta: Record<string, unknown> | null;
+      email: string;
+      username: string | null;
+      createdAt: string;
+    }[];
+  };
 }
 
 const TIME_RANGES = [
-  { label: "1d", days: 1 },
-  { label: "7d", days: 7 },
-  { label: "30d", days: 30 },
+  { label: "1D", days: 1 },
+  { label: "7D", days: 7 },
+  { label: "30D", days: 30 },
 ];
 
 function formatMs(ms: number): string {
@@ -51,23 +67,29 @@ function formatMs(ms: number): string {
 
 function formatTimeAgo(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
-  if (diff < 60_000) return `${Math.floor(diff / 1000)}s ago`;
+  if (diff < 60_000) return `${Math.max(0, Math.floor(diff / 1000))}s ago`;
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
   return `${Math.floor(diff / 86_400_000)}d ago`;
 }
 
+function userLabel(username: string | null, email: string): string {
+  return username ? `@${username} · ${email}` : email;
+}
+
 export default function AdminAnalyticsPage() {
   const [data, setData] = useState<Analytics | null>(null);
   const [loading, setLoading] = useState(true);
-  const [days, setDays] = useState(7);
+  const [days, setDays] = useState(1);
+  const [recentPage, setRecentPage] = useState(1);
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/admin/analytics?days=${days}`)
+    setLoading(true);
+    fetch(`/api/admin/analytics?days=${days}&recentPage=${recentPage}`)
       .then((res) => {
         if (res.ok) return res.json();
-        if (res.status === 403) {
+        if (res.status === 403 || res.status === 401) {
           setData(null);
           return null;
         }
@@ -85,12 +107,17 @@ export default function AdminAnalyticsPage() {
     return () => {
       cancelled = true;
     };
-  }, [days]);
+  }, [days, recentPage]);
 
-  if (loading) {
+  function changeDays(nextDays: number) {
+    setDays(nextDays);
+    setRecentPage(1);
+  }
+
+  if (loading && !data) {
     return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-ink" />
+      <div className="flex min-h-[400px] items-center justify-center">
+        <div className="h-10 w-10 animate-spin rounded-full border-b-2 border-ink" />
       </div>
     );
   }
@@ -98,37 +125,38 @@ export default function AdminAnalyticsPage() {
   if (!data) {
     return (
       <div className="border border-ink py-16 text-center">
-        <p className="font-display italic text-3xl text-ink-mute mb-2">No Access</p>
+        <p className="mb-2 font-display text-3xl italic text-ink-mute">No Access</p>
         <p className="font-serif-cn text-sm text-ink-mute">需要 admin 权限</p>
       </div>
     );
   }
 
+  const recentStart = data.recent.total === 0 ? 0 : (data.recent.page - 1) * data.recent.pageSize + 1;
+  const recentEnd = Math.min(data.recent.page * data.recent.pageSize, data.recent.total);
+
   return (
     <div className="w-full bg-paper text-ink">
-      {/* Header */}
-      <header className="border-b-2 border-ink pb-4 mb-6 flex items-end justify-between gap-4">
+      <header className="mb-6 flex flex-col gap-4 border-b-2 border-ink pb-4 md:flex-row md:items-end md:justify-between">
         <div>
-          <div className="flex items-baseline gap-2 mb-2">
-            <span className="font-display italic text-ft-red text-lg font-black leading-none">§</span>
-            <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
+          <div className="mb-2 flex items-baseline gap-2">
+            <span className="font-display text-lg font-black italic leading-none text-ft-red">§</span>
+            <h1 className="font-serif-cn text-3xl font-black leading-none tracking-tight md:text-4xl">
               行为分析
             </h1>
           </div>
-          <p className="font-serif-cn text-sm text-ink-mute mt-2">贵宾客户在站内的访问路径、停留时长与点击</p>
+          <p className="font-serif-cn text-sm text-ink-mute">
+            默认统计最近 24 小时用户访问路径、停留时长与点击行为
+          </p>
         </div>
-        <div className="flex gap-1">
+        <div className="flex w-full gap-1 md:w-auto">
           {TIME_RANGES.map((r) => (
             <button
               key={r.days}
-              onClick={() => {
-                setDays(r.days);
-                setLoading(true);
-              }}
-              className={`h-8 px-3 font-mono text-xs uppercase tracking-widest border ${
+              onClick={() => changeDays(r.days)}
+              className={`h-8 flex-1 border px-3 font-mono text-xs uppercase tracking-widest md:flex-none ${
                 days === r.days
-                  ? "bg-ink text-paper border-ink"
-                  : "bg-paper text-ink border-ink/20 hover:border-ink"
+                  ? "border-ink bg-ink text-paper"
+                  : "border-ink/20 bg-paper text-ink hover:border-ink"
               }`}
             >
               {r.label}
@@ -137,168 +165,134 @@ export default function AdminAnalyticsPage() {
         </div>
       </header>
 
-      {/* Dateline stats */}
-      <section className="mb-10 grid grid-cols-2 lg:grid-cols-4 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
-        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
-            <Activity className="w-3 h-3" /> Events
-          </p>
-          <p className="font-display text-4xl md:text-5xl font-black leading-none">
-            {data.summary.totalEvents.toLocaleString()}
-          </p>
-        </div>
-        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
-            <Users className="w-3 h-3" /> VIP Clients
-          </p>
-          <p className="font-display text-4xl md:text-5xl font-black leading-none">
-            {data.summary.uniqueUsers.toLocaleString()}
-          </p>
-        </div>
-        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
-            <Clock className="w-3 h-3" /> Total Dwell
-          </p>
-          <p className="font-display text-4xl md:text-5xl font-black leading-none">
-            {formatMs(data.summary.totalDwellMs)}
-          </p>
-        </div>
-        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
-            <MousePointerClick className="w-3 h-3" /> Actions
-          </p>
-          <p className="font-display text-4xl md:text-5xl font-black leading-none">
-            {data.summary.actions.toLocaleString()}
-          </p>
-        </div>
+      <section className="mb-10 grid grid-cols-2 border-y border-ink divide-y divide-ink md:grid-cols-4 md:divide-x md:divide-y-0">
+        <Metric label="Events" value={data.summary.totalEvents.toLocaleString()} icon={<Activity className="h-3 w-3" />} />
+        <Metric label="用户数" value={data.summary.uniqueUsers.toLocaleString()} icon={<Users className="h-3 w-3" />} />
+        <Metric label="停留合计" value={formatMs(data.summary.totalDwellMs)} icon={<Clock className="h-3 w-3" />} />
+        <Metric label="Actions" value={data.summary.actions.toLocaleString()} icon={<MousePointerClick className="h-3 w-3" />} />
       </section>
 
-      {/* Top paths */}
-      <div className="flex items-baseline justify-between mb-4">
-        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
-          热门路径 · Top Paths
-        </h2>
-        <p className="font-mono text-[11px] text-ink-mute uppercase tracking-wider">
-          by page views
-        </p>
-      </div>
-
+      <SectionTitle title="热门路径" caption="by page views" />
       {data.topPaths.length === 0 ? (
-        <div className="border border-ink py-12 text-center">
-          <p className="font-display italic text-2xl text-ink-mute">No Data Yet</p>
-          <p className="font-serif-cn text-xs text-ink-mute mt-2">贵宾客户开始访问后会出现在这里</p>
-        </div>
+        <EmptyState title="No Data Yet" text="用户开始访问后会出现在这里" />
       ) : (
         <div className="border-t border-ink">
-          {data.topPaths.map((p, idx) => {
-            const num = String(idx + 1).padStart(2, "0");
-            return (
-              <div
-                key={p.path}
-                className="grid grid-cols-12 gap-4 py-3 border-b border-ink/15 hover:bg-paper-tint transition-colors items-center"
-              >
-                <span className="col-span-1 font-display italic text-2xl text-ink leading-none">{num}</span>
-                <div className="col-span-6 min-w-0">
-                  <p className="font-mono text-sm text-ink truncate">{p.path}</p>
-                </div>
-                <div className="col-span-2 text-right">
-                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Views</p>
-                  <p className="font-mono text-base font-bold text-ink tabular-nums">{p.views.toLocaleString()}</p>
-                </div>
-                <div className="col-span-3 text-right">
-                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Avg Dwell</p>
-                  <p className="font-mono text-base font-bold text-ink tabular-nums">{formatMs(p.avgDurMs)}</p>
-                </div>
+          {data.topPaths.map((p, idx) => (
+            <div
+              key={p.path}
+              className="grid grid-cols-12 items-center gap-3 border-b border-ink/15 py-3 transition-colors hover:bg-paper-tint"
+            >
+              <span className="col-span-2 font-display text-2xl italic leading-none text-ink md:col-span-1">
+                {String(idx + 1).padStart(2, "0")}
+              </span>
+              <div className="col-span-10 min-w-0 md:col-span-6">
+                <p className="truncate font-mono text-sm text-ink">{p.path}</p>
               </div>
-            );
-          })}
+              <div className="col-span-6 text-right md:col-span-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Views</p>
+                <p className="font-mono text-base font-bold tabular-nums text-ink">{p.views.toLocaleString()}</p>
+              </div>
+              <div className="col-span-6 text-right md:col-span-3">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Avg Dwell</p>
+                <p className="font-mono text-base font-bold tabular-nums text-ink">{formatMs(p.avgDurMs)}</p>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
-      {/* Top users by dwell */}
-      <div className="flex items-baseline justify-between mt-12 mb-4">
-        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
-          深度贵宾 · Top by Dwell
-        </h2>
-        <p className="font-mono text-[11px] text-ink-mute uppercase tracking-wider">
-          who spent the most time
-        </p>
-      </div>
-
+      <SectionTitle title="深度用户" caption="按停留、行为数和最后活跃排序" className="mt-12" />
       {data.dwell.length === 0 ? (
-        <div className="border border-ink py-12 text-center">
-          <p className="font-display italic text-2xl text-ink-mute">No Dwell Data</p>
-        </div>
+        <EmptyState title="No User Data" text="最近 24 小时内暂无用户行为" />
       ) : (
         <div className="border-t border-ink">
-          {data.dwell.map((u, idx) => {
-            const num = String(idx + 1).padStart(2, "0");
-            return (
-              <Link
-                key={u.userId}
-                href={`/admin/analytics/users/${u.userId}?days=${days}`}
-                className="grid grid-cols-12 gap-4 py-3 border-b border-ink/15 hover:bg-paper-tint transition-colors items-center"
-              >
-                <span className="col-span-1 font-display italic text-2xl text-ink leading-none">{num}</span>
-                <div className="col-span-7 min-w-0">
-                  <p className="font-serif-cn text-base text-ink truncate">{u.email}</p>
-                </div>
-                <div className="col-span-2 text-right">
-                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Dwell</p>
-                  <p className="font-mono text-base font-bold text-ink tabular-nums">{formatMs(u.totalDurMs)}</p>
-                </div>
-                <div className="col-span-2 text-right">
-                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Views</p>
-                  <p className="font-mono text-base font-bold text-ink-soft tabular-nums">{u.viewCount.toLocaleString()}</p>
-                </div>
-              </Link>
-            );
-          })}
+          {data.dwell.map((u, idx) => (
+            <Link
+              key={u.userId}
+              href={`/admin/analytics/users/${u.userId}?days=${days}`}
+              className="grid grid-cols-12 items-center gap-3 border-b border-ink/15 py-3 transition-colors hover:bg-paper-tint"
+            >
+              <span className="col-span-2 font-display text-2xl italic leading-none text-ink md:col-span-1">
+                {String(idx + 1).padStart(2, "0")}
+              </span>
+              <div className="col-span-10 min-w-0 md:col-span-5">
+                <p className="truncate font-serif-cn text-base text-ink">{userLabel(u.username, u.email)}</p>
+                <p className="mt-0.5 font-mono text-[11px] text-ink-mute">last {formatTimeAgo(u.lastSeenAt)}</p>
+              </div>
+              <div className="col-span-4 text-right md:col-span-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Dwell</p>
+                <p className="font-mono text-base font-bold tabular-nums text-ink">{formatMs(u.totalDurMs)}</p>
+              </div>
+              <div className="col-span-4 text-right md:col-span-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Events</p>
+                <p className="font-mono text-base font-bold tabular-nums text-ink-soft">{u.eventCount.toLocaleString()}</p>
+              </div>
+              <div className="col-span-4 text-right md:col-span-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Views</p>
+                <p className="font-mono text-base font-bold tabular-nums text-ink-soft">{u.viewCount.toLocaleString()}</p>
+              </div>
+            </Link>
+          ))}
         </div>
       )}
 
-      {/* Recent activity */}
-      <div className="flex items-baseline justify-between mt-12 mb-4">
-        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
-          实时动态 · Live Feed
-        </h2>
-        <p className="font-mono text-[11px] text-ink-mute uppercase tracking-wider">
-          last 50 events
-        </p>
+      <div className="mt-12 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+        <SectionTitle title="实时动态" caption={`第 ${data.recent.page}/${data.recent.totalPages} 页，每页 30 条`} noMargin />
+        <div className="flex items-center justify-between gap-3 font-mono text-xs text-ink-mute md:justify-end">
+          <span className="tabular-nums">
+            {recentStart}-{recentEnd} / {data.recent.total.toLocaleString()}
+          </span>
+          <div className="flex gap-1">
+            <button
+              onClick={() => setRecentPage((p) => Math.max(1, p - 1))}
+              disabled={data.recent.page <= 1 || loading}
+              className="inline-flex h-8 w-8 items-center justify-center border border-ink/20 text-ink hover:border-ink disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label="上一页"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => setRecentPage((p) => Math.min(data.recent.totalPages, p + 1))}
+              disabled={data.recent.page >= data.recent.totalPages || loading}
+              className="inline-flex h-8 w-8 items-center justify-center border border-ink/20 text-ink hover:border-ink disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label="下一页"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div className="border-t border-ink">
-        {data.recent.length === 0 ? (
+      <div className="mt-4 border-t border-ink">
+        {data.recent.items.length === 0 ? (
           <div className="border-b border-ink/15 py-12 text-center">
-            <p className="font-display italic text-2xl text-ink-mute">Quiet</p>
+            <p className="font-display text-2xl italic text-ink-mute">Quiet</p>
           </div>
         ) : (
-          data.recent.map((e) => (
+          data.recent.items.map((e) => (
             <div
               key={e.id}
-              className="grid grid-cols-12 gap-4 py-2.5 border-b border-ink/10 text-sm items-center hover:bg-paper-tint transition-colors"
+              className="grid grid-cols-12 items-center gap-3 border-b border-ink/10 py-2.5 text-sm transition-colors hover:bg-paper-tint"
             >
-              <span className="col-span-3 font-mono text-xs text-ink-mute tabular-nums">
+              <span className="col-span-3 font-mono text-xs tabular-nums text-ink-mute md:col-span-2">
                 {formatTimeAgo(e.createdAt)}
               </span>
-              <span className="col-span-3 font-mono text-xs text-ink truncate">
-                {e.email}
+              <span className="col-span-9 truncate font-mono text-xs text-ink md:col-span-3">
+                {userLabel(e.username, e.email)}
               </span>
               <span
-                className={`col-span-2 font-mono text-[10px] uppercase tracking-widest ${
+                className={`col-span-4 font-mono text-[10px] uppercase tracking-widest md:col-span-2 ${
                   e.eventType === "page_view"
                     ? "text-ink-soft"
                     : e.eventType === "action"
-                    ? "text-ft-red"
-                    : "text-ink-mute"
+                      ? "text-ft-red"
+                      : "text-ink-mute"
                 }`}
               >
                 {e.eventType}
               </span>
-              <span className="col-span-3 font-mono text-xs text-ink truncate">
-                {e.path}
-              </span>
-              <span className="col-span-1 text-right font-mono text-xs text-ink-mute tabular-nums">
+              <span className="col-span-6 truncate font-mono text-xs text-ink md:col-span-4">{e.path}</span>
+              <span className="col-span-2 text-right font-mono text-xs tabular-nums text-ink-mute md:col-span-1">
                 {e.durationMs ? formatMs(e.durationMs) : ""}
               </span>
             </div>
@@ -306,14 +300,51 @@ export default function AdminAnalyticsPage() {
         )}
       </div>
 
-      <footer className="mt-12 pt-4 border-t border-ink flex items-baseline justify-between">
+      <footer className="mt-12 flex items-baseline justify-between border-t border-ink pt-4">
         <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
           © 编辑部 · Analytics
         </p>
-        <p className="font-display italic text-xs text-ink-mute">
-          What the VIP client does is the signal.
-        </p>
+        <p className="font-display text-xs italic text-ink-mute">User behavior is the signal.</p>
       </footer>
+    </div>
+  );
+}
+
+function Metric({ label, value, icon }: { label: string; value: string; icon: ReactNode }) {
+  return (
+    <div className="px-0 py-5 md:px-6 md:first:pl-0 md:last:pr-0">
+      <p className="mb-2 flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
+        {icon} {label}
+      </p>
+      <p className="font-display text-4xl font-black leading-none md:text-5xl">{value}</p>
+    </div>
+  );
+}
+
+function SectionTitle({
+  title,
+  caption,
+  className = "",
+  noMargin = false,
+}: {
+  title: string;
+  caption: string;
+  className?: string;
+  noMargin?: boolean;
+}) {
+  return (
+    <div className={`flex items-baseline justify-between ${noMargin ? "" : "mb-4"} ${className}`}>
+      <h2 className="font-serif-cn text-2xl font-bold md:text-3xl">{title}</h2>
+      <p className="font-mono text-[11px] uppercase tracking-wider text-ink-mute">{caption}</p>
+    </div>
+  );
+}
+
+function EmptyState({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="border border-ink py-12 text-center">
+      <p className="font-display text-2xl italic text-ink-mute">{title}</p>
+      <p className="mt-2 font-serif-cn text-xs text-ink-mute">{text}</p>
     </div>
   );
 }

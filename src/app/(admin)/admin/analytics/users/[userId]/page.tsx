@@ -53,7 +53,7 @@ export default function AdminClientTracePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const userId = params.userId as string;
-  const days = Number(searchParams.get("days") ?? 7);
+  const days = Number(searchParams.get("days") ?? 1);
   const [data, setData] = useState<ClientTrace | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -88,7 +88,7 @@ export default function AdminClientTracePage() {
     return (
       <div className="border border-ink py-16 text-center">
         <p className="font-display italic text-3xl text-ink-mute mb-2">No Trace</p>
-        <p className="font-serif-cn text-sm text-ink-mute">没有找到该贵宾客户的轨迹数据</p>
+        <p className="font-serif-cn text-sm text-ink-mute">没有找到该用户的轨迹数据</p>
       </div>
     );
   }
@@ -105,12 +105,12 @@ export default function AdminClientTracePage() {
         </button>
         <div className="flex items-center gap-2 flex-wrap">
           <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
-            贵宾客户轨迹
+            用户轨迹
           </h1>
           {data.user.isVip && (
             <span className="font-mono text-[10px] uppercase tracking-widest text-emerald-700 border border-emerald-600/50 bg-emerald-50 px-1.5 py-0.5 inline-flex items-center gap-1">
               <Sparkles className="w-2.5 h-2.5" />
-              VIP
+              智库权限
             </span>
           )}
         </div>

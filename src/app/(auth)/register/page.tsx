@@ -36,7 +36,7 @@ function RegisterForm() {
   const searchParams = useSearchParams();
   const inviteCode = searchParams.get("code") || "";
   const [email, setEmail] = useState("");
-  const [nickname, setNickname] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
@@ -84,6 +84,11 @@ function RegisterForm() {
       return;
     }
 
+    if (!/^[a-zA-Z0-9_]{3,20}$/.test(username.trim())) {
+      setError("用户名需为3-20位字母、数字或下划线");
+      return;
+    }
+
     if (password.length < 6) {
       setError("请先设置至少6个字符的密码");
       return;
@@ -99,7 +104,7 @@ function RegisterForm() {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "send-code", email, password, captchaToken }),
+        body: JSON.stringify({ action: "send-code", email, username, password, captchaToken }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -127,6 +132,11 @@ function RegisterForm() {
       return;
     }
 
+    if (!/^[a-zA-Z0-9_]{3,20}$/.test(username.trim())) {
+      setError("用户名需为3-20位字母、数字或下划线");
+      return;
+    }
+
     if (!/^\d{6}$/.test(code.trim())) {
       setError("请输入邮箱收到的6位验证码");
       return;
@@ -140,9 +150,9 @@ function RegisterForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email,
+          username,
           code,
           password,
-          nickname: nickname || undefined,
           inviteCode: inviteCode || undefined,
         }),
       });
@@ -194,6 +204,22 @@ function RegisterForm() {
             setCodeSent(false);
           }} />
           <div className="space-y-2">
+            <Label htmlFor="username">用户名</Label>
+            <Input
+              id="username"
+              value={username}
+              onChange={(e) => {
+                setUsername(e.target.value.replace(/\s/g, ""));
+                setCodeSent(false);
+              }}
+              required
+              maxLength={20}
+              className="h-10"
+              placeholder="3-20位字母、数字或下划线"
+              autoComplete="username"
+            />
+          </div>
+          <div className="space-y-2">
             <Label htmlFor="password">设置密码</Label>
             <Input
               id="password"
@@ -222,7 +248,7 @@ function RegisterForm() {
             variant="outline"
             className="w-full h-10"
             onClick={handleSendCode}
-            disabled={sendingCode || !email || password.length < 6 || Boolean(turnstileSiteKey && !captchaToken)}
+            disabled={sendingCode || !email || !username || password.length < 6 || Boolean(turnstileSiteKey && !captchaToken)}
           >
             {sendingCode ? "发送中..." : codeSent ? "重新发送验证码" : "发送邮箱验证码"}
           </Button>
@@ -242,20 +268,6 @@ function RegisterForm() {
             required
             className="h-10 text-center font-mono tracking-[0.35em]"
             placeholder="6位验证码"
-          />
-        </div>
-        <div className="space-y-2">
-          <div className="flex items-baseline justify-between">
-            <Label htmlFor="nickname">昵称</Label>
-            <span className="text-xs text-gray-400">选填</span>
-          </div>
-          <Input
-            id="nickname"
-            value={nickname}
-            onChange={(e) => setNickname(e.target.value)}
-            maxLength={20}
-            className="h-10"
-            placeholder="留空则使用邮箱前缀"
           />
         </div>
         <Button type="submit" className="w-full h-10" disabled={loading}>

@@ -51,11 +51,11 @@ export default function AdminUserDetailPage() {
         const data = await res.json();
         setUser(data);
       } else if (res.status === 404) {
-        toast.error("贵宾客户不存在");
+        toast.error("用户不存在");
         router.back();
       }
     } catch (error) {
-      console.error("获取贵宾客户详情失败:", error);
+      console.error("获取用户详情失败:", error);
     } finally {
       setLoading(false);
     }
@@ -104,7 +104,7 @@ export default function AdminUserDetailPage() {
         body: JSON.stringify({ points: user.points }),
       });
       if (res.ok) {
-        toast.success("贵宾客户资料已保存");
+        toast.success("用户资料已保存");
         router.back();
       } else {
         toast.error("保存失败");
@@ -120,8 +120,8 @@ export default function AdminUserDetailPage() {
     if (!user) return;
     const next = !user.isActive;
     const confirmMsg = next
-      ? "确定要启用该贵宾客户？"
-      : "确定要停用该贵宾客户？停用后该客户将在 1 分钟内被强制下线。";
+      ? "确定要启用该用户？"
+      : "确定要停用该用户？停用后该用户将在 1 分钟内被强制下线。";
     if (!confirm(confirmMsg)) return;
 
     try {
@@ -145,8 +145,8 @@ export default function AdminUserDetailPage() {
     if (!user) return;
     const next = !user.isVip;
     const confirmMsg = next
-      ? `确定要开通该贵宾客户的智库 VIP？将扣除 ${RESEARCH_VIP_ANNUAL_COST.toLocaleString()} 积分，有效期 1 年。`
-      : "确定要取消该贵宾客户的智库 VIP？取消后 1 分钟内 /research 会被拦截。";
+      ? `确定要开通该用户的智库权限？将扣除 ${RESEARCH_VIP_ANNUAL_COST.toLocaleString()} 积分，有效期 1 年。`
+      : "确定要取消该用户的智库权限？取消后 1 分钟内 /research 会被拦截。";
     if (!confirm(confirmMsg)) return;
 
     setVipToggling(true);
@@ -166,7 +166,7 @@ export default function AdminUserDetailPage() {
           vipGrantedAt: next && !user.vipGrantedAt ? new Date().toISOString() : user.vipGrantedAt,
           vipExpiresAt: next ? vipExpiresAt?.toISOString() ?? null : user.vipExpiresAt,
         });
-        toast.success(next ? "已开通 VIP" : "已取消 VIP");
+        toast.success(next ? "已开通智库权限" : "已取消智库权限");
       } else {
         const message = await res.text();
         toast.error(message || "操作失败");
@@ -201,7 +201,7 @@ export default function AdminUserDetailPage() {
           Back
         </button>
         <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
-          贵宾客户档案
+          用户档案
         </h1>
         <p className="font-serif-cn text-sm text-ink-mute mt-2 break-all">{user.email}</p>
       </header>
@@ -244,7 +244,7 @@ export default function AdminUserDetailPage() {
         <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2 flex items-center gap-1">
             <ShieldCheck className="w-3 h-3" />
-            智库 VIP
+            智库权限
           </p>
           <p
             className={`font-display text-2xl md:text-3xl font-black leading-none ${
@@ -269,7 +269,7 @@ export default function AdminUserDetailPage() {
             频道权限 · Channel Access
           </h2>
           <p className="mt-1 text-sm text-ink-mute">
-            用于后台直接授予或移除该贵宾客户对已上架频道的订阅权限；开启后无需客户自行扣积分订阅即可访问该频道。
+            用于后台直接授予或移除该用户对已上架频道的订阅权限；开启后无需用户自行扣积分订阅即可访问该频道。
           </p>
         </div>
       </div>
@@ -320,7 +320,7 @@ export default function AdminUserDetailPage() {
             }`}
           >
             <Power className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
-            {user.isActive ? "停用该贵宾客户" : "启用该贵宾客户"}
+            {user.isActive ? "停用该用户" : "启用该用户"}
           </Button>
           <Button
             onClick={handleToggleVip}
@@ -337,7 +337,7 @@ export default function AdminUserDetailPage() {
             ) : (
               <ShieldCheck className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
             )}
-            {vipToggling ? "..." : user.isVip ? "取消智库 VIP" : "开通智库 VIP"}
+            {vipToggling ? "..." : user.isVip ? "取消智库权限" : "开通智库权限"}
           </Button>
         </div>
         <Button

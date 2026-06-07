@@ -24,20 +24,23 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     Credentials({
       name: "credentials",
       credentials: {
-        email: { label: "Email", type: "email" },
+        identifier: { label: "Username or Email", type: "text" },
         password: { label: "Password", type: "password" },
       },
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
+        const rawCredentials = credentials as Record<string, unknown> | undefined;
+        const rawIdentifier = rawCredentials?.identifier ?? rawCredentials?.email;
+        const rawPassword = rawCredentials?.password;
+        if (typeof rawIdentifier !== "string" || typeof rawPassword !== "string") {
           return null;
         }
 
-        const email = credentials.email as string;
-        const password = credentials.password as string;
+        const identifier = rawIdentifier.trim().toLowerCase();
+        const password = rawPassword;
 
-        const user = await prisma.user.findUnique({
-          where: { email },
-        });
+        const user = identifier.includes("@")
+          ? await prisma.user.findUnique({ where: { email: identifier } })
+          : await prisma.user.findFirst({ where: { name: identifier } });
 
         if (!user || !user.passwordHash) {
           return null;

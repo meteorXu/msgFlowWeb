@@ -25,6 +25,41 @@ interface ParsedChatId {
   chat_group_name?: string;
 }
 
+const CHANNEL_ICON_OPTIONS = [
+  "📢",
+  "📰",
+  "📊",
+  "📈",
+  "📉",
+  "💹",
+  "🏦",
+  "🏛️",
+  "🧠",
+  "🔎",
+  "📌",
+  "⭐",
+  "🔥",
+  "⚡",
+  "🎯",
+  "💡",
+  "🧾",
+  "📑",
+  "📚",
+  "🎙️",
+  "🎧",
+  "🔊",
+  "📺",
+  "🌏",
+  "🧭",
+  "🧪",
+  "🤖",
+  "💬",
+  "🛎️",
+  "🔔",
+  "📦",
+  "🚀",
+];
+
 function parseChatIds(chatIdsStr: string): ParsedChatId[] {
   try {
     const parsed = JSON.parse(chatIdsStr);
@@ -226,17 +261,39 @@ export default function AdminChannelsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="icon" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
-                  图标 · Icon (emoji)
+                  图标 · Icon
                 </Label>
-                <Input
-                  id="icon"
-                  name="icon"
-                  autoComplete="off"
-                  value={formData.icon}
-                  onChange={(e) => setFormData({ ...formData, icon: e.target.value })}
-                  placeholder="📢"
-                  className="h-11 sm:h-8 md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
-                />
+                <div className="flex items-center gap-2">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center border border-ink/20 bg-paper-tint text-2xl sm:h-8 sm:w-8 sm:text-xl">
+                    {formData.icon || "📢"}
+                  </div>
+                  <Input
+                    id="icon"
+                    name="icon"
+                    autoComplete="off"
+                    value={formData.icon}
+                    onChange={(e) => setFormData({ ...formData, icon: e.target.value })}
+                    placeholder="自定义 emoji"
+                    className="h-11 rounded-none border-ink/20 md:text-sm sm:h-8 focus-visible:border-ink"
+                  />
+                </div>
+                <div className="grid grid-cols-8 gap-1 sm:grid-cols-12">
+                  {CHANNEL_ICON_OPTIONS.map((icon) => (
+                    <button
+                      key={icon}
+                      type="button"
+                      onClick={() => setFormData({ ...formData, icon })}
+                      aria-label={`选择图标 ${icon}`}
+                      className={`flex h-9 items-center justify-center border text-lg transition-colors hover:border-ink hover:bg-paper-tint ${
+                        formData.icon === icon
+                          ? "border-ink bg-ink text-paper"
+                          : "border-ink/15 bg-paper text-ink"
+                      }`}
+                    >
+                      {icon}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
             <div className="space-y-1.5">

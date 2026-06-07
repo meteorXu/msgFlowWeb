@@ -45,7 +45,7 @@ export default function AdminUsersPage() {
         setUsers(data);
       }
     } catch (error) {
-      console.error("获取贵宾客户失败:", error);
+      console.error("获取用户失败:", error);
     } finally {
       setLoading(false);
     }
@@ -120,8 +120,8 @@ export default function AdminUsersPage() {
   async function handleToggleActive(user: User) {
     const next = !user.isActive;
     const confirmMsg = next
-      ? "确定要启用该贵宾客户？"
-      : "确定要停用该贵宾客户？停用后该客户将在 1 分钟内被强制下线。";
+      ? "确定要启用该用户？"
+      : "确定要停用该用户？停用后该用户将在 1 分钟内被强制下线。";
     if (!confirm(confirmMsg)) return;
 
     try {
@@ -158,18 +158,18 @@ export default function AdminUsersPage() {
         <div className="flex items-baseline gap-2 mb-2">
           <span className="font-display italic text-ft-red text-lg font-black leading-none">§</span>
           <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
-            贵宾客户管理
+            用户管理
           </h1>
         </div>
         <p className="font-serif-cn text-sm text-ink-mute mt-2">
-          共 {users.length} 位贵宾客户 · {users.reduce((sum, u) => sum + u.subscriptions.length, 0)} 订阅总数
+          共 {users.length} 位用户 · {users.reduce((sum, u) => sum + u.subscriptions.length, 0)} 订阅总数
         </p>
       </header>
 
       {users.length === 0 ? (
         <div className="border border-ink py-16 text-center">
-          <p className="font-display italic text-3xl text-ink-mute mb-2">No VIP Clients</p>
-          <p className="font-serif-cn text-sm text-ink-mute">还没有贵宾客户注册</p>
+          <p className="font-display italic text-3xl text-ink-mute mb-2">No Users</p>
+          <p className="font-serif-cn text-sm text-ink-mute">还没有用户注册</p>
         </div>
       ) : (
         <div className="border-t border-ink">
@@ -196,7 +196,7 @@ export default function AdminUsersPage() {
                         {user.isVip && user.isActive && (
                           <span className="font-mono text-[10px] uppercase tracking-widest text-emerald-700 border border-emerald-600/50 bg-emerald-50 px-1.5 py-0.5 flex-shrink-0 inline-flex items-center gap-1">
                             <ShieldCheck className="w-2.5 h-2.5" />
-                            VIP
+                            智库权限
                           </span>
                         )}
                       </div>
@@ -213,7 +213,7 @@ export default function AdminUsersPage() {
                             ? "border-ink/30 text-ink-mute hover:border-ft-red hover:text-ft-red"
                             : "border-ft-red/40 bg-ft-red/10 text-ft-red hover:bg-ft-red hover:text-paper hover:border-ft-red"
                         }`}
-                        title={user.isActive ? "停用该贵宾客户" : "启用该贵宾客户"}
+                        title={user.isActive ? "停用该用户" : "启用该用户"}
                       >
                         <Power className="w-4 h-4" />
                       </button>
@@ -312,10 +312,10 @@ export default function AdminUsersPage() {
 
       <footer className="mt-12 pt-4 border-t border-ink flex items-baseline justify-between">
         <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
-          © 编辑部 · VIP Clients
+          © 编辑部 · Users
         </p>
         <p className="font-display italic text-xs text-ink-mute">
-          Every VIP client counts.
+          Every user counts.
         </p>
       </footer>
     </div>
