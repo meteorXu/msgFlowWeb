@@ -15,6 +15,7 @@ const STOPWORDS = new Set([
   "其实", "可能", "应该", "已经", "需要", "必须", "只能", "只要", "只有",
   // Vague-intent words excluded per product decision
   "竞价", "仓位", "持仓",
+  "放量", "筹码", "支撑", "退市", "压力", "轮动",
 ]);
 
 // Channels to exclude from word cloud calculation entirely
