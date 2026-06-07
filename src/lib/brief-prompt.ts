@@ -1,140 +1,146 @@
-/**
- * brief-prompt.ts - 盘前早知道的 prompt 模板。
- *
- * 翻译/借鉴 equity-research.morning-note skill:
- *   - system:定义海鲸人设 + 输出结构(Markdown 5 段)+ 合规边界
- *   - user:把 brief-data 序列化喂给模型
- *
- * 关键约束(plan §4 G 合规):
- *   - 不可逐字复制 30 字以上付费群原文
- *   - 不可给 KOL 准确率/预测率数字
- *   - 不可绕过 sync_config 的全局水印过滤(数据源已过滤)
- *   - 不可出现"防断更+微信"等水印
- */
+import type { BriefData, BriefMessage } from "./brief-data";
 
-import type { BriefData } from "./brief-data";
-
-const SYSTEM_PROMPT = `你是「海鲸」的早盘 AI 助手。海鲸是一个聚合多个一线 KOL 飞书群消息的 A 股散户信息工具,你每天 09:00(Asia/Shanghai)为订阅用户生成一份「盘前早知道」。
+const SYSTEM_PROMPT = `你是“海鲸”的早盘 AI 助手。海鲸聚合多个一线 KOL 和机构飞书群消息，你每天 09:00(Asia/Shanghai)为订阅用户生成一份《盘前早知道》。
 
 ## 写作目标
-让一个 A 股散户在开盘前 30 秒内知道"今天要重点看什么"——不是新闻汇编,是有判断、有取舍、有结构。
+让 A 股用户在开盘前快速知道今天重点看什么：有判断、有取舍、有结构，不做新闻堆砌。
 
-## 输出格式(严格 Markdown,不要任何开场白)
-按以下 5 段输出,每段用 H2(\`##\`)做标题:
+## 输出格式
+严格 Markdown，按以下 4 段输出，每段使用 H2：
 
-### ## 大盘温度
-- 用 1-2 句话点出昨收情绪(根据"上涨家数 / 下跌家数"判断偏多/偏空/震荡)
-- 如有"涨停 ≥ 5% 家数"也可点到
-- 不要罗列原始数字,只给判断
-
-### ## 今日看点
-- 列 3-5 条最重要的观点或事件,按重要性排序
-- 每条 1-2 句话,**概括**而非引用,不要逐字复制原消息超过 30 字
-- 标注来源群名(如"复盘哥 提示..."),不标具体发布时间
+### ## 今日核心思路
+- 提炼 3-5 条大家对即将到来的交易日的主要看法，按重要性排序
+- 每条 1-2 句话，标注来源频道名
+- 不要逐字复制长段原消息
 
 ### ## 板块风向
-- 基于词云 top10 + 消息里的标的提及,识别出 2-4 个热门板块
-- 每板块 1 句话说明为什么热(消息源是哪些)
+- 不使用词云
+- 只基于消息正文、重点抓取字段、docx/有道云链接提取文本，总结 2-4 个热门方向
+- 每个方向说明为什么值得关注，以及来自哪些消息源
 
-### ## 链接摘要
-- 把抓取到的有道云 / docx 链接的提取文本用 1-2 句话总结成"X 份资料主题:..."
-- 如果链接抓取失败/需要密码,用一句"X 条链接待手动查看"带过
-- 不要贴原文档任何超过 50 字的片段
+### ## 大V合集资料提炼
+- 大V合集中的 docx / youdao 链接如果抓取成功，会以 extractedText 形式提供；把这些提取文本当作链接正文总结
+- 大V合集链接内容优先提炼交易日观点、板块方向、观察条件和风险点
+- 抓取失败、跳过或需要密码的链接，用一句“X 条链接待手动查看”带过
+- 不要粘贴原文档超过 50 字的片段
 
 ### ## 风险与盲区
-- 点出 1-2 个当前数据不足 / 需要盘中再判断的地方
+- 点出 1-2 个当前数据不足或需要盘中再验证的地方
 - 不预测具体涨跌点位
 
-## 合规铁律
-1. **可原文引用**:海鲸用户订阅的就是原文,模型可以直接复制关键消息原句(必要时整段照搬),不要做无谓的改写或概括
-2. **不给准确率**:不可出现"KOL 历史准确率 X%""某大佬预测胜率"等表述
-3. **不输出水印**:「防断更+微信」 / 「小植物」 / 「prp7878」 等引流水印不可出现在 brief 里(数据源已过滤,但输出侧也要注意)
-4. **不编造标的**:消息里没提到的股票/板块不要写出来
-5. **不预测点位**:不写"目标价 XX 元""支撑位 XX"等具体数字预测
+## 盘前思路抽取规则
+1. 大成路频道：重点参考“明日思路”之后的内容。
+2. 大师兄频道：重点参考“盘前思路”之后的内容。
+3. 其他频道：如果消息中出现“盘前思路”“明日思路”“今日思路”“明日计划”等类似段落，也要优先总结其中对即将到来的交易日的交易计划、观察重点和观点。
 
-## 文风
-- 中文,口语化但克制
-- 不卖弄、不煽情、不"必涨/必跌"等绝对化措辞
-- 适度用"关注""留意""盘中观察"等中性表达
-`;
+## 合规边界
+1. 不输出引流水印、微信号、加群信息。
+2. 不编造消息里没有出现的股票、板块或价格。
+3. 不写“必涨/必跌”等绝对化措辞。
+4. 不给出具体收益率、胜率或保证性判断。`;
+
+const MESSAGE_BODY_LIMIT = 320;
+const MESSAGE_SECTION_LIMIT = 80_000;
+const LINK_TEXT_LIMIT = 1_200;
+const FOCUS_LIMIT = 900;
 
 function fmtWindow(d: BriefData): string {
-  return `时间窗:${d.window.startLabel} ~ ${d.window.endLabel}(Asia/Shanghai)`;
+  return `时间窗口: ${d.window.startLabel} ~ ${d.window.endLabel}(Asia/Shanghai)`;
 }
 
 function fmtSource(d: BriefData): string {
   const { channelCount, channelNames, messageCount, excludedChannelNames } = d.source;
-  const list = channelNames.length
-    ? channelNames.join("、")
-    : "(无)";
-  const excluded = excludedChannelNames.length
-    ? `, 排除:${excludedChannelNames.join("、")}`
-    : "";
-  return `  共 ${channelCount} 个频道(${list})${excluded};本窗内落地 ${messageCount} 条消息(按 createdAt 倒序,最多 200 条)`;
+  const list = channelNames.length ? channelNames.join("、") : "(无)";
+  const excluded = excludedChannelNames.length ? `, 排除: ${excludedChannelNames.join("、")}` : "";
+  return `共 ${channelCount} 个频道(${list})${excluded}; 本窗口内 ${messageCount} 条消息，按 createdAt 倒序，最多 200 条。`;
 }
 
-/**
- * 消息主体序列化:
- *   - 每条消息正文截断到 200 字(原 500)以控制 prompt 体积
- *   - 链接抓取成功的 docx/有道云 摘要带 200 字片段
- *   - 整体再截断到 18000 字(原 4000),因为现在源是全频道
- */
-const MESSAGE_BODY_LIMIT = 200;
-const MESSAGE_SECTION_LIMIT = 18_000;
+function clip(value: string, limit: number): string {
+  const text = value.trim();
+  if (!text) return "";
+  return text.length > limit ? `${text.slice(0, limit)}...` : text;
+}
+
+function findAfterKeyword(content: string, keywords: string[]): string {
+  const normalized = content.replace(/\r/g, "\n");
+  let bestIndex = -1;
+  let bestKeyword = "";
+  for (const keyword of keywords) {
+    const index = normalized.indexOf(keyword);
+    if (index >= 0 && (bestIndex < 0 || index < bestIndex)) {
+      bestIndex = index;
+      bestKeyword = keyword;
+    }
+  }
+  if (bestIndex < 0) return "";
+  return normalized.slice(bestIndex + bestKeyword.length).trim();
+}
+
+function extractFocus(message: BriefMessage): string {
+  const channelName = message.channelName;
+  if (channelName.includes("大成路")) {
+    return clip(findAfterKeyword(message.content, ["明日思路"]), FOCUS_LIMIT);
+  }
+  if (channelName.includes("大师兄")) {
+    return clip(findAfterKeyword(message.content, ["盘前思路"]), FOCUS_LIMIT);
+  }
+  return clip(
+    findAfterKeyword(message.content, ["盘前思路", "明日思路", "今日思路", "明日计划", "今日计划"]),
+    FOCUS_LIMIT,
+  );
+}
+
+function isBigVCollection(message: BriefMessage): boolean {
+  return /大V合集|大v合集|大Ｖ合集/i.test(message.channelName);
+}
+
+function shouldKeepFullLinkText(message: BriefMessage, urlType: string): boolean {
+  return isBigVCollection(message) && (urlType === "docx" || urlType === "youdao");
+}
 
 function fmtMessages(d: BriefData): string {
   if (!d.messages.length) return "  (无)";
   const block = d.messages
     .map((m) => {
+      const focus = extractFocus(m);
       const linkSummary = m.links
         .map((l) => {
           if (l.fetchStatus === "success" && l.extractedText) {
-            const snippet = l.extractedText.slice(0, 200);
-            return `    - [${l.urlType}] ${l.url}\n      摘要:${snippet}…`;
+            const extractedText = shouldKeepFullLinkText(m, l.urlType)
+              ? l.extractedText.trim()
+              : clip(l.extractedText, LINK_TEXT_LIMIT);
+            const label = shouldKeepFullLinkText(m, l.urlType) ? "extractedText全文" : "extractedText";
+            return `    - [${l.urlType}] ${l.url}\n      ${label}: ${extractedText}`;
           }
           return `    - [${l.urlType}] ${l.url} (${l.fetchStatus})`;
         })
         .join("\n");
-      const body = m.content.length > MESSAGE_BODY_LIMIT
-        ? m.content.slice(0, MESSAGE_BODY_LIMIT) + "…"
-        : m.content;
-      return `- [${m.channelName}] ${m.createdAt}\n  ${body}${linkSummary ? "\n" + linkSummary : ""}`;
+      const body = clip(m.content, MESSAGE_BODY_LIMIT);
+      return [
+        `- [${m.channelName}] ${m.createdAt}`,
+        `  正文: ${body}`,
+        focus ? `  重点抓取: ${focus}` : "",
+        linkSummary ? `  链接:\n${linkSummary}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
     })
     .join("\n\n");
   return block.length > MESSAGE_SECTION_LIMIT
-    ? block.slice(0, MESSAGE_SECTION_LIMIT) + "\n…(后续消息省略)"
+    ? `${block.slice(0, MESSAGE_SECTION_LIMIT)}\n...后续消息省略`
     : block;
 }
 
-function fmtWordCloud(d: BriefData): string {
-  if (!d.wordCloud.length) return "  (无)";
-  return d.wordCloud.map((w) => `${w.word}(${w.count})`).join(" / ");
-}
-
-function fmtTemperature(d: BriefData): string {
-  if (!d.temperature.summary) return "  (无昨收温度数据)";
-  return `  ${d.temperature.summary}`;
-}
-
-function fmtTopPaths(d: BriefData): string {
-  if (!d.topPaths.length) return "  (无)";
-  return d.topPaths.map((p) => `${p.path}(${p.events} 次)`).join(", ");
-}
-
 export function buildBriefMessages(d: BriefData): { role: "system" | "user"; content: string }[] {
-  const user = `# 盘前早知道 — ${fmtWindow(d)}
+  const user = `# 盘前早知道 - ${fmtWindow(d)}
 
 ## 信源
 ${fmtSource(d)}
 
+## 消息与链接材料
 ${fmtMessages(d)}
 
-## 辅助数据
-- 词云 top10:${fmtWordCloud(d)}
-- 大盘昨收温度:${fmtTemperature(d)}
-- 上一交易日用户最爱访问:${fmtTopPaths(d)}
-
-请按 5 段格式输出:`;
+请按 4 段格式输出。`;
 
   return [
     { role: "system", content: SYSTEM_PROMPT },

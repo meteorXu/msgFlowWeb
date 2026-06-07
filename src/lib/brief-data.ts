@@ -274,12 +274,6 @@ export async function gatherBriefData(
     ? await fetchMessagesWithLinks(includeIds, window.startIso, window.endIso, BRIEF_MESSAGE_LIMIT)
     : [];
 
-  const [wordCloud, temperature, topPaths] = await Promise.all([
-    fetchWordCloud(),
-    fetchTemperature(),
-    fetchTopPaths(now),
-  ]);
-
   return {
     window,
     source: {
@@ -289,8 +283,8 @@ export async function gatherBriefData(
       excludedChannelNames: excludedHits,
     },
     messages,
-    wordCloud,
-    temperature,
-    topPaths,
+    wordCloud: [],
+    temperature: { raw: null, summary: null },
+    topPaths: [],
   };
 }
