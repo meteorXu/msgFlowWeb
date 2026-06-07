@@ -16,7 +16,7 @@ const DEFAULT_PRIMARY_ENDPOINT = "https://api.minimaxi.com/v1/text/chatcompletio
 const DEFAULT_PRIMARY_MODEL = "MiniMax-Text-01";
 
 const DEFAULT_FALLBACK_PROVIDER = "openai" as const;
-const DEFAULT_FALLBACK_ENDPOINT = "https://anytokens.cc";
+const DEFAULT_FALLBACK_ENDPOINT = "https://new.sharedchat.cc/codex/v1/responses";
 const DEFAULT_FALLBACK_MODEL = "gpt-5.5";
 
 // ---- 超时 / 费用 ----
@@ -87,6 +87,11 @@ function normalizeEndpoint(endpoint: string): string {
   return endpoint.trim().replace(/\/+$/, "");
 }
 
+function normalizeFallbackEndpoint(endpoint: string | null): string {
+  const normalized = normalizeEndpoint(endpoint || DEFAULT_FALLBACK_ENDPOINT);
+  return normalized === "https://anytokens.cc" ? DEFAULT_FALLBACK_ENDPOINT : normalized;
+}
+
 function isForbiddenEndpoint(endpoint: string): boolean {
   const normalized = endpoint.toLowerCase();
   return normalized.includes("baidubce.com") || normalized.includes("/anthropic/coding/");
@@ -154,9 +159,7 @@ function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | n
   if (provider === "minimax") {
     return {
       provider,
-      endpoint: normalizeEndpoint(
-        envStr("LLM_FALLBACK_ENDPOINT") ?? DEFAULT_FALLBACK_ENDPOINT,
-      ),
+      endpoint: normalizeFallbackEndpoint(envStr("LLM_FALLBACK_ENDPOINT")),
       model: envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_FALLBACK_MODEL,
       apiKey: envStr("LLM_FALLBACK_API_KEY")
         ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY"])
@@ -167,9 +170,7 @@ function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | n
   if (provider === "anthropic") {
     return {
       provider,
-      endpoint: normalizeEndpoint(
-        envStr("LLM_FALLBACK_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
-      ),
+      endpoint: normalizeFallbackEndpoint(envStr("LLM_FALLBACK_ENDPOINT")),
       model: envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
       apiKey: envStr("LLM_FALLBACK_API_KEY") ?? "",
     };
@@ -178,9 +179,7 @@ function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | n
   // openai
   return {
     provider: "openai",
-    endpoint: normalizeEndpoint(
-      envStr("LLM_FALLBACK_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
-    ),
+    endpoint: normalizeFallbackEndpoint(envStr("LLM_FALLBACK_ENDPOINT")),
     model: envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
     apiKey: envStr("LLM_FALLBACK_API_KEY") ?? envStr("OPENAI_API_KEY") ?? "",
   };
@@ -224,6 +223,27 @@ function buildMinimaxBody(
   };
 }
 
+function isResponsesEndpoint(endpoint: string): boolean {
+  return endpoint.toLowerCase().endsWith("/responses");
+}
+
+function buildOpenAIResponsesBody(
+  model: string,
+  messages: LLMMessage[],
+  maxTokens: number,
+  temperature: number,
+) {
+  return {
+    model,
+    input: messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+    })),
+    max_output_tokens: maxTokens,
+    temperature,
+  };
+}
+
 // ---- response parsers ----
 
 function parseAnthropicResponse(data: Record<string, unknown>): {
@@ -262,6 +282,44 @@ function parseMinimaxResponse(data: Record<string, unknown>): {
     content: text,
     inputTokens: Number(usage.total_tokens ?? usage.prompt_tokens ?? 0),
     outputTokens: Number(usage.completion_tokens ?? 0),
+  };
+}
+
+function parseOpenAIResponse(data: Record<string, unknown>): {
+  content: string;
+  inputTokens: number;
+  outputTokens: number;
+} {
+  if (typeof data.output_text === "string") {
+    const usage = (data.usage ?? {}) as Record<string, unknown>;
+    return {
+      content: data.output_text,
+      inputTokens: Number(usage.input_tokens ?? 0),
+      outputTokens: Number(usage.output_tokens ?? 0),
+    };
+  }
+
+  const output = Array.isArray(data.output) ? data.output : [];
+  const responsesText = output
+    .flatMap((item: Record<string, unknown>) => Array.isArray(item.content) ? item.content : [])
+    .map((block: Record<string, unknown>) => {
+      if (typeof block.text === "string") return block.text;
+      if (typeof block.output_text === "string") return block.output_text;
+      return "";
+    })
+    .join("");
+  const choices = Array.isArray(data.choices) ? data.choices : [];
+  const chatText = choices
+    .map((c: Record<string, unknown>) => {
+      const msg = c.message as Record<string, unknown> | undefined;
+      return typeof msg?.content === "string" ? msg.content : "";
+    })
+    .join("");
+  const usage = (data.usage ?? {}) as Record<string, unknown>;
+  return {
+    content: responsesText || chatText,
+    inputTokens: Number(usage.input_tokens ?? usage.prompt_tokens ?? 0),
+    outputTokens: Number(usage.output_tokens ?? usage.completion_tokens ?? 0),
   };
 }
 
@@ -380,14 +438,18 @@ async function callProvider(
           buildMinimaxBody(config.model, opts.messages, maxTokens, temperature),
         );
       } else {
-        // openai-compatible (chat completions)
+        // OpenAI-compatible fallback. Supports both Responses API and Chat Completions.
         headers["Authorization"] = `Bearer ${config.apiKey}`;
-        body = JSON.stringify({
-          model: config.model,
-          messages: opts.messages,
-          max_tokens: maxTokens,
-          temperature,
-        });
+        body = JSON.stringify(
+          isResponsesEndpoint(config.endpoint)
+            ? buildOpenAIResponsesBody(config.model, opts.messages, maxTokens, temperature)
+            : {
+                model: config.model,
+                messages: opts.messages,
+                max_tokens: maxTokens,
+                temperature,
+              },
+        );
       }
 
       const res = await fetch(config.endpoint, {
@@ -445,7 +507,9 @@ async function callProvider(
       }
       const parsed = config.provider === "anthropic"
         ? parseAnthropicResponse(data)
-        : parseMinimaxResponse(data);
+        : config.provider === "openai"
+          ? parseOpenAIResponse(data)
+          : parseMinimaxResponse(data);
       if (!parsed.content.trim()) {
         lastErr = "empty LLM content";
         logWarn("llm", "provider_call_empty_content", {
