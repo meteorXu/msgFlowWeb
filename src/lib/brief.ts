@@ -91,6 +91,15 @@ export async function generateTodayBrief(
     };
   }
 
+  if (!llmRes.content.trim()) {
+    return {
+      ok: false,
+      brief: null,
+      error: "LLM 返回内容为空",
+      regenerated: false,
+    };
+  }
+
   return {
     ok: true,
     brief: {

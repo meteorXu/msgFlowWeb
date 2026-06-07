@@ -1,18 +1,39 @@
+/**
+ * llm.ts - 统一 LLM 调用层。
+ *
+ * 架构:
+ *   callLLM(opts) → 自动选 primary provider → 失败时 fallback
+ *
+ * Provider 优先级:
+ *   1. primary:   千帆 Anthropic 兼容 (glm-5.1) — 当前对话模型
+ *   2. fallback:  MiniMax ChatCompletion (MiniMax-Text-01) — 原主模型降级为备用
+ *
+ * 切换方式:
+ *   - 修改下方 DEFAULT_xxx 常量即可全局切换默认模型
+ *   - 环境变量覆盖: LLM_PROVIDER / LLM_ENDPOINT / LLM_MODEL / LLM_API_KEY
+ *   - 备用同理: LLM_FALLBACK_PROVIDER / LLM_FALLBACK_ENDPOINT / LLM_FALLBACK_MODEL / LLM_FALLBACK_API_KEY
+ *   - 单次调用覆盖: callLLM({ provider, endpoint, model, apiKey })
+ */
+
 import { prisma } from "@/lib/db";
 
+// ---- 默认 provider 配置 ----
+
+const DEFAULT_PRIMARY_PROVIDER = "anthropic" as const;
+const DEFAULT_PRIMARY_ENDPOINT = "https://qianfan.baidubce.com/anthropic/coding/v1/messages";
+const DEFAULT_PRIMARY_MODEL = "glm-5.1";
+
+const DEFAULT_FALLBACK_PROVIDER = "minimax" as const;
+const DEFAULT_FALLBACK_ENDPOINT = "https://api.minimaxi.com/v1/text/chatcompletion_v2";
+const DEFAULT_FALLBACK_MODEL = "MiniMax-Text-01";
+
+// ---- 超时 / 费用 ----
+
 const DEFAULT_TIMEOUT_MS = 60_000;
-const DEFAULT_MINIMAX_ENDPOINT = "https://api.minimaxi.com/v1/text/chatcompletion_v2";
-const DEFAULT_MINIMAX_MODEL = "MiniMax-Text-01";
-const DEFAULT_OPENAI_ENDPOINT = "https://api.openai.com/v1/responses";
-const DEFAULT_OPENAI_MODEL = "gpt-5.5";
 
-const MINIMAX_KEY_ENV_NAMES = [
-  "MINIMAX_API_KEY",
-  "MiniMax_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-] as const;
+// ---- 类型 ----
 
-type LLMProvider = "minimax" | "openai";
+type LLMProvider = "anthropic" | "minimax" | "openai";
 
 export interface LLMMessage {
   role: "system" | "user" | "assistant";
@@ -23,6 +44,8 @@ export interface CallLLMOptions {
   messages: LLMMessage[];
   model?: string;
   endpoint?: string;
+  apiKey?: string;
+  provider?: LLMProvider;
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
@@ -56,41 +79,9 @@ interface ResolvedProviderConfig {
   endpoint: string;
   model: string;
   apiKey: string;
-  mode?: "openai-responses" | "openai-compatible-chat";
 }
 
-interface OpenAIResponseContentPart {
-  text?: string;
-  content?: string;
-}
-
-interface OpenAIResponseOutputItem {
-  type?: string;
-  content?: OpenAIResponseContentPart[];
-}
-
-interface OpenAIResponsePayload {
-  output_text?: string;
-  output?: OpenAIResponseOutputItem[];
-}
-
-function normalizeEndpoint(endpoint: string): string {
-  return endpoint.trim().replace(/\/+$/, "");
-}
-
-function isOpenAIResponsesEndpoint(endpoint: string): boolean {
-  return normalizeEndpoint(endpoint).endsWith("/responses");
-}
-
-function withDefaultOpenAIPath(endpoint: string, mode: "responses" | "chat"): string {
-  const normalized = normalizeEndpoint(endpoint);
-  if (normalized.endsWith("/responses") || normalized.endsWith("/chat/completions")) {
-    return normalized;
-  }
-  return mode === "responses"
-    ? `${normalized}/v1/responses`
-    : `${normalized}/v1/chat/completions`;
-}
+// ---- env helpers ----
 
 function firstNonEmpty(names: readonly string[]): string | null {
   for (const name of names) {
@@ -100,82 +91,170 @@ function firstNonEmpty(names: readonly string[]): string | null {
   return null;
 }
 
-function parseProvider(value: string | undefined, fallback: LLMProvider): LLMProvider {
-  if (!value) return fallback;
-  return value.trim().toLowerCase() === "openai" ? "openai" : "minimax";
+function normalizeEndpoint(endpoint: string): string {
+  return endpoint.trim().replace(/\/+$/, "");
 }
 
-function getMinimaxApiKey(): string {
-  const key = firstNonEmpty(MINIMAX_KEY_ENV_NAMES);
-  if (key) return key;
-  throw new Error(`MiniMax API key not set. Set one of: ${MINIMAX_KEY_ENV_NAMES.join(", ")}`);
-}
+// ---- provider config resolution ----
 
-function getOpenAIApiKey(): string {
-  const key = process.env.OPENAI_API_KEY?.trim();
-  if (key) return key;
-  throw new Error("OpenAI API key not set. Set OPENAI_API_KEY.");
-}
+function resolvePrimaryConfig(opts: CallLLMOptions): ResolvedProviderConfig {
+  const provider = (opts.provider
+    ?? process.env.LLM_PROVIDER?.trim().toLowerCase()
+    ?? DEFAULT_PRIMARY_PROVIDER) as LLMProvider;
 
-function resolveProviderConfig(kind: "primary" | "fallback", opts: CallLLMOptions): ResolvedProviderConfig | null {
-  if (kind === "primary") {
-    const provider = parseProvider(process.env.LLM_PROVIDER, "minimax");
-    if (provider === "openai") {
-      return {
-        provider,
-        endpoint: withDefaultOpenAIPath(
-          opts.endpoint ?? process.env.LLM_ENDPOINT ?? DEFAULT_OPENAI_ENDPOINT,
-          "responses",
-        ),
-        model: opts.model ?? process.env.LLM_MODEL ?? DEFAULT_OPENAI_MODEL,
-        apiKey: getOpenAIApiKey(),
-        mode: isOpenAIResponsesEndpoint(
-          withDefaultOpenAIPath(
-            opts.endpoint ?? process.env.LLM_ENDPOINT ?? DEFAULT_OPENAI_ENDPOINT,
-            "responses",
-          ),
-        )
-          ? "openai-responses"
-          : "openai-compatible-chat",
-      };
-    }
+  if (provider === "anthropic") {
     return {
       provider,
-      endpoint: normalizeEndpoint(opts.endpoint ?? process.env.LLM_ENDPOINT ?? DEFAULT_MINIMAX_ENDPOINT),
-      model: opts.model ?? process.env.LLM_MODEL ?? DEFAULT_MINIMAX_MODEL,
-      apiKey: getMinimaxApiKey(),
-    };
-  }
-
-  const fallbackProviderEnv = process.env.LLM_FALLBACK_PROVIDER?.trim();
-  if (!fallbackProviderEnv) return null;
-  const provider = parseProvider(fallbackProviderEnv, "openai");
-  if (provider === "openai") {
-    return {
-      provider,
-      endpoint: withDefaultOpenAIPath(
-        process.env.LLM_FALLBACK_ENDPOINT?.trim() || DEFAULT_OPENAI_ENDPOINT,
-        "responses",
+      endpoint: normalizeEndpoint(
+        opts.endpoint ?? process.env.LLM_ENDPOINT?.trim() ?? DEFAULT_PRIMARY_ENDPOINT,
       ),
-      model: process.env.LLM_FALLBACK_MODEL?.trim() || DEFAULT_OPENAI_MODEL,
-      apiKey: getOpenAIApiKey(),
-      mode: isOpenAIResponsesEndpoint(
-        withDefaultOpenAIPath(
-          process.env.LLM_FALLBACK_ENDPOINT?.trim() || DEFAULT_OPENAI_ENDPOINT,
-          "responses",
-        ),
-      )
-        ? "openai-responses"
-        : "openai-compatible-chat",
+      model: opts.model ?? process.env.LLM_MODEL?.trim() ?? DEFAULT_PRIMARY_MODEL,
+      apiKey: opts.apiKey ?? process.env.LLM_API_KEY?.trim() ?? process.env.ANTHROPIC_AUTH_TOKEN?.trim() ?? "",
     };
   }
+
+  if (provider === "minimax") {
+    return {
+      provider,
+      endpoint: normalizeEndpoint(
+        opts.endpoint ?? process.env.LLM_ENDPOINT?.trim() ?? DEFAULT_FALLBACK_ENDPOINT,
+      ),
+      model: opts.model ?? process.env.LLM_MODEL?.trim() ?? DEFAULT_FALLBACK_MODEL,
+      apiKey: opts.apiKey ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) ?? "",
+    };
+  }
+
+  // openai or any other — treat as openai-compatible
   return {
-    provider,
-    endpoint: normalizeEndpoint(process.env.LLM_FALLBACK_ENDPOINT?.trim() || DEFAULT_MINIMAX_ENDPOINT),
-    model: process.env.LLM_FALLBACK_MODEL?.trim() || DEFAULT_MINIMAX_MODEL,
-    apiKey: getMinimaxApiKey(),
+    provider: "openai",
+    endpoint: normalizeEndpoint(
+      opts.endpoint ?? process.env.LLM_ENDPOINT?.trim() ?? DEFAULT_PRIMARY_ENDPOINT,
+    ),
+    model: opts.model ?? process.env.LLM_MODEL?.trim() ?? DEFAULT_PRIMARY_MODEL,
+    apiKey: opts.apiKey ?? process.env.LLM_API_KEY?.trim() ?? process.env.OPENAI_API_KEY?.trim() ?? "",
   };
 }
+
+function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | null {
+  const envProvider = process.env.LLM_FALLBACK_PROVIDER?.trim().toLowerCase();
+  // No fallback if explicitly disabled
+  if (envProvider === "none" || envProvider === "off") return null;
+
+  const provider = (envProvider || DEFAULT_FALLBACK_PROVIDER) as LLMProvider;
+
+  if (provider === "minimax") {
+    return {
+      provider,
+      endpoint: normalizeEndpoint(
+        process.env.LLM_FALLBACK_ENDPOINT?.trim() || DEFAULT_FALLBACK_ENDPOINT,
+      ),
+      model: process.env.LLM_FALLBACK_MODEL?.trim() || DEFAULT_FALLBACK_MODEL,
+      apiKey: process.env.LLM_FALLBACK_API_KEY?.trim()
+        ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
+        ?? "",
+    };
+  }
+
+  if (provider === "anthropic") {
+    return {
+      provider,
+      endpoint: normalizeEndpoint(
+        process.env.LLM_FALLBACK_ENDPOINT?.trim() || DEFAULT_PRIMARY_ENDPOINT,
+      ),
+      model: process.env.LLM_FALLBACK_MODEL?.trim() || DEFAULT_PRIMARY_MODEL,
+      apiKey: process.env.LLM_FALLBACK_API_KEY?.trim() ?? process.env.ANTHROPIC_AUTH_TOKEN?.trim() ?? "",
+    };
+  }
+
+  // openai
+  return {
+    provider: "openai",
+    endpoint: normalizeEndpoint(
+      process.env.LLM_FALLBACK_ENDPOINT?.trim() || DEFAULT_PRIMARY_ENDPOINT,
+    ),
+    model: process.env.LLM_FALLBACK_MODEL?.trim() || DEFAULT_PRIMARY_MODEL,
+    apiKey: process.env.LLM_FALLBACK_API_KEY?.trim() ?? process.env.OPENAI_API_KEY?.trim() ?? "",
+  };
+}
+
+// ---- request body builders ----
+
+function buildAnthropicBody(
+  model: string,
+  messages: LLMMessage[],
+  maxTokens: number,
+  temperature: number,
+) {
+  // Anthropic Messages API: system goes in top-level field, user/assistant in messages
+  const system = messages.find((m) => m.role === "system")?.content ?? "";
+  const chatMessages = messages
+    .filter((m) => m.role !== "system")
+    .map((m) => ({ role: m.role, content: m.content }));
+
+  return {
+    model,
+    max_tokens: maxTokens,
+    temperature,
+    ...(system ? { system } : {}),
+    messages: chatMessages,
+  };
+}
+
+function buildMinimaxBody(
+  model: string,
+  messages: LLMMessage[],
+  maxTokens: number,
+  temperature: number,
+) {
+  return {
+    model,
+    messages,
+    max_tokens: maxTokens,
+    temperature,
+  };
+}
+
+// ---- response parsers ----
+
+function parseAnthropicResponse(data: Record<string, unknown>): {
+  content: string;
+  inputTokens: number;
+  outputTokens: number;
+} {
+  const blocks = Array.isArray(data.content) ? data.content : [];
+  const text = blocks
+    .filter((b: Record<string, unknown>) => b.type === "text")
+    .map((b: Record<string, unknown>) => (typeof b.text === "string" ? b.text : ""))
+    .join("");
+  const usage = (data.usage ?? {}) as Record<string, unknown>;
+  return {
+    content: text,
+    inputTokens: Number(usage.input_tokens ?? 0),
+    outputTokens: Number(usage.output_tokens ?? 0),
+  };
+}
+
+function parseMinimaxResponse(data: Record<string, unknown>): {
+  content: string;
+  inputTokens: number;
+  outputTokens: number;
+} {
+  const choices = Array.isArray(data.choices) ? data.choices : [];
+  const text = choices
+    .map((c: Record<string, unknown>) => {
+      const msg = c.message as Record<string, unknown> | undefined;
+      return typeof msg?.content === "string" ? msg.content : "";
+    })
+    .join("");
+  const usage = (data.usage ?? {}) as Record<string, unknown>;
+  return {
+    content: text,
+    inputTokens: Number(usage.total_tokens ?? usage.prompt_tokens ?? 0),
+    outputTokens: Number(usage.completion_tokens ?? 0),
+  };
+}
+
+// ---- cost estimation ----
 
 function estimateCost(provider: LLMProvider, inputTokens: number, outputTokens: number): number {
   if (provider === "minimax") {
@@ -185,6 +264,8 @@ function estimateCost(provider: LLMProvider, inputTokens: number, outputTokens: 
   }
   return 0;
 }
+
+// ---- usage recording ----
 
 async function recordUsage(
   model: string,
@@ -208,93 +289,22 @@ async function recordUsage(
   }
 }
 
+// ---- fallback decision ----
+
 function shouldFallback(error: string): boolean {
-  const normalized = error.toLowerCase();
+  const n = error.toLowerCase();
   return (
-    normalized.includes("http 429") ||
-    normalized.includes("quota") ||
-    normalized.includes("insufficient") ||
-    normalized.includes("rate limit") ||
-    normalized.includes("余额") ||
-    normalized.includes("超限") ||
-    normalized.includes("timeout")
+    n.includes("http 429") ||
+    n.includes("quota") ||
+    n.includes("insufficient") ||
+    n.includes("rate limit") ||
+    n.includes("余额") ||
+    n.includes("超限") ||
+    n.includes("timeout")
   );
 }
 
-function buildRequestBody(
-  provider: LLMProvider,
-  model: string,
-  messages: LLMMessage[],
-  maxTokens: number,
-  temperature: number,
-  mode?: ResolvedProviderConfig["mode"],
-) {
-  if (provider === "openai") {
-    if (mode === "openai-compatible-chat") {
-      return {
-        model,
-        messages,
-        max_tokens: maxTokens,
-        temperature,
-      };
-    }
-
-    return {
-      model,
-      input: messages.map((message) => ({
-        role: message.role === "system" ? "developer" : message.role,
-        content: [
-          {
-            type: "input_text",
-            text: message.content,
-          },
-        ],
-      })),
-      max_output_tokens: maxTokens,
-      temperature,
-    };
-  }
-
-  return {
-    model,
-    messages,
-    max_tokens: maxTokens,
-    temperature,
-  };
-}
-
-function extractTextContent(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((item) => {
-        if (typeof item === "string") return item;
-        if (item && typeof item === "object" && "text" in item && typeof item.text === "string") {
-          return item.text;
-        }
-        return "";
-      })
-      .join("");
-  }
-  return JSON.stringify(content ?? "");
-}
-
-function extractResponseOutputText(data: OpenAIResponsePayload): string {
-  if (typeof data?.output_text === "string" && data.output_text.length > 0) {
-    return data.output_text;
-  }
-
-  const output = Array.isArray(data?.output) ? data.output : [];
-  return output
-    .filter((item) => item?.type === "message")
-    .flatMap((item) => (Array.isArray(item.content) ? item.content : []))
-    .map((part) => {
-      if (typeof part?.text === "string") return part.text;
-      if (typeof part?.content === "string") return part.content;
-      return "";
-    })
-    .join("");
-}
+// ---- single provider call (with 1 retry on 5xx) ----
 
 async function callProvider(
   config: ResolvedProviderConfig,
@@ -310,22 +320,42 @@ async function callProvider(
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      let body: string;
+
+      if (config.provider === "anthropic") {
+        headers["x-api-key"] = config.apiKey;
+        headers["anthropic-version"] = "2023-06-01";
+        body = JSON.stringify(
+          buildAnthropicBody(config.model, opts.messages, maxTokens, temperature),
+        );
+      } else if (config.provider === "minimax") {
+        headers["Authorization"] = `Bearer ${config.apiKey}`;
+        body = JSON.stringify(
+          buildMinimaxBody(config.model, opts.messages, maxTokens, temperature),
+        );
+      } else {
+        // openai-compatible (chat completions)
+        headers["Authorization"] = `Bearer ${config.apiKey}`;
+        body = JSON.stringify({
+          model: config.model,
+          messages: opts.messages,
+          max_tokens: maxTokens,
+          temperature,
+        });
+      }
+
       const res = await fetch(config.endpoint, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${config.apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(
-          buildRequestBody(config.provider, config.model, opts.messages, maxTokens, temperature, config.mode),
-        ),
+        headers,
+        body,
         signal: ctrl.signal,
       });
       clearTimeout(timer);
 
       if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        lastErr = `HTTP ${res.status}: ${body.slice(0, 400)}`;
+        const respBody = await res.text().catch(() => "");
+        lastErr = `HTTP ${res.status}: ${respBody.slice(0, 400)}`;
         if (res.status >= 500 && attempt === 0) continue;
         return {
           ok: false,
@@ -336,29 +366,25 @@ async function callProvider(
         };
       }
 
-      const data = await res.json();
-      const content = config.provider === "openai" && config.mode === "openai-responses"
-        ? extractResponseOutputText(data)
-        : extractTextContent(data?.choices?.[0]?.message?.content ?? "");
-      const usage = data?.usage ?? {};
-      const inputTokens = Number(usage.prompt_tokens ?? usage.input_tokens ?? 0);
-      const outputTokens = Number(usage.completion_tokens ?? usage.output_tokens ?? 0);
-      const cost = estimateCost(config.provider, inputTokens, outputTokens);
+      const data = await res.json() as Record<string, unknown>;
+      const parsed = config.provider === "anthropic"
+        ? parseAnthropicResponse(data)
+        : parseMinimaxResponse(data);
 
       await recordUsage(
         `${config.provider}:${config.model}`,
-        inputTokens,
-        outputTokens,
-        cost,
+        parsed.inputTokens,
+        parsed.outputTokens,
+        estimateCost(config.provider, parsed.inputTokens, parsed.outputTokens),
         opts.channelId,
       );
 
       return {
         ok: true,
-        content,
-        inputTokens,
-        outputTokens,
-        cost,
+        content: parsed.content,
+        inputTokens: parsed.inputTokens,
+        outputTokens: parsed.outputTokens,
+        cost: estimateCost(config.provider, parsed.inputTokens, parsed.outputTokens),
         model: config.model,
         latencyMs: Date.now() - start,
         provider: config.provider,
@@ -381,11 +407,14 @@ async function callProvider(
   };
 }
 
+// ---- public API ----
+
 export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
   let primary: ResolvedProviderConfig | null = null;
   let primaryConfigError: string | null = null;
   try {
-    primary = resolveProviderConfig("primary", opts)!;
+    primary = resolvePrimaryConfig(opts);
+    if (!primary.apiKey) throw new Error("Primary API key not configured");
   } catch (error) {
     primaryConfigError = error instanceof Error ? error.message : String(error);
   }
@@ -396,13 +425,15 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
     if (primaryResult.ok) return primaryResult;
   }
 
+  // Try fallback
   let fallback: ResolvedProviderConfig | null = null;
   try {
-    fallback = resolveProviderConfig("fallback", opts);
+    fallback = resolveFallbackConfig(opts);
   } catch (error) {
     console.error("[llm] fallback config resolution failed:", error);
   }
 
+  // Skip fallback if same provider+model as primary (would just fail again)
   if (
     !fallback ||
     (primary && fallback.provider === primary.provider && fallback.model === primary.model)
@@ -411,12 +442,13 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
     return {
       ok: false,
       error: primaryConfigError || "No LLM provider available",
-      model: opts.model ?? process.env.LLM_MODEL ?? DEFAULT_MINIMAX_MODEL,
+      model: opts.model ?? process.env.LLM_MODEL ?? DEFAULT_PRIMARY_MODEL,
       latencyMs: 0,
-      provider: parseProvider(process.env.LLM_PROVIDER, "minimax"),
+      provider: (opts.provider ?? process.env.LLM_PROVIDER?.trim().toLowerCase() ?? DEFAULT_PRIMARY_PROVIDER) as LLMProvider,
     };
   }
 
+  // Only fallback on retryable errors (429, timeout, quota) or if primary was unconfigured
   if (primaryResult && !shouldFallback(primaryResult.error) && !primaryConfigError) {
     return primaryResult;
   }
@@ -427,7 +459,7 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
   return {
     ...fallbackResult,
     error: primaryResult
-      ? `primary failed: ${primaryResult.error}; fallback failed: ${fallbackResult.error}`
-      : `primary unavailable: ${primaryConfigError}; fallback failed: ${fallbackResult.error}`,
+      ? `primary(${primaryResult.provider}:${primaryResult.model}) failed: ${primaryResult.error}; fallback(${fallback.provider}:${fallback.model}) failed: ${fallbackResult.error}`
+      : `primary unavailable: ${primaryConfigError}; fallback(${fallback.provider}:${fallback.model}) failed: ${fallbackResult.error}`,
   };
 }

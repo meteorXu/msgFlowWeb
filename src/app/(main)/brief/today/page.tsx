@@ -9,9 +9,8 @@
 
 import { readBriefFromCache, briefKeyForDate } from "@/lib/brief";
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/db";
 import { Card, CardContent } from "@/components/ui/card";
-import { Clock, FileText } from "lucide-react";
+import { Clock, FileText, Sparkles } from "lucide-react";
 import CopyButton from "./copy-button";
 import SaveImageButton from "./save-image-button";
 import GenerateBriefButton from "./generate-brief-button";
@@ -22,31 +21,24 @@ export const dynamic = "force-dynamic";
 export default async function BriefTodayPage() {
   const session = await auth();
   const key = briefKeyForDate();
-  const [brief, user] = await Promise.all([
-    readBriefFromCache(key),
-    session?.user
-      ? prisma.user.findUnique({
-          where: { id: session.user.id },
-          select: { points: true },
-        })
-      : null,
-  ]);
-  const points = user?.points ?? 0;
+  const brief = await readBriefFromCache(key);
 
   if (!brief) {
     return (
       <div className="w-full max-w-3xl mx-auto py-12">
-        <Card>
-          <CardContent className="py-16 text-center text-muted-foreground space-y-4">
-            <FileText className="w-10 h-10 mx-auto text-muted-foreground/50" />
-            <div className="space-y-1">
-              <p className="text-sm text-foreground">今日盘前早知道尚未生成</p>
-              <p className="text-xs text-muted-foreground/70">
-                每天 09:00(Asia/Shanghai)由 cron 自动生成；也可手动生成，数据窗截止点击时刻
+        <Card className="border-dashed">
+          <CardContent className="py-16 text-center space-y-5">
+            <div className="mx-auto w-14 h-14 rounded-full bg-ink/5 flex items-center justify-center">
+              <Sparkles className="w-6 h-6 text-ink/40" />
+            </div>
+            <div className="space-y-2">
+              <p className="text-base font-medium text-foreground">今日盘前早知道尚未生成</p>
+              <p className="text-sm text-muted-foreground max-w-sm mx-auto leading-relaxed">
+                每天 09:00 自动生成，也可手动生成
               </p>
             </div>
-            <div className="flex justify-center">
-              <GenerateBriefButton hasBrief={false} points={points} />
+            <div className="flex justify-center pt-2">
+              <GenerateBriefButton hasBrief={false} />
             </div>
           </CardContent>
         </Card>
@@ -58,23 +50,23 @@ export default async function BriefTodayPage() {
 
   return (
     <div className="w-full max-w-3xl mx-auto">
-      {/* Header — 简报 masthead */}
-      <header className="mb-6 border-b-2 border-ink pb-4">
-        <div className="flex items-baseline justify-between gap-3 flex-wrap">
+      {/* Header */}
+      <header className="mb-6 pb-4">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
           <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute">
+            <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
               海鲸 · Whale
             </p>
-            <h1 className="font-serif-cn text-2xl font-black tracking-tight mt-1">
+            <h1 className="text-2xl font-bold tracking-tight mt-1">
               盘前早知道
             </h1>
-            <p className="text-xs text-ink-soft mt-1.5 flex items-center gap-1.5">
+            <p className="text-xs text-muted-foreground mt-1.5 flex items-center gap-1.5">
               <Clock className="w-3 h-3" />
               {brief.window.endLabel} 视角 · 数据窗 {brief.window.startLabel} ~ {brief.window.endLabel}
             </p>
           </div>
-          <div className="flex items-center gap-2 self-start">
-            <GenerateBriefButton hasBrief points={points} />
+          <div className="flex items-center gap-2 pt-1">
+            <GenerateBriefButton hasBrief />
             <SaveImageButton targetId="brief-capture" filename={`${key}.png`} />
             <CopyButton
               text={wechatText}
@@ -84,20 +76,19 @@ export default async function BriefTodayPage() {
         </div>
       </header>
 
-      {/* Body — 简报正文 */}
-      <article id="brief-capture" className="bg-white border border-border rounded-md shadow-sm">
+      {/* Body */}
+      <article id="brief-capture" className="bg-white border border-border rounded-lg shadow-sm">
         <div className="px-6 sm:px-8 py-7">
-          <div className="whitespace-pre-wrap text-sm md:text-base leading-relaxed text-ink">
+          <div className="whitespace-pre-wrap text-sm md:text-base leading-relaxed">
             {brief.content}
           </div>
 
-          {/* 简报页脚 — 数据来源 + 风险提示 */}
-          <footer className="mt-8 pt-4 border-t border-ink/10">
-            <p className="text-[11px] text-ink-mute leading-relaxed">
-              <span className="font-semibold">数据来源</span>:海鲸订阅频道聚合({brief.window.startLabel} ~ {brief.window.endLabel} 窗口,排除黑火信息差/嗅嗅挖金/坦途宏观,叠加词云 + 温度)
+          <footer className="mt-8 pt-4 border-t">
+            <p className="text-[11px] text-muted-foreground leading-relaxed">
+              <span className="font-medium">数据来源</span>:海鲸订阅频道聚合({brief.window.startLabel} ~ {brief.window.endLabel} 窗口,排除黑火信息差/嗅嗅挖金/坦途宏观,叠加词云 + 温度)
             </p>
-            <p className="text-[11px] text-ink-mute leading-relaxed mt-1">
-              <span className="font-semibold text-ft-red">风险提示</span>:股市有风险,入市需谨慎。本简报内容仅供参考,不构成任何投资建议。
+            <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
+              <span className="font-medium text-red-600">风险提示</span>:股市有风险,入市需谨慎。本简报内容仅供参考,不构成任何投资建议。
             </p>
           </footer>
         </div>

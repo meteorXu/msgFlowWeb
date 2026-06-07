@@ -8,14 +8,11 @@ import { Button } from "@/components/ui/button";
 
 export default function GenerateBriefButton({
   hasBrief,
-  points,
 }: {
   hasBrief: boolean;
-  points: number;
 }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
-  const disabled = loading || points < 10;
 
   async function handleGenerate() {
     setLoading(true);
@@ -29,7 +26,7 @@ export default function GenerateBriefButton({
         toast.error(data.error || "生成失败");
         return;
       }
-      toast.success(`已生成盘前早知道，扣除 ${data.cost ?? 10} 积分`);
+      toast.success("已生成盘前早知道");
       router.refresh();
     } catch {
       toast.error("生成失败，请稍后重试");
@@ -43,7 +40,7 @@ export default function GenerateBriefButton({
       <Button
         type="button"
         onClick={handleGenerate}
-        disabled={disabled}
+        disabled={loading}
         className="gap-2"
       >
         {loading ? (
@@ -54,7 +51,7 @@ export default function GenerateBriefButton({
         {loading ? "生成中" : hasBrief ? "重新生成" : "手动生成"}
       </Button>
       <p className="text-[11px] text-muted-foreground">
-        {points >= 10 ? "扣 10 积分，数据窗截止点击时刻" : "积分不足，需 10 积分"}
+        限时免费，数据窗截止点击时刻
       </p>
     </div>
   );
