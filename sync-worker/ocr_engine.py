@@ -1,4 +1,4 @@
-"""
+﻿"""
 ocr_engine.py - 图片 OCR 引擎，基于 MiniMax vlm 接口
 从 msgflowtrading 移植，图片直接传入 base64，不依赖本地文件
 """
@@ -19,7 +19,6 @@ _minimax_api_key = None
 
 # Env-var names that may carry the MiniMax API key directly.
 _MINIMAX_KEY_ENV_NAMES = (
-    "ANTHROPIC_AUTH_TOKEN",
     "MiniMax_API_KEY",
     "MINIMAX_API_KEY",
     "MiniMax_API_KEY",
@@ -74,7 +73,7 @@ def _get_minimax_api_key():
 
     raise RuntimeError(
         "无法加载 MiniMax API Key。请通过以下任一方式提供：\n"
-        "  1) 设置环境变量 ANTHROPIC_AUTH_TOKEN / MiniMax_API_KEY\n"
+        "  1) 设置环境变量 MiniMax_API_KEY / MINIMAX_API_KEY\n"
         "  2) 设置 OPENCLAW_CONFIG 指向含 apiKey 的 json\n"
         "  3) 在 C:\\Users\\Administrator\\.lark-cli\\openclaw\\config.json 中放 apiKey\n"
         f"  尝试过的配置路径: {errors}"
@@ -287,3 +286,4 @@ if __name__ == "__main__":
         test_b64 = base64.b64encode(b"test").decode("ascii")
         text = ocr(test_b64, message_id="test", image_key="test_key")
         print(f"OCR result: {text}")
+

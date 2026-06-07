@@ -1,21 +1,12 @@
-/**
- * llm.ts - 统一 LLM 调用层。
+﻿/**
+ * llm.ts - unified LLM call layer.
  *
- * 架构:
- *   callLLM(opts) → 自动选 primary provider → 失败时 fallback
+ * Default provider order:
+ *   1. primary: MiniMax ChatCompletion (MiniMax-Text-01)
+ *   2. fallback: OpenAI-compatible endpoint, if configured
  *
- * Provider 优先级:
- *   1. primary:   千帆 Anthropic 兼容 (glm-5.1) — 当前对话模型
- *   2. fallback:  MiniMax ChatCompletion (MiniMax-Text-01) — 原主模型降级为备用
- *
- * 切换方式:
- *   - 修改下方 DEFAULT_xxx 常量即可全局切换默认模型
- *   - 环境变量覆盖: LLM_PROVIDER / LLM_ENDPOINT / LLM_MODEL / LLM_API_KEY
- *   - 备用同理: LLM_FALLBACK_PROVIDER / LLM_FALLBACK_ENDPOINT / LLM_FALLBACK_MODEL / LLM_FALLBACK_API_KEY
- *   - 单次调用覆盖: callLLM({ provider, endpoint, model, apiKey })
- */
-
-import { prisma } from "@/lib/db";
+ * Baidu/Qianfan coding endpoints are explicitly blocked at runtime.
+ */import { prisma } from "@/lib/db";
 import { logError, logInfo, logWarn, requestId } from "@/lib/server-log";
 
 // ---- 默认 provider 配置 ----
@@ -24,9 +15,9 @@ const DEFAULT_PRIMARY_PROVIDER = "minimax" as const;
 const DEFAULT_PRIMARY_ENDPOINT = "https://api.minimaxi.com/v1/text/chatcompletion_v2";
 const DEFAULT_PRIMARY_MODEL = "MiniMax-Text-01";
 
-const DEFAULT_FALLBACK_PROVIDER = "anthropic" as const;
-const DEFAULT_FALLBACK_ENDPOINT = "https://qianfan.baidubce.com/anthropic/coding/v1/messages";
-const DEFAULT_FALLBACK_MODEL = "glm-5.1";
+const DEFAULT_FALLBACK_PROVIDER = "openai" as const;
+const DEFAULT_FALLBACK_ENDPOINT = "https://anytokens.cc";
+const DEFAULT_FALLBACK_MODEL = "gpt-5.5";
 
 // ---- 超时 / 费用 ----
 
@@ -96,6 +87,17 @@ function normalizeEndpoint(endpoint: string): string {
   return endpoint.trim().replace(/\/+$/, "");
 }
 
+function isForbiddenEndpoint(endpoint: string): boolean {
+  const normalized = endpoint.toLowerCase();
+  return normalized.includes("baidubce.com") || normalized.includes("/anthropic/coding/");
+}
+
+function assertAllowedEndpoint(config: ResolvedProviderConfig, role: "primary" | "fallback"): void {
+  if (isForbiddenEndpoint(config.endpoint)) {
+    throw new Error(`${role} endpoint is disabled: baidu coding endpoint is not allowed`);
+  }
+}
+
 /** Read env var, treating empty/whitespace-only as absent (returns null). */
 function envStr(name: string): string | null {
   const v = process.env[name]?.trim();
@@ -116,7 +118,7 @@ function resolvePrimaryConfig(opts: CallLLMOptions): ResolvedProviderConfig {
         opts.endpoint ?? envStr("LLM_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
       ),
       model: opts.model ?? envStr("LLM_MODEL") ?? DEFAULT_PRIMARY_MODEL,
-      apiKey: opts.apiKey ?? envStr("LLM_API_KEY") ?? envStr("ANTHROPIC_AUTH_TOKEN") ?? "",
+      apiKey: opts.apiKey ?? envStr("LLM_API_KEY") ?? "",
     };
   }
 
@@ -127,7 +129,7 @@ function resolvePrimaryConfig(opts: CallLLMOptions): ResolvedProviderConfig {
         opts.endpoint ?? envStr("LLM_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
       ),
       model: opts.model ?? envStr("LLM_MODEL") ?? DEFAULT_PRIMARY_MODEL,
-      apiKey: opts.apiKey ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) ?? "",
+      apiKey: opts.apiKey ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY"]) ?? "",
     };
   }
 
@@ -157,7 +159,7 @@ function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | n
       ),
       model: envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_FALLBACK_MODEL,
       apiKey: envStr("LLM_FALLBACK_API_KEY")
-        ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
+        ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY"])
         ?? "",
     };
   }
@@ -169,7 +171,7 @@ function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | n
         envStr("LLM_FALLBACK_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
       ),
       model: envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
-      apiKey: envStr("LLM_FALLBACK_API_KEY") ?? envStr("ANTHROPIC_AUTH_TOKEN") ?? "",
+      apiKey: envStr("LLM_FALLBACK_API_KEY") ?? "",
     };
   }
 
@@ -526,6 +528,7 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
   let primaryConfigError: string | null = null;
   try {
     primary = resolvePrimaryConfig(opts);
+    assertAllowedEndpoint(primary, "primary");
     if (!primary.apiKey) throw new Error("Primary API key not configured");
     logInfo("llm", "primary_resolved", {
       provider: primary.provider,
@@ -551,6 +554,7 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
   let fallback: ResolvedProviderConfig | null = null;
   try {
     fallback = resolveFallbackConfig(opts);
+    if (fallback) assertAllowedEndpoint(fallback, "fallback");
   } catch (error) {
     logError("llm", "fallback_config_resolution_failed", error, {
       purpose: opts.purpose ?? "unspecified",
@@ -602,3 +606,4 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
       : `primary unavailable: ${primaryConfigError}; fallback(${fallback.provider}:${fallback.model}) failed: ${fallbackResult.error}`,
   };
 }
+
