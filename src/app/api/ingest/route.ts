@@ -82,7 +82,11 @@ export async function POST(req: NextRequest) {
       new Map(parsedMessages.map((msg) => [msg.feishuMsgId, msg])).values(),
     );
 
-    const newCount = uniqueMessages.length === 0 ? 0 : await prisma.$transaction(async (tx) => {
+    const ingestResult = uniqueMessages.length === 0 ? {
+      newCount: 0,
+      updatedImageCount: 0,
+      updatedMessageCount: 0,
+    } : await prisma.$transaction(async (tx) => {
       const created = await tx.message.createMany({
         data: uniqueMessages.map((msg) => ({
           channelId,
@@ -96,13 +100,15 @@ export async function POST(req: NextRequest) {
 
       const rows = await tx.message.findMany({
         where: { feishuMsgId: { in: uniqueMessages.map((msg) => msg.feishuMsgId) } },
-        select: { id: true, feishuMsgId: true },
+        select: { id: true, feishuMsgId: true, content: true },
       });
       const idByFeishuMsgId = new Map(rows.map((row) => [row.feishuMsgId, row.id]));
+      const messageById = new Map(rows.map((row) => [row.id, row]));
       const imageRows = uniqueMessages.flatMap((msg) => {
         const messageId = idByFeishuMsgId.get(msg.feishuMsgId);
         if (!messageId) return [];
         return msg.imageEntries.map((entry) => ({
+          feishuMsgId: msg.feishuMsgId,
           messageId,
           imageKey: entry.imageKey,
           ocrText: entry.ocrText || null,
@@ -123,16 +129,17 @@ export async function POST(req: NextRequest) {
         }));
       });
 
+      let updatedImageCount = 0;
+      let updatedMessageCount = 0;
       if (imageRows.length > 0) {
         await tx.messageImage.createMany({
-          data: imageRows,
+          data: imageRows.map(({ feishuMsgId: _feishuMsgId, ...row }) => row),
           skipDuplicates: true,
         });
 
         const successfulImageRows = imageRows.filter(
           (row) => row.ocrStatus === "success" && typeof row.ocrText === "string" && row.ocrText.length > 0,
         );
-        let updatedImageCount = 0;
         for (const row of successfulImageRows) {
           const updated = await tx.messageImage.updateMany({
             where: {
@@ -150,10 +157,35 @@ export async function POST(req: NextRequest) {
           });
           updatedImageCount += updated.count;
         }
+        const ocrTextsByMessageId = new Map<string, string[]>();
+        for (const row of successfulImageRows) {
+          const text = row.ocrText?.trim();
+          if (!text) continue;
+          const existing = ocrTextsByMessageId.get(row.messageId) ?? [];
+          existing.push(text);
+          ocrTextsByMessageId.set(row.messageId, existing);
+        }
+        for (const [messageId, texts] of ocrTextsByMessageId) {
+          const message = messageById.get(messageId);
+          if (!message) continue;
+          const additions = texts.filter((text) => !message.content.includes(text));
+          if (additions.length === 0) continue;
+          await tx.message.update({
+            where: { id: messageId },
+            data: { content: [message.content, ...additions].filter(Boolean).join("\n") },
+          });
+          updatedMessageCount += 1;
+        }
         if (updatedImageCount > 0) {
           logInfo("ingest", "image_ocr_updated", {
             reqId,
             updated: updatedImageCount,
+          });
+        }
+        if (updatedMessageCount > 0) {
+          logInfo("ingest", "message_content_ocr_updated", {
+            reqId,
+            updated: updatedMessageCount,
           });
         }
       }
@@ -181,8 +213,13 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      return created.count;
+      return {
+        newCount: created.count,
+        updatedImageCount,
+        updatedMessageCount,
+      };
     });
+    const { newCount, updatedImageCount, updatedMessageCount } = ingestResult;
     const skipCount = messages.length - newCount;
 
     logInfo("ingest", "request_completed", {
@@ -190,6 +227,8 @@ export async function POST(req: NextRequest) {
       channelId,
       newCount,
       skipCount,
+      updatedImageCount,
+      updatedMessageCount,
       cleanedCount,
       total: messages.length,
     });
@@ -198,6 +237,8 @@ export async function POST(req: NextRequest) {
       success: true,
       newCount,
       skipCount,
+      updatedImageCount,
+      updatedMessageCount,
       total: messages.length,
     });
   } catch (error) {

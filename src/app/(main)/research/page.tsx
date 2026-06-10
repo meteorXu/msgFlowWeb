@@ -1,5 +1,5 @@
 import { auth } from "@/lib/auth";
-import { listResearchSourceTimeline } from "@/lib/research-sources";
+import { listResearchSourceOverview } from "@/lib/research-sources";
 import { isAudioUrl } from "@/lib/message-artifacts";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -35,7 +35,9 @@ function clip(text: string, max = 140): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-function buildResearchStats(timeline: Awaited<ReturnType<typeof listResearchSourceTimeline>>) {
+type ResearchSourceOverview = Awaited<ReturnType<typeof listResearchSourceOverview>>;
+
+function buildResearchStats(timeline: ResearchSourceOverview["timeline"]) {
   const items = timeline.flatMap((group) => group.items);
   const links = items.flatMap((item) => item.links);
   const latestUpdate = items
@@ -59,10 +61,10 @@ export default async function ResearchPage() {
     return <VipGate />;
   }
 
-  const timeline = await listResearchSourceTimeline();
-  const stats = buildResearchStats(timeline);
+  const sourceOverview = await listResearchSourceOverview();
+  const stats = buildResearchStats(sourceOverview.timeline);
 
-  return <ResearchList timeline={timeline} stats={stats} />;
+  return <ResearchList sourceOverview={sourceOverview} stats={stats} />;
 }
 
 function VipGate() {
@@ -128,10 +130,10 @@ function VipGate() {
 }
 
 function ResearchList({
-  timeline,
+  sourceOverview,
   stats,
 }: {
-  timeline: Awaited<ReturnType<typeof listResearchSourceTimeline>>;
+  sourceOverview: ResearchSourceOverview;
   stats: ReturnType<typeof buildResearchStats>;
 }) {
   return (
@@ -197,17 +199,18 @@ function ResearchList({
 
       <div className="space-y-8">
         <ResearchDigestPanel />
-        <SourceTimeline timeline={timeline} />
+        <SourceTimeline sourceOverview={sourceOverview} />
       </div>
     </div>
   );
 }
 
 function SourceTimeline({
-  timeline,
+  sourceOverview,
 }: {
-  timeline: Awaited<ReturnType<typeof listResearchSourceTimeline>>;
+  sourceOverview: ResearchSourceOverview;
 }) {
+  const { channels, timeline } = sourceOverview;
   return (
     <section className="space-y-4">
       <div className="flex items-end justify-between gap-3">
@@ -220,6 +223,44 @@ function SourceTimeline({
             按日期归档各智库信源的新增材料，用于校验聚合结论背后的原始信息底稿。
           </p>
         </div>
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-4">
+        {channels.map((channel) => (
+          <div
+            key={channel.name}
+            className="min-h-[108px] rounded-lg border border-border/70 bg-background px-4 py-3 shadow-sm"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 text-sm font-semibold">
+                  {channel.icon || channel.name.slice(0, 1)}
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-foreground">{channel.name}</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    {channel.initialized ? "已纳入智库" : "待初始化"}
+                  </div>
+                </div>
+              </div>
+              <Badge
+                variant="outline"
+                className={
+                  channel.recentMessageCount > 0
+                    ? "shrink-0 border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : "shrink-0 border-slate-200 bg-slate-50 text-slate-600"
+                }
+              >
+                {channel.recentMessageCount}
+              </Badge>
+            </div>
+            <div className="mt-3 text-xs leading-5 text-muted-foreground">
+              {channel.latestMessageAt
+                ? `最近更新 ${formatMessageTime(channel.latestMessageAt)}`
+                : "近 5 天暂无更新"}
+            </div>
+          </div>
+        ))}
       </div>
 
       {timeline.length === 0 ? (
