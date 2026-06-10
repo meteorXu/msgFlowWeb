@@ -15,7 +15,14 @@ interface Analytics {
     actions: number;
     totalDwellMs: number;
   };
-  topPaths: { path: string; views: number; totalDurMs: number; avgDurMs: number }[];
+  topPaths: {
+    path: string;
+    views: number;
+    actions: number;
+    totalDurMs: number;
+    avgDurMs: number;
+    lastSeenAt: string;
+  }[];
   daily: {
     day: string;
     uniqueUsers: number;
@@ -31,8 +38,18 @@ interface Analytics {
     username: string | null;
     totalDurMs: number;
     viewCount: number;
+    actionCount: number;
     eventCount: number;
+    activeDays: number;
+    firstSeenAt: string;
     lastSeenAt: string;
+    lifecycleStage: "new" | "returning" | "engaged" | "deep";
+    favoritePath: {
+      path: string;
+      totalDurMs: number;
+      views: number;
+      actions: number;
+    } | null;
   }[];
   recent: {
     page: number;
@@ -75,6 +92,16 @@ function formatTimeAgo(iso: string): string {
 
 function userLabel(username: string | null, email: string): string {
   return username ? `@${username}` : "未命名用户";
+}
+
+function stageLabel(stage: Analytics["dwell"][number]["lifecycleStage"]): string {
+  const labels = {
+    new: "新用户",
+    returning: "回访",
+    engaged: "高意向",
+    deep: "深度",
+  };
+  return labels[stage];
 }
 
 export default function AdminAnalyticsPage() {
@@ -145,7 +172,7 @@ export default function AdminAnalyticsPage() {
             </h1>
           </div>
           <p className="font-serif-cn text-sm text-ink-mute">
-            默认统计最近 24 小时用户访问路径、停留时长与点击行为
+            统计用户对页面的兴趣强弱、停留时长、点击行为与回访深度
           </p>
         </div>
         <div className="flex w-full gap-1 md:w-auto">
@@ -168,11 +195,11 @@ export default function AdminAnalyticsPage() {
       <section className="mb-10 grid grid-cols-2 border-y border-ink divide-y divide-ink md:grid-cols-4 md:divide-x md:divide-y-0">
         <Metric label="Events" value={data.summary.totalEvents.toLocaleString()} icon={<Activity className="h-3 w-3" />} />
         <Metric label="用户数" value={data.summary.uniqueUsers.toLocaleString()} icon={<Users className="h-3 w-3" />} />
-        <Metric label="停留合计" value={formatMs(data.summary.totalDwellMs)} icon={<Clock className="h-3 w-3" />} />
+        <Metric label="总停留" value={formatMs(data.summary.totalDwellMs)} icon={<Clock className="h-3 w-3" />} />
         <Metric label="Actions" value={data.summary.actions.toLocaleString()} icon={<MousePointerClick className="h-3 w-3" />} />
       </section>
 
-      <SectionTitle title="热门路径" caption="by page views" />
+      <SectionTitle title="兴趣路径" caption="按总停留、点击和进入次数排序" />
       {data.topPaths.length === 0 ? (
         <EmptyState title="No Data Yet" text="用户开始访问后会出现在这里" />
       ) : (
@@ -185,15 +212,24 @@ export default function AdminAnalyticsPage() {
               <span className="col-span-2 font-display text-2xl italic leading-none text-ink md:col-span-1">
                 {String(idx + 1).padStart(2, "0")}
               </span>
-              <div className="col-span-10 min-w-0 md:col-span-6">
+              <div className="col-span-10 min-w-0 md:col-span-4">
                 <p className="truncate font-mono text-sm text-ink">{p.path}</p>
+                <p className="mt-0.5 font-mono text-[10px] text-ink-mute">last {formatTimeAgo(p.lastSeenAt)}</p>
               </div>
-              <div className="col-span-6 text-right md:col-span-2">
-                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Views</p>
+              <div className="col-span-4 text-right md:col-span-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">进入</p>
                 <p className="font-mono text-base font-bold tabular-nums text-ink">{p.views.toLocaleString()}</p>
               </div>
-              <div className="col-span-6 text-right md:col-span-3">
-                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Avg Dwell</p>
+              <div className="col-span-4 text-right md:col-span-1">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">点击</p>
+                <p className="font-mono text-base font-bold tabular-nums text-ink">{p.actions.toLocaleString()}</p>
+              </div>
+              <div className="col-span-4 text-right md:col-span-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">总停留</p>
+                <p className="font-mono text-base font-bold tabular-nums text-ink">{formatMs(p.totalDurMs)}</p>
+              </div>
+              <div className="col-span-12 text-right md:col-span-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">平均停留</p>
                 <p className="font-mono text-base font-bold tabular-nums text-ink">{formatMs(p.avgDurMs)}</p>
               </div>
             </div>
@@ -201,7 +237,7 @@ export default function AdminAnalyticsPage() {
         </div>
       )}
 
-      <SectionTitle title="深度用户" caption="按停留、行为数和最后活跃排序" className="mt-12" />
+      <SectionTitle title="深度用户" caption="按停留、点击、进入次数和最后活跃排序" className="mt-12" />
       {data.dwell.length === 0 ? (
         <EmptyState title="No User Data" text="最近 24 小时内暂无用户行为" />
       ) : (
@@ -215,21 +251,33 @@ export default function AdminAnalyticsPage() {
               <span className="col-span-2 font-display text-2xl italic leading-none text-ink md:col-span-1">
                 {String(idx + 1).padStart(2, "0")}
               </span>
-              <div className="col-span-10 min-w-0 md:col-span-5">
-                <p className="truncate font-serif-cn text-base text-ink">{userLabel(u.username, u.email)}</p>
-                <p className="mt-0.5 font-mono text-[11px] text-ink-mute">last {formatTimeAgo(u.lastSeenAt)}</p>
+              <div className="col-span-10 min-w-0 md:col-span-4">
+                <div className="flex min-w-0 items-center gap-2">
+                  <p className="truncate font-serif-cn text-base text-ink">{userLabel(u.username, u.email)}</p>
+                  <span className="shrink-0 border border-ft-red/35 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ft-red">
+                    {stageLabel(u.lifecycleStage)}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate font-mono text-[11px] text-ink-mute">
+                  last {formatTimeAgo(u.lastSeenAt)}
+                  {u.favoritePath ? ` · 偏好 ${u.favoritePath.path}` : ""}
+                </p>
               </div>
-              <div className="col-span-4 text-right md:col-span-2">
-                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Dwell</p>
+              <div className="col-span-3 text-right md:col-span-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">停留</p>
                 <p className="font-mono text-base font-bold tabular-nums text-ink">{formatMs(u.totalDurMs)}</p>
               </div>
-              <div className="col-span-4 text-right md:col-span-2">
-                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Events</p>
-                <p className="font-mono text-base font-bold tabular-nums text-ink-soft">{u.eventCount.toLocaleString()}</p>
+              <div className="col-span-3 text-right md:col-span-1">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">点击</p>
+                <p className="font-mono text-base font-bold tabular-nums text-ink-soft">{u.actionCount.toLocaleString()}</p>
               </div>
-              <div className="col-span-4 text-right md:col-span-2">
-                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">Views</p>
+              <div className="col-span-3 text-right md:col-span-1">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">进入</p>
                 <p className="font-mono text-base font-bold tabular-nums text-ink-soft">{u.viewCount.toLocaleString()}</p>
+              </div>
+              <div className="col-span-3 text-right md:col-span-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">活跃天</p>
+                <p className="font-mono text-base font-bold tabular-nums text-ink-soft">{u.activeDays.toLocaleString()}</p>
               </div>
             </Link>
           ))}

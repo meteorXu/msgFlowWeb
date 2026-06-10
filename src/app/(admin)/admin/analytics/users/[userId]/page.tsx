@@ -19,8 +19,16 @@ interface ClientTrace {
     totalDwellMs: number;
     pageViews: number;
     actions: number;
+    activeDays: number;
   };
-  topPaths: { path: string; views: number; totalDurMs: number }[];
+  topPaths: {
+    path: string;
+    views: number;
+    actions: number;
+    totalDurMs: number;
+    avgDurMs: number;
+    lastSeenAt: string;
+  }[];
   eventTypes: { eventType: string; count: number }[];
   events: {
     id: string;
@@ -46,6 +54,14 @@ function formatDateTime(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function formatTimeAgo(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  if (diff < 60_000) return `${Math.max(0, Math.floor(diff / 1000))}s ago`;
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+  return `${Math.floor(diff / 86_400_000)}d ago`;
 }
 
 function userLabel(user: ClientTrace["user"]): string {
@@ -125,24 +141,37 @@ export default function AdminClientTracePage() {
 
       <section className="mb-10 grid grid-cols-2 lg:grid-cols-4 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
         <Metric label="Events" value={data.summary.totalEvents.toLocaleString()} icon={<Route className="w-3 h-3" />} />
-        <Metric label="Page Views" value={data.summary.pageViews.toLocaleString()} icon={<Route className="w-3 h-3" />} />
-        <Metric label="Actions" value={data.summary.actions.toLocaleString()} icon={<MousePointerClick className="w-3 h-3" />} />
-        <Metric label="Dwell" value={formatMs(data.summary.totalDwellMs)} icon={<Clock className="w-3 h-3" />} />
+        <Metric label="进入次数" value={data.summary.pageViews.toLocaleString()} icon={<Route className="w-3 h-3" />} />
+        <Metric label="点击" value={data.summary.actions.toLocaleString()} icon={<MousePointerClick className="w-3 h-3" />} />
+        <Metric label="总停留" value={formatMs(data.summary.totalDwellMs)} icon={<Clock className="w-3 h-3" />} />
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <section>
-          <h2 className="font-serif-cn text-2xl font-bold mb-4">常访问路径</h2>
+          <h2 className="font-serif-cn text-2xl font-bold mb-4">兴趣路径</h2>
           <div className="border-t border-ink">
             {data.topPaths.length === 0 ? (
               <p className="py-8 border-b border-ink/15 text-sm text-ink-mute">暂无路径数据</p>
             ) : (
               data.topPaths.map((path, idx) => (
-                <div key={path.path} className="grid grid-cols-[32px_1fr_auto] gap-3 py-3 border-b border-ink/15 sm:grid-cols-12">
+                <div key={path.path} className="grid grid-cols-[32px_1fr] gap-3 py-3 border-b border-ink/15 sm:grid-cols-12">
                   <span className="font-display italic text-xl sm:col-span-1">{String(idx + 1).padStart(2, "0")}</span>
-                  <span className="min-w-0 font-mono text-sm truncate sm:col-span-7">{path.path}</span>
-                  <span className="text-right font-mono text-sm font-bold tabular-nums sm:col-span-2">{path.views}</span>
-                  <span className="col-start-2 text-right font-mono text-xs text-ink-mute tabular-nums sm:col-span-2 sm:col-start-auto">{formatMs(path.totalDurMs)}</span>
+                  <div className="min-w-0 sm:col-span-5">
+                    <p className="truncate font-mono text-sm">{path.path}</p>
+                    <p className="mt-0.5 font-mono text-[10px] text-ink-mute">last {formatTimeAgo(path.lastSeenAt)}</p>
+                  </div>
+                  <span className="col-start-2 text-right font-mono text-xs text-ink-mute tabular-nums sm:col-span-2 sm:col-start-auto">
+                    进入 {path.views.toLocaleString()}
+                  </span>
+                  <span className="col-start-2 text-right font-mono text-xs text-ft-red tabular-nums sm:col-span-1 sm:col-start-auto">
+                    点击 {path.actions.toLocaleString()}
+                  </span>
+                  <span className="col-start-2 text-right font-mono text-xs text-ink tabular-nums sm:col-span-2 sm:col-start-auto">
+                    总 {formatMs(path.totalDurMs)}
+                  </span>
+                  <span className="col-start-2 text-right font-mono text-xs text-ink-mute tabular-nums sm:col-span-1 sm:col-start-auto">
+                    均 {formatMs(path.avgDurMs)}
+                  </span>
                 </div>
               ))
             )}

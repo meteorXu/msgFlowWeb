@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
     SELECT
       COUNT(*) AS total_events,
       COUNT(DISTINCT "userId") AS unique_users,
-      COUNT(*) FILTER (WHERE "eventType" = 'page_view') AS page_views,
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL) AS page_views,
       COUNT(*) FILTER (WHERE "eventType" = 'action') AS actions,
       COALESCE(SUM("durationMs") FILTER (
         WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
@@ -40,17 +40,30 @@ export async function GET(req: NextRequest) {
   `;
 
   const topPathsPromise = prisma.$queryRaw<
-    { path: string; views: bigint; total_dur_ms: bigint | null; duration_samples: bigint }[]
+    {
+      path: string;
+      visits: bigint;
+      actions: bigint;
+      total_dur_ms: bigint | null;
+      duration_samples: bigint;
+      last_seen_at: Date;
+    }[]
   >`
     SELECT
       "path",
-      COUNT(*)::bigint AS views,
-      COALESCE(SUM("durationMs") FILTER (WHERE "durationMs" IS NOT NULL), 0)::bigint AS total_dur_ms,
-      COUNT("durationMs")::bigint AS duration_samples
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL)::bigint AS visits,
+      COUNT(*) FILTER (WHERE "eventType" = 'action')::bigint AS actions,
+      COALESCE(SUM("durationMs") FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      ), 0)::bigint AS total_dur_ms,
+      COUNT(*) FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      )::bigint AS duration_samples,
+      MAX("createdAt") AS last_seen_at
     FROM "PageEvent"
-    WHERE "createdAt" >= ${since} AND "eventType" = 'page_view'
+    WHERE "createdAt" >= ${since}
     GROUP BY "path"
-    ORDER BY views DESC
+    ORDER BY total_dur_ms DESC, actions DESC, visits DESC, last_seen_at DESC
     LIMIT 20
   `;
 
@@ -69,7 +82,7 @@ export async function GET(req: NextRequest) {
       date_trunc('day', "createdAt")::date AS day,
       COUNT(DISTINCT "userId") AS unique_users,
       COUNT(*) AS total_events,
-      COUNT(*) FILTER (WHERE "eventType" = 'page_view') AS page_views,
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL) AS page_views,
       COUNT(*) FILTER (WHERE "eventType" = 'action') AS actions,
       AVG("durationMs") FILTER (
         WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
@@ -117,26 +130,83 @@ export async function GET(req: NextRequest) {
       email: string;
       username: string | null;
       total_dur_ms: bigint;
-      view_count: bigint;
+      visit_count: bigint;
+      action_count: bigint;
       event_count: bigint;
+      active_days: bigint;
+      first_seen_at: Date;
       last_seen_at: Date;
+      favorite_path: string | null;
+      favorite_path_dur_ms: bigint | null;
+      favorite_path_visits: bigint | null;
+      favorite_path_actions: bigint | null;
     }[]
   >`
+    WITH user_summary AS (
+      SELECT
+        pe."userId",
+        u.email,
+        u.name AS username,
+        COALESCE(SUM(pe."durationMs") FILTER (
+          WHERE pe."eventType" = 'page_view' AND pe."durationMs" IS NOT NULL
+        ), 0)::bigint AS total_dur_ms,
+        COUNT(*) FILTER (
+          WHERE pe."eventType" = 'page_view' AND pe."durationMs" IS NULL
+        )::bigint AS visit_count,
+        COUNT(*) FILTER (WHERE pe."eventType" = 'action')::bigint AS action_count,
+        COUNT(*)::bigint AS event_count,
+        COUNT(DISTINCT date_trunc('day', pe."createdAt"))::bigint AS active_days,
+        MIN(pe."createdAt") AS first_seen_at,
+        MAX(pe."createdAt") AS last_seen_at
+      FROM "PageEvent" pe
+      JOIN "User" u ON u.id = pe."userId"
+      WHERE pe."createdAt" >= ${since}
+      GROUP BY pe."userId", u.email, u.name
+    ),
+    path_stats AS (
+      SELECT
+        pe."userId",
+        pe."path",
+        COALESCE(SUM(pe."durationMs") FILTER (
+          WHERE pe."eventType" = 'page_view' AND pe."durationMs" IS NOT NULL
+        ), 0)::bigint AS total_dur_ms,
+        COUNT(*) FILTER (
+          WHERE pe."eventType" = 'page_view' AND pe."durationMs" IS NULL
+        )::bigint AS visit_count,
+        COUNT(*) FILTER (WHERE pe."eventType" = 'action')::bigint AS action_count,
+        MAX(pe."createdAt") AS last_seen_at
+      FROM "PageEvent" pe
+      WHERE pe."createdAt" >= ${since}
+      GROUP BY pe."userId", pe."path"
+    ),
+    favorite_paths AS (
+      SELECT DISTINCT ON ("userId")
+        "userId",
+        "path",
+        total_dur_ms,
+        visit_count,
+        action_count
+      FROM path_stats
+      ORDER BY "userId", total_dur_ms DESC, action_count DESC, visit_count DESC, last_seen_at DESC
+    )
     SELECT
-      pe."userId",
-      u.email,
-      u.name AS username,
-      COALESCE(SUM(pe."durationMs") FILTER (
-        WHERE pe."eventType" = 'page_view' AND pe."durationMs" IS NOT NULL
-      ), 0)::bigint AS total_dur_ms,
-      COUNT(*) FILTER (WHERE pe."eventType" = 'page_view')::bigint AS view_count,
-      COUNT(*)::bigint AS event_count,
-      MAX(pe."createdAt") AS last_seen_at
-    FROM "PageEvent" pe
-    JOIN "User" u ON u.id = pe."userId"
-    WHERE pe."createdAt" >= ${since}
-    GROUP BY pe."userId", u.email, u.name
-    ORDER BY total_dur_ms DESC, event_count DESC, last_seen_at DESC
+      us."userId",
+      us.email,
+      us.username,
+      us.total_dur_ms,
+      us.visit_count,
+      us.action_count,
+      us.event_count,
+      us.active_days,
+      us.first_seen_at,
+      us.last_seen_at,
+      fp."path" AS favorite_path,
+      fp.total_dur_ms AS favorite_path_dur_ms,
+      fp.visit_count AS favorite_path_visits,
+      fp.action_count AS favorite_path_actions
+    FROM user_summary us
+    LEFT JOIN favorite_paths fp ON fp."userId" = us."userId"
+    ORDER BY us.total_dur_ms DESC, us.action_count DESC, us.visit_count DESC, us.last_seen_at DESC
     LIMIT 30
   `;
 
@@ -163,12 +233,14 @@ export async function GET(req: NextRequest) {
     },
     topPaths: topPaths.map((p) => ({
       path: p.path,
-      views: Number(p.views),
+      views: Number(p.visits),
+      actions: Number(p.actions),
       totalDurMs: Number(p.total_dur_ms ?? 0),
       avgDurMs:
         Number(p.duration_samples) > 0
           ? Math.round(Number(p.total_dur_ms ?? 0) / Number(p.duration_samples))
           : 0,
+      lastSeenAt: p.last_seen_at.toISOString(),
     })),
     daily: daily.map((d) => ({
       day: d.day.toISOString().slice(0, 10),
@@ -187,9 +259,28 @@ export async function GET(req: NextRequest) {
       email: d.email,
       username: d.username,
       totalDurMs: Number(d.total_dur_ms),
-      viewCount: Number(d.view_count),
+      viewCount: Number(d.visit_count),
+      actionCount: Number(d.action_count),
       eventCount: Number(d.event_count),
+      activeDays: Number(d.active_days),
+      firstSeenAt: d.first_seen_at.toISOString(),
       lastSeenAt: d.last_seen_at.toISOString(),
+      lifecycleStage: lifecycleStage({
+        firstSeenAt: d.first_seen_at,
+        totalDurMs: Number(d.total_dur_ms),
+        visitCount: Number(d.visit_count),
+        actionCount: Number(d.action_count),
+        activeDays: Number(d.active_days),
+        since,
+      }),
+      favoritePath: d.favorite_path
+        ? {
+            path: d.favorite_path,
+            totalDurMs: Number(d.favorite_path_dur_ms ?? 0),
+            views: Number(d.favorite_path_visits ?? 0),
+            actions: Number(d.favorite_path_actions ?? 0),
+          }
+        : null,
     })),
     recent: {
       page: recentPage,
@@ -216,4 +307,18 @@ function safeParse(s: string): unknown {
   } catch {
     return null;
   }
+}
+
+function lifecycleStage(input: {
+  firstSeenAt: Date;
+  totalDurMs: number;
+  visitCount: number;
+  actionCount: number;
+  activeDays: number;
+  since: Date;
+}): "new" | "returning" | "engaged" | "deep" {
+  if (input.totalDurMs >= 30 * 60_000 || input.actionCount >= 20 || input.activeDays >= 7) return "deep";
+  if (input.totalDurMs >= 10 * 60_000 || input.actionCount >= 5 || input.visitCount >= 10) return "engaged";
+  if (input.firstSeenAt.getTime() >= input.since.getTime()) return "new";
+  return "returning";
 }

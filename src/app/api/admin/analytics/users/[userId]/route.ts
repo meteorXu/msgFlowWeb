@@ -36,20 +36,56 @@ export async function GET(
     },
   });
 
-  const summaryPromise = prisma.pageEvent.aggregate({
-    where: { userId, createdAt: { gte: since } },
-    _count: { _all: true },
-    _sum: { durationMs: true },
-  });
+  const summaryPromise = prisma.$queryRaw<
+    {
+      total_events: bigint;
+      total_dwell_ms: bigint | null;
+      page_views: bigint;
+      actions: bigint;
+      active_days: bigint;
+    }[]
+  >`
+    SELECT
+      COUNT(*)::bigint AS total_events,
+      COALESCE(SUM("durationMs") FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      ), 0)::bigint AS total_dwell_ms,
+      COUNT(*) FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NULL
+      )::bigint AS page_views,
+      COUNT(*) FILTER (WHERE "eventType" = 'action')::bigint AS actions,
+      COUNT(DISTINCT date_trunc('day', "createdAt"))::bigint AS active_days
+    FROM "PageEvent"
+    WHERE "userId" = ${userId} AND "createdAt" >= ${since}
+  `;
 
-  const topPathsPromise = prisma.pageEvent.groupBy({
-    by: ["path"],
-    where: { userId, eventType: "page_view", createdAt: { gte: since } },
-    _count: { _all: true },
-    _sum: { durationMs: true },
-    orderBy: { _count: { path: "desc" } },
-    take: 20,
-  });
+  const topPathsPromise = prisma.$queryRaw<
+    {
+      path: string;
+      visits: bigint;
+      actions: bigint;
+      total_dur_ms: bigint | null;
+      duration_samples: bigint;
+      last_seen_at: Date;
+    }[]
+  >`
+    SELECT
+      "path",
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL)::bigint AS visits,
+      COUNT(*) FILTER (WHERE "eventType" = 'action')::bigint AS actions,
+      COALESCE(SUM("durationMs") FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      ), 0)::bigint AS total_dur_ms,
+      COUNT(*) FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      )::bigint AS duration_samples,
+      MAX("createdAt") AS last_seen_at
+    FROM "PageEvent"
+    WHERE "userId" = ${userId} AND "createdAt" >= ${since}
+    GROUP BY "path"
+    ORDER BY total_dur_ms DESC, actions DESC, visits DESC, last_seen_at DESC
+    LIMIT 20
+  `;
 
   const eventTypesPromise = prisma.pageEvent.groupBy({
     by: ["eventType"],
@@ -58,7 +94,7 @@ export async function GET(
     orderBy: { _count: { eventType: "desc" } },
   });
 
-  const [user, events, summary, topPaths, eventTypes] = await Promise.all([
+  const [user, events, [summary], topPaths, eventTypes] = await Promise.all([
     userPromise,
     eventsPromise,
     summaryPromise,
@@ -77,15 +113,22 @@ export async function GET(
       createdAt: user.createdAt.toISOString(),
     },
     summary: {
-      totalEvents: summary._count._all,
-      totalDwellMs: summary._sum.durationMs ?? 0,
-      pageViews: eventTypes.find((e) => e.eventType === "page_view")?._count._all ?? 0,
-      actions: eventTypes.find((e) => e.eventType === "action")?._count._all ?? 0,
+      totalEvents: Number(summary?.total_events ?? 0),
+      totalDwellMs: Number(summary?.total_dwell_ms ?? 0),
+      pageViews: Number(summary?.page_views ?? 0),
+      actions: Number(summary?.actions ?? 0),
+      activeDays: Number(summary?.active_days ?? 0),
     },
     topPaths: topPaths.map((path) => ({
       path: path.path,
-      views: path._count._all,
-      totalDurMs: path._sum.durationMs ?? 0,
+      views: Number(path.visits),
+      actions: Number(path.actions),
+      totalDurMs: Number(path.total_dur_ms ?? 0),
+      avgDurMs:
+        Number(path.duration_samples) > 0
+          ? Math.round(Number(path.total_dur_ms ?? 0) / Number(path.duration_samples))
+          : 0,
+      lastSeenAt: path.last_seen_at.toISOString(),
     })),
     eventTypes: eventTypes.map((type) => ({
       eventType: type.eventType,
