@@ -5,6 +5,7 @@ import { finishReportRun, startReportRun } from "@/lib/report-run";
 import { reportDateKey, rollingLast24HoursWindow } from "@/lib/report-window";
 import { listResearchChannels } from "@/lib/research-channels";
 import { logInfo, logWarn } from "@/lib/server-log";
+import { appendUniqueOcrText } from "@/lib/text-normalize";
 
 export interface CachedResearchDigest {
   content: string;
@@ -133,16 +134,15 @@ function buildMessageBlock(row: {
     }[];
   }[];
 }): string {
-  const parts = [
-    `# [${row.channel.name}] ${formatChina(row.createdAt)} messageId=${row.id}`,
-    `正文：${clip(row.content, SOURCE_TEXT_LIMIT)}`,
-  ];
-
   const ocrText = row.imagesList
     .map((image) => clip(image.ocrText, OCR_TEXT_LIMIT))
     .filter(Boolean)
     .join("\n");
-  if (ocrText) parts.push(`图片OCR：\n${ocrText}`);
+  const mergedContent = appendUniqueOcrText(row.content, [ocrText]);
+  const parts = [
+    `# [${row.channel.name}] ${formatChina(row.createdAt)} messageId=${row.id}`,
+    `正文：${clip(mergedContent, SOURCE_TEXT_LIMIT)}`,
+  ];
 
   if (row.links.length > 0) {
     const linkLines = row.links.map((link, index) => {

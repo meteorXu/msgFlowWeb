@@ -1,4 +1,5 @@
 import type { BriefData, BriefMessage } from "./brief-data";
+import { appendUniqueOcrText } from "@/lib/text-normalize";
 
 export const BRIEF_SYSTEM_PROMPT = `你是“海鲸”的早盘 AI 助手。海鲸聚合多个一线 KOL 和机构飞书群消息，你每天 09:00(Asia/Shanghai)为订阅用户生成一份《盘前早知道》。
 
@@ -80,7 +81,7 @@ function findAfterKeyword(content: string, keywords: string[]): string {
 
 function extractFocus(message: BriefMessage): string {
   const channelName = message.channelName;
-  const searchable = [message.content, ...message.ocrTexts].filter(Boolean).join("\n");
+  const searchable = appendUniqueOcrText(message.content, message.ocrTexts);
   if (channelName.includes("大成路")) {
     return clip(findAfterKeyword(searchable, ["明日思路"]), FOCUS_LIMIT);
   }
@@ -143,14 +144,11 @@ export function buildBriefMaterialBlocks(d: BriefData): string[] {
           const focus = extractFocus(m);
           const isBigV = isBigVCollection(m);
           const linkSummary = fmtMessageLinks(m, isBigV ? BIGV_SECTION_LIMIT : LINK_TEXT_LIMIT);
-          const body = isBigV ? clip(m.content, 900) : clip(m.content, MESSAGE_BODY_LIMIT);
-          const ocr = m.ocrTexts
-            .map((text, ocrIndex) => `  图片OCR${ocrIndex + 1}: ${clip(text, OCR_TEXT_LIMIT)}`)
-            .join("\n");
+          const bodyText = appendUniqueOcrText(m.content, m.ocrTexts);
+          const body = isBigV ? clip(bodyText, 900) : clip(bodyText, MESSAGE_BODY_LIMIT);
           return [
             `- [${m.channelName}${isBigV ? ` 大V-${index + 1}` : ""}] ${m.createdAt}`,
             `  正文: ${body}`,
-            ocr,
             focus ? `  重点抓取: ${focus}` : "",
             linkSummary ? `  链接:\n${linkSummary}` : "",
           ]

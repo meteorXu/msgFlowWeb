@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { appendUniqueOcrText } from "@/lib/text-normalize";
 
 // GET /api/channels/feed/[channelId] - Get paginated messages for a channel
 export async function GET(req: NextRequest, { params }: { params: Promise<{ channelId: string }> }) {
@@ -95,12 +96,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
         : null,
       messages: pageMessages.map((m) => ({
         id: m.id,
-        content: [
+        content: appendUniqueOcrText(
           m.content,
-          ...m.imagesList
-            .map((image) => image.ocrText)
-            .filter((text): text is string => Boolean(text)),
-        ].filter(Boolean).join("\n"),
+          m.imagesList.map((image) => image.ocrText),
+        ),
         images: m.images,
         createdAt: m.createdAt.toISOString(),
         imagesList: [],

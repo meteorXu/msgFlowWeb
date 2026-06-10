@@ -25,6 +25,7 @@ import {
 import { callLLM } from "./llm";
 import { finishReportRun, startReportRun } from "./report-run";
 import { logInfo, logWarn } from "./server-log";
+import { appendUniqueOcrText } from "./text-normalize";
 
 export interface CachedBrief {
   content: string;
@@ -211,9 +212,7 @@ function buildChannelFallbackSummary(
   const snippets = messages
     .map((message) =>
       clipText(
-        [message.content, ...message.ocrTexts]
-          .filter(Boolean)
-          .join("\n")
+        appendUniqueOcrText(message.content, message.ocrTexts)
           .replace(URL_TOKEN_RE, "")
           .replace(/[()（）]+/g, " "),
         CHANNEL_FALLBACK_SNIPPET_LIMIT,

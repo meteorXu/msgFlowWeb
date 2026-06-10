@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
 
 interface LinkifiedTextProps {
   text: string;
@@ -25,6 +26,7 @@ function splitUrlToken(token: string): { url: string; suffix: string } {
 
 export function LinkifiedText({ text, className }: LinkifiedTextProps) {
   const nodes: ReactNode[] = [];
+  const normalizedText = normalizeHtmlWhitespace(text);
 
   const pushUrlifiedText = (value: string, keyPrefix: string) => {
     let lastIndex = 0;
@@ -59,13 +61,13 @@ export function LinkifiedText({ text, className }: LinkifiedTextProps) {
   };
 
   let lastMarkdownIndex = 0;
-  for (const match of text.matchAll(MARKDOWN_LINK_RE)) {
+  for (const match of normalizedText.matchAll(MARKDOWN_LINK_RE)) {
     const full = match[0];
     const label = match[1];
     const href = match[2];
     const index = match.index ?? 0;
     if (index > lastMarkdownIndex) {
-      pushUrlifiedText(text.slice(lastMarkdownIndex, index), `text-${index}`);
+      pushUrlifiedText(normalizedText.slice(lastMarkdownIndex, index), `text-${index}`);
     }
 
     const { url, suffix } = splitUrlToken(href);
@@ -86,8 +88,8 @@ export function LinkifiedText({ text, className }: LinkifiedTextProps) {
     lastMarkdownIndex = index + full.length;
   }
 
-  if (lastMarkdownIndex < text.length) {
-    pushUrlifiedText(text.slice(lastMarkdownIndex), `text-${lastMarkdownIndex}`);
+  if (lastMarkdownIndex < normalizedText.length) {
+    pushUrlifiedText(normalizedText.slice(lastMarkdownIndex), `text-${lastMarkdownIndex}`);
   }
 
   return <span className={cn("whitespace-pre-wrap break-words", className)}>{nodes}</span>;

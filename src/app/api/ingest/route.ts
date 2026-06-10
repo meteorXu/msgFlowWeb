@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireBearerSecret } from "@/lib/bearer-auth";
 import { logError, logInfo, requestId } from "@/lib/server-log";
+import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normalize";
 
 const PROMO_PATTERNS = [
   /(?:加|添加|联系)\s*(?:微信|vx|v信)\s*[：:]?\s*[A-Za-z0-9_-]{4,}/gi,
@@ -15,7 +16,8 @@ function isPromotionalContent(content: string) {
 }
 
 function cleanPromotionalContent(content: string) {
-  return PROMO_PATTERNS.reduce((text, pattern) => text.replace(pattern, ""), content).trim();
+  const normalized = normalizeHtmlWhitespace(content);
+  return PROMO_PATTERNS.reduce((text, pattern) => text.replace(pattern, ""), normalized).trim();
 }
 
 export async function POST(req: NextRequest) {
@@ -168,11 +170,11 @@ export async function POST(req: NextRequest) {
         for (const [messageId, texts] of ocrTextsByMessageId) {
           const message = messageById.get(messageId);
           if (!message) continue;
-          const additions = texts.filter((text) => !message.content.includes(text));
-          if (additions.length === 0) continue;
+          const nextContent = appendUniqueOcrText(message.content, texts);
+          if (nextContent === normalizeHtmlWhitespace(message.content)) continue;
           await tx.message.update({
             where: { id: messageId },
-            data: { content: [message.content, ...additions].filter(Boolean).join("\n") },
+            data: { content: nextContent },
           });
           updatedMessageCount += 1;
         }

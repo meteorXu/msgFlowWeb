@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { logError, logInfo, requestId } from "@/lib/server-log";
+import { appendUniqueOcrText } from "@/lib/text-normalize";
 
 type MessageWithOcr = {
   imagesList: { imageKey: string; ocrText: string | null }[];
@@ -121,11 +122,7 @@ export async function GET(
             .map((img) => img.ocrText)
         : [];
 
-      let content = msg.content || "";
-      if (ocrTexts.length > 0) {
-        const ocrCombined = ocrTexts.join("\n");
-        content = content ? `${content}\n${ocrCombined}` : ocrCombined;
-      }
+      const content = appendUniqueOcrText(msg.content, ocrTexts);
 
       return {
         ...msg,
