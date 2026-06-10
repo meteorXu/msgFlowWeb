@@ -11,9 +11,17 @@ msgFlowWeb is the Next.js front end and API layer for the msgFlow system. It sto
 
 The web process should not own long-running sync work in production. Use an external worker, scheduler, or queue for Feishu crawling/OCR, and keep the web app focused on request/response traffic.
 
+For higher concurrency, keep Postgres as the write source of truth and add pressure relief in this order:
+
+- Use Redis TTL caching for high-frequency read APIs.
+- Keep Prisma connection limits conservative; add PgBouncer before adding app replicas.
+- Batch analytics writes and keep LLM/OCR/report generation in workers or cron-triggered jobs.
+- Add read replicas only after cached read traffic still saturates Postgres.
+
 ## Required Environment
 
 - `DATABASE_URL`: Postgres connection string.
+- `REDIS_URL`: optional Redis cache URL. The Debian Docker Compose stack provides `redis://redis:6379`; if unset, route handlers fall back to short in-process TTL cache.
 - `NEXTAUTH_URL`: canonical app URL.
 - `NEXTAUTH_SECRET`: NextAuth secret, at least 32 characters.
 - `ADMIN_AUTH_SECRET`: admin HMAC cookie secret, at least 32 characters. Falls back to `NEXTAUTH_SECRET`.
@@ -45,4 +53,11 @@ npm run start
 
 ## Deployment
 
-Deploy the web app to Vercel after configuring all required environment variables. Deploy the worker separately and point it at `/api/ingest` with `Authorization: Bearer $INGEST_SECRET`.
+Production runs on the Tencent Cloud Debian server with Docker Compose:
+
+- PostgreSQL runs in the `msgflow-postgres` container.
+- The Next.js app runs in the `msgflow-web` container.
+- Nginx terminates HTTPS and proxies to `127.0.0.1:3000`.
+- Linux cron calls the scheduled API endpoints with `CRON_SECRET`.
+
+See `docs/DEBIAN_DEPLOY.md` for the full server setup and update flow.

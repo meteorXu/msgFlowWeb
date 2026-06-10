@@ -74,7 +74,7 @@ function formatTimeAgo(iso: string): string {
 }
 
 function userLabel(username: string | null, email: string): string {
-  return username ? `@${username} · ${email}` : email;
+  return username ? `@${username}` : "未命名用户";
 }
 
 export default function AdminAnalyticsPage() {

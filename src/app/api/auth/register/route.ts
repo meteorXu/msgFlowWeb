@@ -5,6 +5,7 @@ import { createHash } from "crypto";
 import { prisma } from "@/lib/db";
 import { generateVerificationCode, sendVerificationEmail } from "@/lib/email";
 import { isDisposableEmail } from "@/lib/disposableEmails";
+import { validateUsernamePolicy } from "@/lib/username-policy";
 
 // Per-inviter rate cap: max successful invite rewards paid in a 24h window.
 const INVITE_DAILY_LIMIT = 5;
@@ -77,7 +78,8 @@ export async function POST(req: NextRequest) {
   try {
     const { action, email, code, password, username, inviteCode, captchaToken } = await req.json();
     const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
-    const normalizedUsername = typeof username === "string" ? username.trim().toLowerCase() : "";
+    const usernamePolicy = validateUsernamePolicy(username);
+    const normalizedUsername = usernamePolicy.username;
     const nickname = normalizedUsername;
     const passwordValue = typeof password === "string" ? password : "";
     const inviteCodeValue = typeof inviteCode === "string" ? inviteCode.trim().toUpperCase() : "";
@@ -104,8 +106,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ message: "该邮箱已被注册" }, { status: 400 });
     }
 
-    if (!/^[a-z0-9_]{3,20}$/.test(normalizedUsername)) {
-      return NextResponse.json({ message: "用户名需为3-20位字母、数字或下划线" }, { status: 400 });
+    if (!usernamePolicy.ok) {
+      return NextResponse.json({ message: usernamePolicy.message }, { status: 400 });
     }
 
     const existingUsername = await prisma.user.findFirst({

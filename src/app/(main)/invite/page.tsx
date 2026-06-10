@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { Card } from "@/components/ui/card";
 import { CopyLinkButton } from "@/components/copy-link-button";
-import { Gift, Users, Sparkles, TrendingUp, Mail } from "lucide-react";
+import { Gift, Users, Sparkles, TrendingUp, UserRound } from "lucide-react";
 
 function formatInvitedAt(d: Date) {
   const now = Date.now();
@@ -44,7 +44,7 @@ export default async function InvitePage() {
     }),
     prisma.user.findMany({
       where: { invitedBy: session.user.id },
-      select: { email: true, createdAt: true },
+      select: { id: true, name: true, createdAt: true },
       orderBy: { createdAt: "desc" },
     }),
   ]);
@@ -236,19 +236,19 @@ export default async function InvitePage() {
           <ul className="divide-y divide-gray-100">
             {invitations.map((invitee) => (
               <li
-                key={invitee.email}
+                key={invitee.id}
                 className="flex items-center gap-3 sm:gap-4 py-3 first:pt-0 last:pb-0"
               >
                 <div className="w-10 h-10 rounded-full bg-sky-50 border border-sky-100 flex items-center justify-center flex-shrink-0">
                   <span className="text-sky-700 text-sm font-semibold [font-family:var(--font-display)]">
-                    {invitee.email.charAt(0).toUpperCase()}
+                    {(invitee.name?.charAt(0) || "U").toUpperCase()}
                   </span>
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <Mail className="w-3 h-3 text-gray-400 shrink-0" />
+                    <UserRound className="w-3 h-3 text-gray-400 shrink-0" />
                     <span className="font-medium text-sm text-gray-900 truncate">
-                      {invitee.email}
+                      {invitee.name ? `@${invitee.name}` : `用户 ${invitee.id.slice(-6)}`}
                     </span>
                   </div>
                   <p className="text-xs text-gray-500 mt-0.5">

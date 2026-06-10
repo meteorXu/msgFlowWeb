@@ -1,6 +1,6 @@
 -- 智库 VIP 通行:User 表加 isVip/vipExpiresAt/vipGrantedAt 三个字段。
 -- 启用后,VIP 用户无需逐频道订阅即可访问 /research 内容。
--- 手写 SQL 原因:prisma migrate dev 需联网(db.prisma.io 当前不可达),
+-- 手写 SQL 原因: 保持迁移可审阅并可在服务器上重复执行,
 -- schema.prisma 已在本地更新,本 SQL 供下次 `prisma migrate deploy` 使用。
 
 -- AlterTable

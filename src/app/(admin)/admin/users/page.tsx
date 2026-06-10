@@ -16,6 +16,7 @@ interface Subscription {
 interface User {
   id: string;
   email: string;
+  name: string | null;
   points: number;
   inviteCode: string;
   createdAt: string;
@@ -178,7 +179,7 @@ export default function AdminUsersPage() {
             return (
               <article key={user.id} className={`border-b border-ink/15 transition-colors ${user.isActive ? "hover:bg-paper-tint" : "bg-ink/[0.04]"}`}>
                 <div className="py-3 px-1 sm:py-4">
-                  {/* Row 1: number + email + actions (always visible) */}
+                  {/* Row 1: number + username + actions (always visible) */}
                   <div className="flex items-start gap-3">
                     <span className="font-display italic text-xl sm:text-2xl text-ink leading-none flex-shrink-0 w-6 sm:w-auto">
                       {num}
@@ -186,7 +187,7 @@ export default function AdminUsersPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <p className="font-serif-cn text-base font-medium text-ink truncate min-w-0">
-                          {user.email}
+                          {user.name ? `@${user.name}` : `用户 ${user.id.slice(-6)}`}
                         </p>
                         {!user.isActive && (
                           <span className="font-mono text-[10px] uppercase tracking-widest text-ft-red border border-ft-red/40 px-1.5 py-0.5 flex-shrink-0">

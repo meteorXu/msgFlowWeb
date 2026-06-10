@@ -144,6 +144,7 @@ model MessageLink {
 
   @@index([messageId])
   @@index([urlType, fetchStatus])
+  @@unique([messageId, url])
 }
 
 model MessageArtifact {

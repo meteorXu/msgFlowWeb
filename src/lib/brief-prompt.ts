@@ -1,35 +1,33 @@
 import type { BriefData, BriefMessage } from "./brief-data";
 
-const SYSTEM_PROMPT = `你是“海鲸”的早盘 AI 助手。海鲸聚合多个一线 KOL 和机构飞书群消息，你每天 09:00(Asia/Shanghai)为订阅用户生成一份《盘前早知道》。
+export const BRIEF_SYSTEM_PROMPT = `你是“海鲸”的早盘 AI 助手。海鲸聚合多个一线 KOL 和机构飞书群消息，你每天 09:00(Asia/Shanghai)为订阅用户生成一份《盘前早知道》。
 
 ## 写作目标
 让 A 股用户在开盘前快速知道今天重点看什么：有判断、有取舍、有结构，不做新闻堆砌。
 
 ## 输出格式
-严格 Markdown，按以下 4 段输出，每段使用 H2：
+严格 Markdown，按以下 3 段输出，每段使用 H2：
 
-### ## 今日核心思路
-- 提炼 3-5 条大家对即将到来的交易日的主要看法，按重要性排序
-- 每条 1-2 句话，标注来源频道名
+### ## 各渠道明日看法
+- 按频道覆盖总结，不设固定条数；只要该频道在材料中有消息，就尽量给出该频道对即将到来的交易日的看法、计划、观察重点或当前判断
+- 每条必须标注来源频道名；不要因为频道较小、消息较少或排序靠后而省略
+- 如果某频道没有明确“明日思路”，也要基于其消息总结可用的当前判断；只有完全无信息量的闲聊才可省略
 - 不要逐字复制长段原消息
 
 ### ## 板块风向
 - 不使用词云
-- 只基于消息正文、重点抓取字段、docx/有道云链接提取文本，总结 2-4 个热门方向
+- 只基于消息正文、重点抓取字段、docx/有道云链接提取文本，总结材料里出现的全部有效热门方向，不设固定条数
 - 每个方向说明为什么值得关注，以及来自哪些消息源
 
-### ## 大V合集资料提炼
-- 大V合集全文材料是强约束信源：每条有效文字信息都必须在本段或前两段中被归纳引用
-- 本段必须逐条覆盖“大V合集全文材料”中的每条“大V-N”，保留原始首行/标题；如果某条不是交易观点，也要简述为更新状态
-- 不要把大V合集材料只合并进其他来源后省略原始标题
-- 大V合集中的 docx / youdao 链接如果抓取成功，会以 extractedText 形式提供；把这些提取文本当作链接正文总结
-- 大V合集链接内容优先提炼交易日观点、板块方向、观察条件和风险点
-- 抓取失败、跳过或需要密码的链接，用一句“X 条链接待手动查看”带过
-- 不要粘贴原文档超过 50 字的片段
-
 ### ## 风险与盲区
-- 点出 1-2 个当前数据不足或需要盘中再验证的地方
+- 点出当前数据不足、观点分歧或需要盘中再验证的地方，不设固定条数
 - 不预测具体涨跌点位
+
+## 大V合集处理规则
+1. 大V合集与其他频道一样参与“各渠道明日看法”“板块风向”“风险与盲区”的汇总，不要单独输出“大V合集资料提炼”栏位。
+2. 大V合集中的 youdao 链接如果有 extractedText，把 extractedText 当作链接正文参与总结；docx 链接只保留为原文索引链接，不把 docx 正文纳入汇总。
+3. 如果链接抓取失败、跳过或需要密码，忽略这条链接，不要输出“链接待手动查看”“观点未涉及具体交易方向”等无信息量句子。
+4. 不要粘贴原文档超过 50 字的片段。
 
 ## 盘前思路抽取规则
 1. 大成路频道：重点参考“明日思路”之后的内容。
@@ -42,11 +40,11 @@ const SYSTEM_PROMPT = `你是“海鲸”的早盘 AI 助手。海鲸聚合多�
 3. 不写“必涨/必跌”等绝对化措辞。
 4. 不给出具体收益率、胜率或保证性判断。`;
 
-const MESSAGE_BODY_LIMIT = 320;
-const MESSAGE_SECTION_LIMIT = 80_000;
+const MESSAGE_BODY_LIMIT = 600;
+const OCR_TEXT_LIMIT = 1_200;
 const BIGV_SECTION_LIMIT = 120_000;
 const LINK_TEXT_LIMIT = 1_200;
-const FOCUS_LIMIT = 900;
+const FOCUS_LIMIT = 1_500;
 
 function fmtWindow(d: BriefData): string {
   return `时间窗口: ${d.window.startLabel} ~ ${d.window.endLabel}(Asia/Shanghai)`;
@@ -56,7 +54,7 @@ function fmtSource(d: BriefData): string {
   const { channelCount, channelNames, messageCount, excludedChannelNames } = d.source;
   const list = channelNames.length ? channelNames.join("、") : "(无)";
   const excluded = excludedChannelNames.length ? `, 排除: ${excludedChannelNames.join("、")}` : "";
-  return `共 ${channelCount} 个频道(${list})${excluded}; 本窗口内 ${messageCount} 条消息，按 createdAt 倒序，最多 200 条。`;
+  return `共 ${channelCount} 个频道(${list})${excluded}; 本窗口内 ${messageCount} 条消息，按频道分组后提供给模型，不做全局条数截断。`;
 }
 
 function clip(value: string, limit: number): string {
@@ -82,14 +80,15 @@ function findAfterKeyword(content: string, keywords: string[]): string {
 
 function extractFocus(message: BriefMessage): string {
   const channelName = message.channelName;
+  const searchable = [message.content, ...message.ocrTexts].filter(Boolean).join("\n");
   if (channelName.includes("大成路")) {
-    return clip(findAfterKeyword(message.content, ["明日思路"]), FOCUS_LIMIT);
+    return clip(findAfterKeyword(searchable, ["明日思路"]), FOCUS_LIMIT);
   }
   if (channelName.includes("大师兄")) {
-    return clip(findAfterKeyword(message.content, ["盘前思路"]), FOCUS_LIMIT);
+    return clip(findAfterKeyword(searchable, ["盘前思路"]), FOCUS_LIMIT);
   }
   return clip(
-    findAfterKeyword(message.content, ["盘前思路", "明日思路", "今日思路", "明日计划", "今日计划"]),
+    findAfterKeyword(searchable, ["盘前思路", "明日思路", "今日思路", "明日计划", "今日计划"]),
     FOCUS_LIMIT,
   );
 }
@@ -99,11 +98,16 @@ function isBigVCollection(message: BriefMessage): boolean {
 }
 
 function shouldKeepFullLinkText(message: BriefMessage, urlType: string): boolean {
-  return isBigVCollection(message) && (urlType === "docx" || urlType === "youdao");
+  return isBigVCollection(message) && urlType === "youdao";
+}
+
+function shouldIncludeLinkText(message: BriefMessage, urlType: string): boolean {
+  return !(isBigVCollection(message) && urlType === "docx");
 }
 
 function fmtMessageLinks(message: BriefMessage, linkTextLimit = LINK_TEXT_LIMIT): string {
   return message.links
+    .filter((l) => l.fetchStatus === "success" && l.extractedText && shouldIncludeLinkText(message, l.urlType))
     .map((l) => {
       if (l.fetchStatus === "success" && l.extractedText) {
         const extractedText = shouldKeepFullLinkText(message, l.urlType)
@@ -112,50 +116,79 @@ function fmtMessageLinks(message: BriefMessage, linkTextLimit = LINK_TEXT_LIMIT)
         const label = shouldKeepFullLinkText(message, l.urlType) ? "extractedText全文" : "extractedText";
         return `    - [${l.urlType}] ${l.url}\n      ${label}: ${extractedText}`;
       }
-      return `    - [${l.urlType}] ${l.url} (${l.fetchStatus})`;
+      return "";
     })
+    .filter(Boolean)
     .join("\n");
 }
 
-function fmtBigVMessages(d: BriefData): string {
-  if (!d.bigVMessages.length) return "  (无)";
-  const block = d.bigVMessages
-    .map((m, index) => {
-      const linkSummary = fmtMessageLinks(m, BIGV_SECTION_LIMIT);
-      return [
-        `- 大V-${index + 1} [${m.channelName}] ${m.createdAt}`,
-        `  正文全文: ${m.content.trim()}`,
-        linkSummary ? `  链接:\n${linkSummary}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    })
-    .join("\n\n");
-  return block.length > BIGV_SECTION_LIMIT
-    ? `${block.slice(0, BIGV_SECTION_LIMIT)}\n...大V合集后续材料因长度限制省略`
-    : block;
+function fmtMessages(d: BriefData): string {
+  const blocks = buildBriefMaterialBlocks(d);
+  return blocks.length ? blocks.join("\n\n") : "  (无)";
 }
 
-function fmtMessages(d: BriefData): string {
-  if (!d.messages.length) return "  (无)";
-  const block = d.messages
-    .map((m) => {
-      const focus = extractFocus(m);
-      const linkSummary = fmtMessageLinks(m);
-      const body = clip(m.content, MESSAGE_BODY_LIMIT);
-      return [
-        `- [${m.channelName}] ${m.createdAt}`,
-        `  正文: ${body}`,
-        focus ? `  重点抓取: ${focus}` : "",
-        linkSummary ? `  链接:\n${linkSummary}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    })
-    .join("\n\n");
-  return block.length > MESSAGE_SECTION_LIMIT
-    ? `${block.slice(0, MESSAGE_SECTION_LIMIT)}\n...后续消息省略`
-    : block;
+export function buildBriefMaterialBlocks(d: BriefData): string[] {
+  const allMessages = [...d.bigVMessages, ...d.messages];
+  if (!allMessages.length) return [];
+  const byChannel = new Map<string, BriefMessage[]>();
+  for (const message of allMessages) {
+    const items = byChannel.get(message.channelName) ?? [];
+    items.push(message);
+    byChannel.set(message.channelName, items);
+  }
+  return Array.from(byChannel.entries())
+    .map(([channelName, messages]) => {
+      const messageBlock = messages
+        .map((m, index) => {
+          const focus = extractFocus(m);
+          const isBigV = isBigVCollection(m);
+          const linkSummary = fmtMessageLinks(m, isBigV ? BIGV_SECTION_LIMIT : LINK_TEXT_LIMIT);
+          const body = isBigV ? clip(m.content, 900) : clip(m.content, MESSAGE_BODY_LIMIT);
+          const ocr = m.ocrTexts
+            .map((text, ocrIndex) => `  图片OCR${ocrIndex + 1}: ${clip(text, OCR_TEXT_LIMIT)}`)
+            .join("\n");
+          return [
+            `- [${m.channelName}${isBigV ? ` 大V-${index + 1}` : ""}] ${m.createdAt}`,
+            `  正文: ${body}`,
+            ocr,
+            focus ? `  重点抓取: ${focus}` : "",
+            linkSummary ? `  链接:\n${linkSummary}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n");
+        })
+        .join("\n\n");
+      return `### 频道: ${channelName}\n${messageBlock}`;
+    });
+}
+
+export function buildBriefChunkPrompt(d: BriefData): string {
+  return [
+    `时间窗口: ${d.window.startLabel} ~ ${d.window.endLabel}(Asia/Shanghai)。`,
+    "请对当前分块内的频道材料做中间摘要，必须保留每个频道的可用观点。",
+    "输出结构：",
+    "## 分块频道观点",
+    "- 按频道列出明日看法、交易计划、观察重点或当前判断；没有明确明日思路时，也总结可用的当前观点。",
+    "## 分块板块线索",
+    "- 列出材料中出现的全部有效方向和信源。",
+    "## 分块风险/分歧",
+    "- 列出需要最终合并保留的风险、分歧和待验证点。",
+    "避免空话，不要逐字长篇复制原文。",
+  ].join("\n");
+}
+
+export function buildBriefMergePrompt(d: BriefData): string {
+  return [
+    `请把所有分块摘要合并为《盘前早知道》，时间窗口: ${d.window.startLabel} ~ ${d.window.endLabel}(Asia/Shanghai)。`,
+    "最终输出严格使用 3 个 H2：",
+    "## 各渠道明日看法",
+    "- 按频道覆盖总结，不设固定条数；每个有材料的频道都尽量给出可用观点，不要因为频道较小或消息少而省略。",
+    "## 板块风向",
+    "- 汇总所有有效热门方向，不设固定条数；说明对应信源。",
+    "## 风险与盲区",
+    "- 汇总所有需要盘中验证、观点分歧或数据不足之处。",
+    "不要单独输出大V合集资料提炼，不要输出“链接待手动查看”“观点未涉及具体交易方向”等无信息量句子。",
+  ].join("\n");
 }
 
 export function buildBriefMessages(d: BriefData): { role: "system" | "user"; content: string }[] {
@@ -164,16 +197,13 @@ export function buildBriefMessages(d: BriefData): { role: "system" | "user"; con
 ## 信源
 ${fmtSource(d)}
 
-## 大V合集全文材料
-${fmtBigVMessages(d)}
-
 ## 消息与链接材料
 ${fmtMessages(d)}
 
-请按 4 段格式输出。`;
+请按 3 段格式输出；第一段必须做全渠道覆盖的聚合观点，不要单独输出大V合集栏位。`;
 
   return [
-    { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: BRIEF_SYSTEM_PROMPT },
     { role: "user", content: user },
   ];
 }

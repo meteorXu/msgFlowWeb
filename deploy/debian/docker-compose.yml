@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:17-bookworm
+    container_name: msgflow-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: msgflow
+      POSTGRES_USER: msgflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: Asia/Shanghai
+      PGTZ: Asia/Shanghai
+    volumes:
+      - msgflow_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U msgflow -d msgflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: msgflow-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: /opt/msgflow/msgFlowWeb
+      dockerfile: Dockerfile
+    image: msgflowweb:latest
+    container_name: msgflow-web
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - /opt/msgflow/msgflowweb.env
+    environment:
+      DATABASE_URL: "postgresql://msgflow:${POSTGRES_PASSWORD}@postgres:5432/msgflow?schema=public&connection_limit=10&pool_timeout=20"
+      REDIS_URL: redis://redis:6379
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - msgflow_sync_state:/app/sync_state
+      - msgflow_worker_logs:/app/sync-worker/logs
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/login >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  msgflow_postgres_data:
+  msgflow_sync_state:
+  msgflow_worker_logs:

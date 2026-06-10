@@ -185,14 +185,11 @@ async function recomputeAndPersist(): Promise<{ word: string; count: number }[] 
 
 // In-flight dedup: if a recompute is already running, callers share the
 // same promise instead of triggering N parallel recomputes. (Only useful
-// within a single warm lambda instance — Vercel resets module state on
-// cold start, but the dedup still helps during traffic bursts.)
+// within the current Node process, but it still helps during traffic bursts.)
 let inflight: Promise<{ word: string; count: number }[] | null> | null = null;
 
-// 1-min TTL. The /api/cron/wordcloud Vercel cron (Hobby plan limit: once
-// per day) is too infrequent to keep the cache fresh, so the GET handler
-// is the primary refresh path: any visitor after the TTL triggers a
-// sync recompute (1-3s on a busy day) and is the new cache holder.
+// 1-min TTL. Linux cron refreshes the cache regularly, while the GET handler
+// also refreshes stale data on demand so the page stays useful after restarts.
 const CACHE_TTL_MS = 60 * 1000;
 
 export async function GET() {
@@ -229,9 +226,8 @@ export async function GET() {
     // deduped background recompute. Next visitor after it finishes
     // gets fresh data within CACHE_TTL_MS.
     if (cloudEntry && updatedAtEntry && !inflight) {
-      // Best-effort fire-and-forget. Vercel may terminate the lambda
-      // after the response, in which case the next visitor's stale
-      // request will fall through to the sync recompute path below.
+      // Best-effort fire-and-forget. If the app restarts before this finishes,
+      // the next stale request falls through to the sync recompute path below.
       inflight = recomputeAndPersist()
         .catch((e) => {
           console.error("WordCloud background recompute failed:", e);

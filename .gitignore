@@ -44,9 +44,6 @@ sync-worker/tmp_*.png
 # env files
 .env*
 
-# vercel
-.vercel
-
 # typescript
 *.tsbuildinfo
 next-env.d.ts
@@ -57,6 +54,5 @@ next-env.d.ts
 prisma/*.db
 prisma/*.db-journal
 
-.vercel
 .env*
 !.env.example

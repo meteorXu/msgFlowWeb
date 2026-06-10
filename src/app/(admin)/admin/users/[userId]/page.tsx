@@ -18,6 +18,7 @@ interface ChannelStatus {
 interface UserDetail {
   id: string;
   email: string;
+  name: string | null;
   points: number;
   inviteCode: string;
   createdAt: string;
@@ -189,6 +190,7 @@ export default function AdminUserDetailPage() {
   if (!user) return null;
 
   const subscribedCount = user.channels.filter((c) => c.subscribed).length;
+  const displayName = user.name ? `@${user.name}` : `用户 ${user.id.slice(-6)}`;
 
   return (
     <div className="w-full bg-paper text-ink">
@@ -203,7 +205,7 @@ export default function AdminUserDetailPage() {
         <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
           用户档案
         </h1>
-        <p className="font-serif-cn text-sm text-ink-mute mt-2 break-all">{user.email}</p>
+        <p className="font-serif-cn text-sm text-ink-mute mt-2 break-all">{displayName}</p>
       </header>
 
       {/* Stats dateline */}

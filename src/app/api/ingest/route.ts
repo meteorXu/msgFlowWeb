@@ -128,6 +128,34 @@ export async function POST(req: NextRequest) {
           data: imageRows,
           skipDuplicates: true,
         });
+
+        const successfulImageRows = imageRows.filter(
+          (row) => row.ocrStatus === "success" && typeof row.ocrText === "string" && row.ocrText.length > 0,
+        );
+        let updatedImageCount = 0;
+        for (const row of successfulImageRows) {
+          const updated = await tx.messageImage.updateMany({
+            where: {
+              imageKey: row.imageKey,
+              OR: [
+                { ocrStatus: { not: "success" } },
+                { ocrText: null },
+                { ocrText: "" },
+              ],
+            },
+            data: {
+              ocrText: row.ocrText,
+              ocrStatus: "success",
+            },
+          });
+          updatedImageCount += updated.count;
+        }
+        if (updatedImageCount > 0) {
+          logInfo("ingest", "image_ocr_updated", {
+            reqId,
+            updated: updatedImageCount,
+          });
+        }
       }
 
       if (linkCandidates.length > 0) {
@@ -143,7 +171,7 @@ export async function POST(req: NextRequest) {
         const existingKeys = new Set(existingLinks.map((link) => `${link.messageId}\n${link.url}`));
         const linkRows = linkCandidates.filter((link) => !existingKeys.has(`${link.messageId}\n${link.url}`));
         if (linkRows.length > 0) {
-          await tx.messageLink.createMany({ data: linkRows });
+          await tx.messageLink.createMany({ data: linkRows, skipDuplicates: true });
         }
         logInfo("ingest", "links_processed", {
           reqId,
@@ -263,8 +291,14 @@ function normalizeFetchStatus(value: unknown): string {
   return status || "skipped";
 }
 
+const TRAILING_URL_PUNCTUATION_RE = /[),.;:!?\u3002\uff0c\uff1b\uff1a\uff01\uff1f\u3001\uff09\u300b\u3011\u201d\u2019]+$/;
+
+function cleanLinkUrl(rawUrl: string): string {
+  return rawUrl.trim().replace(TRAILING_URL_PUNCTUATION_RE, "");
+}
+
 function appendLink(linkEntries: LinkEntry[], rawUrl: string, input?: Partial<LinkEntry>) {
-  const url = rawUrl.trim();
+  const url = cleanLinkUrl(rawUrl);
   if (!url || !/^https?:\/\//i.test(url)) return;
   if (linkEntries.some((entry) => entry.url === url)) return;
   linkEntries.push({

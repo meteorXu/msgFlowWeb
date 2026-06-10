@@ -14,6 +14,8 @@ import {
 import CopyButton from "./copy-button";
 import SaveImageButton from "./save-image-button";
 import { wechatFormat } from "@/lib/wechat-format";
+import { BriefRenderer } from "@/components/brief-renderer";
+import { WatermarkOverlay } from "@/components/watermark-overlay";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +29,7 @@ function formatGeneratedAt(value: string): string {
 }
 
 export default async function BriefTodayPage() {
-  await auth();
+  const session = await auth();
   const key = briefKeyForDate();
   const brief = await readBriefFromCache(key);
 
@@ -46,16 +48,16 @@ export default async function BriefTodayPage() {
                   今日盘前策略简报尚未生成
                 </h1>
                 <p className="text-sm leading-7 text-gray-600 md:text-base">
-                  系统将在 09:00 自动汇总隔夜信源、板块温度与高频主题，也可手动触发生成当前窗口的盘前要点。
+                  系统将在 08:00、08:30、09:00、09:30 逐次刷新隔夜频道信源、OCR 与链接资料。
                 </p>
               </div>
               <p className="inline-flex items-center gap-2 rounded-md border border-amber-200 bg-white/75 px-3 py-2 text-xs font-medium text-amber-900">
-                后台每日 08:00 自动生成
+                后台每日 08:00 / 08:30 / 09:00 / 09:30 刷新
               </p>
             </div>
 
             <div className="grid content-start gap-3">
-              <MetricTile icon={Clock} label="生成节奏" value="09:00" />
+              <MetricTile icon={Clock} label="生成节奏" value="08:00 / 08:30 / 09:00 / 09:30" />
               <MetricTile icon={Radio} label="覆盖对象" value="订阅信源" />
               <MetricTile icon={Gauge} label="输出格式" value="策略简报" />
             </div>
@@ -82,7 +84,7 @@ export default async function BriefTodayPage() {
                 今日盘前策略简报
               </h1>
               <p className="mt-4 max-w-xl text-sm leading-7 text-sky-50/82 md:text-base">
-                聚合隔夜机构信源、主题催化、市场温度与高频关注路径，形成开盘前可复盘、可追踪的交易情报摘要。
+                聚合隔夜频道观点、主题催化、OCR 与链接资料，形成开盘前可复盘、可追踪的交易情报摘要。
               </p>
             </div>
           </div>
@@ -121,7 +123,12 @@ export default async function BriefTodayPage() {
         </div>
       </div>
 
-      <article id="brief-capture" className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
+      <article id="brief-capture" className="relative overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
+        <WatermarkOverlay
+          mode="absolute"
+          userLabel={session?.user?.name ?? session?.user?.id}
+          userId={session?.user?.id}
+        />
         <header className="border-b border-gray-200 bg-[linear-gradient(90deg,#fffaf0_0%,#ffffff_54%,#f7fbff_100%)] px-6 py-6 md:px-8">
           <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
             <div>
@@ -161,23 +168,21 @@ export default async function BriefTodayPage() {
             </div>
           </aside>
 
-          <section className="p-6 md:p-8">
+          <section className="bg-[linear-gradient(180deg,#ffffff_0%,#fbfcfd_100%)] p-5 md:p-8">
             <div className="mb-6 flex items-center justify-between gap-4 border-b border-gray-200 pb-3">
               <p className="text-xs font-semibold uppercase tracking-[0.22em] text-gray-500">
                 Analyst Note
               </p>
               <p className="text-xs tabular-nums text-gray-400">{key.replace("brief_", "")}</p>
             </div>
-            <div className="whitespace-pre-wrap text-[15px] leading-8 text-gray-900 md:text-base md:leading-8">
-              {brief.content}
-            </div>
+            <BriefRenderer content={brief.content} />
           </section>
         </div>
 
         <footer className="border-t border-gray-200 bg-gray-50 px-6 py-4 text-[11px] leading-6 text-gray-500 md:px-8">
           <p>
             <span className="font-semibold text-gray-700">数据来源：</span>
-            MsgFlow 订阅频道聚合，覆盖 {brief.window.startLabel} 至 {brief.window.endLabel} 窗口，并结合词云、市场温度与高频访问路径。
+            MsgFlow 订阅频道聚合，覆盖 {brief.window.startLabel} 至 {brief.window.endLabel} 窗口；简报仅基于频道消息、图片 OCR 与已抓取链接资料生成。
           </p>
         </footer>
       </article>

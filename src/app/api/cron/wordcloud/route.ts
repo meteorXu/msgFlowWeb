@@ -87,8 +87,8 @@ async function recompute(): Promise<{ word: string; count: number }[]> {
     .map(([word, count]) => ({ word, count }));
 }
 
-// Called by Vercel cron every 5 min (see vercel.json crons). Bearer-secret
-// protects against random hits; set CRON_SECRET in Vercel project env.
+// Called by Linux cron on the Debian server. Bearer-secret protects against
+// random hits; set CRON_SECRET in /opt/msgflow/msgflowweb.env.
 export async function GET(req: NextRequest) {
   const authError = requireBearerSecret(req, "CRON_SECRET");
   if (authError) return authError;

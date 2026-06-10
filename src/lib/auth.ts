@@ -35,11 +35,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           return null;
         }
 
-        const identifier = rawIdentifier.trim().toLowerCase();
+        const identifier = rawIdentifier.trim();
+        const normalizedEmail = identifier.toLowerCase();
         const password = rawPassword;
 
         const user = identifier.includes("@")
-          ? await prisma.user.findUnique({ where: { email: identifier } })
+          ? await prisma.user.findFirst({
+              where: { email: { equals: normalizedEmail, mode: "insensitive" } },
+            })
           : await prisma.user.findFirst({ where: { name: identifier } });
 
         if (!user || !user.passwordHash) {

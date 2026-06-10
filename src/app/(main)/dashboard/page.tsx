@@ -23,6 +23,7 @@ export default async function DashboardPage() {
     select: {
       id: true,
       email: true,
+      name: true,
       points: true,
       subscriptions: {
         where: {
@@ -51,6 +52,7 @@ export default async function DashboardPage() {
   });
 
   if (!user) redirect("/login");
+  const displayName = user.name ? `@${user.name}` : `用户 ${user.id.slice(-6)}`;
   const activeChannelCount = user.subscriptions.length === 0
     ? await prisma.channel.count({ where: { isActive: true, isListed: true } })
     : 0;
@@ -71,7 +73,7 @@ export default async function DashboardPage() {
           </div>
           <div>
             <h1 className="text-2xl font-semibold text-gray-900">欢迎回来</h1>
-            <p className="text-sm text-gray-500">{user.email}</p>
+            <p className="text-sm text-gray-500">{displayName}</p>
           </div>
         </div>
         <Badge variant="secondary" className="px-4 py-2 text-sm font-normal">
@@ -95,7 +97,7 @@ export default async function DashboardPage() {
                 <Sunrise className="h-5 w-5" />
               </div>
               <span className="rounded-full border border-amber-200 bg-white/80 px-2.5 py-1 text-xs font-medium text-amber-800">
-                09:00
+                08:00-09:30
               </span>
             </div>
             <div>

@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/card";
 import { Gift, Sparkles } from "lucide-react";
 import { EmailInput } from "../_components/EmailInput";
 import { Brand } from "@/components/brand";
+import { validateUsernamePolicy } from "@/lib/username-policy";
 
 const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 
@@ -84,8 +85,9 @@ function RegisterForm() {
       return;
     }
 
-    if (!/^[a-zA-Z0-9_]{3,20}$/.test(username.trim())) {
-      setError("用户名需为3-20位字母、数字或下划线");
+    const usernamePolicy = validateUsernamePolicy(username);
+    if (!usernamePolicy.ok) {
+      setError(usernamePolicy.message || "用户名不可用");
       return;
     }
 
@@ -132,8 +134,9 @@ function RegisterForm() {
       return;
     }
 
-    if (!/^[a-zA-Z0-9_]{3,20}$/.test(username.trim())) {
-      setError("用户名需为3-20位字母、数字或下划线");
+    const usernamePolicy = validateUsernamePolicy(username);
+    if (!usernamePolicy.ok) {
+      setError(usernamePolicy.message || "用户名不可用");
       return;
     }
 

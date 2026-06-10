@@ -1,5 +1,5 @@
 -- 早盘 brief 信源扩展:MessageLink 表 + Channel.category 字段。
--- 手写 SQL 原因:prisma migrate dev 需联网(db.prisma.io 当前不可达),
+-- 手写 SQL 原因: 保持迁移可审阅并可在服务器上重复执行,
 -- schema.prisma 已在本地更新,本 SQL 供下次 `prisma migrate deploy` 使用。
 
 -- AlterTable

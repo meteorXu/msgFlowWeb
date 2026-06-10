@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,7 +13,6 @@ function formatRetry(seconds: number): string {
 }
 
 export default function AdminLoginPage() {
-  const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -33,8 +31,12 @@ export default function AdminLoginPage() {
       });
 
       if (res.ok) {
-        router.push("/admin/dashboard");
-        router.refresh();
+        const requestedNext = new URLSearchParams(window.location.search).get("next") || "/admin/dashboard";
+        const nextPath =
+          requestedNext.startsWith("/admin") && !requestedNext.startsWith("/admin/login")
+            ? requestedNext
+            : "/admin/dashboard";
+        window.location.assign(nextPath);
       } else if (res.status === 429) {
         const data = await res.json().catch(() => null);
         const retryAfter = Number(data?.retryAfter ?? res.headers.get("Retry-After") ?? 900);

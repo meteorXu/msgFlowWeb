@@ -7,6 +7,7 @@ interface LinkifiedTextProps {
 }
 
 const URL_RE = /(https?:\/\/[^\s<>"'，。！？；；、]+|www\.[^\s<>"'，。！？；；、]+)/gi;
+const MARKDOWN_LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|www\.[^\s)]+)\)/gi;
 const TRAILING_PUNCTUATION_RE = /[),.;:!?，。！？；、）】]+$/;
 
 function normalizeHref(raw: string): string {
@@ -24,35 +25,69 @@ function splitUrlToken(token: string): { url: string; suffix: string } {
 
 export function LinkifiedText({ text, className }: LinkifiedTextProps) {
   const nodes: ReactNode[] = [];
-  let lastIndex = 0;
 
-  for (const match of text.matchAll(URL_RE)) {
-    const raw = match[0];
-    const index = match.index ?? 0;
-    if (index > lastIndex) {
-      nodes.push(text.slice(lastIndex, index));
+  const pushUrlifiedText = (value: string, keyPrefix: string) => {
+    let lastIndex = 0;
+    for (const match of value.matchAll(URL_RE)) {
+      const raw = match[0];
+      const index = match.index ?? 0;
+      if (index > lastIndex) {
+        nodes.push(value.slice(lastIndex, index));
+      }
+
+      const { url, suffix } = splitUrlToken(raw);
+      if (url) {
+        nodes.push(
+          <a
+            key={`${keyPrefix}-${index}-${url}`}
+            href={normalizeHref(url)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-sky-700 underline decoration-sky-300 underline-offset-2 break-all hover:text-sky-900"
+          >
+            {url}
+          </a>,
+        );
+      }
+      if (suffix) nodes.push(suffix);
+      lastIndex = index + raw.length;
     }
 
-    const { url, suffix } = splitUrlToken(raw);
-    if (url) {
+    if (lastIndex < value.length) {
+      nodes.push(value.slice(lastIndex));
+    }
+  };
+
+  let lastMarkdownIndex = 0;
+  for (const match of text.matchAll(MARKDOWN_LINK_RE)) {
+    const full = match[0];
+    const label = match[1];
+    const href = match[2];
+    const index = match.index ?? 0;
+    if (index > lastMarkdownIndex) {
+      pushUrlifiedText(text.slice(lastMarkdownIndex, index), `text-${index}`);
+    }
+
+    const { url, suffix } = splitUrlToken(href);
+    if (url && label) {
       nodes.push(
         <a
-          key={`${index}-${url}`}
+          key={`md-${index}-${url}`}
           href={normalizeHref(url)}
           target="_blank"
           rel="noopener noreferrer"
           className="font-medium text-sky-700 underline decoration-sky-300 underline-offset-2 break-all hover:text-sky-900"
         >
-          {url}
+          {label}
         </a>,
       );
     }
     if (suffix) nodes.push(suffix);
-    lastIndex = index + raw.length;
+    lastMarkdownIndex = index + full.length;
   }
 
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+  if (lastMarkdownIndex < text.length) {
+    pushUrlifiedText(text.slice(lastMarkdownIndex), `text-${lastMarkdownIndex}`);
   }
 
   return <span className={cn("whitespace-pre-wrap break-words", className)}>{nodes}</span>;

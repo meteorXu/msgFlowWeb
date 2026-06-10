@@ -145,7 +145,8 @@
       ],
       "interval_windows": [],
       "enable": true,
-      "fail_count": 0
+      "fail_count": 0,
+      "max_messages_per_cycle": 20
     },
     {
       "group_name": "市场消息合集",

@@ -6,12 +6,11 @@ async function importChannels() {
   const prisma = new PrismaClient();
 
   try {
-    // Read sync_config.json (from msgflowtrading parent directory)
-    const configPath = path.join(__dirname, "..", "..", "msgflowtrading", "sync_config.json");
-    const configData = fs.readFileSync(configPath, "utf-8");
-    // Remove BOM if present
-    const cleanData = configData.replace(/^﻿/, "");
-    const config = JSON.parse(cleanData);
+    const localConfigPath = path.join(__dirname, "..", "sync_config.json");
+    const tradingConfigPath = path.join(__dirname, "..", "..", "msgflowtrading", "sync_config.json");
+    const localConfig = fs.existsSync(localConfigPath) ? readConfig(localConfigPath) : null;
+    const tradingConfig = fs.existsSync(tradingConfigPath) ? readConfig(tradingConfigPath) : null;
+    const config = chooseImportConfig(localConfig, tradingConfig);
 
     const tasks = config.tasks || [];
     console.log(`Found ${tasks.length} channels to import`);
@@ -55,6 +54,7 @@ async function importChannels() {
 
       await prisma.channel.create({
         data: {
+          ...(task.channelUuid ? { id: task.channelUuid } : {}),
           name: groupName,
           description: `Imported from sync_config.json`,
           icon: icon,
@@ -85,16 +85,43 @@ function getIconForChannel(name) {
     "私募机构圈": "🏢",
     "潘凤": "⚔️",
     "猫十三": "🐱",
+    "大V合集": "⭐",
     "打赏大V合集": "⭐",
+    "馨儿": "💗",
+    "橙子橙": "🍊",
     "杰哥进阶": "📈",
     "复盘哥": "📊",
+    "黑火信息差": "🔥",
+    "嗅嗅挖金": "⛏️",
     "市场消息合集": "📰",
     "大师兄": "🎓",
     "震哥": "⚡",
     "大成路": "🛣️",
+    "坦途宏观": "🌐",
+    "洪灏": "🌊",
     "宏观消息": "🌐",
+    "机构信息": "🏛️",
+    "机构小密圈": "🗂️",
+    "格兰投研": "📚",
+    "盘前解读": "🌅",
+    "全能的野人": "🧭",
   };
   return iconMap[name] || "📢";
+}
+
+function readConfig(configPath) {
+  const configData = fs.readFileSync(configPath, "utf-8");
+  return JSON.parse(configData.replace(/^\uFEFF/, ""));
+}
+
+function chooseImportConfig(localConfig, tradingConfig) {
+  const tradingTasks = tradingConfig?.tasks || [];
+  if (tradingTasks.some((task) => task.channelUuid)) {
+    return tradingConfig;
+  }
+  if (localConfig) return localConfig;
+  if (tradingConfig) return tradingConfig;
+  throw new Error("No sync_config.json found");
 }
 
 importChannels();

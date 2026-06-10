@@ -12,6 +12,10 @@ import {
 const INVALID_LOGIN_RESPONSE = { error: "Invalid credentials" };
 const DUMMY_ADMIN_HASH = "$2a$12$QvA4cvY8aB3.C8tg8euOR.2XrOOXYR6my/LcUd8wwWwvzbo8Kp9ku";
 
+export async function GET(req: Request) {
+  return NextResponse.redirect(new URL("/admin/login", req.url));
+}
+
 export async function POST(req: Request) {
   try {
     const { username, password } = await req.json();

@@ -1,0 +1,18 @@
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CRON_SECRET=replace-with-your-cron-secret
+
+# Use Asia/Shanghai business schedule even if the server is in Tokyo.
+TZ=Asia/Shanghai
+
+# Media summaries: 07:40 Tue-Sat Shanghai time, same as old UTC 23:40 Sun-Thu.
+40 7 * * 2-6 curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/media-summaries" >> /var/log/msgflow-cron.log 2>&1
+
+# Premarket brief: 08:00, 08:30, 09:00, 09:30 Mon-Fri Shanghai time.
+0,30 8-9 * * 1-5 curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/brief?force=1" >> /var/log/msgflow-cron.log 2>&1
+
+# Research digest: hourly, fixed 24h window is handled by application code.
+0 * * * * curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/research-digest?force=1" >> /var/log/msgflow-cron.log 2>&1
+
+# Word cloud: every 5 minutes.
+*/5 * * * * curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud" >> /var/log/msgflow-cron.log 2>&1

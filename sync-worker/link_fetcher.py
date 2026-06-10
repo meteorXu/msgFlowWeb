@@ -23,12 +23,13 @@ import sqlite3
 import sys
 import time
 import traceback
+import zipfile
 from datetime import datetime, timezone
+from html import unescape
 from urllib.parse import ParseResult, urlparse
 
 import requests
 from bs4 import BeautifulSoup
-import docx
 
 BASE_DIR = __import__("pathlib").Path(__file__).parent.parent
 DB_PATH = BASE_DIR / "prisma" / "dev.db"
@@ -181,12 +182,23 @@ def fetch_docx(url: str, max_text_length: int, max_response_bytes: int) -> tuple
         return None, f"too_large: {len(content)}>{max_response_bytes}"
 
     try:
-        d = docx.Document(io.BytesIO(content))
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            xml = zf.read("word/document.xml").decode("utf-8", errors="ignore")
     except Exception as e:
         return None, f"docx_open: {type(e).__name__}: {e}"
 
-    paragraphs = [p.text for p in d.paragraphs if p.text and p.text.strip()]
+    paragraphs: list[str] = []
+    for paragraph in re.split(r"</w:p>", xml):
+        texts = [
+            re.sub(r"^<w:t\b[^>]*>|</w:t>$", "", node)
+            for node in re.findall(r"<w:t\b[^>]*>[\s\S]*?</w:t>", paragraph)
+        ]
+        text = unescape("".join(texts)).strip()
+        if text:
+            paragraphs.append(text)
     text = "\n".join(paragraphs)
+    if not text:
+        return None, "empty_docx_text"
     if len(text) > max_text_length:
         text = text[:max_text_length]
     return text, None
@@ -284,7 +296,7 @@ def process_message(
 
     max_text = config["max_text_length"]
     max_bytes = config["max_response_bytes"]
-    urls = extract_urls(content or "")
+    urls = list(dict.fromkeys(extract_urls(content or "")))
     if not urls:
         return 0
 

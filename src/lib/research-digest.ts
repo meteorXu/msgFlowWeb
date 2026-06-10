@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { runMapReduceSummary } from "@/lib/map-reduce-summary";
 import { isAudioUrl } from "@/lib/message-artifacts";
 import { finishReportRun, startReportRun } from "@/lib/report-run";
-import { previousTradingDayStartWindow, reportDateKey } from "@/lib/report-window";
+import { reportDateKey, rollingLast24HoursWindow } from "@/lib/report-window";
 import { listResearchChannels } from "@/lib/research-channels";
 import { logInfo, logWarn } from "@/lib/server-log";
 
@@ -184,7 +184,7 @@ export async function getOrGenerateResearchDigest(
     return { ok: true, key, digest: existing, regenerated: false };
   }
 
-  const window = previousTradingDayStartWindow(now);
+  const window = rollingLast24HoursWindow(now);
   const runId = await startReportRun({
     reportType: "research_digest",
     reportKey: key,
@@ -290,10 +290,11 @@ export async function getOrGenerateResearchDigest(
     chunkPrompt: researchChunkPrompt(window),
     mergePrompt: researchMergePrompt(window),
     blocks,
-    chunkMaxChars: 14_000,
+    chunkMaxChars: 18_000,
     maxChunkTokens: 1800,
     maxMergeTokens: 3000,
-    timeoutMs: 90_000,
+    chunkConcurrency: 4,
+    timeoutMs: 80_000,
   });
 
   if (!llmRes.ok || !llmRes.content.trim()) {

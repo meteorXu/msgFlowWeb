@@ -48,6 +48,10 @@ function formatDateTime(iso: string): string {
   });
 }
 
+function userLabel(user: ClientTrace["user"]): string {
+  return user.name ? `@${user.name}` : `用户 ${user.id.slice(-6)}`;
+}
+
 export default function AdminClientTracePage() {
   const params = useParams();
   const router = useRouter();
@@ -115,7 +119,7 @@ export default function AdminClientTracePage() {
           )}
         </div>
         <p className="font-serif-cn text-sm text-ink-mute mt-2 break-all">
-          {data.user.name ? `${data.user.name} · ` : ""}{data.user.email} · 最近 {data.days} 天
+          {userLabel(data.user)} · 最近 {data.days} 天
         </p>
       </header>
 

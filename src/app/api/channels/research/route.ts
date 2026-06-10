@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { cachedJson } from "@/lib/cache";
 import { listResearchChannels } from "@/lib/research-channels";
 
 export const dynamic = "force-dynamic"; // 鉴权后实时返回;VIP 状态变化要立即生效
@@ -22,7 +23,7 @@ export async function GET() {
   }
 
   try {
-    const channels = await listResearchChannels();
+    const channels = await cachedJson("api:channels:research:v1", 45, listResearchChannels);
     return NextResponse.json(channels, {
       headers: {
         "Cache-Control": "private, no-store",

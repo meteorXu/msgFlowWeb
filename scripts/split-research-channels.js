@@ -30,6 +30,28 @@ const CHANNELS = [
     retentionDays: 15,
   },
   {
+    name: "黑火信息差",
+    chatId: "oc_9c4fca23712a44b7cb228712e2be233f",
+    retentionDays: 15,
+    category: "research",
+    isListed: true,
+    monthlyCost: 0,
+    weight: 7,
+    icon: "🔥",
+    description: "黑火信息差",
+  },
+  {
+    name: "嗅嗅挖金",
+    chatId: "oc_4ece8a2f7c8a9abdecf6e18960557d4a",
+    retentionDays: 15,
+    category: "research",
+    isListed: true,
+    monthlyCost: 0,
+    weight: 7,
+    icon: "⛏️",
+    description: "嗅嗅挖金",
+  },
+  {
     name: "格兰投研",
     chatId: "oc_59e60fac5df9004879dcb917f48a49d1",
     retentionDays: 15,
@@ -155,12 +177,17 @@ async function main() {
   const webConfigPath = path.resolve(__dirname, "..", "sync_config.json");
   const tradingConfigPath = path.resolve(__dirname, "..", "..", "msgflowtrading", "sync_config.json");
   const webConfig = readJson(webConfigPath);
-  const tradingConfig = readJson(tradingConfigPath);
 
   replaceConfigTasks(webConfig, channels, false);
-  replaceConfigTasks(tradingConfig, channels, true);
   writeJson(webConfigPath, webConfig);
-  writeJson(tradingConfigPath, tradingConfig);
+
+  if (fs.existsSync(tradingConfigPath)) {
+    const tradingConfig = readJson(tradingConfigPath);
+    replaceConfigTasks(tradingConfig, channels, true);
+    writeJson(tradingConfigPath, tradingConfig);
+  } else {
+    console.warn(`Skipped missing trading config: ${tradingConfigPath}`);
+  }
 
   const rows = await prisma.channel.findMany({
     where: { id: { in: channels.map((channel) => channel.id) } },

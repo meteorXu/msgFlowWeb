@@ -20,6 +20,7 @@ export async function GET(
       select: {
         id: true,
         email: true,
+        name: true,
         points: true,
         inviteCode: true,
         createdAt: true,
@@ -59,6 +60,7 @@ export async function GET(
     return Response.json({
       id: user.id,
       email: user.email,
+      name: user.name,
       points: user.points,
       inviteCode: user.inviteCode,
       createdAt: user.createdAt.toISOString(),

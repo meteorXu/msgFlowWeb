@@ -62,6 +62,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
         content: true,
         images: true,
         createdAt: true,
+        imagesList: {
+          where: { ocrStatus: "success" },
+          select: { ocrText: true },
+        },
       },
     });
 
@@ -91,7 +95,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
         : null,
       messages: pageMessages.map((m) => ({
         id: m.id,
-        content: m.content,
+        content: [
+          m.content,
+          ...m.imagesList
+            .map((image) => image.ocrText)
+            .filter((text): text is string => Boolean(text)),
+        ].filter(Boolean).join("\n"),
         images: m.images,
         createdAt: m.createdAt.toISOString(),
         imagesList: [],

@@ -13,6 +13,7 @@ export async function GET() {
       select: {
         id: true,
         email: true,
+        name: true,
         points: true,
         inviteCode: true,
         createdAt: true,

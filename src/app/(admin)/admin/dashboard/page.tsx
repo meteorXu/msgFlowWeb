@@ -34,7 +34,7 @@ export default async function AdminDashboardPage() {
       prisma.user.findMany({
         take: 5,
         orderBy: { createdAt: "desc" },
-        select: { id: true, email: true, createdAt: true, points: true },
+        select: { id: true, email: true, name: true, createdAt: true, points: true },
       }),
     ]);
 
@@ -158,7 +158,7 @@ export default async function AdminDashboardPage() {
                 </span>
                 <div className="min-w-0 sm:col-span-7">
                   <p className="font-serif-cn text-base font-medium text-ink truncate">
-                    {u.email}
+                    {u.name ? `@${u.name}` : `用户 ${u.id.slice(-6)}`}
                   </p>
                   <p className="mt-1 font-mono text-[11px] text-ink-mute sm:hidden">
                     {u.points.toLocaleString()} pts · {new Date(u.createdAt).toLocaleDateString("zh-CN")}

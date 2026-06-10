@@ -6,10 +6,11 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 async function handle(req: NextRequest) {
-  const authError = requireAnyBearerSecret(req, ["CRON_SECRET", "INGEST_SECRET"]);
+  const authError = requireAnyBearerSecret(req, ["ADMIN_INTERNAL_SECRET", "CRON_SECRET", "INGEST_SECRET"]);
   if (authError) return authError;
 
-  const force = req.nextUrl.searchParams.get("force") === "1";
+  const forceParam = req.nextUrl.searchParams.get("force");
+  const force = forceParam == null ? true : forceParam === "1";
   const key = researchDigestKeyForDate();
   const startedAt = new Date().toISOString();
   const result = await getOrGenerateResearchDigest({ force, trigger: "cron" });

@@ -49,6 +49,16 @@ export function previousTradingDayStartWindow(now: Date = new Date()) {
   };
 }
 
+export function rollingLast24HoursWindow(now: Date = new Date()) {
+  const start = new Date(now.getTime() - DAY_MS);
+  return {
+    start,
+    end: now,
+    startLabel: formatBeijing(start),
+    endLabel: formatBeijing(now),
+  };
+}
+
 export function reportDateKey(prefix: string, d: Date = new Date()): string {
   const bj = toBeijingWallClock(d);
   const y = bj.getUTCFullYear();

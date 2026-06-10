@@ -13,8 +13,15 @@
  */
 
 import { prisma } from "@/lib/db";
+import { runMapReduceSummary } from "@/lib/map-reduce-summary";
 import { gatherBriefData } from "./brief-data";
-import { buildBriefMessages } from "./brief-prompt";
+import {
+  BRIEF_SYSTEM_PROMPT,
+  buildBriefChunkPrompt,
+  buildBriefMaterialBlocks,
+  buildBriefMergePrompt,
+  buildBriefMessages,
+} from "./brief-prompt";
 import { callLLM } from "./llm";
 import { finishReportRun, startReportRun } from "./report-run";
 import { logInfo, logWarn } from "./server-log";
@@ -28,12 +35,17 @@ export interface CachedBrief {
   outputTokens: number;
   cost: number;
   latencyMs: number;
+  chunkCount?: number;
+  sourceCount?: number;
+  messageCount?: number;
+  linkCount?: number;
+  promptChars?: number;
+  mode?: "llm" | "bigv_docx";
 }
 
 export function briefKeyForDate(d: Date = new Date()): string {
   // 业务日期 = Asia/Shanghai 的 yyyymmdd
-  const utc = d.getTime() + d.getTimezoneOffset() * 60_000;
-  const bj = new Date(utc + 8 * 3_600_000);
+  const bj = new Date(d.getTime() + 8 * 3_600_000);
   const y = bj.getUTCFullYear();
   const m = String(bj.getUTCMonth() + 1).padStart(2, "0");
   const dd = String(bj.getUTCDate()).padStart(2, "0");
@@ -71,6 +83,24 @@ export interface GenerateBriefResult {
   regenerated: boolean;
 }
 
+const TRAILING_URL_PUNCTUATION_RE = /[),.;:!?\u3002\uff0c\uff1b\uff1a\uff01\uff1f\u3001\uff09\u300b\u3011\u201d\u2019]+$/;
+
+function cleanSourceUrl(url: string): string {
+  return url.trim().replace(TRAILING_URL_PUNCTUATION_RE, "");
+}
+
+function uniqueSourceUrls(links: { url: string }[]): string[] {
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const link of links) {
+    const url = cleanSourceUrl(link.url);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    urls.push(url);
+  }
+  return urls;
+}
+
 function buildBigVSourceIndex(data: Awaited<ReturnType<typeof gatherBriefData>>): string {
   if (!data.bigVMessages.length) return "";
   const items = data.bigVMessages.map((message, index) => {
@@ -79,12 +109,224 @@ function buildBigVSourceIndex(data: Awaited<ReturnType<typeof gatherBriefData>>)
       .map((line) => line.trim())
       .filter(Boolean);
     const title = lines.slice(0, 2).join(" ").slice(0, 120) || "未命名材料";
+    const links = uniqueSourceUrls(message.links)
+      .map((url, linkIndex) => `[链接${linkIndex + 1}](${url})`)
+      .join(" ");
     return [
       `- 大V-${index + 1}《${title}》 ${message.createdAt}`,
+      links ? `  原文链接: ${links}` : "",
       `  原文: ${message.content.trim()}`,
-    ].join("\n");
+    ].filter(Boolean).join("\n");
   });
   return `\n\n## 大V合集原文索引\n${items.join("\n\n")}`;
+}
+
+interface BigVDocxDocument {
+  title: string;
+  url: string;
+  createdAt: string;
+  text: string;
+}
+
+function collectBigVDocxDocuments(data: Awaited<ReturnType<typeof gatherBriefData>>): BigVDocxDocument[] {
+  const docs: BigVDocxDocument[] = [];
+  const seen = new Set<string>();
+
+  for (const message of data.bigVMessages) {
+    const title = message.content
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(0, 2)
+      .join(" ")
+      .slice(0, 120);
+
+    for (const link of message.links) {
+      if (link.urlType !== "docx" || link.fetchStatus !== "success" || !link.extractedText?.trim()) continue;
+      const key = `${cleanSourceUrl(link.url)}:${link.extractedText.length}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      docs.push({
+        title: title || "大V合集 DOCX",
+        url: cleanSourceUrl(link.url),
+        createdAt: message.createdAt,
+        text: link.extractedText.trim(),
+      });
+    }
+  }
+
+  return docs;
+}
+
+function buildBigVDocxBriefContent(docs: BigVDocxDocument[]): string {
+  const blocks = docs.map((doc, index) => {
+    const linkLine = doc.url ? `原文链接: [DOCX ${index + 1}](${doc.url})` : "";
+    return [
+      `### ${doc.title}`,
+      `消息时间: ${doc.createdAt}`,
+      linkLine,
+      "",
+      "```text",
+      doc.text,
+      "```",
+    ].filter((line) => line !== "").join("\n");
+  });
+
+  return [
+    "## 大V合集 DOCX 原文",
+    "检测到大V合集已有 docx 盘前资料，以下内容按文档原文展示，未进行 LLM 改写。",
+    "",
+    ...blocks,
+  ].join("\n\n");
+}
+
+const BRIEF_SINGLE_CALL_MAX_CHARS = 32_000;
+const BRIEF_CHUNK_MAX_CHARS = 16_000;
+const CHANNEL_FALLBACK_SNIPPET_LIMIT = 180;
+const URL_TOKEN_RE = /https?:\/\/[^\s)）\]】>"'，。！？；、]+/gi;
+
+function isBigVChannelName(name: string): boolean {
+  return /大V合集|大v合集|大Ｖ合集/i.test(name);
+}
+
+function clipText(value: string, limit: number): string {
+  const text = value.replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  return text.length > limit ? `${text.slice(0, limit)}...` : text;
+}
+
+function buildChannelFallbackSummary(
+  messages: Awaited<ReturnType<typeof gatherBriefData>>["messages"],
+): string {
+  const isBigV = messages.some((message) => isBigVChannelName(message.channelName));
+  const linkSummaries = messages
+    .flatMap((message) => message.links)
+    .filter((link) => link.fetchStatus === "success" && link.extractedText && !(isBigV && link.urlType === "docx"))
+    .map((link) => summarizeExtractedLinkText(link.extractedText ?? ""))
+    .filter(Boolean);
+  if (linkSummaries.length > 0) {
+    return linkSummaries.slice(0, 3).join("；");
+  }
+
+  const snippets = messages
+    .map((message) =>
+      clipText(
+        [message.content, ...message.ocrTexts]
+          .filter(Boolean)
+          .join("\n")
+          .replace(URL_TOKEN_RE, "")
+          .replace(/[()（）]+/g, " "),
+        CHANNEL_FALLBACK_SNIPPET_LIMIT,
+      )
+    )
+    .filter(Boolean)
+    .slice(0, 3);
+  return snippets.join("；");
+}
+
+function summarizeExtractedLinkText(text: string): string {
+  const lines = text
+    .split(/\r?\n+/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter((line) => line.length > 0);
+  const segments: string[] = [];
+  for (let index = 0; index < lines.length && segments.length < 6; index += 1) {
+    const title = lines[index];
+    const next = lines[index + 1] ?? "";
+    const body = lines[index + 2] ?? "";
+    if (title.length <= 20 && body.length >= 30) {
+      segments.push(`${title}：${next ? `${next}；` : ""}${clipText(body, CHANNEL_FALLBACK_SNIPPET_LIMIT)}`);
+      index += 2;
+    } else if (title.length >= 30) {
+      segments.push(clipText(title, CHANNEL_FALLBACK_SNIPPET_LIMIT));
+    }
+  }
+  return segments.join("；");
+}
+
+function ensureChannelCoverage(
+  content: string,
+  data: Awaited<ReturnType<typeof gatherBriefData>>,
+): string {
+  const allMessages = [...data.bigVMessages, ...data.messages];
+  const byChannel = new Map<string, typeof allMessages>();
+  for (const message of allMessages) {
+    const messages = byChannel.get(message.channelName) ?? [];
+    messages.push(message);
+    byChannel.set(message.channelName, messages);
+  }
+
+  const missingLines = Array.from(byChannel.entries())
+    .filter(([channelName]) => !content.includes(channelName))
+    .map(([channelName, messages]) => {
+      const summary = buildChannelFallbackSummary(messages);
+      return summary ? `- **${channelName}**：${summary}` : "";
+    })
+    .filter(Boolean);
+
+  if (missingLines.length === 0) return content;
+
+  const coverage = missingLines.join("\n");
+  const heading = "## 各渠道明日看法";
+  const index = content.indexOf(heading);
+  if (index < 0) {
+    return `${heading}\n${coverage}\n\n${content}`;
+  }
+  const insertAt = index + heading.length;
+  return `${content.slice(0, insertAt)}\n${coverage}${content.slice(insertAt)}`;
+}
+
+async function generateBriefContent(
+  data: Awaited<ReturnType<typeof gatherBriefData>>,
+): Promise<{
+  ok: boolean;
+  content: string;
+  model: string;
+  provider: string;
+  inputTokens: number;
+  outputTokens: number;
+  cost: number;
+  latencyMs: number;
+  chunkCount: number;
+  error?: string;
+}> {
+  const messages = buildBriefMessages(data);
+  const promptChars = messages.reduce((sum, message) => sum + message.content.length, 0);
+  if (promptChars <= BRIEF_SINGLE_CALL_MAX_CHARS) {
+    const llmRes = await callLLM({
+      messages,
+      temperature: 0.3,
+      maxTokens: 4096,
+      timeoutMs: 90_000,
+      purpose: "brief_today",
+    });
+    return {
+      ok: llmRes.ok,
+      content: llmRes.ok ? llmRes.content : "",
+      model: llmRes.model,
+      provider: llmRes.provider,
+      inputTokens: llmRes.ok ? llmRes.inputTokens : 0,
+      outputTokens: llmRes.ok ? llmRes.outputTokens : 0,
+      cost: llmRes.ok ? llmRes.cost : 0,
+      latencyMs: llmRes.latencyMs,
+      chunkCount: 1,
+      error: llmRes.ok ? undefined : llmRes.error,
+    };
+  }
+
+  return runMapReduceSummary({
+    purpose: "brief_today",
+    systemPrompt: BRIEF_SYSTEM_PROMPT,
+    chunkPrompt: buildBriefChunkPrompt(data),
+    mergePrompt: buildBriefMergePrompt(data),
+    blocks: buildBriefMaterialBlocks(data),
+    chunkMaxChars: BRIEF_CHUNK_MAX_CHARS,
+    maxChunkTokens: 2200,
+    maxMergeTokens: 5000,
+    chunkConcurrency: 3,
+    temperature: 0.3,
+    timeoutMs: 90_000,
+  });
 }
 
 export async function generateTodayBrief(
@@ -93,21 +335,51 @@ export async function generateTodayBrief(
   const now = opts.now ?? new Date();
   const data = await gatherBriefData(now, { endAt: opts.endAt });
   const messages = buildBriefMessages(data);
+  const promptChars = messages.reduce((sum, message) => sum + message.content.length, 0);
+  const linkCount = [...data.bigVMessages, ...data.messages].reduce((sum, message) => sum + message.links.length, 0);
 
   logInfo("brief", "input_prepared", {
     channelCount: data.source.channelCount,
     messageCount: data.source.messageCount,
-    linkCount: data.messages.reduce((sum, message) => sum + message.links.length, 0),
+    linkCount,
+    promptChars,
     windowStart: data.window.startIso,
     windowEnd: data.window.endIso,
   });
 
-  const llmRes = await callLLM({
-    messages,
-    temperature: 0.3,
-    maxTokens: 2048,
-    purpose: "brief_today",
-  });
+  const bigVDocxDocuments = collectBigVDocxDocuments(data);
+  if (bigVDocxDocuments.length > 0) {
+    const content = buildBigVDocxBriefContent(bigVDocxDocuments);
+    const result = {
+      ok: true,
+      brief: {
+        content,
+        generatedAt: new Date().toISOString(),
+        model: "bigv-docx-direct",
+        window: data.window,
+        inputTokens: 0,
+        outputTokens: 0,
+        cost: 0,
+        latencyMs: 0,
+        chunkCount: 0,
+        sourceCount: data.source.channelCount,
+        messageCount: data.source.messageCount,
+        linkCount,
+        promptChars,
+        mode: "bigv_docx" as const,
+      },
+      regenerated: true,
+    };
+    logInfo("brief", "bigv_docx_direct", {
+      docxCount: bigVDocxDocuments.length,
+      messageCount: data.source.messageCount,
+      windowStart: data.window.startIso,
+      windowEnd: data.window.endIso,
+    });
+    return result;
+  }
+
+  const llmRes = await generateBriefContent(data);
 
   if (!llmRes.ok) {
     logWarn("brief", "llm_failed", {
@@ -115,6 +387,7 @@ export async function generateTodayBrief(
       provider: llmRes.provider,
       model: llmRes.model,
       latencyMs: llmRes.latencyMs,
+      chunkCount: llmRes.chunkCount,
     });
     return {
       ok: false,
@@ -138,7 +411,8 @@ export async function generateTodayBrief(
     };
   }
 
-  const content = `${llmRes.content.trim()}${buildBigVSourceIndex(data)}`;
+  const coveredContent = ensureChannelCoverage(llmRes.content.trim(), data);
+  const content = `${coveredContent}${buildBigVSourceIndex(data)}`;
 
   const result = {
     ok: true,
@@ -151,6 +425,12 @@ export async function generateTodayBrief(
       outputTokens: llmRes.outputTokens,
       cost: llmRes.cost,
       latencyMs: llmRes.latencyMs,
+      chunkCount: llmRes.chunkCount,
+      sourceCount: data.source.channelCount,
+      messageCount: data.source.messageCount,
+      linkCount,
+      promptChars,
+      mode: "llm" as const,
     },
     regenerated: true,
   };
@@ -159,6 +439,7 @@ export async function generateTodayBrief(
     inputTokens: result.brief.inputTokens,
     outputTokens: result.brief.outputTokens,
     latencyMs: result.brief.latencyMs,
+    chunkCount: result.brief.chunkCount,
   });
   return result;
 }
@@ -204,9 +485,16 @@ export async function getOrGenerateTodayBrief(
   await writeBriefToCache(key, generated.brief);
   await finishReportRun(runId, {
     status: "success",
+    sourceCount: generated.brief.sourceCount ?? 0,
+    messageCount: generated.brief.messageCount ?? 0,
+    chunkCount: generated.brief.chunkCount ?? 1,
     inputTokens: generated.brief.inputTokens,
     outputTokens: generated.brief.outputTokens,
     cost: generated.brief.cost,
+    meta: {
+      linkCount: generated.brief.linkCount ?? 0,
+      promptChars: generated.brief.promptChars ?? 0,
+    },
   });
   logInfo("brief", "cache_written", { key, model: generated.brief.model });
   return { ok: true, brief: generated.brief, regenerated: true };
