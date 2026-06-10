@@ -448,9 +448,9 @@ export async function generateTodayBrief(
  * - force=true 时强制重生成(调试用)
  */
 export async function getOrGenerateTodayBrief(
-  opts: { force?: boolean; trigger?: string } = {},
+  opts: { force?: boolean; trigger?: string; now?: Date; endAt?: Date } = {},
 ): Promise<GenerateBriefResult> {
-  const key = briefKeyForDate();
+  const key = briefKeyForDate(opts.now);
   const existing = await readBriefFromCache(key);
   if (existing && !opts.force) {
     logInfo("brief", "cache_hit", { key, model: existing.model });
@@ -462,7 +462,7 @@ export async function getOrGenerateTodayBrief(
     reportKey: key,
     trigger: opts.trigger ?? "api",
   });
-  const generated = await generateTodayBrief();
+  const generated = await generateTodayBrief({ now: opts.now, endAt: opts.endAt });
   if (!generated.ok || !generated.brief) {
     logWarn("brief", "generate_failed_with_cache_fallback", {
       key,

@@ -10,6 +10,7 @@ import {
   Activity,
   ArrowUpRight,
 } from "lucide-react";
+import { BriefGenerateButton } from "./brief-generate-button";
 
 export const dynamic = "force-dynamic";
 
@@ -65,9 +66,12 @@ export default async function AdminDashboardPage() {
               系统总览
             </h1>
           </div>
-          <p className="font-serif-cn text-xs text-ink-mute">
-          {ISSUE_DATE}
-          </p>
+          <div className="flex flex-col items-start gap-3 sm:items-end">
+            <p className="font-serif-cn text-xs text-ink-mute">
+              {ISSUE_DATE}
+            </p>
+            <BriefGenerateButton />
+          </div>
         </div>
       </div>
 

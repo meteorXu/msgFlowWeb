@@ -2,7 +2,7 @@
  * brief-data.ts - 盘前早知道的数据聚合。
  *
  * 输入时间窗(Asia/Shanghai):
- *   [昨天 18:00, 今天 09:00)
+ *   [前一交易日 18:00, 今天 09:00)
  * 信源:
  *   - 所有激活频道 EXCEPT 黑火信息差 / 嗅嗅挖金 / 坦途宏观
  *     (这 3 个频道的内容形态不适合作为早盘"今日看点"信源:
@@ -27,7 +27,7 @@ import { prisma } from "@/lib/db";
 export const EXCLUDED_BRIEF_CHANNELS = ["黑火信息差", "嗅嗅挖金", "坦途宏观"] as const;
 
 export interface BriefWindow {
-  startIso: string; // 昨天 18:00
+  startIso: string; // 前一交易日 18:00
   endIso: string;   // 今天 09:00,手动生成时为点击时刻
   startLabel: string; // "2026-06-03 18:00"
   endLabel: string;   // "2026-06-04 09:00"
@@ -109,20 +109,28 @@ function formatBeijingWallClock(dt: Date): string {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")} ${String(dt.getUTCHours()).padStart(2, "0")}:${String(dt.getUTCMinutes()).padStart(2, "0")}`;
 }
 
+function previousWeekdayOffset(day: number): number {
+  // UTC day: 0 Sunday, 1 Monday ... 6 Saturday.
+  if (day === 1) return 3;
+  if (day === 0) return 2;
+  return 1;
+}
+
 export function computeBriefWindow(
   now: Date = beijingNow(),
   opts: { endAt?: Date } = {},
 ): BriefWindow {
-  // 用 UTC+8 解释"昨天 18:00 / 今天 09:00"。
-  // 手动生成时,endAt = 点击时刻,数据窗变为 [昨天 18:00, 点击时刻)。
+  // 用 UTC+8 解释"前一交易日 18:00 / 今天 09:00"。
+  // 手动生成时,endAt = 点击时刻,数据窗变为 [前一交易日 18:00, 点击时刻)。
+  // 这里按工作日处理交易日; 法定节假日休市可后续接入交易日历表。
   const bj = toBeijingWallClock(now);
 
   const y = bj.getUTCFullYear();
   const m = bj.getUTCMonth();
   const d = bj.getUTCDate();
 
-  // 昨天 18:00 (Asia/Shanghai)
-  const start = new Date(Date.UTC(y, m, d - 1, BRIEF_START_HOUR, 0, 0));
+  // 前一交易日 18:00 (Asia/Shanghai)
+  const start = new Date(Date.UTC(y, m, d - previousWeekdayOffset(bj.getUTCDay()), BRIEF_START_HOUR, 0, 0));
   // 今天 09:00 (Asia/Shanghai),或手动点击时刻
   const scheduledEnd = new Date(Date.UTC(y, m, d, BRIEF_END_HOUR, BRIEF_END_MINUTE, 0));
   const currentEnd = toBeijingWallClock(opts.endAt ?? now);
@@ -535,7 +543,7 @@ async function fetchTopPaths(now: Date = beijingNow()): Promise<BriefTopPath[]> 
 
 /**
  * 盘前早知道主聚合:
- *   时间窗 [昨天 18:00, 今天 09:00)
+ *   时间窗 [前一交易日 18:00, 今天 09:00)
  *   信源 = 所有激活频道 EXCEPT EXCLUDED_BRIEF_CHANNELS
  *   不做全局消息条数截断,避免尾部频道在 prompt 前就被丢弃。
  */
