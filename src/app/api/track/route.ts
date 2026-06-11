@@ -101,9 +101,6 @@ export async function POST(req: NextRequest) {
         : null;
 
     const metaObj: Record<string, unknown> = {};
-    metaObj.deviceType = device.deviceType;
-    metaObj.os = device.os;
-    metaObj.browser = device.browser;
     if (duration !== null) metaObj.dur = duration;
     if (typeof e.ts === "number" && Number.isFinite(e.ts)) metaObj.clientTs = e.ts;
     if (e.meta && typeof e.meta === "object") {
@@ -115,6 +112,10 @@ export async function POST(req: NextRequest) {
         else if (v === null) metaObj[k] = null;
       }
     }
+    // Server-side UA parsing is authoritative. Client meta may be stale or unavailable.
+    metaObj.deviceType = device.deviceType;
+    metaObj.os = device.os;
+    metaObj.browser = device.browser;
     const meta = Object.keys(metaObj).length > 0 ? JSON.stringify(metaObj) : null;
 
     rows.push({

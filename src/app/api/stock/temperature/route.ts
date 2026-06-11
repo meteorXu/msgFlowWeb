@@ -34,7 +34,35 @@ function isTradingHours(now: Date = new Date()): boolean {
 }
 
 function isST(name: string): boolean {
-  return /ST|退/.test(name);
+  const normalized = name.toUpperCase();
+  return normalized.includes("ST") || name.includes("退");
+}
+
+function stockCode(stock: SinaStock): string {
+  return String(stock.code || stock.symbol || "").replace(/^(sh|sz|bj)/i, "");
+}
+
+function priceLimitPercent(stock: SinaStock): number {
+  const code = stockCode(stock);
+  const st = isST(stock.name);
+
+  // Beijing Stock Exchange: 30cm.
+  if (/^(43|83|87|92)/.test(code)) return 30;
+
+  // STAR Market and ChiNext: 20cm. Risk-warning shares on these boards still
+  // follow the board's 20% band, so do not apply the main-board ST 5cm rule.
+  if (/^(688|689|300|301|302)/.test(code)) return 20;
+
+  // Main-board risk-warning shares: 5cm. Everything else defaults to 10cm.
+  return st ? 5 : 10;
+}
+
+function isLimitMove(stock: SinaStock, direction: "up" | "down"): boolean {
+  const pct = Number(stock.changepercent);
+  if (!Number.isFinite(pct)) return false;
+  const limit = priceLimitPercent(stock);
+  const tolerance = limit <= 5 ? 0.15 : 0.25;
+  return direction === "up" ? pct >= limit - tolerance : pct <= -limit + tolerance;
 }
 
 function jitter(minMs: number, maxMs: number): Promise<void> {
@@ -72,11 +100,11 @@ function classifyBuckets(stocks: SinaStock[]) {
     if (pct <= -15) buckets.leNeg15++;
     if (pct <= -20) buckets.leNeg20++;
 
-    if (pct >= 19.5) {
+    if (isLimitMove(s, "up")) {
       limitUp++;
       if (!st) limitUpNonST++;
     }
-    if (pct <= -19.5) {
+    if (isLimitMove(s, "down")) {
       limitDown++;
       if (!st) limitDownNonST++;
     }

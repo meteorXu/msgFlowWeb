@@ -9,6 +9,7 @@ import { validateUsernamePolicy } from "@/lib/username-policy";
 
 // Per-inviter rate cap: max successful invite rewards paid in a 24h window.
 const INVITE_DAILY_LIMIT = 5;
+const REGISTER_BONUS_POINTS = 50;
 const VERIFICATION_CODE_TTL_MS = 15 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
 const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -266,7 +267,7 @@ export async function POST(req: NextRequest) {
             name: trimmedNickname,
             inviteCode: generateInviteCode(),
             invitedBy: inviterId,
-            points: 100,
+            points: REGISTER_BONUS_POINTS,
             emailVerified: new Date(),
             verificationToken: null,
             verificationTokenExpiry: null,
@@ -277,7 +278,7 @@ export async function POST(req: NextRequest) {
       await prisma.pointsHistory.create({
         data: {
           userId: user.id,
-          amount: 100,
+          amount: REGISTER_BONUS_POINTS,
           type: "initial",
           remark: "New user registration bonus",
         },

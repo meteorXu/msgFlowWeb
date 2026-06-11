@@ -36,6 +36,7 @@ function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const inviteCode = searchParams.get("code") || "";
+  const nextUrl = searchParams.get("next") || "";
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -175,7 +176,8 @@ function RegisterForm() {
           setError(data.message || "注册失败");
         }
       } else {
-        router.push("/login?registered=1");
+        const callback = nextUrl ? `&callbackUrl=${encodeURIComponent(nextUrl)}` : "";
+        router.push(`/login?registered=1${callback}`);
       }
     } catch {
       setError("发生错误");
@@ -282,7 +284,7 @@ function RegisterForm() {
         <p className="flex items-start gap-2 leading-6">
           <Sparkles className="mt-0.5 h-4 w-4 flex-shrink-0" />
           <span className="min-w-0">
-            新用户注册即送 <strong className="whitespace-nowrap">100 积分</strong>，邀请好友再获{" "}
+            新用户注册即送 <strong className="whitespace-nowrap">50 积分</strong>，邀请好友再获{" "}
             <strong className="whitespace-nowrap">50 积分</strong>！
           </span>
         </p>

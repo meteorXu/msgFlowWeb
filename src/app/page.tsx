@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Radio, Sparkles, Waves } from "lucide-react";
+import { ArrowRight, BadgePercent, Radio, Sparkles, Waves } from "lucide-react";
 import { Brand } from "@/components/brand";
 
 export default async function HomePage() {
@@ -46,6 +46,28 @@ export default async function HomePage() {
             <Button size="lg" className="text-lg px-10 h-12 bg-sky-900 hover:bg-sky-950">
               立即开始 · Join the Pod
             </Button>
+          </Link>
+          <Link
+            href="/register?next=%2Fbrief%2Ftoday"
+            className="mx-auto mt-5 flex max-w-xl items-center justify-between gap-3 rounded-xl border border-amber-300 bg-white px-4 py-3 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-md"
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
+                <BadgePercent className="h-5 w-5" />
+              </span>
+              <span className="min-w-0">
+                <span className="mb-1 inline-flex rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-white">
+                  限时免费
+                </span>
+                <span className="block truncate text-sm font-semibold text-gray-950">
+                  盘前早知道：开盘前重点线索与大V策略聚合
+                </span>
+              </span>
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-sky-800">
+              查看
+              <ArrowRight className="h-4 w-4" />
+            </span>
           </Link>
         </div>
 

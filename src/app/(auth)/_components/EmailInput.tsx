@@ -90,7 +90,7 @@ export function EmailInput({
           type="text"
           inputMode="email"
           autoComplete={autoComplete}
-          placeholder="用户名"
+          placeholder="邮箱前缀"
           value={local}
           onChange={handleLocalChange}
           required={required}

@@ -12,7 +12,7 @@ model User {
   email                   String          @unique
   passwordHash            String?
   name                    String?
-  points                  Int             @default(100)
+  points                  Int             @default(50)
   createdAt               DateTime        @default(now())
   inviteCode              String          @unique
   invitedBy               String?
@@ -142,9 +142,9 @@ model MessageLink {
   message       Message           @relation(fields: [messageId], references: [id], onDelete: Cascade)
   artifacts     MessageArtifact[]
 
+  @@unique([messageId, url])
   @@index([messageId])
   @@index([urlType, fetchStatus])
-  @@unique([messageId, url])
 }
 
 model MessageArtifact {
