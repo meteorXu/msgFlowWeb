@@ -178,6 +178,29 @@ model MessageArtifact {
   @@index([kind, status, updatedAt])
 }
 
+model MessageHistory {
+  id                String   @id @default(cuid())
+  originalMessageId String   @unique
+  channelId         String
+  channelName       String
+  channelIcon       String?
+  feishuMsgId       String   @unique
+  content           String
+  images            String?
+  messageCreatedAt  DateTime
+  archivedAt        DateTime @default(now())
+  imageCount        Int      @default(0)
+  linkCount         Int      @default(0)
+  artifactCount     Int      @default(0)
+  imagesJson        String?
+  linksJson         String?
+  artifactsJson     String?
+
+  @@index([channelId, messageCreatedAt(sort: Desc), id])
+  @@index([messageCreatedAt(sort: Desc)])
+  @@index([archivedAt(sort: Desc)])
+}
+
 model PointsHistory {
   id        String   @id @default(cuid())
   userId    String
