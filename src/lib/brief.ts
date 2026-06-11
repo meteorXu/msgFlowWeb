@@ -129,11 +129,21 @@ interface BigVDocxDocument {
   text: string;
 }
 
+function isInsideBriefWindow(createdAt: string, window: CachedBrief["window"]): boolean {
+  const messageTime = Date.parse(createdAt);
+  const start = Date.parse(window.startIso);
+  const end = Date.parse(window.endIso);
+  if (!Number.isFinite(messageTime) || !Number.isFinite(start) || !Number.isFinite(end)) return false;
+  return messageTime >= start && messageTime < end;
+}
+
 function collectBigVDocxDocuments(data: Awaited<ReturnType<typeof gatherBriefData>>): BigVDocxDocument[] {
   const docs: BigVDocxDocument[] = [];
   const seen = new Set<string>();
 
   for (const message of data.bigVMessages) {
+    if (!isInsideBriefWindow(message.createdAt, data.window)) continue;
+
     const title = message.content
       .split(/\r?\n/)
       .map((line) => line.trim())
@@ -175,7 +185,7 @@ function buildBigVDocxBriefContent(docs: BigVDocxDocument[]): string {
 
   return [
     "## 大V合集 DOCX 原文",
-    "检测到大V合集已有 docx 盘前资料，以下内容按文档原文展示，未进行 LLM 改写。",
+    "检测到数据窗口内大V合集已有 docx 盘前资料，以下内容按文档原文展示，未进行 LLM 改写。",
     "",
     ...blocks,
   ].join("\n\n");
