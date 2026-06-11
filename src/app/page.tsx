@@ -15,9 +15,9 @@ export default async function HomePage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <header className="bg-white border-b border-gray-200 sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
+      <header className="sticky top-0 z-50 border-b border-gray-200 bg-white">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="flex h-16 items-center justify-between">
             <Brand href="/" size="md" />
             <div className="flex gap-3">
               <Link href="/login">
@@ -31,20 +31,19 @@ export default async function HomePage() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20">
-        {/* Hero */}
-        <div className="text-center mb-20">
-          <Brand size="xl" showSlogan className="items-center mb-6" />
-          <p className="font-display italic text-2xl md:text-3xl text-sky-800 mb-2">
+      <main className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
+        <div className="mb-20 text-center">
+          <Brand size="xl" showSlogan className="mb-6 items-center" />
+          <p className="mb-2 font-display text-2xl italic text-sky-800 md:text-3xl">
             "The first to feel the tide."
           </p>
-          <p className="text-base md:text-lg text-ink-soft mb-10 max-w-2xl mx-auto">
-            聚合买方资金动向、卖方研究线索与产业链高频信息。<br/>
-            将分散信源沉淀为可跟踪、可复盘、可执行的市场情报流。
+          <p className="mx-auto mb-10 max-w-2xl text-base text-ink-soft md:text-lg">
+            捕捉资金流向、卖方研报、产业链异动和事件催化，<br />
+            把碎片化市场噪音压缩成可跟踪、可复盘、可执行的交易情报。
           </p>
           <Link href="/register">
-            <Button size="lg" className="text-lg px-10 h-12 bg-sky-900 hover:bg-sky-950">
-              立即开始 · Join the Pod
+            <Button size="lg" className="h-12 bg-sky-900 px-10 text-lg hover:bg-sky-950">
+              开始接入情报流 · Join the Pod
             </Button>
           </Link>
           <Link
@@ -60,7 +59,7 @@ export default async function HomePage() {
                   限时免费
                 </span>
                 <span className="block truncate text-sm font-semibold text-gray-950">
-                  盘前早知道：开盘前重点线索与大V策略聚合
+                  盘前早知道：隔夜大V策略、题材催化与开盘风险清单
                 </span>
               </span>
             </span>
@@ -71,33 +70,32 @@ export default async function HomePage() {
           </Link>
         </div>
 
-        {/* Features */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
           <Card className="p-6 text-center">
-            <div className="w-12 h-12 bg-sky-100 rounded-xl flex items-center justify-center mx-auto mb-4">
-              <Radio className="w-6 h-6 text-sky-700" />
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-sky-100">
+              <Radio className="h-6 w-6 text-sky-700" />
             </div>
-            <h3 className="font-semibold text-gray-900 mb-2">机构信号源接入</h3>
-            <p className="text-gray-600 text-sm">
-              聚合高净值资金、私募投研与活跃交易席位关注的信息源，缩短信号发现到交易验证的路径。
+            <h3 className="mb-2 font-semibold text-gray-900">一线信源实时接入</h3>
+            <p className="text-sm leading-6 text-gray-600">
+              覆盖私募投研、活跃交易席位、大V复盘和机构小圈，缩短从信号出现到交易验证的路径。
             </p>
           </Card>
           <Card className="p-6 text-center">
-            <div className="w-12 h-12 bg-emerald-100 rounded-xl flex items-center justify-center mx-auto mb-4">
-              <Waves className="w-6 h-6 text-emerald-600" />
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-100">
+              <Waves className="h-6 w-6 text-emerald-600" />
             </div>
-            <h3 className="font-semibold text-gray-900 mb-2">市场宽度监测</h3>
-            <p className="text-gray-600 text-sm">
-              追踪涨跌家数、涨跌停结构与情绪温度，辅助判断指数背离、风险偏好和短线拥挤度。
+            <h3 className="mb-2 font-semibold text-gray-900">市场宽度与情绪温度</h3>
+            <p className="text-sm leading-6 text-gray-600">
+              跟踪涨跌家数、涨跌停结构、连板梯队和短线风险偏好，识别指数背离与情绪拐点。
             </p>
           </Card>
           <Card className="p-6 text-center">
-            <div className="w-12 h-12 bg-amber-100 rounded-xl flex items-center justify-center mx-auto mb-4">
-              <Sparkles className="w-6 h-6 text-amber-700" />
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-amber-100">
+              <Sparkles className="h-6 w-6 text-amber-700" />
             </div>
-            <h3 className="font-semibold text-gray-900 mb-2">智库研究中枢</h3>
-            <p className="text-gray-600 text-sm">
-              汇总机构观点、产业趋势、主题催化与风险提示，形成每日研究摘要与信源脉络。
+            <h3 className="mb-2 font-semibold text-gray-900">24h 智库研究中枢</h3>
+            <p className="text-sm leading-6 text-gray-600">
+              聚合卖方研报、深度事件点评和产业链线索，沉淀每日主线、分歧、催化与风险敞口。
             </p>
           </Card>
         </div>

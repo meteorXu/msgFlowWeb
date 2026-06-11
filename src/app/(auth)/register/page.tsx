@@ -189,7 +189,7 @@ function RegisterForm() {
   return (
     <Card className="p-8">
       <h1 className="text-xl font-semibold text-gray-900 text-center mb-1">创建账号</h1>
-      <p className="text-sm text-gray-500 text-center mb-6">加入 海鲸 · Whale，与顶级私募同频</p>
+      <p className="text-sm text-gray-500 text-center mb-6">加入海鲸 · Whale，接入盘前策略与机构情报流</p>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (

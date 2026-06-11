@@ -42,7 +42,7 @@ export default function RecentMessages() {
   return (
     <Card className="p-6">
       <div className="flex items-center justify-between mb-5">
-        <h2 className="text-lg font-semibold text-gray-900">最近消息</h2>
+        <h2 className="text-lg font-semibold text-gray-900">最新信源快讯</h2>
         <span className="font-mono text-[10px] text-ink-mute uppercase tracking-widest">
           live · 20s
         </span>
@@ -57,10 +57,10 @@ export default function RecentMessages() {
           <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
             <MessageSquare className="w-7 h-7 text-gray-400" />
           </div>
-          <h3 className="text-base font-medium text-gray-900 mb-1">暂无消息</h3>
-          <p className="text-sm text-gray-500 mb-4">订阅频道后即可查看最新消息</p>
+          <h3 className="text-base font-medium text-gray-900 mb-1">暂无信源快讯</h3>
+          <p className="text-sm text-gray-500 mb-4">接入策略信源后即可查看最新盯盘线索</p>
           <Link href="/channels">
-            <Button size="sm">去订阅</Button>
+            <Button size="sm">接入信源</Button>
           </Link>
         </div>
       ) : (

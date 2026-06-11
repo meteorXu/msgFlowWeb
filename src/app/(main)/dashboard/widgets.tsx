@@ -82,7 +82,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 82) {
     return {
       label: "沸腾",
-      summary: "普涨沸腾，短线情绪高位",
+      summary: "市场宽度沸腾，短线情绪进入高位区",
       gradient: "from-rose-600 to-red-500",
       text: "text-rose-600",
     };
@@ -90,7 +90,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 72) {
     return {
       label: "过热",
-      summary: "普涨过热，留意盘中分化",
+      summary: "赚钱效应过热，留意高低切与盘中分化",
       gradient: "from-red-500 to-orange-500",
       text: "text-red-500",
     };
@@ -98,7 +98,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 60) {
     return {
       label: "发烫",
-      summary: "涨多跌少，赚钱效应偏强",
+      summary: "涨多跌少，题材扩散和风险偏好偏强",
       gradient: "from-orange-500 to-amber-400",
       text: "text-orange-500",
     };
@@ -106,7 +106,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 52) {
     return {
       label: "偏暖",
-      summary: "机会多于风险，情绪小幅偏强",
+      summary: "机会多于风险，市场宽度小幅偏强",
       gradient: "from-amber-400 to-yellow-300",
       text: "text-amber-600",
     };
@@ -114,7 +114,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 45) {
     return {
       label: "适中",
-      summary: "多空均衡，市场温度适中",
+      summary: "宽度中性，指数与题材处于均衡区间",
       gradient: "from-slate-400 to-amber-300",
       text: "text-slate-600",
     };
@@ -122,7 +122,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 38) {
     return {
       label: "较冷",
-      summary: "跌多涨少，赚钱效应偏弱",
+      summary: "跌多涨少，短线赚钱效应偏弱",
       gradient: "from-sky-400 to-blue-500",
       text: "text-sky-600",
     };
@@ -130,14 +130,14 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 28) {
     return {
       label: "寒冷",
-      summary: "情绪寒冷，防守优先",
+      summary: "情绪降温，仓位防守和风险控制优先",
       gradient: "from-blue-500 to-indigo-500",
       text: "text-blue-600",
     };
   }
   return {
     label: "冰点",
-    summary: "接近冰点，风险偏好很低",
+    summary: "接近情绪冰点，风险偏好降至低位",
     gradient: "from-indigo-600 to-slate-700",
     text: "text-indigo-600",
   };
@@ -323,7 +323,7 @@ export default function DashboardWidgets() {
           <div>
             <div className="flex items-center gap-2 mb-1">
               <Sparkles className="w-4 h-4 text-gold" />
-              <h3 className="text-lg font-semibold text-ink">大V高频词汇</h3>
+              <h3 className="text-lg font-semibold text-ink">盘面高频信号</h3>
             </div>
             <p className="text-[11px] text-ink-mute font-mono uppercase tracking-widest">
               Today · Top {wordCloud.length || 20}
@@ -352,7 +352,7 @@ export default function DashboardWidgets() {
           </div>
         ) : wordCloud.length === 0 ? (
           <div className="flex items-center justify-center h-44 text-sm text-gray-400">
-            今日暂无词汇数据
+            今日暂无高频信号
           </div>
         ) : (
           <div key={cloudKey}>

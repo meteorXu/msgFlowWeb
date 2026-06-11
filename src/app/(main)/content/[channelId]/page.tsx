@@ -153,7 +153,7 @@ export default function ContentPage() {
             }`}
           >
             <MessageSquare className="w-4 h-4" />
-            消息流
+            信源快讯
           </button>
           <button
             type="button"
@@ -179,8 +179,8 @@ export default function ContentPage() {
           <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
             <MessageSquare className="w-7 h-7 text-gray-400" />
           </div>
-          <h3 className="text-base font-medium text-gray-900 mb-1">暂无消息</h3>
-          <p className="text-sm text-gray-500">该频道暂时没有消息</p>
+          <h3 className="text-base font-medium text-gray-900 mb-1">暂无信源快讯</h3>
+          <p className="text-sm text-gray-500">该策略信源暂时没有新的材料</p>
         </Card>
       ) : (
         <div className="space-y-4">

@@ -42,22 +42,22 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
               current={pathname === "/dashboard"}
               className={navBtn}
             >
-              首页
+              情报台
             </NavLink>
             <NavLink
               href="/zhibojian"
               current={pathname?.startsWith("/zhibojian") ?? false}
               className={navBtn}
             >
-              直播间
+              情报流
             </NavLink>
             <NavLink
               href="/channels"
               current={pathname === "/channels"}
               className={navBtn}
             >
-              <span className="hidden sm:inline">订阅资源</span>
-              <span className="sm:hidden">订阅</span>
+              <span className="hidden sm:inline">策略信源</span>
+              <span className="sm:hidden">信源</span>
             </NavLink>
             {isVip && (
               <NavLink

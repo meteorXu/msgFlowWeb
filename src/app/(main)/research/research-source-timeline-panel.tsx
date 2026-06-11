@@ -73,7 +73,7 @@ function LoadingState() {
 function StatsSkeleton() {
   return (
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {["近5日消息", "原始链接", "音频材料", "最近更新"].map((label) => (
+      {["近5日材料", "研报链接", "音频纪要", "最新信源"].map((label) => (
         <div key={label} className="rounded-xl border border-border/60 bg-background p-4 shadow-sm">
           <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">{label}</div>
           <div className="mt-3 h-7 w-20 animate-pulse rounded bg-muted" />
@@ -90,28 +90,28 @@ function StatsCards({ overview }: { overview: ResearchSourceOverview }) {
       <div className="rounded-xl border border-white/50 bg-white/70 p-4 backdrop-blur">
         <div className="flex items-center gap-1.5 text-xs uppercase tracking-[0.18em] text-muted-foreground">
           <BookMarked className="h-3.5 w-3.5" />
-          近5日消息
+          近5日材料
         </div>
         <div className="mt-2 text-2xl font-bold tabular-nums">{stats.messageCount}</div>
       </div>
       <div className="rounded-xl border border-white/50 bg-white/70 p-4 backdrop-blur">
         <div className="flex items-center gap-1.5 text-xs uppercase tracking-[0.18em] text-muted-foreground">
           <LinkIcon className="h-3.5 w-3.5" />
-          原始链接
+          研报链接
         </div>
         <div className="mt-2 text-2xl font-bold tabular-nums">{stats.linkCount}</div>
       </div>
       <div className="rounded-xl border border-white/50 bg-white/70 p-4 backdrop-blur">
         <div className="flex items-center gap-1.5 text-xs uppercase tracking-[0.18em] text-muted-foreground">
           <Volume2 className="h-3.5 w-3.5" />
-          音频材料
+          音频纪要
         </div>
         <div className="mt-2 text-2xl font-bold tabular-nums">{stats.audioLinkCount}</div>
       </div>
       <div className="rounded-xl border border-white/50 bg-white/70 p-4 backdrop-blur">
         <div className="flex items-center gap-1.5 text-xs uppercase tracking-[0.18em] text-muted-foreground">
           <CalendarClock className="h-3.5 w-3.5" />
-          最近更新
+          最新信源
         </div>
         <div className="mt-2 text-sm font-semibold">
           {stats.latestUpdate ? formatMessageTime(stats.latestUpdate) : "-"}
@@ -152,9 +152,9 @@ export default function ResearchSourceTimelinePanel() {
           <p className="text-xs font-medium uppercase tracking-[0.22em] text-primary">
             Source Timeline
           </p>
-          <h2 className="mt-1 text-2xl font-semibold tracking-tight">信源脉络回溯</h2>
+          <h2 className="mt-1 text-2xl font-semibold tracking-tight">原始信源底稿</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            按日期归档各智库信源的新增材料，用于校验聚合结论背后的原始信息底稿。
+            按日期还原卖方研报、机构点评、音频纪要和产业链线索，方便回看每条结论的来源。
           </p>
         </div>
       </div>
@@ -200,7 +200,7 @@ export default function ResearchSourceTimelinePanel() {
       {timeline.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center text-sm text-muted-foreground">
-            近 5 天暂无智库信源更新。
+            近 5 天暂无新的智库底稿。
           </CardContent>
         </Card>
       ) : (

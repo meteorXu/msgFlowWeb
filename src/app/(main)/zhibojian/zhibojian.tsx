@@ -429,7 +429,7 @@ export default function ZhijianPage() {
           <div className="flex items-center justify-between mb-1">
             <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
               <Rss className="w-4 h-4 text-sky-600" />
-              直播间
+              实时情报流
             </h2>
             <button
               type="button"
@@ -687,18 +687,18 @@ export default function ZhijianPage() {
               </div>
               <h3 className="text-base font-semibold text-gray-900 mb-1.5">
                 {sortedBadges.length > 0
-                  ? "选择一个频道开始阅读"
-                  : "还没有订阅频道"}
+                  ? "选择策略信源，查看最新盯盘线索"
+                  : "还没有接入策略信源"}
               </h3>
               <p className="text-sm text-gray-500 mb-5">
                 {sortedBadges.length > 0
-                  ? "从左侧列表选择频道，查看实时消息"
-                  : "订阅频道后即可查看最新消息"}
+                  ? "从左侧列表进入频道，跟踪盘前观点、盘中异动和复盘验证。"
+                  : "订阅频道后即可查看最新情报流、OCR 图片解读和链接资料。"}
               </p>
               {sortedBadges.length === 0 && (
                 <Link href="/channels">
                   <Button size="sm" className="gap-1.5">
-                    去订阅
+                    接入信源
                     <ChevronRight className="w-3.5 h-3.5" />
                   </Button>
                 </Link>
@@ -801,7 +801,7 @@ function SidebarRow({
                   </span>
                 </>
               ) : (
-                <span>暂无消息</span>
+                <span>暂无更新</span>
               )}
             </div>
           </div>

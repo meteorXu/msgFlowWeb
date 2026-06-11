@@ -58,38 +58,38 @@ export default function ResearchDigestPanel() {
           <div>
             <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-primary">
               <BarChart3 className="h-4 w-4" />
-              今日智库聚合
+              24h Research Brief
             </div>
             <h2 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-              机构信息研究摘要
+              今日智库聚合：主线、催化与风险敞口
             </h2>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
               {digest
-                ? "按过去 24 小时智库信源滚动生成，保留主线、分歧、催化与跟踪清单。"
-                : "后台每小时刷新过去 24 小时智库频道内容。"}
+                ? "按过去 24 小时智库信源滚动生成，压缩卖方研报、机构点评和产业链线索，保留可跟踪结论。"
+                : "后台每小时刷新过去 24 小时智库频道内容，生成前先展示最新信源脉络。"}
             </p>
           </div>
           <div className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border border-primary/25 bg-white/80 px-3.5 text-sm font-medium text-primary shadow-sm">
             <Clock className="h-4 w-4" />
-            后台每小时刷新
+            每小时滚动刷新
           </div>
         </div>
         {digest && (
           <div className="mt-4 grid gap-2 text-xs sm:grid-cols-3">
             <div className="rounded-md border border-border/70 bg-white/75 px-3 py-2">
-              <span className="text-muted-foreground">窗口</span>
+              <span className="text-muted-foreground">覆盖窗口</span>
               <div className="mt-1 truncate font-medium text-foreground">
                 {digest.window.startLabel} - {digest.window.endLabel}
               </div>
             </div>
             <div className="rounded-md border border-border/70 bg-white/75 px-3 py-2">
-              <span className="text-muted-foreground">信源</span>
+              <span className="text-muted-foreground">信源密度</span>
               <div className="mt-1 font-medium text-foreground">
-                {digest.sourceCount} 个频道 / {digest.messageCount} 条消息
+                {digest.sourceCount} 个频道 / {digest.messageCount} 条材料
               </div>
             </div>
             <div className="rounded-md border border-border/70 bg-white/75 px-3 py-2">
-              <span className="text-muted-foreground">处理</span>
+              <span className="text-muted-foreground">处理方式</span>
               <div className="mt-1 font-medium text-foreground">
                 {digest.chunkCount ?? 1} 个分块 · {digest.model}
               </div>
@@ -101,7 +101,7 @@ export default function ResearchDigestPanel() {
         {isLoading ? (
           <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            加载中
+            正在读取 24h 智库摘要
           </div>
         ) : error ? (
           <p className="py-6 text-sm text-muted-foreground">暂时无法读取智库聚合</p>
@@ -120,7 +120,7 @@ export default function ResearchDigestPanel() {
           </div>
         ) : (
           <div className="rounded-md border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
-            今日尚未生成智库聚合，请等待后台任务完成。
+            今日尚未生成智库聚合；可先查看下方 24 小时信源脉络。
           </div>
         )}
       </CardContent>

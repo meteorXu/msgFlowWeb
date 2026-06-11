@@ -31,7 +31,7 @@ const playfair = Playfair_Display({
 
 export const metadata: Metadata = {
   title: "海鲸 · Whale",
-  description: "与顶级私募同频 — 第一时间获取大V情报、行情温度与游资信号",
+  description: "聚合盘前策略、卖方研报、产业链异动和短线情绪温度的金融情报工作台",
   icons: {
     icon: "/favicon.svg",
     apple: "/favicon.svg",

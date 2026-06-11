@@ -59,20 +59,20 @@ function getAnnualCost(monthlyCost: number): number {
 // icons match the slide theme.
 const HERO_SLIDES = [
   {
-    title: "与顶级私募同频",
-    subtitle: "精选一线机构的盘前策略、盘中复盘、调研纪要，第一时间推送到你身边。",
+    title: "盘前策略信源池",
+    subtitle: "筛选卖方策略、私募投研和大V复盘，把早盘方向、题材催化和风险提示提前送到桌面。",
     Icon: Sparkles,
     gradient: "from-primary/10 via-fuchsia-500/5 to-transparent",
   },
   {
-    title: "短线游资大佬手把手指导",
-    subtitle: "游资席位、龙虎榜、题材节奏拆解，跟着实战派看懂每一笔主力的进与退。",
+    title: "短线资金与题材节奏",
+    subtitle: "跟踪游资席位、龙虎榜反馈、连板梯队和主线切换，捕捉盘中资金偏好的变化。",
     Icon: Flame,
     gradient: "from-orange-500/10 via-rose-500/5 to-transparent",
   },
   {
-    title: "快人一步感受市场冷暖",
-    subtitle: "板块温度、涨停家数、连板梯队实时刷新，量化信号比你的屏幕更早知道方向。",
+    title: "市场宽度与情绪温度",
+    subtitle: "实时观察涨跌停结构、赚钱效应和板块扩散，辅助判断指数背离与短线拥挤度。",
     Icon: Activity,
     gradient: "from-sky-500/10 via-emerald-500/5 to-transparent",
   },
@@ -251,7 +251,7 @@ export default function ChannelsPage() {
           <div className="flex items-center gap-2 mb-2">
             <Sparkles className="w-4 h-4 text-primary" />
             <p className="text-xs font-medium uppercase tracking-widest text-primary">
-              频道 · Channels
+              策略信源 · Intelligence Sources
             </p>
           </div>
 
@@ -286,7 +286,7 @@ export default function ChannelsPage() {
             </div>
             <div className="h-4 w-px bg-border" />
             <div>
-              <span className="text-muted-foreground">已订阅</span>
+              <span className="text-muted-foreground">已接入</span>
               <span className="ml-2 text-xl font-bold tabular-nums">
                 {subscribedCount}
                 <span className="text-sm font-normal text-muted-foreground">
@@ -300,7 +300,7 @@ export default function ChannelsPage() {
             <div
               className="ml-auto flex items-center gap-1.5"
               role="tablist"
-              aria-label="频道介绍"
+              aria-label="策略信源介绍"
               onMouseEnter={() => setHeroPaused(true)}
               onMouseLeave={() => setHeroPaused(false)}
               onFocus={() => setHeroPaused(true)}
@@ -329,7 +329,7 @@ export default function ChannelsPage() {
       {channels.length === 0 && (
         <Card>
           <CardContent className="py-16 text-center text-muted-foreground">
-            暂时没有可订阅的频道，请稍后再试
+            暂时没有可接入的策略信源，请稍后再试
           </CardContent>
         </Card>
       )}
@@ -351,7 +351,7 @@ export default function ChannelsPage() {
       {channels.length > 1 && (
         <div className="mt-6">
           <p className="text-xs uppercase tracking-widest text-muted-foreground mb-3 px-1">
-            更多频道
+            更多策略信源
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {channels

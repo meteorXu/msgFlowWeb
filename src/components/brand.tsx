@@ -47,7 +47,7 @@ export function Brand({ href = "/", size = "md", showSlogan = false, className, 
       {href ? <Link href={href} className="inline-flex">{inner}</Link> : inner}
       {showSlogan && (
         <p className={cn("font-serif-cn leading-tight ml-0.5", s.slogan, variant === "dark" ? "text-paper/60" : "text-ink-mute")}>
-          与顶级私募同频 · Same Channel as Top Quants
+          盘前策略 · 机构研究 · 交易情报
         </p>
       )}
     </div>
