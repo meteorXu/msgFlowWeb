@@ -649,7 +649,7 @@ export default function ZhijianPage() {
                         <div className="flex-1 h-px bg-sky-200" />
                       </div>
                     )}
-                    <Card className="p-4 border-gray-200 hover:border-gray-300 transition-colors">
+                    <Card className="border-gray-200/85 bg-white/95 p-4 shadow-[0_1px_0_rgba(15,23,42,0.03)] transition-colors hover:border-slate-300">
                       <div className="flex items-start gap-3">
                         <div className="w-9 h-9 rounded-lg bg-sky-50 flex items-center justify-center text-base flex-shrink-0">
                           {selectedMeta.icon || "📢"}
@@ -663,7 +663,7 @@ export default function ZhijianPage() {
                           {msg.content && (
                             <LinkifiedText
                               text={msg.content}
-                              className="block text-[15px] text-gray-900 leading-relaxed"
+                              className="block font-serif-cn text-[15.5px] leading-8 text-slate-900"
                             />
                           )}
                         </div>
