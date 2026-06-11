@@ -102,6 +102,104 @@ export async function GET(req: NextRequest) {
     take: 20,
   });
 
+  const deviceDistributionPromise = prisma.$queryRaw<
+    {
+      device_type: string;
+      os: string;
+      browser: string;
+      unique_users: bigint;
+      total_events: bigint;
+      visits: bigint;
+      actions: bigint;
+      total_dur_ms: bigint | null;
+    }[]
+  >`
+    SELECT
+      COALESCE(NULLIF("meta"::jsonb ->> 'deviceType', ''), 'unknown') AS device_type,
+      COALESCE(NULLIF("meta"::jsonb ->> 'os', ''), 'unknown') AS os,
+      COALESCE(NULLIF("meta"::jsonb ->> 'browser', ''), 'unknown') AS browser,
+      COUNT(DISTINCT "userId")::bigint AS unique_users,
+      COUNT(*)::bigint AS total_events,
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL)::bigint AS visits,
+      COUNT(*) FILTER (WHERE "eventType" = 'action')::bigint AS actions,
+      COALESCE(SUM("durationMs") FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      ), 0)::bigint AS total_dur_ms
+    FROM "PageEvent"
+    WHERE "createdAt" >= ${since} AND "meta" IS NOT NULL
+    GROUP BY 1, 2, 3
+    ORDER BY total_events DESC
+    LIMIT 20
+  `;
+
+  const deviceInterestPathsPromise = prisma.$queryRaw<
+    {
+      device_type: string;
+      path: string;
+      visits: bigint;
+      actions: bigint;
+      total_dur_ms: bigint | null;
+    }[]
+  >`
+    WITH path_stats AS (
+      SELECT
+        COALESCE(NULLIF("meta"::jsonb ->> 'deviceType', ''), 'unknown') AS device_type,
+        "path",
+        COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL)::bigint AS visits,
+        COUNT(*) FILTER (WHERE "eventType" = 'action')::bigint AS actions,
+        COALESCE(SUM("durationMs") FILTER (
+          WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+        ), 0)::bigint AS total_dur_ms,
+        MAX("createdAt") AS last_seen_at
+      FROM "PageEvent"
+      WHERE "createdAt" >= ${since} AND "meta" IS NOT NULL
+      GROUP BY 1, 2
+    ),
+    ranked AS (
+      SELECT
+        *,
+        ROW_NUMBER() OVER (
+          PARTITION BY device_type
+          ORDER BY total_dur_ms DESC, actions DESC, visits DESC, last_seen_at DESC
+        ) AS row_num
+      FROM path_stats
+    )
+    SELECT device_type, "path", visits, actions, total_dur_ms
+    FROM ranked
+    WHERE row_num <= 5
+    ORDER BY device_type ASC, row_num ASC
+  `;
+
+  const zhibojianChannelStatsPromise = prisma.$queryRaw<
+    {
+      channel_id: string;
+      channel_name: string | null;
+      opens: bigint;
+      dwell_ms: bigint | null;
+      last_seen_at: Date;
+    }[]
+  >`
+    SELECT
+      "meta"::jsonb ->> 'channelId' AS channel_id,
+      NULLIF(MAX("meta"::jsonb ->> 'channelName'), '') AS channel_name,
+      COUNT(*) FILTER (
+        WHERE "eventType" = 'action'
+          AND ("meta"::jsonb ->> 'name') IN ('open_channel', 'open_channel_from_link')
+      )::bigint AS opens,
+      COALESCE(SUM((("meta"::jsonb ->> 'dwellMs')::numeric)) FILTER (
+        WHERE "eventType" = 'action' AND ("meta"::jsonb ->> 'name') = 'channel_dwell'
+      ), 0)::bigint AS dwell_ms,
+      MAX("createdAt") AS last_seen_at
+    FROM "PageEvent"
+    WHERE "createdAt" >= ${since}
+      AND "path" LIKE '/zhibojian%'
+      AND "meta" IS NOT NULL
+      AND ("meta"::jsonb ? 'channelId')
+    GROUP BY 1
+    ORDER BY dwell_ms DESC, opens DESC, last_seen_at DESC
+    LIMIT 30
+  `;
+
   // Recent activity — most recent events for activity feed
   const recentPromise = prisma.pageEvent.findMany({
     where: recentWhere,
@@ -210,12 +308,26 @@ export async function GET(req: NextRequest) {
     LIMIT 30
   `;
 
-  const [[summary], topPaths, daily, actionBreakdown, recent, recentTotal, dwell] =
+  const [
+    [summary],
+    topPaths,
+    daily,
+    actionBreakdown,
+    deviceDistribution,
+    deviceInterestPaths,
+    zhibojianChannelStats,
+    recent,
+    recentTotal,
+    dwell,
+  ] =
     await Promise.all([
       summaryPromise,
       topPathsPromise,
       dailyPromise,
       actionBreakdownPromise,
+      deviceDistributionPromise,
+      deviceInterestPathsPromise,
+      zhibojianChannelStatsPromise,
       recentPromise,
       recentTotalPromise,
       dwellPromise,
@@ -253,6 +365,30 @@ export async function GET(req: NextRequest) {
     actions: actionBreakdown.map((a) => ({
       path: a.path,
       count: a._count._all,
+    })),
+    deviceDistribution: deviceDistribution.map((item) => ({
+      deviceType: item.device_type,
+      os: item.os,
+      browser: item.browser,
+      uniqueUsers: Number(item.unique_users),
+      totalEvents: Number(item.total_events),
+      views: Number(item.visits),
+      actions: Number(item.actions),
+      totalDurMs: Number(item.total_dur_ms ?? 0),
+    })),
+    deviceInterestPaths: deviceInterestPaths.map((item) => ({
+      deviceType: item.device_type,
+      path: item.path,
+      views: Number(item.visits),
+      actions: Number(item.actions),
+      totalDurMs: Number(item.total_dur_ms ?? 0),
+    })),
+    zhibojianChannelStats: zhibojianChannelStats.map((item) => ({
+      channelId: item.channel_id,
+      channelName: item.channel_name ?? item.channel_id,
+      opens: Number(item.opens),
+      totalDurMs: Number(item.dwell_ms ?? 0),
+      lastSeenAt: item.last_seen_at.toISOString(),
     })),
     dwell: dwell.map((d) => ({
       userId: d.userId,

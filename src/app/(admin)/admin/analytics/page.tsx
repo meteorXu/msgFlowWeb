@@ -32,6 +32,30 @@ interface Analytics {
     avgDurMs: number;
   }[];
   actions: { path: string; count: number }[];
+  deviceDistribution: {
+    deviceType: string;
+    os: string;
+    browser: string;
+    uniqueUsers: number;
+    totalEvents: number;
+    views: number;
+    actions: number;
+    totalDurMs: number;
+  }[];
+  deviceInterestPaths: {
+    deviceType: string;
+    path: string;
+    views: number;
+    actions: number;
+    totalDurMs: number;
+  }[];
+  zhibojianChannelStats: {
+    channelId: string;
+    channelName: string;
+    opens: number;
+    totalDurMs: number;
+    lastSeenAt: string;
+  }[];
   dwell: {
     userId: string;
     email: string;
@@ -104,6 +128,18 @@ function stageLabel(stage: Analytics["dwell"][number]["lifecycleStage"]): string
   return labels[stage];
 }
 
+function labelDevice(deviceType: string): string {
+  const labels: Record<string, string> = {
+    pc: "PC",
+    ios: "iOS",
+    android: "Android",
+    tablet: "Tablet",
+    mobile: "Mobile",
+    unknown: "Unknown",
+  };
+  return labels[deviceType] ?? deviceType;
+}
+
 export default function AdminAnalyticsPage() {
   const [data, setData] = useState<Analytics | null>(null);
   const [loading, setLoading] = useState(true);
@@ -160,6 +196,12 @@ export default function AdminAnalyticsPage() {
 
   const recentStart = data.recent.total === 0 ? 0 : (data.recent.page - 1) * data.recent.pageSize + 1;
   const recentEnd = Math.min(data.recent.page * data.recent.pageSize, data.recent.total);
+  const devicePathGroups = data.deviceInterestPaths.reduce<Record<string, typeof data.deviceInterestPaths>>((acc, item) => {
+    const rows = acc[item.deviceType] ?? [];
+    rows.push(item);
+    acc[item.deviceType] = rows;
+    return acc;
+  }, {});
 
   return (
     <div className="w-full bg-paper text-ink">
@@ -236,6 +278,102 @@ export default function AdminAnalyticsPage() {
           ))}
         </div>
       )}
+
+      <SectionTitle title="直播间频道兴趣" caption="/zhibojian 内频道打开与停留" className="mt-12" />
+      {data.zhibojianChannelStats.length === 0 ? (
+        <EmptyState title="No Channel Data" text="用户打开直播间频道后会出现在这里" />
+      ) : (
+        <div className="border-t border-ink">
+          {data.zhibojianChannelStats.map((channel, idx) => (
+            <div
+              key={channel.channelId}
+              className="grid grid-cols-12 items-center gap-3 border-b border-ink/15 py-3 transition-colors hover:bg-paper-tint"
+            >
+              <span className="col-span-2 font-display text-2xl italic leading-none text-ink md:col-span-1">
+                {String(idx + 1).padStart(2, "0")}
+              </span>
+              <div className="col-span-10 min-w-0 md:col-span-6">
+                <p className="truncate font-serif-cn text-base font-bold text-ink">{channel.channelName}</p>
+                <p className="mt-0.5 font-mono text-[10px] text-ink-mute">last {formatTimeAgo(channel.lastSeenAt)}</p>
+              </div>
+              <div className="col-span-6 text-right md:col-span-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">打开</p>
+                <p className="font-mono text-base font-bold tabular-nums text-ink">{channel.opens.toLocaleString()}</p>
+              </div>
+              <div className="col-span-6 text-right md:col-span-3">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">频道停留</p>
+                <p className="font-mono text-base font-bold tabular-nums text-ink">{formatMs(channel.totalDurMs)}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-12 grid grid-cols-1 gap-8 lg:grid-cols-2">
+        <section>
+          <SectionTitle title="设备分布" caption="按访问设备聚合" />
+          {data.deviceDistribution.length === 0 ? (
+            <EmptyState title="No Device Data" text="新埋点上报后会显示设备来源" />
+          ) : (
+            <div className="border-t border-ink">
+              {data.deviceDistribution.map((item) => (
+                <div
+                  key={`${item.deviceType}:${item.os}:${item.browser}`}
+                  className="grid grid-cols-12 items-center gap-3 border-b border-ink/15 py-3 transition-colors hover:bg-paper-tint"
+                >
+                  <div className="col-span-12 min-w-0 sm:col-span-5">
+                    <p className="font-serif-cn text-base font-bold text-ink">{labelDevice(item.deviceType)}</p>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-ink-mute">
+                      {item.os} · {item.browser}
+                    </p>
+                  </div>
+                  <div className="col-span-3 text-right sm:col-span-2">
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">用户</p>
+                    <p className="font-mono text-sm font-bold tabular-nums">{item.uniqueUsers.toLocaleString()}</p>
+                  </div>
+                  <div className="col-span-3 text-right sm:col-span-2">
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">进入</p>
+                    <p className="font-mono text-sm font-bold tabular-nums">{item.views.toLocaleString()}</p>
+                  </div>
+                  <div className="col-span-3 text-right sm:col-span-1">
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">点击</p>
+                    <p className="font-mono text-sm font-bold tabular-nums">{item.actions.toLocaleString()}</p>
+                  </div>
+                  <div className="col-span-3 text-right sm:col-span-2">
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">停留</p>
+                    <p className="font-mono text-sm font-bold tabular-nums">{formatMs(item.totalDurMs)}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section>
+          <SectionTitle title="设备兴趣路径" caption="每类设备 Top 5" />
+          {Object.keys(devicePathGroups).length === 0 ? (
+            <EmptyState title="No Device Paths" text="新埋点上报后会按设备拆分路径" />
+          ) : (
+            <div className="border-t border-ink">
+              {Object.entries(devicePathGroups).map(([deviceType, rows]) => (
+                <div key={deviceType} className="border-b border-ink/15 py-3">
+                  <p className="mb-2 font-serif-cn text-base font-bold text-ink">{labelDevice(deviceType)}</p>
+                  <div className="space-y-1.5">
+                    {rows.map((item) => (
+                      <div key={`${deviceType}:${item.path}`} className="grid grid-cols-[1fr_auto_auto_auto] gap-2 text-xs">
+                        <span className="min-w-0 truncate font-mono text-ink">{item.path}</span>
+                        <span className="font-mono tabular-nums text-ink-mute">入 {item.views}</span>
+                        <span className="font-mono tabular-nums text-ft-red">点 {item.actions}</span>
+                        <span className="font-mono tabular-nums text-ink">{formatMs(item.totalDurMs)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
 
       <SectionTitle title="深度用户" caption="按停留、点击、进入次数和最后活跃排序" className="mt-12" />
       {data.dwell.length === 0 ? (

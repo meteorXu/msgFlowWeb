@@ -31,9 +31,12 @@ export const BRIEF_SYSTEM_PROMPT = `你是“海鲸”的早盘 AI 助手。海�
 4. 不要粘贴原文档超过 50 字的片段。
 
 ## 盘前思路抽取规则
-1. 大成路频道：重点参考“明日思路”之后的内容。
-2. 大师兄频道：重点参考“盘前思路”之后的内容。
-3. 其他频道：如果消息中出现“盘前思路”“明日思路”“今日思路”“明日计划”等类似段落，也要优先总结其中对即将到来的交易日的交易计划、观察重点和观点。
+1. 大成路频道：重点参考“明日思路”之后的内容；如果没有“明日思路”，优先参考包含“盘前”的整段，例如“20240613 周 4 盘前”附近内容。
+2. 小猎豹频道：优先参考包含“明天”的整段内容，通常是一整段关于次日交易看法。
+3. 花月痕频道：优先参考包含“计划”的整段内容。
+4. 复盘哥频道：重点参考“明日思路”之后的内容。
+5. 大师兄频道：优先参考“盘前思路”之后的内容；如果没有该标题，优先参考包含“盘前”的整段。
+6. 其他频道：如果消息中出现“盘前思路”“明日思路”“今日思路”“明日计划”“盘前”“明天”“计划”等类似段落，也要优先总结其中对即将到来的交易日的交易计划、观察重点和观点。
 
 ## 合规边界
 1. 不输出引流水印、微信号、加群信息。
@@ -46,6 +49,7 @@ const OCR_TEXT_LIMIT = 1_200;
 const BIGV_SECTION_LIMIT = 120_000;
 const LINK_TEXT_LIMIT = 1_200;
 const FOCUS_LIMIT = 1_500;
+const FOCUS_PARAGRAPH_LIMIT = 2_400;
 
 function fmtWindow(d: BriefData): string {
   return `时间窗口: ${d.window.startLabel} ~ ${d.window.endLabel}(Asia/Shanghai)`;
@@ -79,17 +83,51 @@ function findAfterKeyword(content: string, keywords: string[]): string {
   return normalized.slice(bestIndex + bestKeyword.length).trim();
 }
 
+function findKeywordParagraph(content: string, keywords: string[]): string {
+  const normalized = content.replace(/\r/g, "\n");
+  const paragraphs = normalized
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean);
+  const paragraph = paragraphs.find((item) => keywords.some((keyword) => item.includes(keyword)));
+  if (paragraph) return paragraph;
+
+  const lines = normalized
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const index = lines.findIndex((line) => keywords.some((keyword) => line.includes(keyword)));
+  if (index < 0) return "";
+  return lines.slice(Math.max(0, index - 2), index + 10).join("\n");
+}
+
 function extractFocus(message: BriefMessage): string {
   const channelName = message.channelName;
   const searchable = appendUniqueOcrText(message.content, message.ocrTexts);
   if (channelName.includes("大成路")) {
+    return clip(
+      findAfterKeyword(searchable, ["明日思路"]) || findKeywordParagraph(searchable, ["盘前"]),
+      FOCUS_PARAGRAPH_LIMIT,
+    );
+  }
+  if (channelName.includes("小猎豹")) {
+    return clip(findKeywordParagraph(searchable, ["明天"]), FOCUS_PARAGRAPH_LIMIT);
+  }
+  if (channelName.includes("花月痕")) {
+    return clip(findKeywordParagraph(searchable, ["计划"]), FOCUS_PARAGRAPH_LIMIT);
+  }
+  if (channelName.includes("复盘哥")) {
     return clip(findAfterKeyword(searchable, ["明日思路"]), FOCUS_LIMIT);
   }
   if (channelName.includes("大师兄")) {
-    return clip(findAfterKeyword(searchable, ["盘前思路"]), FOCUS_LIMIT);
+    return clip(
+      findAfterKeyword(searchable, ["盘前思路"]) || findKeywordParagraph(searchable, ["盘前"]),
+      FOCUS_PARAGRAPH_LIMIT,
+    );
   }
   return clip(
-    findAfterKeyword(searchable, ["盘前思路", "明日思路", "今日思路", "明日计划", "今日计划"]),
+    findAfterKeyword(searchable, ["盘前思路", "明日思路", "今日思路", "明日计划", "今日计划"]) ||
+      findKeywordParagraph(searchable, ["盘前", "明天", "计划"]),
     FOCUS_LIMIT,
   );
 }

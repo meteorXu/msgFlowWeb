@@ -94,12 +94,44 @@ export async function GET(
     orderBy: { _count: { eventType: "desc" } },
   });
 
-  const [user, events, [summary], topPaths, eventTypes] = await Promise.all([
+  const deviceSessionsPromise = prisma.$queryRaw<
+    {
+      device_type: string;
+      os: string;
+      browser: string;
+      total_events: bigint;
+      visits: bigint;
+      actions: bigint;
+      total_dur_ms: bigint | null;
+      first_seen_at: Date;
+      last_seen_at: Date;
+    }[]
+  >`
+    SELECT
+      COALESCE(NULLIF("meta"::jsonb ->> 'deviceType', ''), 'unknown') AS device_type,
+      COALESCE(NULLIF("meta"::jsonb ->> 'os', ''), 'unknown') AS os,
+      COALESCE(NULLIF("meta"::jsonb ->> 'browser', ''), 'unknown') AS browser,
+      COUNT(*)::bigint AS total_events,
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL)::bigint AS visits,
+      COUNT(*) FILTER (WHERE "eventType" = 'action')::bigint AS actions,
+      COALESCE(SUM("durationMs") FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      ), 0)::bigint AS total_dur_ms,
+      MIN("createdAt") AS first_seen_at,
+      MAX("createdAt") AS last_seen_at
+    FROM "PageEvent"
+    WHERE "userId" = ${userId} AND "createdAt" >= ${since} AND "meta" IS NOT NULL
+    GROUP BY 1, 2, 3
+    ORDER BY last_seen_at DESC
+  `;
+
+  const [user, events, [summary], topPaths, eventTypes, deviceSessions] = await Promise.all([
     userPromise,
     eventsPromise,
     summaryPromise,
     topPathsPromise,
     eventTypesPromise,
+    deviceSessionsPromise,
   ]);
 
   if (!user) {
@@ -133,6 +165,17 @@ export async function GET(
     eventTypes: eventTypes.map((type) => ({
       eventType: type.eventType,
       count: type._count._all,
+    })),
+    deviceSessions: deviceSessions.map((item) => ({
+      deviceType: item.device_type,
+      os: item.os,
+      browser: item.browser,
+      totalEvents: Number(item.total_events),
+      views: Number(item.visits),
+      actions: Number(item.actions),
+      totalDurMs: Number(item.total_dur_ms ?? 0),
+      firstSeenAt: item.first_seen_at.toISOString(),
+      lastSeenAt: item.last_seen_at.toISOString(),
     })),
     events: events.map((event) => ({
       ...event,

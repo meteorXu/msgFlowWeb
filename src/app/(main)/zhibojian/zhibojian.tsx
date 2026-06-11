@@ -124,6 +124,47 @@ export default function ZhijianPage() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const shouldScrollToBottomRef = useRef(false);
+  const channelSessionRef = useRef<{ channelId: string; channelName: string | null; startedAt: number } | null>(null);
+
+  const finishChannelSession = useCallback((reason: "switch" | "pagehide" | "unmount") => {
+    const current = channelSessionRef.current;
+    if (!current) return;
+    const dwellMs = Date.now() - current.startedAt;
+    channelSessionRef.current = null;
+    if (dwellMs < 500) return;
+    trackAction("channel_dwell", {
+      channelId: current.channelId,
+      channelName: current.channelName,
+      dwellMs,
+      reason,
+    });
+  }, []);
+
+  const beginChannelSession = useCallback((
+    channelId: string,
+    channelName: string | null | undefined,
+    source: "click" | "link",
+  ) => {
+    finishChannelSession("switch");
+    channelSessionRef.current = {
+      channelId,
+      channelName: channelName ?? null,
+      startedAt: Date.now(),
+    };
+    trackAction(source === "link" ? "open_channel_from_link" : "open_channel", {
+      channelId,
+      channelName,
+    });
+  }, [finishChannelSession]);
+
+  useEffect(() => {
+    const onPageHide = () => finishChannelSession("pagehide");
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      finishChannelSession("unmount");
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, [finishChannelSession]);
 
   const loadFeed = useCallback(async (channelId: string) => {
     setLoading(true);
@@ -179,12 +220,9 @@ export default function ZhijianPage() {
       setFeed(null);
       loadFeed(channelId);
       markRead(channelId);
-      trackAction("open_channel_from_link", {
-        channelId,
-        channelName: badge?.channelName,
-      });
+      beginChannelSession(channelId, badge?.channelName, "link");
     },
-    [loadFeed, markRead],
+    [beginChannelSession, loadFeed, markRead],
   );
 
   // If the URL contains ?channelId=... and the badges have loaded,
@@ -213,7 +251,7 @@ export default function ZhijianPage() {
     setSidebarOpen(false);
     loadFeed(channelId);
     markRead(channelId);
-    trackAction("open_channel", { channelId, channelName: badge?.channelName });
+    beginChannelSession(channelId, badge?.channelName, "click");
   };
 
   // Optimistic star toggle. Update SWR cache first so the row moves

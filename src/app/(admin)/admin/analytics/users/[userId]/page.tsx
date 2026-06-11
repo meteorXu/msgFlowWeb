@@ -30,6 +30,17 @@ interface ClientTrace {
     lastSeenAt: string;
   }[];
   eventTypes: { eventType: string; count: number }[];
+  deviceSessions: {
+    deviceType: string;
+    os: string;
+    browser: string;
+    totalEvents: number;
+    views: number;
+    actions: number;
+    totalDurMs: number;
+    firstSeenAt: string;
+    lastSeenAt: string;
+  }[];
   events: {
     id: string;
     eventType: string;
@@ -66,6 +77,18 @@ function formatTimeAgo(iso: string): string {
 
 function userLabel(user: ClientTrace["user"]): string {
   return user.name ? `@${user.name}` : `用户 ${user.id.slice(-6)}`;
+}
+
+function labelDevice(deviceType: string): string {
+  const labels: Record<string, string> = {
+    pc: "PC",
+    ios: "iOS",
+    android: "Android",
+    tablet: "Tablet",
+    mobile: "Mobile",
+    unknown: "Unknown",
+  };
+  return labels[deviceType] ?? deviceType;
 }
 
 export default function AdminClientTracePage() {
@@ -190,6 +213,51 @@ export default function AdminClientTracePage() {
           </div>
         </section>
       </div>
+
+      <section className="mt-12">
+        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold mb-4">设备切换记录</h2>
+        <div className="border-t border-ink">
+          {data.deviceSessions.length === 0 ? (
+            <p className="py-8 border-b border-ink/15 text-sm text-ink-mute">暂无设备数据</p>
+          ) : (
+            data.deviceSessions.map((device) => (
+              <div
+                key={`${device.deviceType}:${device.os}:${device.browser}`}
+                className="grid grid-cols-12 items-center gap-3 border-b border-ink/15 py-3 transition-colors hover:bg-paper-tint"
+              >
+                <div className="col-span-12 min-w-0 sm:col-span-4">
+                  <p className="font-serif-cn text-base font-bold text-ink">{labelDevice(device.deviceType)}</p>
+                  <p className="mt-0.5 truncate font-mono text-[11px] text-ink-mute">
+                    {device.os} · {device.browser}
+                  </p>
+                </div>
+                <div className="col-span-6 sm:col-span-3">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">首次 / 最近</p>
+                  <p className="font-mono text-xs text-ink-mute">
+                    {formatDateTime(device.firstSeenAt)} / {formatTimeAgo(device.lastSeenAt)}
+                  </p>
+                </div>
+                <div className="col-span-2 text-right sm:col-span-1">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">进入</p>
+                  <p className="font-mono text-sm font-bold tabular-nums">{device.views.toLocaleString()}</p>
+                </div>
+                <div className="col-span-2 text-right sm:col-span-1">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">点击</p>
+                  <p className="font-mono text-sm font-bold tabular-nums text-ft-red">{device.actions.toLocaleString()}</p>
+                </div>
+                <div className="col-span-2 text-right sm:col-span-2">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">停留</p>
+                  <p className="font-mono text-sm font-bold tabular-nums">{formatMs(device.totalDurMs)}</p>
+                </div>
+                <div className="hidden text-right sm:col-span-1 sm:block">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-ink-mute">事件</p>
+                  <p className="font-mono text-sm font-bold tabular-nums">{device.totalEvents.toLocaleString()}</p>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
 
       <section className="mt-12">
         <h2 className="font-serif-cn text-2xl md:text-3xl font-bold mb-4">时间线 · Timeline</h2>

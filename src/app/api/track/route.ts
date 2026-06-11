@@ -23,6 +23,34 @@ const VALID_EVENT_TYPES = new Set([
 const MAX_EVENTS = 200;
 const MAX_BODY_BYTES = 10 * 1024;
 
+function parseUserAgent(userAgent: string | null): { deviceType: string; os: string; browser: string } {
+  const ua = userAgent ?? "";
+  const lower = ua.toLowerCase();
+
+  const isTablet = /ipad|tablet|playbook|silk/.test(lower) || (/android/.test(lower) && !/mobile/.test(lower));
+  const isAndroid = /android/.test(lower);
+  const isIos = /iphone|ipad|ipod/.test(lower);
+  const isMobile = /mobile|iphone|ipod|android/.test(lower);
+
+  const deviceType = isTablet ? "tablet" : isIos ? "ios" : isAndroid ? "android" : isMobile ? "mobile" : ua ? "pc" : "unknown";
+
+  let os = "unknown";
+  if (/windows nt/.test(lower)) os = "windows";
+  else if (/mac os x|macintosh/.test(lower) && !isIos) os = "macos";
+  else if (isIos) os = "ios";
+  else if (isAndroid) os = "android";
+  else if (/linux/.test(lower)) os = "linux";
+
+  let browser = "unknown";
+  if (/micromessenger/.test(lower)) browser = "wechat";
+  else if (/edg\//.test(lower)) browser = "edge";
+  else if (/firefox\//.test(lower)) browser = "firefox";
+  else if (/chrome\/|crios\//.test(lower) && !/edg\//.test(lower)) browser = "chrome";
+  else if (/safari\//.test(lower) && !/chrome\/|crios\//.test(lower)) browser = "safari";
+
+  return { deviceType, os, browser };
+}
+
 export async function POST(req: NextRequest) {
   const session = await auth();
   if (!session?.user?.id) {
@@ -51,6 +79,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "too many events" }, { status: 413 });
   }
 
+  const device = parseUserAgent(req.headers.get("user-agent"));
+
   // Validate + sanitize each event
   const rows: {
     userId: string;
@@ -71,6 +101,9 @@ export async function POST(req: NextRequest) {
         : null;
 
     const metaObj: Record<string, unknown> = {};
+    metaObj.deviceType = device.deviceType;
+    metaObj.os = device.os;
+    metaObj.browser = device.browser;
     if (duration !== null) metaObj.dur = duration;
     if (typeof e.ts === "number" && Number.isFinite(e.ts)) metaObj.clientTs = e.ts;
     if (e.meta && typeof e.meta === "object") {
