@@ -201,8 +201,8 @@ export default function AdminUsersPage() {
                           </span>
                         )}
                       </div>
-                      <p className="font-mono text-[11px] text-ink-mute mt-0.5">
-                        {new Date(user.createdAt).toLocaleDateString("zh-CN")}
+                      <p className="font-mono text-[11px] text-ink-mute mt-0.5 break-all">
+                        {user.email} · {new Date(user.createdAt).toLocaleDateString("zh-CN")}
                       </p>
                     </div>
                     {/* Mobile-only: actions on the right of row 1 */}

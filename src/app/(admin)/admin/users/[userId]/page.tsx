@@ -205,11 +205,17 @@ export default function AdminUserDetailPage() {
         <h1 className="font-serif-cn text-3xl md:text-4xl font-black tracking-tight leading-none">
           用户档案
         </h1>
-        <p className="font-serif-cn text-sm text-ink-mute mt-2 break-all">{displayName}</p>
+        <p className="font-serif-cn text-sm text-ink-mute mt-2 break-all">
+          {displayName} · {user.email}
+        </p>
       </header>
 
       {/* Stats dateline */}
-      <section className="mb-10 grid grid-cols-2 lg:grid-cols-5 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
+      <section className="mb-10 grid grid-cols-2 lg:grid-cols-6 border-y border-ink divide-y lg:divide-y-0 lg:divide-x divide-ink">
+        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0 col-span-2 lg:col-span-1">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Email</p>
+          <p className="font-mono text-xs text-ink break-all">{user.email}</p>
+        </div>
         <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Points</p>
           <Input
