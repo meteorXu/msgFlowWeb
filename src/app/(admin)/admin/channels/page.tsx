@@ -58,6 +58,27 @@ const CHANNEL_ICON_OPTIONS = [
   "🔔",
   "📦",
   "🚀",
+  "🗂️",
+  "📎",
+  "📡",
+  "🌐",
+  "🔍",
+  "💰",
+  "🕯️",
+  "🐱",
+  "🐆",
+  "🛣️",
+  "🌊",
+  "🌅",
+  "🍊",
+  "💗",
+  "⛏️",
+  "⚔️",
+  "🎓",
+  "🔭",
+  "🧮",
+  "🏹",
+  "🧱",
 ];
 
 function parseChatIds(chatIdsStr: string): ParsedChatId[] {
@@ -73,6 +94,19 @@ function parseChatIds(chatIdsStr: string): ParsedChatId[] {
   }
 }
 
+function firstChatId(chatIdsStr: string): ParsedChatId {
+  return parseChatIds(chatIdsStr).find((entry) => entry.chat_id) ?? { chat_id: "" };
+}
+
+function buildFeishuChatIds(chatId: string, chatGroupName: string, fallbackName: string): string {
+  return JSON.stringify([
+    {
+      chat_id: chatId.trim(),
+      chat_group_name: (chatGroupName.trim() || fallbackName.trim()),
+    },
+  ]);
+}
+
 export default function AdminChannelsPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [loading, setLoading] = useState(true);
@@ -83,6 +117,8 @@ export default function AdminChannelsPage() {
     description: "",
     icon: "",
     feishuChatIds: "",
+    chatId: "",
+    chatGroupName: "",
     monthlyCost: 10,
     weight: 5,
     isActive: true,
@@ -124,6 +160,10 @@ export default function AdminChannelsPage() {
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     try {
+      const payload = {
+        ...formData,
+        feishuChatIds: buildFeishuChatIds(formData.chatId, formData.chatGroupName, formData.name),
+      };
       const url = editingChannel
         ? `/api/admin/channels/${editingChannel.id}`
         : "/api/admin/channels";
@@ -132,7 +172,7 @@ export default function AdminChannelsPage() {
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(payload),
       });
 
       if (res.ok) {
@@ -164,12 +204,15 @@ export default function AdminChannelsPage() {
   }
 
   function startEdit(channel: Channel) {
+    const chat = firstChatId(channel.feishuChatIds);
     setEditingChannel(channel);
     setFormData({
       name: channel.name,
       description: channel.description || "",
       icon: channel.icon || "",
       feishuChatIds: channel.feishuChatIds,
+      chatId: chat.chat_id,
+      chatGroupName: chat.chat_group_name || channel.name,
       monthlyCost: channel.monthlyCost,
       weight: channel.weight ?? 5,
       isActive: channel.isActive,
@@ -186,6 +229,8 @@ export default function AdminChannelsPage() {
       description: "",
       icon: "",
       feishuChatIds: "",
+      chatId: "",
+      chatGroupName: "",
       monthlyCost: 10,
       weight: 5,
       isActive: true,
@@ -309,21 +354,38 @@ export default function AdminChannelsPage() {
                 className="h-11 sm:h-8 md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="feishuChatIds" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
-                飞书 Chat ID · Feishu
-              </Label>
-              <Input
-                id="feishuChatIds"
-                name="feishuChatIds"
-                autoComplete="off"
-                value={formData.feishuChatIds}
-                onChange={(e) => setFormData({ ...formData, feishuChatIds: e.target.value })}
-                placeholder='[{"chat_id":"oc_xxx","chat_group_name":"名称"}]'
-                required
-                className="h-11 sm:h-8 font-mono text-sm md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
-              />
-              <p className="font-mono text-[10px] text-ink-mute">支持JSON数组或单个ID</p>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+              <div className="space-y-1.5">
+                <Label htmlFor="chatId" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                  飞书 Chat ID · chat_id
+                </Label>
+                <Input
+                  id="chatId"
+                  name="chatId"
+                  autoComplete="off"
+                  value={formData.chatId}
+                  onChange={(e) => setFormData({ ...formData, chatId: e.target.value })}
+                  placeholder="oc_xxx"
+                  required
+                  className="h-11 sm:h-8 font-mono text-sm md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
+                />
+                <p className="font-mono text-[10px] text-ink-mute">直接填写飞书 chat_id，保存时自动生成同步配置</p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="chatGroupName" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                  群名称 · chat_group_name
+                </Label>
+                <Input
+                  id="chatGroupName"
+                  name="chatGroupName"
+                  autoComplete="off"
+                  value={formData.chatGroupName}
+                  onChange={(e) => setFormData({ ...formData, chatGroupName: e.target.value })}
+                  placeholder={formData.name || "默认使用频道名称"}
+                  className="h-11 sm:h-8 md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
+                />
+                <p className="font-mono text-[10px] text-ink-mute">为空时默认使用频道名称</p>
+              </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="space-y-1.5">
