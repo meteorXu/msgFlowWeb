@@ -563,15 +563,15 @@ export default function ZhijianPage() {
             </span>
           )}
         </div>
-        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto bg-slate-50/45">
         {loading ? (
           <div className="flex items-center justify-center h-full">
             <Loader2 className="w-8 h-8 animate-spin text-gray-400" />
           </div>
         ) : selectedChannelId && feed && selectedMeta ? (
-          <div className="max-w-3xl mx-auto p-6">
+          <div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 lg:px-8 xl:max-w-6xl">
             {/* Channel header card */}
-            <Card className="p-5 mb-5 border-gray-200">
+            <Card className="mb-5 border-gray-200 bg-white/95 p-5 shadow-[0_1px_0_rgba(15,23,42,0.03)]">
               <div className="flex items-start gap-4">
                 <div className="w-12 h-12 rounded-xl bg-sky-50 flex items-center justify-center text-2xl flex-shrink-0">
                   {selectedMeta.icon || "📢"}
@@ -630,7 +630,7 @@ export default function ZhijianPage() {
               </Button>
             )}
 
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               {displayMessages.map((msg, idx) => {
                 const prev = displayMessages[idx - 1];
                 const showDivider =
@@ -649,7 +649,7 @@ export default function ZhijianPage() {
                         <div className="flex-1 h-px bg-sky-200" />
                       </div>
                     )}
-                    <Card className="border-gray-200/85 bg-white/95 p-4 shadow-[0_1px_0_rgba(15,23,42,0.03)] transition-colors hover:border-slate-300">
+                    <Card className="border-gray-200/85 bg-white/95 p-4 shadow-[0_1px_0_rgba(15,23,42,0.03)] transition-colors hover:border-slate-300 sm:p-5">
                       <div className="flex items-start gap-3">
                         <div className="w-9 h-9 rounded-lg bg-sky-50 flex items-center justify-center text-base flex-shrink-0">
                           {selectedMeta.icon || "📢"}
