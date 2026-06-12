@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { cachedJson } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import { verifyAdminToken } from "@/lib/admin-auth";
 
 export const dynamic = "force-dynamic";
+const ANALYTICS_CACHE_TTL_SECONDS = 120;
 
 // GET /api/admin/analytics
 // Returns aggregated page view + action stats over the last `days` days (default 1).
@@ -14,6 +16,18 @@ export async function GET(req: NextRequest) {
 
   const days = Math.max(1, Math.min(90, Number(req.nextUrl.searchParams.get("days") ?? 1)));
   const recentPage = Math.max(1, Number(req.nextUrl.searchParams.get("recentPage") ?? 1));
+  const payload = await cachedJson(
+    `api:admin:analytics:v1:${days}:${recentPage}`,
+    ANALYTICS_CACHE_TTL_SECONDS,
+    () => loadAnalytics(days, recentPage),
+  );
+
+  return NextResponse.json(payload, {
+    headers: { "Cache-Control": "private, max-age=30" },
+  });
+}
+
+async function loadAnalytics(days: number, recentPage: number) {
   const recentPageSize = 30;
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   const recentWhere = { createdAt: { gte: since } };
@@ -333,7 +347,7 @@ export async function GET(req: NextRequest) {
       dwellPromise,
     ]);
 
-  return NextResponse.json({
+  return {
     days,
     summary: {
       totalEvents: Number(summary?.total_events ?? 0),
@@ -434,7 +448,7 @@ export async function GET(req: NextRequest) {
         createdAt: r.createdAt.toISOString(),
       })),
     },
-  });
+  };
 }
 
 function safeParse(s: string): unknown {

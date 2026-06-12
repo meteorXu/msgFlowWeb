@@ -60,6 +60,8 @@ interface ChannelFeed {
 }
 
 const PAGE_SIZE = 50;
+const BADGES_REFRESH_INTERVAL_MS = 45_000;
+const MARK_READ_DEBOUNCE_MS = 30_000;
 
 // SWR fetcher with jitter to spread load across 100+ concurrent users
 const swrFetcher = async (url: string) => {
@@ -113,11 +115,11 @@ export default function ZhijianPage() {
   const [readSnapshot, setReadSnapshot] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // SWR polling: 10s interval, dedup'd, paused when tab hidden, revalidates on focus
+  // Keep unread badges fresh without turning every open tab into a DB poller.
   const { data: badgesData, mutate: mutateBadges } = useSWR<{ badges: BadgeInfo[] }>(
     "/api/channels/badges",
     swrFetcher,
-    { refreshInterval: 15000, revalidateOnFocus: true, dedupingInterval: 4000 }
+    { refreshInterval: BADGES_REFRESH_INTERVAL_MS, revalidateOnFocus: true, dedupingInterval: 10_000 }
   );
   const badges = useMemo(() => badgesData?.badges ?? [], [badgesData?.badges]);
 
@@ -125,6 +127,7 @@ export default function ZhijianPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const shouldScrollToBottomRef = useRef(false);
   const channelSessionRef = useRef<{ channelId: string; channelName: string | null; startedAt: number } | null>(null);
+  const lastMarkReadAtRef = useRef<Map<string, number>>(new Map());
 
   const finishChannelSession = useCallback((reason: "switch" | "pagehide" | "unmount") => {
     const current = channelSessionRef.current;
@@ -187,6 +190,11 @@ export default function ZhijianPage() {
   }, []);
 
   const markRead = useCallback(async (channelId: string) => {
+    const now = Date.now();
+    const lastMarkedAt = lastMarkReadAtRef.current.get(channelId) ?? 0;
+    if (now - lastMarkedAt < MARK_READ_DEBOUNCE_MS) return;
+    lastMarkReadAtRef.current.set(channelId, now);
+
     try {
       await jitterFetch(
         "/api/channels/read",

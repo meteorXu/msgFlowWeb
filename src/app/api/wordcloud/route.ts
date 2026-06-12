@@ -254,36 +254,23 @@ export async function GET() {
       );
     }
 
-    // No cache at all (first request of the day, or after a wipe),
-    // OR the previous background recompute is still running. We can't
-    // dedup across cold starts so the first visitor after a cold start
-    // blocks for the full recompute. Subsequent visitors share inflight.
-    if (inflight) {
-      const words = await inflight;
-      const updatedAtEntryFresh = await prisma.systemSettings.findUnique({
-        where: { key: "word_cloud_updated_at" },
-      });
-      return NextResponse.json(
-        {
-          words: words ?? [],
-          updatedAt: updatedAtEntryFresh?.value ?? new Date().toISOString(),
-          cached: words != null,
-        },
-        {
-          headers: {
-            "Cache-Control": "no-store",
-          },
-        }
-      );
+    const nowIso = new Date().toISOString();
+    if (!inflight) {
+      inflight = recomputeAndPersist()
+        .catch((e) => {
+          console.error("WordCloud cold background recompute failed:", e);
+          return null;
+        })
+        .finally(() => {
+          inflight = null;
+        });
     }
 
-    const fresh = await recomputeAndPersist();
-    const nowIso = new Date().toISOString();
     return NextResponse.json(
-      { words: fresh ?? [], updatedAt: nowIso, cached: false },
+      { words: [], updatedAt: nowIso, cached: false, pending: true },
       {
         headers: {
-          "Cache-Control": "no-store",
+          "Cache-Control": "public, s-maxage=10, stale-while-revalidate=60",
         },
       }
     );

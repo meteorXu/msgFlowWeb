@@ -30,9 +30,9 @@ export default function RecentMessages() {
     "/api/dashboard/recent?limit=5",
     swrFetcher,
     {
-      refreshInterval: 20_000,         // poll every 20s — matches the zhibojian
+      refreshInterval: 45_000,
       revalidateOnFocus: true,
-      dedupingInterval: 3_000,
+      dedupingInterval: 10_000,
     }
   );
 

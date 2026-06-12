@@ -10,7 +10,6 @@ const SINA_PAGE_SIZE = 100;
 const SINA_BASE_URL =
   "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData";
 const SINA_PAGES_ESTIMATE = 60;
-const SYNC_FETCH_TIMEOUT_MS = 25_000;
 
 let lastFetchAttempt = 0;
 
@@ -213,30 +212,20 @@ export async function GET() {
       );
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SYNC_FETCH_TIMEOUT_MS);
-    try {
+    if (canFetch) {
       lastFetchAttempt = now;
-      const stocks = await fetchSinaPages();
-      clearTimeout(timer);
-      if (stocks.length > 0) {
-        const stats = classifyBuckets(stocks);
-        await persistSnapshot(stats);
-        return NextResponse.json(
-          { ...stats, source: "sina", timestamp: new Date().toISOString() },
-          {
-            headers: {
-              "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
-            },
-          }
-        );
-      }
-    } catch (e) {
-      clearTimeout(timer);
-      console.error("Sync Sina fetch failed:", e);
+      void fetchAndStoreFromSina();
     }
 
-    return NextResponse.json({ error: "no_data" }, { status: 503 });
+    return NextResponse.json(
+      { error: "no_data", pending: true },
+      {
+        status: 202,
+        headers: {
+          "Cache-Control": "public, s-maxage=10, stale-while-revalidate=60",
+        },
+      },
+    );
   } catch (error) {
     console.error("Stock temperature error:", error);
     return NextResponse.json({ error: "Internal error" }, { status: 500 });
