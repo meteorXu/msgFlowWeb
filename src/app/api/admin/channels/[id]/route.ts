@@ -32,6 +32,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     const body = await req.json();
     const { name, description, icon, monthlyCost, weight, isActive, isListed, initTime, category } = body;
     const feishuChatIds = normalizeFeishuChatIds(body);
+    const normalizedCategory = category === "research" ? "research" : (category ?? null);
 
     // Input validation
     if (!name || !feishuChatIds) {
@@ -48,9 +49,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         monthlyCost: typeof monthlyCost === "number" ? monthlyCost : 10,
         weight: typeof weight === "number" ? weight : 5,
         isActive: typeof isActive === "boolean" ? isActive : true,
-        isListed: typeof isListed === "boolean" ? isListed : true,
+        isListed: normalizedCategory === "research" ? false : (typeof isListed === "boolean" ? isListed : true),
         initTime: initTime || null,
-        category: category ?? null,
+        category: normalizedCategory,
       },
     });
 

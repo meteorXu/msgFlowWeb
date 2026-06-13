@@ -18,6 +18,7 @@ interface Channel {
   monthlyCost: number;
   weight: number;
   initTime: string | null;
+  category: string | null;
 }
 
 interface ParsedChatId {
@@ -123,6 +124,7 @@ export default function AdminChannelsPage() {
     weight: 5,
     isActive: true,
     isListed: true,
+    isResearch: false,
     initTime: "",
   });
   const formRef = useRef<HTMLDivElement>(null);
@@ -162,6 +164,8 @@ export default function AdminChannelsPage() {
     try {
       const payload = {
         ...formData,
+        isListed: formData.isResearch ? false : formData.isListed,
+        category: formData.isResearch ? "research" : null,
         feishuChatIds: buildFeishuChatIds(formData.chatId, formData.chatGroupName, formData.name),
       };
       const url = editingChannel
@@ -217,6 +221,7 @@ export default function AdminChannelsPage() {
       weight: channel.weight ?? 5,
       isActive: channel.isActive,
       isListed: channel.isListed,
+      isResearch: channel.category === "research",
       initTime: channel.initTime || "",
     });
     setShowForm(true);
@@ -235,6 +240,7 @@ export default function AdminChannelsPage() {
       weight: 5,
       isActive: true,
       isListed: true,
+      isResearch: false,
       initTime: "",
     });
     setShowForm(false);
@@ -432,11 +438,38 @@ export default function AdminChannelsPage() {
                 />
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="flex items-start gap-3 border border-ink/15 bg-paper-tint px-4 py-3 cursor-pointer">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="flex items-start gap-3 border border-sky-300 bg-sky-50 px-4 py-3 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={formData.isListed}
+                  checked={formData.isResearch}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      isResearch: e.target.checked,
+                      isListed: e.target.checked ? false : formData.isListed,
+                    })
+                  }
+                  className="mt-1 h-4 w-4 accent-sky-700"
+                />
+                <span>
+                  <span className="block font-mono text-[10px] uppercase tracking-widest text-sky-800">
+                    智库频道 · Research
+                  </span>
+                  <span className="mt-1 block text-sm text-sky-900">
+                    勾选后进入智库频道，普通上架自动关闭
+                  </span>
+                </span>
+              </label>
+              <label
+                className={`flex items-start gap-3 border border-ink/15 bg-paper-tint px-4 py-3 ${
+                  formData.isResearch ? "cursor-not-allowed opacity-55" : "cursor-pointer"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={!formData.isResearch && formData.isListed}
+                  disabled={formData.isResearch}
                   onChange={(e) => setFormData({ ...formData, isListed: e.target.checked })}
                   className="mt-1 h-4 w-4 accent-ink"
                 />
@@ -445,7 +478,7 @@ export default function AdminChannelsPage() {
                     上架状态 · Listed
                   </span>
                   <span className="mt-1 block text-sm text-ink-soft">
-                    上架后才会在客户端展示并允许订阅
+                    {formData.isResearch ? "智库频道不进入普通订阅列表" : "上架后才会在客户端展示并允许订阅"}
                   </span>
                 </span>
               </label>

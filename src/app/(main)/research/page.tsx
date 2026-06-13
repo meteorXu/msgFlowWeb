@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import ResearchDigestPanel from "./research-digest-panel";
+import ResearchStockSearch from "./research-stock-search";
 import ResearchSourceTimelinePanel from "./research-source-timeline-panel";
 import { RESEARCH_VIP_ANNUAL_COST } from "@/lib/subscription-display";
 
@@ -147,6 +148,7 @@ function ResearchList() {
 
       <div className="space-y-8">
         <ResearchDigestPanel />
+        <ResearchStockSearch />
         <ResearchSourceTimelinePanel />
       </div>
     </div>
