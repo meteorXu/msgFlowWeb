@@ -31,6 +31,9 @@ export async function GET(
         subscriptions: {
           select: { channelId: true },
         },
+        _count: {
+          select: { subscriptions: true },
+        },
       },
     });
 
@@ -69,6 +72,7 @@ export async function GET(
       vipExpiresAt: user.vipExpiresAt?.toISOString() ?? null,
       vipGrantedAt: user.vipGrantedAt?.toISOString() ?? null,
       invitedCount,
+      subscribedCount: user._count.subscriptions,
       channels: channelsWithStatus,
     });
   } catch (error) {

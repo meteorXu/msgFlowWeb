@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { ArrowLeft, Save, Power, ShieldCheck, ShieldOff } from "lucide-react";
+import { ArrowLeft, Save, Power, ShieldCheck, ShieldOff, Loader2, ReceiptText, UserRoundPlus, X } from "lucide-react";
 import { RESEARCH_VIP_ANNUAL_COST } from "@/lib/subscription-display";
 
 interface ChannelStatus {
@@ -27,7 +27,38 @@ interface UserDetail {
   vipExpiresAt: string | null;
   vipGrantedAt: string | null;
   invitedCount: number;
+  subscribedCount: number;
   channels: ChannelStatus[];
+}
+
+interface InviteDetail {
+  id: string;
+  email: string;
+  name: string | null;
+  points: number;
+  inviteCode: string;
+  createdAt: string;
+  isActive: boolean;
+  isVip: boolean;
+  inviteRewardClaimed: boolean;
+  inviteRewardClaimedAt: string | null;
+}
+
+interface SubscriptionDetail {
+  id: string;
+  channelId: string;
+  channelName: string;
+  channelIcon: string | null;
+  channelMonthlyCost: number;
+  channelCategory: string | null;
+  channelListed: boolean;
+  channelActive: boolean;
+  subscribedAt: string;
+  expiresAt: string | null;
+  membershipLabel: string;
+  billingCycle: "monthly" | "annual" | "lifetime";
+  refundAmount: number;
+  remainingDays: number;
 }
 
 export default function AdminUserDetailPage() {
@@ -40,6 +71,13 @@ export default function AdminUserDetailPage() {
   const [saving, setSaving] = useState(false);
   const [toggling, setToggling] = useState(false);
   const [vipToggling, setVipToggling] = useState(false);
+  const [invitesOpen, setInvitesOpen] = useState(false);
+  const [subscriptionsOpen, setSubscriptionsOpen] = useState(false);
+  const [invites, setInvites] = useState<InviteDetail[]>([]);
+  const [subscriptions, setSubscriptions] = useState<SubscriptionDetail[]>([]);
+  const [invitesLoading, setInvitesLoading] = useState(false);
+  const [subscriptionsLoading, setSubscriptionsLoading] = useState(false);
+  const [cancelingSubscriptionId, setCancelingSubscriptionId] = useState<string | null>(null);
 
   useEffect(() => {
     fetchUserDetail();
@@ -88,6 +126,90 @@ export default function AdminUserDetailPage() {
       toast.error("发生错误");
     } finally {
       setToggling(false);
+    }
+  }
+
+  async function loadInvites() {
+    setInvitesLoading(true);
+    try {
+      const res = await fetch(`/api/admin/users/${userId}/invites`);
+      if (!res.ok) {
+        toast.error("邀请详情加载失败");
+        return;
+      }
+      setInvites(await res.json());
+    } catch (error) {
+      console.error("获取邀请详情失败:", error);
+      toast.error("邀请详情加载失败");
+    } finally {
+      setInvitesLoading(false);
+    }
+  }
+
+  async function loadSubscriptions() {
+    setSubscriptionsLoading(true);
+    try {
+      const res = await fetch(`/api/admin/users/${userId}/subscriptions`);
+      if (!res.ok) {
+        toast.error("订阅详情加载失败");
+        return;
+      }
+      setSubscriptions(await res.json());
+    } catch (error) {
+      console.error("获取订阅详情失败:", error);
+      toast.error("订阅详情加载失败");
+    } finally {
+      setSubscriptionsLoading(false);
+    }
+  }
+
+  async function handleToggleInvitesPanel() {
+    const next = !invitesOpen;
+    setInvitesOpen(next);
+    if (next && invites.length === 0 && user?.invitedCount) {
+      await loadInvites();
+    }
+  }
+
+  async function handleToggleSubscriptionsPanel() {
+    const next = !subscriptionsOpen;
+    setSubscriptionsOpen(next);
+    if (next && subscriptions.length === 0 && user?.subscribedCount) {
+      await loadSubscriptions();
+    }
+  }
+
+  async function handleCancelSubscription(subscription: SubscriptionDetail) {
+    const refundText = subscription.refundAmount > 0
+      ? `预计返还 ${subscription.refundAmount} 积分，剩余 ${subscription.remainingDays} 天。`
+      : "该订阅无可返还积分。";
+    if (!confirm(`确定取消 ${subscription.channelName} 的订阅？${refundText}`)) return;
+
+    setCancelingSubscriptionId(subscription.id);
+    try {
+      const res = await fetch("/api/admin/channels/unsubscribe", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscriptionId: subscription.id }),
+      });
+      if (!res.ok) {
+        const message = await res.text();
+        toast.error(message || "取消订阅失败");
+        return;
+      }
+      const result = await res.json();
+      setSubscriptions((items) => items.filter((item) => item.id !== subscription.id));
+      await fetchUserDetail();
+      toast.success(
+        result.refundAmount > 0
+          ? `已取消订阅并返还 ${result.refundAmount} 积分`
+          : "已取消订阅",
+      );
+    } catch (error) {
+      console.error("后台取消订阅失败:", error);
+      toast.error("取消订阅失败");
+    } finally {
+      setCancelingSubscriptionId(null);
     }
   }
 
@@ -189,7 +311,7 @@ export default function AdminUserDetailPage() {
 
   if (!user) return null;
 
-  const subscribedCount = user.channels.filter((c) => c.subscribed).length;
+  const subscribedCount = user.subscribedCount ?? user.channels.filter((c) => c.subscribed).length;
   const displayName = user.name ? `@${user.name}` : `用户 ${user.id.slice(-6)}`;
 
   return (
@@ -231,17 +353,45 @@ export default function AdminUserDetailPage() {
             aria-label="编辑积分"
           />
         </div>
-        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+        <button
+          type="button"
+          onClick={subscribedCount > 0 ? handleToggleSubscriptionsPanel : undefined}
+          disabled={subscribedCount === 0}
+          className={`py-5 md:px-6 first:md:pl-0 last:md:pr-0 text-left transition-colors ${
+            subscribedCount > 0 ? "hover:bg-paper-tint cursor-pointer" : "cursor-default"
+          }`}
+          aria-expanded={subscriptionsOpen}
+        >
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Subscribed</p>
           <p className="font-display text-4xl md:text-5xl font-black leading-none">
             {subscribedCount}
             <span className="font-serif-cn text-lg font-normal text-ink-mute ml-1">/ {user.channels.length}</span>
           </p>
-        </div>
-        <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
+          {subscribedCount > 0 && (
+            <span className="mt-2 inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-ft-red">
+              <ReceiptText className="w-3 h-3" />
+              {subscriptionsOpen ? "Hide details" : "View details"}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={user.invitedCount > 0 ? handleToggleInvitesPanel : undefined}
+          disabled={user.invitedCount === 0}
+          className={`py-5 md:px-6 first:md:pl-0 last:md:pr-0 text-left transition-colors ${
+            user.invitedCount > 0 ? "hover:bg-paper-tint cursor-pointer" : "cursor-default"
+          }`}
+          aria-expanded={invitesOpen}
+        >
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Invites</p>
           <p className="font-display text-4xl md:text-5xl font-black leading-none">{user.invitedCount}</p>
-        </div>
+          {user.invitedCount > 0 && (
+            <span className="mt-2 inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-ft-red">
+              <UserRoundPlus className="w-3 h-3" />
+              {invitesOpen ? "Hide details" : "View details"}
+            </span>
+          )}
+        </button>
         <div className="py-5 md:px-6 first:md:pl-0 last:md:pr-0">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute mb-2">Joined</p>
           <p className="font-mono text-base text-ink mt-1">
@@ -269,6 +419,139 @@ export default function AdminUserDetailPage() {
           )}
         </div>
       </section>
+
+      {(subscriptionsOpen || invitesOpen) && (
+        <section className="mb-10 grid gap-6 lg:grid-cols-2">
+          {subscriptionsOpen && (
+            <div className="border-y-2 border-ink py-4">
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-serif-cn text-2xl font-black">订阅详情</h2>
+                  <p className="mt-1 text-sm text-ink-mute">后台取消订阅会按剩余有效期自动返还积分，并写入积分流水。</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubscriptionsOpen(false)}
+                  className="h-8 w-8 inline-flex items-center justify-center border border-ink/30 hover:border-ink"
+                  aria-label="关闭订阅详情"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {subscriptionsLoading ? (
+                <div className="flex items-center gap-2 py-8 font-mono text-xs uppercase tracking-widest text-ink-mute">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Loading subscriptions
+                </div>
+              ) : subscriptions.length === 0 ? (
+                <p className="py-8 text-sm text-ink-mute">暂无订阅记录。</p>
+              ) : (
+                <div className="space-y-3">
+                  {subscriptions.map((sub) => (
+                    <div key={sub.id} className="border border-ink/20 bg-paper-tint p-4">
+                      <div className="flex items-start gap-3">
+                        <span className="text-xl leading-none">{sub.channelIcon || "📢"}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-serif-cn text-lg font-bold text-ink">{sub.channelName}</p>
+                            <span className="border border-ink/20 px-2 py-0.5 font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                              {sub.membershipLabel}
+                            </span>
+                            {!sub.channelListed && (
+                              <span className="border border-amber-700/30 bg-amber-50 px-2 py-0.5 font-mono text-[10px] uppercase tracking-widest text-amber-800">
+                                Unlisted
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-2 font-mono text-xs text-ink-mute">
+                            订阅 {new Date(sub.subscribedAt).toLocaleString("zh-CN")}
+                            {sub.expiresAt ? ` · 到期 ${new Date(sub.expiresAt).toLocaleString("zh-CN")}` : " · 长期有效"}
+                          </p>
+                          <p className="mt-2 font-mono text-xs text-ink">
+                            月费 {sub.channelMonthlyCost} · 预计返还{" "}
+                            <span className="font-bold text-ft-red">{sub.refundAmount}</span> 积分
+                            {sub.remainingDays > 0 ? ` · 剩余 ${sub.remainingDays} 天` : ""}
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => handleCancelSubscription(sub)}
+                          disabled={cancelingSubscriptionId === sub.id}
+                          className="h-9 shrink-0 rounded-none border-ft-red px-3 font-mono text-[10px] uppercase tracking-widest text-ft-red hover:bg-ft-red hover:text-paper"
+                        >
+                          {cancelingSubscriptionId === sub.id ? "..." : "取消并退款"}
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {invitesOpen && (
+            <div className="border-y-2 border-ink py-4">
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-serif-cn text-2xl font-black">邀请详情</h2>
+                  <p className="mt-1 text-sm text-ink-mute">展示通过该用户邀请码注册的账号及邀请奖励状态。</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInvitesOpen(false)}
+                  className="h-8 w-8 inline-flex items-center justify-center border border-ink/30 hover:border-ink"
+                  aria-label="关闭邀请详情"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {invitesLoading ? (
+                <div className="flex items-center gap-2 py-8 font-mono text-xs uppercase tracking-widest text-ink-mute">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Loading invites
+                </div>
+              ) : invites.length === 0 ? (
+                <p className="py-8 text-sm text-ink-mute">暂无邀请记录。</p>
+              ) : (
+                <div className="divide-y divide-ink/15 border-t border-ink/20">
+                  {invites.map((invite) => (
+                    <div key={invite.id} className="py-4">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <p className="font-serif-cn text-lg font-bold text-ink">
+                          {invite.name ? `@${invite.name}` : `用户 ${invite.id.slice(-6)}`}
+                        </p>
+                        <span className="font-mono text-xs text-ink-mute break-all">{invite.email}</span>
+                        <span className={`border px-2 py-0.5 font-mono text-[10px] uppercase tracking-widest ${
+                          invite.isActive
+                            ? "border-emerald-700/30 text-emerald-700"
+                            : "border-ft-red/30 text-ft-red"
+                        }`}>
+                          {invite.isActive ? "Active" : "Disabled"}
+                        </span>
+                        {invite.isVip && (
+                          <span className="border border-emerald-700/30 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] uppercase tracking-widest text-emerald-700">
+                            Research VIP
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-2 font-mono text-xs text-ink-mute">
+                        注册 {new Date(invite.createdAt).toLocaleString("zh-CN")} · 积分 {invite.points} · 邀请码 {invite.inviteCode}
+                      </p>
+                      <p className="mt-1 font-mono text-xs text-ink">
+                        奖励状态: {invite.inviteRewardClaimed ? "已结算" : "未结算"}
+                        {invite.inviteRewardClaimedAt
+                          ? ` · ${new Date(invite.inviteRewardClaimedAt).toLocaleString("zh-CN")}`
+                          : ""}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Channel permissions */}
       <div className="flex items-baseline justify-between mb-4">
