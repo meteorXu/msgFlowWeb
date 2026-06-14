@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { Plus, Edit2, Trash2, MessageSquare, X, Check } from "lucide-react";
+import { Plus, Edit2, Trash2, MessageSquare, X, Check, SendHorizontal } from "lucide-react";
 
 interface Channel {
   id: string;
@@ -112,6 +112,9 @@ export default function AdminChannelsPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingChannel, setEditingChannel] = useState<Channel | null>(null);
+  const [postingChannel, setPostingChannel] = useState<Channel | null>(null);
+  const [manualMessage, setManualMessage] = useState("");
+  const [postingMessage, setPostingMessage] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [formData, setFormData] = useState({
     name: "",
@@ -207,6 +210,39 @@ export default function AdminChannelsPage() {
     }
   }
 
+  async function handlePostManualMessage(e: React.FormEvent) {
+    e.preventDefault();
+    if (!postingChannel) return;
+    const content = manualMessage.trim();
+    if (!content) {
+      toast.error("请输入消息内容");
+      return;
+    }
+
+    setPostingMessage(true);
+    try {
+      const res = await fetch(`/api/admin/channels/${postingChannel.id}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        toast.error(data?.error || "插入消息失败");
+        return;
+      }
+      setManualMessage("");
+      setPostingChannel(null);
+      toast.success("消息已写入 DB，用户刷新频道页即可看到");
+      fetchChannels();
+    } catch (error) {
+      console.error("手动插入消息失败:", error);
+      toast.error("插入消息失败");
+    } finally {
+      setPostingMessage(false);
+    }
+  }
+
   function startEdit(channel: Channel) {
     const chat = firstChatId(channel.feishuChatIds);
     setEditingChannel(channel);
@@ -244,6 +280,13 @@ export default function AdminChannelsPage() {
       initTime: "",
     });
     setShowForm(false);
+  }
+
+  function startManualPost(channel: Channel) {
+    setPostingChannel(channel);
+    setManualMessage("");
+    setShowForm(false);
+    setEditingChannel(null);
   }
 
   if (loading) {
@@ -520,6 +563,73 @@ export default function AdminChannelsPage() {
         </div>
       )}
 
+      {postingChannel && (
+        <div className="mb-8 border border-ink">
+          <div className="border-b border-ink bg-paper-tint px-5 py-3 flex items-center justify-between">
+            <div>
+              <h2 className="font-serif-cn text-lg font-bold">
+                手动插入消息 · {postingChannel.icon || "📢"} {postingChannel.name}
+              </h2>
+              <p className="mt-1 font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                createdAt = now · 写入 Message 表 · 用户频道页按时间倒序展示
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPostingChannel(null);
+                setManualMessage("");
+              }}
+              className="h-9 px-2 font-mono text-[10px] uppercase tracking-widest text-ink-mute hover:text-ink inline-flex items-center"
+            >
+              <X className="w-3 h-3 inline mr-1" />
+              Close
+            </button>
+          </div>
+          <form onSubmit={handlePostManualMessage} className="p-4 sm:p-5 space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="manualMessage" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                消息正文 · Content
+              </Label>
+              <textarea
+                id="manualMessage"
+                value={manualMessage}
+                onChange={(e) => setManualMessage(e.target.value)}
+                rows={8}
+                maxLength={20000}
+                required
+                className="w-full resize-y border border-ink/20 bg-paper px-3 py-2 font-serif-cn text-sm leading-7 text-ink outline-none focus:border-ink"
+                placeholder="输入要展示给用户的频道消息，支持多行文本。"
+              />
+              <p className="font-mono text-[10px] text-ink-mute">
+                {manualMessage.length.toLocaleString()} / 20,000 字符
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-ink/10">
+              <Button
+                type="submit"
+                disabled={postingMessage}
+                className="h-11 sm:h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none bg-ink text-paper hover:bg-ink-soft"
+              >
+                <SendHorizontal className="w-3.5 h-3.5 mr-1.5" strokeWidth={2.5} />
+                {postingMessage ? "Posting..." : "Insert Message"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setPostingChannel(null);
+                  setManualMessage("");
+                }}
+                className="h-11 sm:h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none border-ink/20"
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Channel list — newspaper rows */}
       <div className="border-t border-ink">
         {channels.length === 0 ? (
@@ -612,6 +722,13 @@ export default function AdminChannelsPage() {
                       </p>
                     )}
                     <div className="ml-auto flex gap-2">
+                      <button
+                        onClick={() => startManualPost(channel)}
+                        className="h-9 sm:h-8 px-3 font-mono text-[10px] uppercase tracking-widest border border-sky-700 text-sky-800 hover:bg-sky-800 hover:text-paper transition-colors flex items-center justify-center gap-1"
+                      >
+                        <SendHorizontal className="w-3 h-3" />
+                        Post
+                      </button>
                       <button
                         onClick={() => startEdit(channel)}
                         className="h-9 sm:h-8 px-3 font-mono text-[10px] uppercase tracking-widest border border-ink text-ink hover:bg-ink hover:text-paper transition-colors flex items-center justify-center gap-1"
