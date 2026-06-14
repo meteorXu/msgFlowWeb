@@ -7,6 +7,7 @@ import {
   Building2,
   Clock3,
   ExternalLink,
+  FileSearch,
   History,
   Loader2,
   Search,
@@ -151,16 +152,25 @@ export default function ResearchStockSearch() {
               <span className="font-semibold text-slate-950">{query}</span>
               <span className="ml-2">当前显示 {mergedItems.length} 条</span>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={loadHistory}
-              disabled={loadingHistory || historyLoaded}
-              className="h-9 rounded-none"
-            >
-              {loadingHistory ? <Loader2 className="h-4 w-4 animate-spin" /> : <History className="h-4 w-4" />}
-              {historyLoaded ? `历史已加载 ${historyItems.length} 条` : "继续查询历史库"}
-            </Button>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={loadHistory}
+                disabled={loadingHistory || historyLoaded}
+                className="h-9 rounded-none"
+              >
+                {loadingHistory ? <Loader2 className="h-4 w-4 animate-spin" /> : <History className="h-4 w-4" />}
+                {historyLoaded ? `历史已加载 ${historyItems.length} 条` : "继续查询历史库"}
+              </Button>
+              <Link
+                href={`/research/stocks/${encodeURIComponent(query)}`}
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-none bg-slate-950 px-4 text-sm font-medium text-white transition-colors hover:bg-slate-800"
+              >
+                <FileSearch className="h-4 w-4" />
+                打开情报档案
+              </Link>
+            </div>
           </div>
         )}
 
