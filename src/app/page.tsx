@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { ArrowRight, BadgePercent, Radio, Sparkles, Waves } from "lucide-react";
+import { ArrowRight, BadgePercent, BookOpenText, Radio, Sparkles, Waves } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/site-metadata";
 
@@ -146,7 +146,8 @@ export default async function HomePage() {
         </div>
 
         <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
-          <Card className="p-6 text-center">
+          <Link href="/live-market-feed" className="block">
+          <Card className="h-full p-6 text-center transition-all hover:-translate-y-0.5 hover:border-sky-200 hover:shadow-md">
             <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-sky-100">
               <Radio className="h-6 w-6 text-sky-700" />
             </div>
@@ -155,24 +156,29 @@ export default async function HomePage() {
               覆盖私募投研、活跃交易席位、大V复盘和机构小圈，缩短从信号出现到交易验证的路径。
             </p>
           </Card>
-          <Card className="p-6 text-center">
+          </Link>
+          <Link href="/premarket-brief" className="block">
+          <Card className="h-full p-6 text-center transition-all hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-md">
             <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-100">
               <Waves className="h-6 w-6 text-emerald-600" />
             </div>
-            <h3 className="mb-2 font-semibold text-gray-900">市场宽度与情绪温度</h3>
+            <h3 className="mb-2 font-semibold text-gray-900">盘前策略与情绪温度</h3>
             <p className="text-sm leading-6 text-gray-600">
-              跟踪涨跌家数、涨跌停结构、连板梯队和短线风险偏好，识别指数背离与情绪拐点。
+              跟踪隔夜观点、明日思路、题材催化和短线风险偏好，识别开盘前的分歧与情绪拐点。
             </p>
           </Card>
-          <Card className="p-6 text-center">
+          </Link>
+          <Link href="/research-intelligence" className="block">
+          <Card className="h-full p-6 text-center transition-all hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-md">
             <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-amber-100">
-              <Sparkles className="h-6 w-6 text-amber-700" />
+              <BookOpenText className="h-6 w-6 text-amber-700" />
             </div>
             <h3 className="mb-2 font-semibold text-gray-900">24h 智库研究中枢</h3>
             <p className="text-sm leading-6 text-gray-600">
               聚合卖方研报、深度事件点评和产业链线索，沉淀每日主线、分歧、催化与风险敞口。
             </p>
           </Card>
+          </Link>
         </div>
       </main>
     </div>

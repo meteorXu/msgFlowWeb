@@ -26,4 +26,19 @@ export const PUBLIC_ROUTES = [
     priority: 1,
     changeFrequency: "daily" as const,
   },
+  {
+    path: "/premarket-brief",
+    priority: 0.9,
+    changeFrequency: "daily" as const,
+  },
+  {
+    path: "/research-intelligence",
+    priority: 0.9,
+    changeFrequency: "daily" as const,
+  },
+  {
+    path: "/live-market-feed",
+    priority: 0.8,
+    changeFrequency: "weekly" as const,
+  },
 ];

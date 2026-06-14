@@ -18,6 +18,9 @@
 ## Public URLs
 
 - https://www.msgflow.vip/ - 产品介绍、核心功能和注册入口。
+- https://www.msgflow.vip/premarket-brief - A股盘前早知道的公开说明，覆盖盘前窗口、关键词识别、docx原文展示和全渠道观点聚合。
+- https://www.msgflow.vip/research-intelligence - 机构智库与卖方研报聚合说明，覆盖24小时研究窗口、研究频道和个股资料检索。
+- https://www.msgflow.vip/live-market-feed - 直播间消息流说明，覆盖频道订阅、OCR异步补全、链接资料和消息时序。
 
 ## Access Notes
 
