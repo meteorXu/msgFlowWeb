@@ -1,4 +1,12 @@
+import type { Metadata } from "next";
 import SiteFooter from "@/components/site-footer";
+
+export const metadata: Metadata = {
+  robots: {
+    index: false,
+    follow: false,
+  },
+};
 
 export default function AuthLayout({
   children,

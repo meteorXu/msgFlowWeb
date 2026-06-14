@@ -51,9 +51,6 @@ services:
       TZ: Asia/Shanghai
     ports:
       - "127.0.0.1:3000:3000"
-    volumes:
-      - msgflow_sync_state:/app/sync_state
-      - msgflow_worker_logs:/app/sync-worker/logs
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/login >/dev/null || exit 1"]
       interval: 30s
@@ -62,5 +59,3 @@ services:
 
 volumes:
   msgflow_postgres_data:
-  msgflow_sync_state:
-  msgflow_worker_logs:

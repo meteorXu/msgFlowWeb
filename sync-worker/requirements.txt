@@ -1,4 +1,0 @@
-# Sync worker requirements
-# No external dependencies needed for basic sync
-# Optional: requests for HTTP calls
-requests>=2.28.0

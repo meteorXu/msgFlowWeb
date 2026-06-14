@@ -64,7 +64,6 @@ model Channel {
   channelStars  ChannelStar[]
   messages      Message[]
   llmUsages     LLMUsage[]
-  syncLogs      SyncLog[]
 
   @@index([isListed, isActive, weight])
   @@index([category, isActive, isListed, weight])
@@ -128,7 +127,7 @@ model MessageImage {
 }
 
 // 消息文本中包含的 URL 抓取结果(早盘 brief 信源扩展)。
-// 抓取逻辑见 sync-worker/link_fetcher.py。
+// 抓取逻辑由外部 ingest worker 完成，Web 侧只负责读取和展示。
 model MessageLink {
   id            String            @id @default(cuid())
   messageId     String
@@ -232,21 +231,6 @@ model LLMUsage {
   channel      Channel? @relation(fields: [channelId], references: [id], onDelete: SetNull)
 
   @@index([callTime(sort: Desc)])
-}
-
-model SyncLog {
-  id           String    @id @default(cuid())
-  channelId    String?
-  status       String // "running" | "success" | "error"
-  messageCount Int       @default(0)
-  errorMessage String?
-  startedAt    DateTime  @default(now())
-  finishedAt   DateTime?
-  channel      Channel?  @relation(fields: [channelId], references: [id], onDelete: SetNull)
-
-  @@index([channelId, finishedAt(sort: Desc)])
-  @@index([channelId, status, startedAt(sort: Desc)])
-  @@index([status, startedAt(sort: Desc)])
 }
 
 model ReportRun {

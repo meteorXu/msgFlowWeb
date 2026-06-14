@@ -1,0 +1,24 @@
+# 鲸流 MsgFlow
+
+> A股盘前情报与机构智库平台，聚合盘前策略、卖方研报、产业链异动、机构调研和短线情绪温度。
+
+## Site
+
+- Website: https://www.msgflow.vip/
+- Language: zh-CN
+- Audience: A股投资者、短线交易者、机构研究员、财经内容研究者
+
+## Core Topics
+
+- A股盘前早知道：隔夜大V策略、题材催化、开盘风险和交易线索。
+- 今日智库聚合：过去24小时机构信息、机构小密圈、嗅嗅挖金、黑火信息差等研究频道的摘要。
+- 直播间信息流：按频道展示实时消息、OCR文本、链接资料和用户订阅内容。
+- 个股研报查询：围绕股票名称检索智库频道内的相关消息和历史资料。
+
+## Public URLs
+
+- https://www.msgflow.vip/ - 产品介绍、核心功能和注册入口。
+
+## Access Notes
+
+Most real-time market intelligence is available after login or subscription. Public pages describe the product, source categories, update frequency, and research workflow without exposing paid or private feed content.
