@@ -19,7 +19,6 @@ interface Channel {
   icon: string | null;
   monthlyCost: number;
   isActive: boolean;
-  subscriberCount?: number;
   latestMessageAt?: string | null;
 }
 
@@ -403,13 +402,6 @@ export default function ChannelsPage() {
                         {channel.description || "暂无描述"}
                       </p>
                       <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                        <span>
-                          <span className="font-semibold text-foreground tabular-nums">
-                            {(channel.subscriberCount ?? 0).toLocaleString()}
-                          </span>{" "}
-                          订阅者
-                        </span>
-                        <span className="text-border">·</span>
                         <span>更新 {formatMetaDate(channel.latestMessageAt)}</span>
                       </div>
                     </CardContent>
@@ -513,13 +505,6 @@ function FeaturedCard({
       </div>
       <div className="p-6 md:p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div className="flex items-center gap-6 text-sm">
-          <div>
-            <p className="text-muted-foreground text-xs">订阅者</p>
-            <p className="text-2xl font-bold tabular-nums">
-              {(channel.subscriberCount ?? 0).toLocaleString()}
-            </p>
-          </div>
-          <div className="h-10 w-px bg-border" />
           <div>
             <p className="text-muted-foreground text-xs">最近更新</p>
             <p className="text-base font-semibold tabular-nums">

@@ -19,6 +19,9 @@ interface Channel {
   weight: number;
   initTime: string | null;
   category: string | null;
+  subscriberCount?: number;
+  messageCount?: number;
+  latestMessageAt?: string | null;
 }
 
 interface ParsedChatId {
@@ -287,6 +290,16 @@ export default function AdminChannelsPage() {
     setManualMessage("");
     setShowForm(false);
     setEditingChannel(null);
+  }
+
+  function formatAdminDate(iso: string | null | undefined): string {
+    if (!iso) return "—";
+    return new Date(iso).toLocaleString("zh-CN", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
   }
 
   if (loading) {
@@ -693,6 +706,26 @@ export default function AdminChannelsPage() {
                         {chatIds.length > 2 && (
                           <p className="pl-4 text-ink-pale">+{chatIds.length - 2} more...</p>
                         )}
+                      </div>
+                      <div className="mt-3 grid grid-cols-3 gap-2 font-mono text-[10px] uppercase tracking-wider text-ink-mute sm:max-w-xl">
+                        <div className="border border-ink/10 bg-paper px-2 py-1.5">
+                          <span className="block text-ink-pale">Subscribers</span>
+                          <span className="text-sm font-bold text-ink tabular-nums">
+                            {(channel.subscriberCount ?? 0).toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="border border-ink/10 bg-paper px-2 py-1.5">
+                          <span className="block text-ink-pale">Messages</span>
+                          <span className="text-sm font-bold text-ink tabular-nums">
+                            {(channel.messageCount ?? 0).toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="border border-ink/10 bg-paper px-2 py-1.5">
+                          <span className="block text-ink-pale">Latest</span>
+                          <span className="text-xs font-bold text-ink tabular-nums">
+                            {formatAdminDate(channel.latestMessageAt)}
+                          </span>
+                        </div>
                       </div>
                     </div>
                     {/* Price + weight — on mobile: top-right of row 1; on desktop: its own column */}

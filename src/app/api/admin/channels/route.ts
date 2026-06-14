@@ -28,10 +28,75 @@ export async function GET() {
   }
 
   try {
-    const channels = await prisma.channel.findMany({
-      orderBy: [{ weight: "desc" }, { createdAt: "asc" }],
-    });
-    return NextResponse.json(channels);
+    const channels = await prisma.$queryRaw<
+      {
+        id: string;
+        name: string;
+        description: string | null;
+        icon: string | null;
+        isActive: boolean;
+        isListed: boolean;
+        feishuChatIds: string;
+        monthlyCost: number;
+        weight: number;
+        initTime: string | null;
+        category: string | null;
+        createdAt: Date;
+        updatedAt: Date;
+        subscriberCount: bigint;
+        messageCount: bigint;
+        latestMessageAt: Date | null;
+      }[]
+    >`
+      SELECT
+        c.id,
+        c.name,
+        c.description,
+        c.icon,
+        c."isActive",
+        c."isListed",
+        c."feishuChatIds",
+        c."monthlyCost",
+        c.weight,
+        c."initTime",
+        c.category,
+        c."createdAt",
+        c."updatedAt",
+        COALESCE(subs."subscriberCount", 0)::bigint AS "subscriberCount",
+        COALESCE(msgs."messageCount", 0)::bigint AS "messageCount",
+        latest."latestMessageAt"
+      FROM "Channel" c
+      LEFT JOIN (
+        SELECT "channelId", COUNT(*) AS "subscriberCount"
+        FROM "Subscription"
+        WHERE "expiresAt" IS NULL OR "expiresAt" > NOW()
+        GROUP BY "channelId"
+      ) subs ON subs."channelId" = c.id
+      LEFT JOIN (
+        SELECT "channelId", COUNT(*) AS "messageCount"
+        FROM "Message"
+        GROUP BY "channelId"
+      ) msgs ON msgs."channelId" = c.id
+      LEFT JOIN LATERAL (
+        SELECT m."createdAt" AS "latestMessageAt"
+        FROM "Message" m
+        WHERE m."channelId" = c.id
+        ORDER BY m."createdAt" DESC
+        LIMIT 1
+      ) latest ON true
+      ORDER BY c.weight DESC, c."createdAt" ASC
+    `;
+
+    return NextResponse.json(
+      channels.map((channel) => ({
+        ...channel,
+        subscriberCount: Number(channel.subscriberCount),
+        messageCount: Number(channel.messageCount),
+        createdAt: channel.createdAt.toISOString(),
+        updatedAt: channel.updatedAt.toISOString(),
+        latestMessageAt: channel.latestMessageAt?.toISOString() ?? null,
+      })),
+    );
   } catch (error) {
     console.error("Failed to fetch channels:", error);
     return NextResponse.json({ error: "Failed to fetch" }, { status: 500 });

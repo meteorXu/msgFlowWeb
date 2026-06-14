@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 
 export const revalidate = 30; // public channel list — serve from ISR for 30s
 
-// GET /api/channels - Public list of active non-research channels with subscriber + latest message.
+// GET /api/channels - Public list of active non-research channels with latest message.
 // Single round-trip with correlated subqueries.
 export async function GET() {
   try {
@@ -19,7 +19,6 @@ export async function GET() {
           weight: number;
           isActive: boolean;
           isListed: boolean;
-          subscriberCount: bigint;
           latestMessageAt: Date | null;
         }[]
       >`
@@ -32,15 +31,8 @@ export async function GET() {
           c.weight,
           c."isActive",
           c."isListed",
-          COALESCE(subs."subscriberCount", 0)::bigint AS "subscriberCount",
           latest."latestMessageAt"
         FROM "Channel" c
-        LEFT JOIN (
-          SELECT "channelId", COUNT(*) AS "subscriberCount"
-          FROM "Subscription"
-          WHERE "expiresAt" IS NULL OR "expiresAt" > NOW()
-          GROUP BY "channelId"
-        ) subs ON subs."channelId" = c.id
         LEFT JOIN LATERAL (
           SELECT m."createdAt" AS "latestMessageAt"
           FROM "Message" m
@@ -62,7 +54,6 @@ export async function GET() {
         weight: r.weight,
         isActive: r.isActive,
         isListed: r.isListed,
-        subscriberCount: Number(r.subscriberCount),
         latestMessageAt: r.latestMessageAt?.toISOString() ?? null,
       }));
     });
