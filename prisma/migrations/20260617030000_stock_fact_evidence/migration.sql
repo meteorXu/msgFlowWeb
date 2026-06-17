@@ -1,4 +1,4 @@
-﻿CREATE TABLE "StockFact" (
+CREATE TABLE "StockFact" (
     "id" TEXT NOT NULL,
     "stockName" TEXT NOT NULL,
     "category" TEXT NOT NULL,
