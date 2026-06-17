@@ -111,14 +111,14 @@ export default function ResearchStockSearch() {
               <Building2 className="h-4 w-4" />
               Stock Research Search
             </div>
-            <h2 className="mt-2 text-xl font-semibold sm:text-2xl">个股研报与机构观点检索</h2>
+            <h2 className="mt-2 text-xl font-semibold sm:text-2xl">个股证据检索与历史归档</h2>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
-              先检索近 7 天智库热库，历史归档按需异步补充，结果按发布时间统一排序。
+              在当前页先筛出近 7 天智库证据，必要时继续拉取历史归档；确认线索后再打开个股情报档案。
             </p>
           </div>
           <div className="flex items-center gap-2 text-xs text-slate-300">
             <Clock3 className="h-3.5 w-3.5" />
-            热库优先 · 历史按需
+            证据筛选 · 历史补全
           </div>
         </div>
       </div>
