@@ -103,6 +103,15 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+function beijingDateKey(now: Date = new Date()): string {
+  const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
+  const beijing = new Date(utc + 8 * 3_600_000);
+  const year = beijing.getUTCFullYear();
+  const month = String(beijing.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(beijing.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function average(values: number[]): number | null {
   if (values.length === 0) return null;
   return values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -298,7 +307,12 @@ async function fetchSinaPages(): Promise<SinaStock[]> {
 }
 
 async function persistSnapshot(stats: ReturnType<typeof classifyBuckets>): Promise<void> {
-  const value = JSON.stringify({ ...stats, source: "sina", updatedAt: new Date().toISOString() });
+  const value = JSON.stringify({
+    ...stats,
+    source: "sina",
+    snapshotDate: beijingDateKey(),
+    updatedAt: new Date().toISOString(),
+  });
   await prisma.systemSettings.upsert({
     where: { key: "stock_temperature" },
     update: { value },
@@ -309,7 +323,11 @@ async function persistSnapshot(stats: ReturnType<typeof classifyBuckets>): Promi
 async function fetchAndStoreFromSina(): Promise<boolean> {
   try {
     const previous = await prisma.systemSettings.findUnique({ where: { key: "stock_temperature" } });
-    const previousLimitUps = previous ? parseStored(previous.value).limitUpStocks ?? [] : [];
+    const previousStored = previous ? parseStored(previous.value) : null;
+    const previousLimitUps =
+      previousStored?.snapshotDate && previousStored.snapshotDate !== beijingDateKey()
+        ? previousStored.limitUpStocks ?? []
+        : [];
     const stocks = await fetchSinaPages();
     if (stocks.length === 0) return false;
     const stats = classifyBuckets(stocks, Array.isArray(previousLimitUps) ? previousLimitUps : []);
@@ -340,10 +358,37 @@ export async function GET() {
     const storedUpdatedAt = stored?.updatedAt ? new Date(stored.updatedAt).getTime() : 0;
     const ageMs = storedUpdatedAt ? now - storedUpdatedAt : Infinity;
     const isStale = ageMs > STALE_THRESHOLD_MS;
+    const isLegacySnapshot = Boolean(
+      stored &&
+      (
+        typeof stored.marketMedian === "undefined" ||
+        typeof stored.averageChangePercent === "undefined" ||
+        typeof stored.strongUpCount === "undefined" ||
+        typeof stored.shortTermScore === "undefined" ||
+        typeof stored.snapshotDate === "undefined"
+      ),
+    );
     const canFetch = now - lastFetchAttempt > FETCH_DEDUP_MS;
 
-    if (isStale && canFetch) {
+    if ((isStale || isLegacySnapshot) && canFetch) {
       lastFetchAttempt = now;
+      if (isLegacySnapshot) {
+        const refreshed = await fetchAndStoreFromSina();
+        if (refreshed) {
+          const next = await prisma.systemSettings.findUnique({ where: { key: "stock_temperature" } });
+          const nextStored = next ? parseStored(next.value) : null;
+          if (nextStored) {
+            return NextResponse.json(
+              { ...nextStored, timestamp: nextStored.updatedAt, cached: true },
+              {
+                headers: {
+                  "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
+                },
+              },
+            );
+          }
+        }
+      }
       if (cached && stored) {
         void fetchAndStoreFromSina();
         return NextResponse.json(

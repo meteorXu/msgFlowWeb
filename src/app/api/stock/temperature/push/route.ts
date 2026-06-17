@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 
+function beijingDateKey(now: Date = new Date()): string {
+  const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
+  const beijing = new Date(utc + 8 * 3_600_000);
+  const year = beijing.getUTCFullYear();
+  const month = String(beijing.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(beijing.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const data = await req.json();
@@ -70,6 +79,7 @@ export async function POST(req: NextRequest) {
           previousLimitUp: previousLimitUp || null,
           limitUpStocks: Array.isArray(limitUpStocks) ? limitUpStocks : [],
           buckets: buckets || {},
+          snapshotDate: beijingDateKey(),
           updatedAt: new Date().toISOString(),
         }),
       },
@@ -98,6 +108,7 @@ export async function POST(req: NextRequest) {
           previousLimitUp: previousLimitUp || null,
           limitUpStocks: Array.isArray(limitUpStocks) ? limitUpStocks : [],
           buckets: buckets || {},
+          snapshotDate: beijingDateKey(),
           updatedAt: new Date().toISOString(),
         }),
         description: "A-share market temperature data from crawler",
