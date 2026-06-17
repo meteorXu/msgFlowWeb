@@ -86,6 +86,16 @@ const STATUS_RULES: { status: ResearchFactStatus; keywords: string[] }[] = [
   { status: "verified", keywords: ["验证", "确认", "公告", "落地", "兑现", "实锤", "已获", "签约", "中标"] },
 ];
 
+const CATEGORY_PRIORITY: Record<ResearchFactCategory, number> = {
+  refutation: 0,
+  risk: 1,
+  performance: 2,
+  institution: 3,
+  catalyst: 4,
+  industry: 5,
+  source: 6,
+};
+
 export function categoryLabel(category: ResearchFactCategory): string {
   return CATEGORY_RULES.find((rule) => rule.category === category)?.title ?? "原始线索";
 }
@@ -149,6 +159,21 @@ function matchedTags(text: string, keywords: string[]): string[] {
   return keywords.filter((keyword) => text.includes(keyword)).slice(0, 4);
 }
 
+function normalizeFactKeyText(text: string): string {
+  return normalizeText(text)
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/g, "")
+    .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, "")
+    .replace(/[【】\[\]（）()《》<>“”"'`~!！?？,，.。:：;；、|｜\s]/g, "")
+    .toLowerCase()
+    .slice(0, 180);
+}
+
+function pickPrimaryRule(text: string): (typeof CATEGORY_RULES)[number] | null {
+  const matchedRules = CATEGORY_RULES.filter((rule) => includesAny(text, rule.keywords));
+  return matchedRules.sort((a, b) => CATEGORY_PRIORITY[a.category] - CATEGORY_PRIORITY[b.category])[0] ?? null;
+}
+
 function createEmptyCategoryCounts(): Record<ResearchFactCategory, number> {
   return {
     catalyst: 0,
@@ -176,9 +201,9 @@ export function buildResearchDossier(query: string, items: ResearchSearchItem[])
 
   for (const item of items) {
     const text = normalizeText(item.content);
-    const matchedRules = CATEGORY_RULES.filter((rule) => includesAny(text, rule.keywords));
+    const primaryRule = pickPrimaryRule(text);
 
-    if (matchedRules.length === 0) {
+    if (!primaryRule) {
       facts.push({
         id: `${item.source}:${item.id}:source`,
         category: "source",
@@ -191,20 +216,29 @@ export function buildResearchDossier(query: string, items: ResearchSearchItem[])
       continue;
     }
 
-    for (const rule of matchedRules) {
-      facts.push({
-        id: `${item.source}:${item.id}:${rule.category}`,
-        category: rule.category,
-        status: inferStatus(text),
-        title: rule.title,
-        snippet: pickSnippet(item, normalizedQuery, rule.keywords),
-        tags: matchedTags(text, rule.keywords),
-        item,
-      });
-    }
+    facts.push({
+      id: `${item.source}:${item.id}:${primaryRule.category}`,
+      category: primaryRule.category,
+      status: inferStatus(text),
+      title: primaryRule.title,
+      snippet: pickSnippet(item, normalizedQuery, primaryRule.keywords),
+      tags: matchedTags(text, primaryRule.keywords),
+      item,
+    });
   }
 
-  const sortedFacts = facts.sort(
+  const dedupedFacts = Array.from(
+    facts.reduce((map, fact) => {
+      const key = `${fact.category}:${fact.status}:${normalizeFactKeyText(fact.item.content) || normalizeFactKeyText(fact.snippet)}`;
+      const existing = map.get(key);
+      if (!existing || new Date(fact.item.createdAt).getTime() > new Date(existing.item.createdAt).getTime()) {
+        map.set(key, fact);
+      }
+      return map;
+    }, new Map<string, ResearchFact>()).values(),
+  );
+
+  const sortedFacts = dedupedFacts.sort(
     (a, b) => new Date(b.item.createdAt).getTime() - new Date(a.item.createdAt).getTime(),
   );
   const categoryCounts = createEmptyCategoryCounts();

@@ -28,6 +28,11 @@ interface StockData {
   limitUpNonST: number;
   limitDown: number;
   limitDownNonST: number;
+  marketMedian?: number | null;
+  averageChangePercent?: number | null;
+  strongUpCount?: number;
+  strongDownCount?: number;
+  shortTermScore?: number;
   touchedLimitUp?: number;
   failedLimitUp?: number;
   sealRate?: number | null;
@@ -94,7 +99,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 82) {
     return {
       label: "沸腾",
-      summary: "涨停扩散、封板率较高，短线赚钱效应处在高位区",
+      summary: "多数个股上涨且中位数强，市场赚钱效应处在高位区",
       gradient: "from-rose-600 to-red-500",
       text: "text-rose-600",
     };
@@ -102,7 +107,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 72) {
     return {
       label: "过热",
-      summary: "赚钱效应偏热，留意高低切、炸板和盘中分化",
+      summary: "全市场赚钱效应偏热，留意高低切和盘中分化",
       gradient: "from-red-500 to-orange-500",
       text: "text-red-500",
     };
@@ -110,7 +115,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 60) {
     return {
       label: "发烫",
-      summary: "上涨家数与涨停家数同步改善，题材扩散偏强",
+      summary: "上涨宽度和个股中位数同步改善，题材扩散偏强",
       gradient: "from-orange-500 to-amber-400",
       text: "text-orange-500",
     };
@@ -118,7 +123,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 52) {
     return {
       label: "偏暖",
-      summary: "机会多于风险，涨跌宽度和打板反馈小幅偏强",
+      summary: "个股赚钱效应略占优，但仍需观察扩散持续性",
       gradient: "from-amber-400 to-yellow-300",
       text: "text-amber-600",
     };
@@ -126,7 +131,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 45) {
     return {
       label: "适中",
-      summary: "宽度中性，封板与炸板反馈处于均衡区间",
+      summary: "涨跌宽度和个股中位数处于均衡区间",
       gradient: "from-slate-400 to-amber-300",
       text: "text-slate-600",
     };
@@ -134,7 +139,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 38) {
     return {
       label: "较冷",
-      summary: "跌多涨少或封板反馈偏弱，短线赚钱效应降温",
+      summary: "跌多涨少或中位数偏弱，全市场赚钱效应降温",
       gradient: "from-sky-400 to-blue-500",
       text: "text-sky-600",
     };
@@ -142,7 +147,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 28) {
     return {
       label: "寒冷",
-      summary: "涨停稀少、跌停压力上升，防守和风控优先",
+      summary: "多数个股承压，防守和风控优先",
       gradient: "from-blue-500 to-indigo-500",
       text: "text-blue-600",
     };
@@ -156,7 +161,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
 }
 
 function formatMetric(value: number | null | undefined, suffix = ""): string {
-  return typeof value === "number" && Number.isFinite(value) ? `${value}${suffix}` : "待沉淀";
+  return typeof value === "number" && Number.isFinite(value) ? `${value}${suffix}` : "-";
 }
 
 export default function DashboardWidgets() {
@@ -197,7 +202,7 @@ export default function DashboardWidgets() {
     : 0;
   const previousLimitUpLabel = stockData?.previousLimitUp?.available
     ? `${formatMetric(stockData.previousLimitUp.averageChangePercent, "%")} / 红盘 ${stockData.previousLimitUp.redCount}`
-    : "待沉淀";
+    : null;
 
   // Build independent chart data from buckets (X-axis labels hidden — Tooltip shows range+count on hover)
   const chartData = stockData?.buckets
@@ -287,11 +292,12 @@ export default function DashboardWidgets() {
                   </span>
                 </div>
                 <div className="mt-2 flex gap-3 text-xs text-gray-400 sm:block sm:space-y-0.5">
-                  <div>涨停 {stockData.limitUpNonST || stockData.limitUp || 0}</div>
-                  <div>跌停 {stockData.limitDownNonST || stockData.limitDown || 0}</div>
-                  <div>封板率 {formatMetric(stockData.sealRate, "%")}</div>
-                  <div>炸板率 {formatMetric(stockData.failRate, "%")}</div>
-                  <div>昨涨停 {previousLimitUpLabel}</div>
+                  <div>中位数 {formatMetric(stockData.marketMedian, "%")}</div>
+                  <div>平均 {formatMetric(stockData.averageChangePercent, "%")}</div>
+                  <div>强涨 {stockData.strongUpCount ?? 0} / 强跌 {stockData.strongDownCount ?? 0}</div>
+                  <div>短线情绪 {formatMetric(stockData.shortTermScore, "")}</div>
+                  <div>封板率 {formatMetric(stockData.sealRate, "%")} / 炸板率 {formatMetric(stockData.failRate, "%")}</div>
+                  {previousLimitUpLabel ? <div>昨涨停 {previousLimitUpLabel}</div> : null}
                 </div>
               </div>
             </div>

@@ -31,6 +31,7 @@ import {
   type ResearchFactCategory,
   type ResearchFactStatus,
 } from "@/lib/research-dossier";
+import { dedupeResearchItems } from "@/lib/research-dedupe";
 import type { ResearchSearchItem, ResearchSearchResult } from "@/lib/research-search";
 import type { PersistedStockFact } from "@/lib/stock-facts";
 
@@ -172,9 +173,7 @@ export default function ResearchStockDossier({
     for (const item of [...initialHotItems, ...historyItems]) {
       byKey.set(`${item.source}:${item.id}`, item);
     }
-    return Array.from(byKey.values()).sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
+    return dedupeResearchItems(Array.from(byKey.values()));
   }, [historyItems, initialHotItems]);
 
   const dossier = useMemo(() => buildResearchDossier(stockName, items), [items, stockName]);

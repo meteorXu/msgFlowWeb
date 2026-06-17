@@ -103,6 +103,20 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+function average(values: number[]): number | null {
+  if (values.length === 0) return null;
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[middle - 1] + sorted[middle]) / 2
+    : sorted[middle];
+}
+
 function buildPreviousLimitUpStats(
   stocks: SinaStock[],
   previousLimitUps: PreviousLimitUpStock[],
@@ -154,12 +168,14 @@ function classifyBuckets(stocks: SinaStock[], previousLimitUps: PreviousLimitUpS
   let upCount = 0, downCount = 0, flatCount = 0;
   let limitUp = 0, limitDown = 0, limitUpNonST = 0, limitDownNonST = 0;
   let touchedLimitUpCount = 0, failedLimitUpCount = 0;
+  const changes: number[] = [];
   const limitUpStocks: PreviousLimitUpStock[] = [];
 
   for (const s of stocks) {
     const pct = Number(s.changepercent);
     if (!Number.isFinite(pct)) continue;
     const st = isST(s.name);
+    changes.push(pct);
 
     if (pct > 0) upCount++;
     else if (pct < 0) downCount++;
@@ -201,23 +217,51 @@ function classifyBuckets(stocks: SinaStock[], previousLimitUps: PreviousLimitUpS
   const total = upCount + downCount + flatCount;
   const upRatio = total > 0 ? upCount / total : 0.5;
   const changePercent = total > 0 ? round1(((upCount - downCount) / total) * 100) : 0;
+  const marketMedian = median(changes);
+  const averageChangePercent = average(changes);
+  const strongUpCount = buckets.ge5;
+  const strongDownCount = buckets.leNeg5;
+  const strongBalance = total > 0 ? (strongUpCount - strongDownCount) / total : 0;
   const boardAttempts = limitUpNonST + failedLimitUpCount;
   const sealRate = boardAttempts > 0 ? round1((limitUpNonST / boardAttempts) * 100) : null;
   const failRate = boardAttempts > 0 ? round1((failedLimitUpCount / boardAttempts) * 100) : null;
   const previousLimitUp = buildPreviousLimitUpStats(stocks, previousLimitUps);
-  const previousScore = previousLimitUp.available && previousLimitUp.averageChangePercent !== null
-    ? score01(previousLimitUp.averageChangePercent, -5, 5)
-    : 0.5;
+  const breadthScore = score01(upRatio, 0.25, 0.65);
+  const medianScore = marketMedian === null ? 0.5 : score01(marketMedian, -2.5, 2.5);
+  const averageScore = averageChangePercent === null ? 0.5 : score01(averageChangePercent, -2, 2);
+  const strongSpreadScore = score01(strongBalance, -0.08, 0.08);
+  const downsidePressureScore = 1 - score01(limitDownNonST, 0, 60);
+  const shortTermScore = round1(
+    (
+      score01(limitUpNonST, 5, 100) * 0.35 +
+      (sealRate === null ? 0.5 : score01(sealRate, 40, 85)) * 0.35 +
+      (failRate === null ? 0.5 : (1 - score01(failRate, 15, 55))) * 0.2 +
+      (1 - score01(limitDownNonST, 0, 60)) * 0.1
+    ) * 100,
+  );
+  const components = [
+    { score: breadthScore, weight: 34 },
+    { score: medianScore, weight: 30 },
+    { score: averageScore, weight: 12 },
+    { score: strongSpreadScore, weight: 12 },
+    { score: downsidePressureScore, weight: 8 },
+    { score: shortTermScore / 100, weight: 4 },
+  ];
+  if (previousLimitUp.available && previousLimitUp.averageChangePercent !== null) {
+    components.push({ score: score01(previousLimitUp.averageChangePercent, -5, 5), weight: 4 });
+  }
+  const totalWeight = components.reduce((sum, item) => sum + item.weight, 0);
   const temperature = round1(
-    score01(upRatio, 0.22, 0.78) * 34 +
-    score01(limitUpNonST, 10, 120) * 24 +
-    (sealRate === null ? 0.5 : score01(sealRate, 35, 85)) * 18 +
-    (1 - score01(limitDownNonST, 0, 80)) * 12 +
-    previousScore * 12,
+    components.reduce((sum, item) => sum + item.score * item.weight, 0) / totalWeight * 100,
   );
 
   return {
     upCount, downCount, flatCount, temperature, changePercent,
+    marketMedian: marketMedian === null ? null : round1(marketMedian),
+    averageChangePercent: averageChangePercent === null ? null : round1(averageChangePercent),
+    strongUpCount,
+    strongDownCount,
+    shortTermScore,
     limitUp, limitUpNonST, limitDown, limitDownNonST,
     touchedLimitUp: touchedLimitUpCount,
     failedLimitUp: failedLimitUpCount,
