@@ -88,7 +88,7 @@ export default async function HomePage() {
           <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
             <Link href="/register">
               <Button size="lg" className="h-12 bg-sky-900 px-10 text-lg hover:bg-sky-950">
-                开始接入情报流
+                开始接入消息流
               </Button>
             </Link>
             <Link href="/research-intelligence">
@@ -172,7 +172,7 @@ export default async function HomePage() {
             </div>
             <Link href="/register?next=%2Fresearch">
               <Button variant="outline" className="h-9">
-                进入研究台
+                进入首页
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </Link>

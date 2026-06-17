@@ -24,7 +24,7 @@ const RESEARCH_SIGNALS = [
   { label: "24h 滚动智库", icon: Clock },
   { label: "一手卖方研报", icon: FileText },
   { label: "事实验证链", icon: LineChart },
-  { label: "个股情报档案", icon: Sparkles },
+  { label: "个股事实档案", icon: Sparkles },
 ];
 
 export default async function ResearchPage() {

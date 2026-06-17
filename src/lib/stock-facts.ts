@@ -93,27 +93,29 @@ function pickSnippet(item: ResearchSearchItem, query: string, keywords: string[]
   return clip(matched);
 }
 
-function buildSourceHash(input: {
+function normalizeFactIdentityText(text: string): string {
+  return normalizeText(text)
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/g, "")
+    .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, "")
+    .replace(/\s+/g, "")
+    .slice(0, 120);
+}
+
+function buildFactIdentityHash(input: {
   stockName: string;
   category: ResearchFactCategory;
-  status: ResearchFactStatus;
   title: string;
   summary: string;
-  item: ResearchSearchItem;
 }): string {
   return crypto
     .createHash("sha1")
     .update(
       JSON.stringify({
-        stockName: input.stockName,
+        stockName: normalizeText(input.stockName),
         category: input.category,
-        status: input.status,
         title: input.title,
-        summary: input.summary,
-        id: input.item.id,
-        channelId: input.item.channelId,
-        createdAt: input.item.createdAt,
-        links: input.item.links,
+        summary: normalizeFactIdentityText(input.summary),
       }),
     )
     .digest("hex");
@@ -142,13 +144,11 @@ export function inferStockFacts(stockName: string, items: ResearchSearchItem[]) 
         summary: pickSnippet(item, query, [query]),
         tags: query ? [query] : [],
         item,
-        sourceHash: buildSourceHash({
+        sourceHash: buildFactIdentityHash({
           stockName,
           category,
-          status,
           title: "原始线索",
           summary: pickSnippet(item, query, [query]),
-          item,
         }),
       });
       continue;
@@ -165,13 +165,11 @@ export function inferStockFacts(stockName: string, items: ResearchSearchItem[]) 
         summary,
         tags: matchedTags(text, rule.keywords),
         item,
-        sourceHash: buildSourceHash({
+        sourceHash: buildFactIdentityHash({
           stockName,
           category: rule.category,
-          status,
           title: rule.title,
           summary,
-          item,
         }),
       });
     }
@@ -257,18 +255,54 @@ export async function readStockFacts(stockName: string): Promise<PersistedStockF
     },
   });
 
-  return rows.map((row) => ({
-    ...row,
-    category: row.category as ResearchFactCategory,
-    status: row.status as ResearchFactStatus,
-    tags: parseTags(row.tags),
-    firstSeenAt: row.firstSeenAt.toISOString(),
-    latestSeenAt: row.latestSeenAt.toISOString(),
-    evidence: row.evidence.map((evidence) => ({
-      ...evidence,
-      messageCreatedAt: evidence.messageCreatedAt.toISOString(),
-    })),
-  }));
+  const byIdentity = new Map<string, PersistedStockFact>();
+  for (const row of rows) {
+    const category = row.category as ResearchFactCategory;
+    const status = row.status as ResearchFactStatus;
+    const identity = buildFactIdentityHash({
+      stockName: row.stockName,
+      category,
+      title: row.title,
+      summary: row.summary,
+    });
+    const evidence = row.evidence.map((item) => ({
+      ...item,
+      messageCreatedAt: item.messageCreatedAt.toISOString(),
+    }));
+    const existing = byIdentity.get(identity);
+    if (!existing) {
+      byIdentity.set(identity, {
+        ...row,
+        category,
+        status,
+        tags: parseTags(row.tags),
+        firstSeenAt: row.firstSeenAt.toISOString(),
+        latestSeenAt: row.latestSeenAt.toISOString(),
+        evidence,
+      });
+      continue;
+    }
+
+    const evidenceByKey = new Map(
+      existing.evidence.map((item) => [`${item.source}:${item.sourceKey}`, item]),
+    );
+    for (const item of evidence) {
+      evidenceByKey.set(`${item.source}:${item.sourceKey}`, item);
+    }
+    existing.firstSeenAt = new Date(existing.firstSeenAt) <= row.firstSeenAt
+      ? existing.firstSeenAt
+      : row.firstSeenAt.toISOString();
+    existing.latestSeenAt = new Date(existing.latestSeenAt) >= row.latestSeenAt
+      ? existing.latestSeenAt
+      : row.latestSeenAt.toISOString();
+    existing.evidence = Array.from(evidenceByKey.values()).sort(
+      (a, b) => new Date(b.messageCreatedAt).getTime() - new Date(a.messageCreatedAt).getTime(),
+    );
+  }
+
+  return Array.from(byIdentity.values()).sort(
+    (a, b) => new Date(b.latestSeenAt).getTime() - new Date(a.latestSeenAt).getTime(),
+  );
 }
 
 function parseTags(value: string | null): string[] {

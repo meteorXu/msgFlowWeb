@@ -44,13 +44,13 @@ export default function ResearchStockQuickEntry() {
           />
         </div>
         <Button type="submit" className="h-10 rounded-md bg-slate-950 px-4 hover:bg-slate-800">
-          打开个股情报档案
+          打开个股档案
           <ArrowRight className="h-4 w-4" />
         </Button>
       </div>
       {error ? <p className="mt-2 text-xs text-red-600">{error}</p> : null}
       <p className="mt-2 text-xs leading-5 text-slate-500">
-        一级直达入口：直接进入个股档案页，并自动抽取研报、机构观点、催化、风险与反证，沉淀事实账本。
+        一级直达入口：直接进入个股档案页，自动抽取研报、机构观点、催化、风险与反证，沉淀事实账本。
       </p>
     </form>
   );

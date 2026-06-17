@@ -28,6 +28,18 @@ interface StockData {
   limitUpNonST: number;
   limitDown: number;
   limitDownNonST: number;
+  touchedLimitUp?: number;
+  failedLimitUp?: number;
+  sealRate?: number | null;
+  failRate?: number | null;
+  previousLimitUp?: {
+    count: number;
+    available: boolean;
+    averageChangePercent: number | null;
+    redCount: number;
+    greenCount: number;
+    limitUpAgain: number;
+  } | null;
   buckets: Record<string, number>;
   updatedAt?: string;
 }
@@ -82,7 +94,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 82) {
     return {
       label: "沸腾",
-      summary: "市场宽度沸腾，短线情绪进入高位区",
+      summary: "涨停扩散、封板率较高，短线赚钱效应处在高位区",
       gradient: "from-rose-600 to-red-500",
       text: "text-rose-600",
     };
@@ -90,7 +102,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 72) {
     return {
       label: "过热",
-      summary: "赚钱效应过热，留意高低切与盘中分化",
+      summary: "赚钱效应偏热，留意高低切、炸板和盘中分化",
       gradient: "from-red-500 to-orange-500",
       text: "text-red-500",
     };
@@ -98,7 +110,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 60) {
     return {
       label: "发烫",
-      summary: "涨多跌少，题材扩散和风险偏好偏强",
+      summary: "上涨家数与涨停家数同步改善，题材扩散偏强",
       gradient: "from-orange-500 to-amber-400",
       text: "text-orange-500",
     };
@@ -106,7 +118,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 52) {
     return {
       label: "偏暖",
-      summary: "机会多于风险，市场宽度小幅偏强",
+      summary: "机会多于风险，涨跌宽度和打板反馈小幅偏强",
       gradient: "from-amber-400 to-yellow-300",
       text: "text-amber-600",
     };
@@ -114,7 +126,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 45) {
     return {
       label: "适中",
-      summary: "宽度中性，指数与题材处于均衡区间",
+      summary: "宽度中性，封板与炸板反馈处于均衡区间",
       gradient: "from-slate-400 to-amber-300",
       text: "text-slate-600",
     };
@@ -122,7 +134,7 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 38) {
     return {
       label: "较冷",
-      summary: "跌多涨少，短线赚钱效应偏弱",
+      summary: "跌多涨少或封板反馈偏弱，短线赚钱效应降温",
       gradient: "from-sky-400 to-blue-500",
       text: "text-sky-600",
     };
@@ -130,17 +142,21 @@ function getTemperatureBand(data: StockData): TemperatureBand {
   if (temp >= 28) {
     return {
       label: "寒冷",
-      summary: "情绪降温，仓位防守和风险控制优先",
+      summary: "涨停稀少、跌停压力上升，防守和风控优先",
       gradient: "from-blue-500 to-indigo-500",
       text: "text-blue-600",
     };
   }
   return {
     label: "冰点",
-    summary: "接近情绪冰点，风险偏好降至低位",
+    summary: "接近情绪冰点，亏钱效应占优且风险偏好很低",
     gradient: "from-indigo-600 to-slate-700",
     text: "text-indigo-600",
   };
+}
+
+function formatMetric(value: number | null | undefined, suffix = ""): string {
+  return typeof value === "number" && Number.isFinite(value) ? `${value}${suffix}` : "待沉淀";
 }
 
 export default function DashboardWidgets() {
@@ -179,6 +195,9 @@ export default function DashboardWidgets() {
   const upRatio = stockData && totalStocks > 0
     ? Math.round((stockData.upCount / totalStocks) * 100)
     : 0;
+  const previousLimitUpLabel = stockData?.previousLimitUp?.available
+    ? `${formatMetric(stockData.previousLimitUp.averageChangePercent, "%")} / 红盘 ${stockData.previousLimitUp.redCount}`
+    : "待沉淀";
 
   // Build independent chart data from buckets (X-axis labels hidden — Tooltip shows range+count on hover)
   const chartData = stockData?.buckets
@@ -270,6 +289,9 @@ export default function DashboardWidgets() {
                 <div className="mt-2 flex gap-3 text-xs text-gray-400 sm:block sm:space-y-0.5">
                   <div>涨停 {stockData.limitUpNonST || stockData.limitUp || 0}</div>
                   <div>跌停 {stockData.limitDownNonST || stockData.limitDown || 0}</div>
+                  <div>封板率 {formatMetric(stockData.sealRate, "%")}</div>
+                  <div>炸板率 {formatMetric(stockData.failRate, "%")}</div>
+                  <div>昨涨停 {previousLimitUpLabel}</div>
                 </div>
               </div>
             </div>

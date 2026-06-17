@@ -109,16 +109,16 @@ export default function ResearchStockSearch() {
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-sky-300">
               <Building2 className="h-4 w-4" />
-              Stock Research Search
+              Report & View Search
             </div>
-            <h2 className="mt-2 text-xl font-semibold sm:text-2xl">个股证据检索与历史归档</h2>
+            <h2 className="mt-2 text-xl font-semibold sm:text-2xl">研报观点检索与历史归档</h2>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">
-              在当前页先筛出近 7 天智库证据，必要时继续拉取历史归档；确认线索后再打开个股情报档案。
+              在当前页先筛出近 7 天智库证据，必要时继续拉取历史归档；确认线索后再打开个股档案沉淀事实账本。
             </p>
           </div>
           <div className="flex items-center gap-2 text-xs text-slate-300">
             <Clock3 className="h-3.5 w-3.5" />
-            证据筛选 · 历史补全
+            研报观点 · 历史补全
           </div>
         </div>
       </div>
@@ -168,7 +168,7 @@ export default function ResearchStockSearch() {
                 className="inline-flex h-9 items-center justify-center gap-2 rounded-none bg-slate-950 px-4 text-sm font-medium text-white transition-colors hover:bg-slate-800"
               >
                 <FileSearch className="h-4 w-4" />
-                打开情报档案
+                打开个股档案
               </Link>
             </div>
           </div>

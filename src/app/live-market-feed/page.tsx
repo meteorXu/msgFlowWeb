@@ -4,7 +4,7 @@ import { SITE_NAME, SITE_URL } from "@/lib/site-metadata";
 
 export const metadata: Metadata = {
   title: "A股直播间消息流与频道订阅",
-  description: "鲸流直播间按频道展示A股实时消息、OCR图片文字、链接资料和订阅内容，帮助用户追踪大V、机构、题材和产业链信息流。",
+  description: "海鲸消息流按频道展示A股实时消息、OCR图片文字、链接资料和订阅内容，帮助用户追踪大V、机构、题材和产业链信息流。",
   alternates: { canonical: `${SITE_URL}/live-market-feed` },
 };
 
@@ -13,7 +13,7 @@ export default function LiveMarketFeedPage() {
     <PublicSeoPage
       eyebrow={`${SITE_NAME} / Live Market Feed`}
       title="直播间消息流：按频道追踪A股信源、OCR和链接资料"
-      description="直播间是鲸流的信息流入口，按频道展示来自大V、机构、题材和研究信源的消息。系统将文本、图片OCR、链接资料和订阅状态统一入库，让用户在同一页面追踪消息脉络。"
+      description="消息流是海鲸的信息入口，按频道展示来自大V、机构、题材和研究信源的消息。系统将文本、图片OCR、链接资料和订阅状态统一入库，让用户在同一页面追踪消息脉络。"
       primaryHref="/register?next=%2Fzhibojian"
       primaryLabel="进入直播间"
       secondaryHref="/research-intelligence"

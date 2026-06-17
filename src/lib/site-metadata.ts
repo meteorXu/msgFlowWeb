@@ -1,11 +1,11 @@
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.msgflow.vip").replace(/\/$/, "");
 
-export const SITE_NAME = "鲸流 MsgFlow";
+export const SITE_NAME = "海鲸 Whale";
 
-export const SITE_TITLE = "鲸流 MsgFlow｜A股盘前情报与机构智库";
+export const SITE_TITLE = "海鲸 Whale｜A股盘前简报与机构智库";
 
 export const SITE_DESCRIPTION =
-  "鲸流 MsgFlow 聚合A股盘前策略、卖方研报、产业链异动、机构调研和短线情绪温度，帮助投资者把碎片化市场信息压缩成可追踪、可复盘的金融情报。";
+  "海鲸 Whale 聚合A股盘前策略、卖方研报、产业链异动、机构调研和短线情绪温度，帮助投资者把碎片化市场信息压缩成可追踪、可复盘的金融研究底稿。";
 
 export const SITE_KEYWORDS = [
   "A股盘前早知道",

@@ -72,7 +72,7 @@ export default async function DashboardPage() {
             <User className="w-6 h-6 text-white" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold text-gray-900">今日情报台</h1>
+            <h1 className="text-2xl font-semibold text-gray-900">首页</h1>
             <p className="text-sm text-gray-500">{displayName}</p>
           </div>
         </div>
@@ -135,7 +135,7 @@ export default async function DashboardPage() {
               <div className="mb-2 h-1 w-16 rounded-full bg-sky-300" />
               <div className="flex items-end justify-between gap-4">
                 <div>
-                  <h2 className="text-xl font-semibold">实时情报流</h2>
+                  <h2 className="text-xl font-semibold">实时消息流</h2>
                   <p className="mt-1 text-sm text-sky-100/80">盯盘信号、异动线索与频道快讯</p>
                 </div>
                 <ArrowRight className="h-5 w-5 shrink-0 text-sky-200 transition-transform group-hover:translate-x-1" />

@@ -15,7 +15,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { upCount, downCount, flatCount, temperature, changePercent, source, limitUp, limitUpNonST, limitDown, limitDownNonST, buckets } = data;
+    const {
+      upCount,
+      downCount,
+      flatCount,
+      temperature,
+      changePercent,
+      source,
+      limitUp,
+      limitUpNonST,
+      limitDown,
+      limitDownNonST,
+      touchedLimitUp,
+      failedLimitUp,
+      sealRate,
+      failRate,
+      previousLimitUp,
+      limitUpStocks,
+      buckets,
+    } = data;
 
     if (typeof temperature !== "number") {
       return NextResponse.json({ error: "Invalid data" }, { status: 400 });
@@ -35,6 +53,12 @@ export async function POST(req: NextRequest) {
           limitUpNonST: limitUpNonST || 0,
           limitDown: limitDown || 0,
           limitDownNonST: limitDownNonST || 0,
+          touchedLimitUp: touchedLimitUp || 0,
+          failedLimitUp: failedLimitUp || 0,
+          sealRate: typeof sealRate === "number" ? sealRate : null,
+          failRate: typeof failRate === "number" ? failRate : null,
+          previousLimitUp: previousLimitUp || null,
+          limitUpStocks: Array.isArray(limitUpStocks) ? limitUpStocks : [],
           buckets: buckets || {},
           updatedAt: new Date().toISOString(),
         }),
@@ -52,6 +76,12 @@ export async function POST(req: NextRequest) {
           limitUpNonST: limitUpNonST || 0,
           limitDown: limitDown || 0,
           limitDownNonST: limitDownNonST || 0,
+          touchedLimitUp: touchedLimitUp || 0,
+          failedLimitUp: failedLimitUp || 0,
+          sealRate: typeof sealRate === "number" ? sealRate : null,
+          failRate: typeof failRate === "number" ? failRate : null,
+          previousLimitUp: previousLimitUp || null,
+          limitUpStocks: Array.isArray(limitUpStocks) ? limitUpStocks : [],
           buckets: buckets || {},
           updatedAt: new Date().toISOString(),
         }),

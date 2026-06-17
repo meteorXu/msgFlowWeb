@@ -18,8 +18,27 @@ interface SinaStock {
   code: string;
   name: string;
   trade: string;
+  settlement: string;
+  high: string;
+  open: string;
   pricechange: number;
   changepercent: number;
+}
+
+interface PreviousLimitUpStock {
+  symbol: string;
+  code: string;
+  name: string;
+  changepercent: number;
+}
+
+interface PreviousLimitUpStats {
+  count: number;
+  available: boolean;
+  averageChangePercent: number | null;
+  redCount: number;
+  greenCount: number;
+  limitUpAgain: number;
 }
 
 function isTradingHours(now: Date = new Date()): boolean {
@@ -64,12 +83,69 @@ function isLimitMove(stock: SinaStock, direction: "up" | "down"): boolean {
   return direction === "up" ? pct >= limit - tolerance : pct <= -limit + tolerance;
 }
 
+function touchedLimitUp(stock: SinaStock): boolean {
+  const high = Number(stock.high);
+  const settlement = Number(stock.settlement);
+  if (!Number.isFinite(high) || !Number.isFinite(settlement) || settlement <= 0) return false;
+  const limit = priceLimitPercent(stock);
+  const target = settlement * (1 + limit / 100);
+  const tolerance = limit <= 5 ? 0.0015 : 0.0025;
+  return high >= target * (1 - tolerance);
+}
+
+function score01(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return 0;
+  if (max <= min) return 0;
+  return Math.max(0, Math.min(1, (value - min) / (max - min)));
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function buildPreviousLimitUpStats(
+  stocks: SinaStock[],
+  previousLimitUps: PreviousLimitUpStock[],
+): PreviousLimitUpStats {
+  const byCode = new Map(stocks.map((stock) => [stockCode(stock), stock]));
+  const matched = previousLimitUps
+    .map((stock) => byCode.get(stock.code))
+    .filter((stock): stock is SinaStock => Boolean(stock));
+
+  if (matched.length === 0) {
+    return {
+      count: previousLimitUps.length,
+      available: false,
+      averageChangePercent: null,
+      redCount: 0,
+      greenCount: 0,
+      limitUpAgain: 0,
+    };
+  }
+
+  const changes = matched
+    .map((stock) => Number(stock.changepercent))
+    .filter((pct) => Number.isFinite(pct));
+  const averageChangePercent = changes.length
+    ? round1(changes.reduce((sum, pct) => sum + pct, 0) / changes.length)
+    : null;
+
+  return {
+    count: matched.length,
+    available: true,
+    averageChangePercent,
+    redCount: changes.filter((pct) => pct > 0).length,
+    greenCount: changes.filter((pct) => pct < 0).length,
+    limitUpAgain: matched.filter((stock) => isLimitMove(stock, "up")).length,
+  };
+}
+
 function jitter(minMs: number, maxMs: number): Promise<void> {
   const ms = Math.floor(minMs + Math.random() * (maxMs - minMs));
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function classifyBuckets(stocks: SinaStock[]) {
+function classifyBuckets(stocks: SinaStock[], previousLimitUps: PreviousLimitUpStock[] = []) {
   // Cumulative buckets: geX = count of pct >= X; leNegX = count of pct <= -X
   const buckets = {
     ge20: 0, ge15: 0, ge10: 0, ge5: 0, gt0: 0, eq0: 0,
@@ -77,6 +153,8 @@ function classifyBuckets(stocks: SinaStock[]) {
   };
   let upCount = 0, downCount = 0, flatCount = 0;
   let limitUp = 0, limitDown = 0, limitUpNonST = 0, limitDownNonST = 0;
+  let touchedLimitUpCount = 0, failedLimitUpCount = 0;
+  const limitUpStocks: PreviousLimitUpStock[] = [];
 
   for (const s of stocks) {
     const pct = Number(s.changepercent);
@@ -99,9 +177,20 @@ function classifyBuckets(stocks: SinaStock[]) {
     if (pct <= -15) buckets.leNeg15++;
     if (pct <= -20) buckets.leNeg20++;
 
-    if (isLimitMove(s, "up")) {
+    const isUpLimit = isLimitMove(s, "up");
+    if (touchedLimitUp(s)) touchedLimitUpCount++;
+
+    if (isUpLimit) {
       limitUp++;
       if (!st) limitUpNonST++;
+      limitUpStocks.push({
+        symbol: s.symbol,
+        code: stockCode(s),
+        name: s.name,
+        changepercent: Number(s.changepercent) || 0,
+      });
+    } else if (touchedLimitUp(s)) {
+      failedLimitUpCount++;
     }
     if (isLimitMove(s, "down")) {
       limitDown++;
@@ -110,12 +199,33 @@ function classifyBuckets(stocks: SinaStock[]) {
   }
 
   const total = upCount + downCount + flatCount;
-  const temperature = total > 0 ? Math.round((upCount / total) * 100 * 10) / 10 : 50;
-  const changePercent = total > 0 ? Math.round(((upCount - downCount) / total) * 100 * 10) / 10 : 0;
+  const upRatio = total > 0 ? upCount / total : 0.5;
+  const changePercent = total > 0 ? round1(((upCount - downCount) / total) * 100) : 0;
+  const boardAttempts = limitUpNonST + failedLimitUpCount;
+  const sealRate = boardAttempts > 0 ? round1((limitUpNonST / boardAttempts) * 100) : null;
+  const failRate = boardAttempts > 0 ? round1((failedLimitUpCount / boardAttempts) * 100) : null;
+  const previousLimitUp = buildPreviousLimitUpStats(stocks, previousLimitUps);
+  const previousScore = previousLimitUp.available && previousLimitUp.averageChangePercent !== null
+    ? score01(previousLimitUp.averageChangePercent, -5, 5)
+    : 0.5;
+  const temperature = round1(
+    score01(upRatio, 0.22, 0.78) * 34 +
+    score01(limitUpNonST, 10, 120) * 24 +
+    (sealRate === null ? 0.5 : score01(sealRate, 35, 85)) * 18 +
+    (1 - score01(limitDownNonST, 0, 80)) * 12 +
+    previousScore * 12,
+  );
 
   return {
     upCount, downCount, flatCount, temperature, changePercent,
-    limitUp, limitUpNonST, limitDown, limitDownNonST, buckets,
+    limitUp, limitUpNonST, limitDown, limitDownNonST,
+    touchedLimitUp: touchedLimitUpCount,
+    failedLimitUp: failedLimitUpCount,
+    sealRate,
+    failRate,
+    previousLimitUp,
+    limitUpStocks,
+    buckets,
   };
 }
 
@@ -154,9 +264,11 @@ async function persistSnapshot(stats: ReturnType<typeof classifyBuckets>): Promi
 
 async function fetchAndStoreFromSina(): Promise<boolean> {
   try {
+    const previous = await prisma.systemSettings.findUnique({ where: { key: "stock_temperature" } });
+    const previousLimitUps = previous ? parseStored(previous.value).limitUpStocks ?? [] : [];
     const stocks = await fetchSinaPages();
     if (stocks.length === 0) return false;
-    const stats = classifyBuckets(stocks);
+    const stats = classifyBuckets(stocks, Array.isArray(previousLimitUps) ? previousLimitUps : []);
     await persistSnapshot(stats);
     return true;
   } catch (e) {
