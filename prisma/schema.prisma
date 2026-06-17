@@ -52,6 +52,7 @@ model Channel {
   icon          String?
   isActive      Boolean        @default(true)
   isListed      Boolean        @default(true) // 用户端是否上架展示/可订阅
+  ocrEnabled    Boolean        @default(true) // 是否对该频道图片做 OCR；false 则 worker 跳过 OCR，直接存 [图片]
   feishuChatIds String
   webhooks      String? // JSON array of webhook URLs
   monthlyCost   Int            @default(10)
@@ -99,16 +100,17 @@ model ChannelStar {
 }
 
 model Message {
-  id          String            @id @default(cuid())
-  channelId   String
-  feishuMsgId String            @unique
-  content     String
-  images      String?
-  createdAt   DateTime
-  channel     Channel           @relation(fields: [channelId], references: [id], onDelete: Cascade)
-  imagesList  MessageImage[]
-  links       MessageLink[]
-  artifacts   MessageArtifact[]
+  id                String              @id @default(cuid())
+  channelId         String
+  feishuMsgId       String              @unique
+  content           String
+  images            String?
+  createdAt         DateTime
+  channel           Channel             @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  imagesList        MessageImage[]
+  links             MessageLink[]
+  artifacts         MessageArtifact[]
+  stockFactEvidence StockFactEvidence[]
 
   @@index([channelId, createdAt(sort: Desc)])
   @@index([createdAt(sort: Desc)])
@@ -198,6 +200,50 @@ model MessageHistory {
   @@index([channelId, messageCreatedAt(sort: Desc), id])
   @@index([messageCreatedAt(sort: Desc)])
   @@index([archivedAt(sort: Desc)])
+}
+
+model StockFact {
+  id           String              @id @default(cuid())
+  stockName    String
+  category     String // "catalyst" | "performance" | "industry" | "institution" | "risk" | "refutation" | "source"
+  status       String              @default("watching") // watching/verified/risk/invalidated
+  title        String
+  summary      String
+  tags         String? // JSON array
+  firstSeenAt  DateTime
+  latestSeenAt DateTime
+  sourceHash   String              @unique
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  evidence     StockFactEvidence[]
+
+  @@index([stockName, latestSeenAt(sort: Desc)])
+  @@index([stockName, status, latestSeenAt(sort: Desc)])
+  @@index([category, status, latestSeenAt(sort: Desc)])
+}
+
+model StockFactEvidence {
+  id                String    @id @default(cuid())
+  stockFactId       String
+  source            String // "hot" | "history"
+  sourceKey         String
+  messageId         String?
+  originalMessageId String?
+  channelId         String
+  channelName       String
+  channelIcon       String?
+  messageCreatedAt  DateTime
+  snippet           String
+  linksJson         String?
+  createdAt         DateTime  @default(now())
+  stockFact         StockFact @relation(fields: [stockFactId], references: [id], onDelete: Cascade)
+  message           Message?  @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@unique([stockFactId, sourceKey])
+  @@index([stockFactId])
+  @@index([stockFactId, messageCreatedAt(sort: Desc)])
+  @@index([channelId, messageCreatedAt(sort: Desc)])
+  @@index([messageId])
 }
 
 model PointsHistory {

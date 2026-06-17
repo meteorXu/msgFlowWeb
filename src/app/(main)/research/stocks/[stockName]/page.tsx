@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { searchResearchHot } from "@/lib/research-search";
+import { persistStockFacts, readStockFacts } from "@/lib/stock-facts";
 import ResearchStockDossier from "./research-stock-dossier";
 
 export const dynamic = "force-dynamic";
@@ -25,5 +26,14 @@ export default async function ResearchStockPage({
   }
 
   const result = await searchResearchHot(stockName);
-  return <ResearchStockDossier stockName={stockName} initialHotItems={result.items} />;
+  await persistStockFacts(stockName, result.items);
+  const persistedFacts = await readStockFacts(stockName);
+
+  return (
+    <ResearchStockDossier
+      stockName={stockName}
+      initialHotItems={result.items}
+      persistedFacts={persistedFacts}
+    />
+  );
 }

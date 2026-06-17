@@ -16,6 +16,7 @@ import {
   Search,
   ShieldAlert,
   Sparkles,
+  BookOpenText,
   TrendingUp,
   XCircle,
 } from "lucide-react";
@@ -31,10 +32,12 @@ import {
   type ResearchFactStatus,
 } from "@/lib/research-dossier";
 import type { ResearchSearchItem, ResearchSearchResult } from "@/lib/research-search";
+import type { PersistedStockFact } from "@/lib/stock-facts";
 
 interface ResearchStockDossierProps {
   stockName: string;
   initialHotItems: ResearchSearchItem[];
+  persistedFacts: PersistedStockFact[];
 }
 
 const CATEGORY_ORDER: ResearchFactCategory[] = [
@@ -137,7 +140,28 @@ function EvidenceSource({ fact }: { fact: ResearchFact }) {
   );
 }
 
-export default function ResearchStockDossier({ stockName, initialHotItems }: ResearchStockDossierProps) {
+function parseLinksJson(value: string | null): { id: string; url: string; urlType: string; fetchStatus: string }[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed)
+      ? parsed.map((item) => ({
+          id: String(item.id ?? item.url ?? ""),
+          url: String(item.url ?? ""),
+          urlType: String(item.urlType ?? "other"),
+          fetchStatus: String(item.fetchStatus ?? ""),
+        }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function ResearchStockDossier({
+  stockName,
+  initialHotItems,
+  persistedFacts,
+}: ResearchStockDossierProps) {
   const [historyItems, setHistoryItems] = useState<ResearchSearchItem[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -154,6 +178,7 @@ export default function ResearchStockDossier({ stockName, initialHotItems }: Res
   }, [historyItems, initialHotItems]);
 
   const dossier = useMemo(() => buildResearchDossier(stockName, items), [items, stockName]);
+  const latestPersistedFacts = useMemo(() => persistedFacts.slice(0, 6), [persistedFacts]);
 
   async function loadHistory() {
     if (loadingHistory || historyLoaded) return;
@@ -226,6 +251,69 @@ export default function ResearchStockDossier({ stockName, initialHotItems }: Res
             </div>
           </div>
         </div>
+      </section>
+
+      <section className="mt-5 rounded-lg border border-slate-200 bg-white">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-700">Fact Ledger</p>
+            <h2 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">已沉淀事实账本</h2>
+          </div>
+          <BookOpenText className="h-5 w-5 text-slate-400" />
+        </div>
+        {persistedFacts.length === 0 ? (
+          <div className="px-5 py-10 text-sm text-slate-500">当前还没有沉淀出可复用的事实卡片，热库命中后会自动补齐。</div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {latestPersistedFacts.map((fact) => (
+              <article key={fact.id} className="px-5 py-4">
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <Badge variant="outline" className="border-slate-200 bg-white text-slate-700">
+                    {categoryLabel(fact.category)}
+                  </Badge>
+                  <Badge variant="outline" className={`gap-1 ${statusClassName(fact.status)}`}>
+                    <StatusIcon status={fact.status} />
+                    {statusLabel(fact.status)}
+                  </Badge>
+                  <span className="text-xs text-slate-500">
+                    首次 {formatTime(fact.firstSeenAt)} · 最近 {formatTime(fact.latestSeenAt)}
+                  </span>
+                </div>
+                <div className="text-sm font-semibold text-slate-950">{fact.title}</div>
+                <p className="mt-2 text-sm leading-7 text-slate-700">{fact.summary}</p>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {fact.tags.map((tag) => (
+                    <span key={tag} className="rounded bg-slate-100 px-2 py-1 text-xs text-slate-600">
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+                {fact.evidence[0] ? (
+                  <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+                    <div className="mb-1 font-semibold text-slate-900">{fact.evidence[0].channelName}</div>
+                    <div>{fact.evidence[0].snippet}</div>
+                    {parseLinksJson(fact.evidence[0].linksJson).length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {parseLinksJson(fact.evidence[0].linksJson).map((link, index) => (
+                          <a
+                            key={link.id || `${link.url}-${index}`}
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-sky-800 hover:text-sky-950"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            原文 {index + 1}
+                          </a>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </article>
+            ))}
+          </div>
+        )}
       </section>
 
       <div className="mt-5 flex flex-col gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">

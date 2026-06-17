@@ -1,4 +1,4 @@
-import { callLLM, type LLMMessage } from "@/lib/llm";
+import { callLLM, type CallLLMOptions, type LLMMessage } from "@/lib/llm";
 import { logInfo, logWarn } from "@/lib/server-log";
 
 export interface SummaryChunk {
@@ -59,6 +59,7 @@ export async function runMapReduceSummary(input: {
   chunkPrompt: string;
   mergePrompt: string;
   blocks: string[];
+  llmOverrides?: Partial<CallLLMOptions>;
   chunkMaxChars?: number;
   maxChunkTokens?: number;
   maxMergeTokens?: number;
@@ -111,6 +112,7 @@ export async function runMapReduceSummary(input: {
       },
     ];
     const result = await callLLM({
+      ...(input.llmOverrides ?? {}),
       messages,
       temperature: input.temperature ?? 0.25,
       maxTokens: input.maxChunkTokens ?? 1800,
@@ -186,6 +188,7 @@ export async function runMapReduceSummary(input: {
   }
 
   const merge = await callLLM({
+    ...(input.llmOverrides ?? {}),
     messages: [
       { role: "system", content: input.systemPrompt },
       {

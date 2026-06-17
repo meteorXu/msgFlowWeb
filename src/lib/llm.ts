@@ -38,6 +38,10 @@ export interface CallLLMOptions {
   endpoint?: string;
   apiKey?: string;
   provider?: LLMProvider;
+  fallbackModel?: string;
+  fallbackEndpoint?: string;
+  fallbackApiKey?: string;
+  fallbackProvider?: LLMProvider;
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
@@ -150,7 +154,7 @@ function resolvePrimaryConfig(opts: CallLLMOptions): ResolvedProviderConfig {
 }
 
 function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | null {
-  const envProvider = envStr("LLM_FALLBACK_PROVIDER")?.toLowerCase();
+  const envProvider = (opts.fallbackProvider ?? envStr("LLM_FALLBACK_PROVIDER")?.toLowerCase()) || null;
   // No fallback if explicitly disabled
   if (envProvider === "none" || envProvider === "off") return null;
 
@@ -159,9 +163,9 @@ function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | n
   if (provider === "minimax") {
     return {
       provider,
-      endpoint: normalizeFallbackEndpoint(envStr("LLM_FALLBACK_ENDPOINT")),
-      model: envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_FALLBACK_MODEL,
-      apiKey: envStr("LLM_FALLBACK_API_KEY")
+      endpoint: normalizeFallbackEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT")),
+      model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_FALLBACK_MODEL,
+      apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY")
         ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY"])
         ?? "",
     };
@@ -170,18 +174,18 @@ function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | n
   if (provider === "anthropic") {
     return {
       provider,
-      endpoint: normalizeFallbackEndpoint(envStr("LLM_FALLBACK_ENDPOINT")),
-      model: envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
-      apiKey: envStr("LLM_FALLBACK_API_KEY") ?? "",
+      endpoint: normalizeFallbackEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT")),
+      model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
+      apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY") ?? "",
     };
   }
 
   // openai
   return {
     provider: "openai",
-    endpoint: normalizeFallbackEndpoint(envStr("LLM_FALLBACK_ENDPOINT")),
-    model: envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
-    apiKey: envStr("LLM_FALLBACK_API_KEY") ?? envStr("OPENAI_API_KEY") ?? "",
+    endpoint: normalizeFallbackEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT")),
+    model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
+    apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY") ?? envStr("OPENAI_API_KEY") ?? "",
   };
 }
 

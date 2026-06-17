@@ -1,10 +1,10 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import Link from "next/link";
+import { ArrowRight, BadgePercent, BookOpenText, Radio, ShieldCheck, Waves } from "lucide-react";
+import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { ArrowRight, BadgePercent, BookOpenText, Radio, Sparkles, Waves } from "lucide-react";
-import { Brand } from "@/components/brand";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/site-metadata";
 
 const homeJsonLd = {
@@ -24,9 +24,7 @@ const homeJsonLd = {
       url: SITE_URL,
       name: SITE_TITLE,
       inLanguage: "zh-CN",
-      publisher: {
-        "@id": `${SITE_URL}/#organization`,
-      },
+      publisher: { "@id": `${SITE_URL}/#organization` },
     },
     {
       "@type": "SoftwareApplication",
@@ -40,39 +38,8 @@ const homeJsonLd = {
         "@type": "Offer",
         price: "0",
         priceCurrency: "CNY",
-        description: "注册后可访问公开频道和限免盘前早知道，部分智库内容需要订阅或管理员开通。",
+        description: "注册后可访问公开频道、盘前早知道和部分研究入口。",
       },
-    },
-    {
-      "@type": "FAQPage",
-      "@id": `${SITE_URL}/#faq`,
-      inLanguage: "zh-CN",
-      mainEntity: [
-        {
-          "@type": "Question",
-          name: "鲸流 MsgFlow 提供什么类型的金融情报？",
-          acceptedAnswer: {
-            "@type": "Answer",
-            text: "鲸流 MsgFlow 聚合A股盘前策略、卖方研报、产业链异动、机构调研、短线情绪温度和频道消息流，用于盘前准备、个股研究和主题复盘。",
-          },
-        },
-        {
-          "@type": "Question",
-          name: "盘前早知道覆盖哪些内容？",
-          acceptedAnswer: {
-            "@type": "Answer",
-            text: "盘前早知道聚合隔夜大V策略、题材催化、开盘风险、OCR图片文字和链接资料，形成开盘前可追踪的策略摘要。",
-          },
-        },
-        {
-          "@type": "Question",
-          name: "今日智库聚合如何更新？",
-          acceptedAnswer: {
-            "@type": "Answer",
-            text: "今日智库聚合面向机构信息、机构小密圈、嗅嗅挖金、黑火信息差等研究频道，按过去24小时滚动汇总卖方研报、事件点评和产业链线索。",
-          },
-        },
-      ],
     },
   ],
 };
@@ -106,35 +73,46 @@ export default async function HomePage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
-        <div className="mb-20 text-center">
+      <main className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <section className="mb-16 text-center">
           <Brand size="xl" showSlogan className="mb-6 items-center" />
           <p className="mb-2 font-display text-2xl italic text-sky-800 md:text-3xl">
             "The first to feel the tide."
           </p>
-          <p className="mx-auto mb-10 max-w-2xl text-base text-ink-soft md:text-lg">
-            捕捉资金流向、卖方研报、产业链异动和事件催化，<br />
-            把碎片化市场噪音压缩成可跟踪、可复盘、可执行的交易情报。
+          <h1 className="mx-auto max-w-4xl text-4xl font-semibold tracking-tight text-gray-950 md:text-6xl">
+            盘前情报、个股事实账本和盘后验证链
+          </h1>
+          <p className="mx-auto mt-5 max-w-2xl text-base leading-8 text-ink-soft md:text-lg">
+            聚合一线信源、卖方研报、产业链异动和事件催化，把碎片市场噪音压缩成可追踪、可验证、可复盘的交易研究底稿。
           </p>
-          <Link href="/register">
-            <Button size="lg" className="h-12 bg-sky-900 px-10 text-lg hover:bg-sky-950">
-              开始接入情报流 · Join the Pod
-            </Button>
-          </Link>
+          <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+            <Link href="/register">
+              <Button size="lg" className="h-12 bg-sky-900 px-10 text-lg hover:bg-sky-950">
+                开始接入情报流
+              </Button>
+            </Link>
+            <Link href="/research-intelligence">
+              <Button size="lg" variant="outline" className="h-12 px-8">
+                查看个股情报档案
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </Link>
+          </div>
+
           <Link
             href="/register?next=%2Fbrief%2Ftoday"
-            className="mx-auto mt-5 flex max-w-xl items-center justify-between gap-3 rounded-xl border border-amber-300 bg-white px-4 py-3 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-md"
+            className="mx-auto mt-5 flex max-w-xl items-center justify-between gap-3 rounded-lg border border-amber-300 bg-white px-4 py-3 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-md"
           >
             <span className="flex min-w-0 items-center gap-3">
-              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-amber-100 text-amber-700">
                 <BadgePercent className="h-5 w-5" />
               </span>
               <span className="min-w-0">
-                <span className="mb-1 inline-flex rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-white">
+                <span className="mb-1 inline-flex rounded bg-red-600 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-white">
                   限时免费
                 </span>
                 <span className="block truncate text-sm font-semibold text-gray-950">
-                  盘前早知道：隔夜大V策略、题材催化与开盘风险清单
+                  盘前早知道：隔夜观点、题材催化、开盘风险与待验证清单
                 </span>
               </span>
             </span>
@@ -143,43 +121,63 @@ export default async function HomePage() {
               <ArrowRight className="h-4 w-4" />
             </span>
           </Link>
-        </div>
+        </section>
 
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+        <section className="grid grid-cols-1 gap-6 md:grid-cols-3">
           <Link href="/live-market-feed" className="block">
-          <Card className="h-full p-6 text-center transition-all hover:-translate-y-0.5 hover:border-sky-200 hover:shadow-md">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-sky-100">
-              <Radio className="h-6 w-6 text-sky-700" />
-            </div>
-            <h3 className="mb-2 font-semibold text-gray-900">一线信源实时接入</h3>
-            <p className="text-sm leading-6 text-gray-600">
-              覆盖私募投研、活跃交易席位、大V复盘和机构小圈，缩短从信号出现到交易验证的路径。
-            </p>
-          </Card>
+            <Card className="h-full rounded-lg p-6 text-center transition-all hover:-translate-y-0.5 hover:border-sky-200 hover:shadow-md">
+              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-md bg-sky-100">
+                <Radio className="h-6 w-6 text-sky-700" />
+              </div>
+              <h2 className="mb-2 font-semibold text-gray-900">一线信源实时接入</h2>
+              <p className="text-sm leading-6 text-gray-600">
+                覆盖交易席位、研究频道和事件源，从信号出现开始保留来源和时间线。
+              </p>
+            </Card>
           </Link>
           <Link href="/premarket-brief" className="block">
-          <Card className="h-full p-6 text-center transition-all hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-md">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-100">
-              <Waves className="h-6 w-6 text-emerald-600" />
-            </div>
-            <h3 className="mb-2 font-semibold text-gray-900">盘前策略与情绪温度</h3>
-            <p className="text-sm leading-6 text-gray-600">
-              跟踪隔夜观点、明日思路、题材催化和短线风险偏好，识别开盘前的分歧与情绪拐点。
-            </p>
-          </Card>
+            <Card className="h-full rounded-lg p-6 text-center transition-all hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-md">
+              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-md bg-emerald-100">
+                <Waves className="h-6 w-6 text-emerald-600" />
+              </div>
+              <h2 className="mb-2 font-semibold text-gray-900">盘前策略与待验证清单</h2>
+              <p className="text-sm leading-6 text-gray-600">
+                把隔夜观点压缩成开盘前简报，并保留盘后要核对的假设和风险点。
+              </p>
+            </Card>
           </Link>
           <Link href="/research-intelligence" className="block">
-          <Card className="h-full p-6 text-center transition-all hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-md">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-amber-100">
-              <BookOpenText className="h-6 w-6 text-amber-700" />
-            </div>
-            <h3 className="mb-2 font-semibold text-gray-900">24h 智库研究中枢</h3>
-            <p className="text-sm leading-6 text-gray-600">
-              聚合卖方研报、深度事件点评和产业链线索，沉淀每日主线、分歧、催化与风险敞口。
-            </p>
-          </Card>
+            <Card className="h-full rounded-lg p-6 text-center transition-all hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-md">
+              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-md bg-amber-100">
+                <BookOpenText className="h-6 w-6 text-amber-700" />
+              </div>
+              <h2 className="mb-2 font-semibold text-gray-900">个股情报档案</h2>
+              <p className="text-sm leading-6 text-gray-600">
+                将催化、业绩、机构观点、风险和反证沉淀成可追溯的事实账本。
+              </p>
+            </Card>
           </Link>
-        </div>
+        </section>
+
+        <section className="mt-10 rounded-lg border border-gray-200 bg-white p-5">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div>
+              <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-gray-950">
+                <ShieldCheck className="h-4 w-4 text-sky-800" />
+                研究闭环
+              </div>
+              <p className="text-sm leading-6 text-gray-600">
+                从盘前假设、盘中观察到盘后验证，MsgFlow 现在更像交易研究操作台，而不是消息列表。
+              </p>
+            </div>
+            <Link href="/register?next=%2Fresearch">
+              <Button variant="outline" className="h-9">
+                进入研究台
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </Link>
+          </div>
+        </section>
       </main>
     </div>
   );

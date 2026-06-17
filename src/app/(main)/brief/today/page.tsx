@@ -16,6 +16,7 @@ import SaveImageButton from "./save-image-button";
 import { wechatFormat } from "@/lib/wechat-format";
 import { BriefRenderer } from "@/components/brief-renderer";
 import { WatermarkOverlay } from "@/components/watermark-overlay";
+import { Badge } from "@/components/ui/badge";
 
 export const dynamic = "force-dynamic";
 
@@ -69,6 +70,7 @@ export default async function BriefTodayPage() {
 
   const wechatText = wechatFormat(brief.content);
   const generatedAt = formatGeneratedAt(brief.generatedAt);
+  const validationChecklist = brief.validationChecklist ?? [];
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
@@ -122,6 +124,34 @@ export default async function BriefTodayPage() {
           />
         </div>
       </div>
+
+      {validationChecklist.length > 0 ? (
+        <section className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.22em] text-amber-700">Validation Queue</p>
+              <h2 className="mt-1 text-xl font-semibold tracking-tight text-gray-950">盘后待验证清单</h2>
+            </div>
+            <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800">
+              {validationChecklist.length} 条
+            </Badge>
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {validationChecklist.map((item) => (
+              <article key={item.id} className="rounded-md border border-gray-200 bg-gray-50/70 p-4">
+                <div className="mb-2 flex items-center justify-between gap-3">
+                  <div className="text-sm font-semibold text-gray-950">{item.label}</div>
+                  <Badge variant="outline" className="border-gray-200 bg-white text-gray-600">
+                    {item.horizon === "intraday" ? "盘中" : item.horizon === "1d" ? "1日" : "3日"}
+                  </Badge>
+                </div>
+                <p className="text-sm leading-6 text-gray-700">{item.thesis}</p>
+                <p className="mt-2 text-xs leading-5 text-gray-500">{item.evidenceHint}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       <article id="brief-capture" className="relative overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
         <WatermarkOverlay
