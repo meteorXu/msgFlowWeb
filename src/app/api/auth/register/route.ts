@@ -285,7 +285,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // NOTE: Invite rewards (inviter +50, invitee +20) are NO LONGER paid here.
+    // NOTE: Invite rewards (inviter +10, invitee +10) are NO LONGER paid here.
     // They are claimed on the invitee's first successful login, gated by:
     //   - email verified
     //   - account age >= MIN_ACCOUNT_AGE_MS

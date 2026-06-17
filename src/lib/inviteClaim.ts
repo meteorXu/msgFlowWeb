@@ -4,8 +4,8 @@ import { prisma } from "@/lib/db";
 const MIN_ACCOUNT_AGE_MS = 5 * 60 * 1000;
 // Per-inviter rate cap: max successful invite rewards paid in a 24h window.
 const INVITE_DAILY_LIMIT = 5;
-const INVITER_REWARD = 50;
-const INVITEE_REWARD = 20;
+const INVITER_REWARD = 10;
+const INVITEE_REWARD = 10;
 
 export interface InviteClaimResult {
   claimed: boolean;

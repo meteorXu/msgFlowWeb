@@ -28,8 +28,8 @@ function formatInvitedAt(d: Date) {
 }
 
 const REWARDS = [
-  { label: "你 +50 积分", icon: "★", tone: "from-sky-50 to-white" },
-  { label: "好友 +50 积分", icon: "✦", tone: "from-indigo-50 to-white" },
+  { label: "你 +10 积分", icon: "★", tone: "from-sky-50 to-white" },
+  { label: "好友 +10 积分", icon: "✦", tone: "from-indigo-50 to-white" },
   { label: "终身有效", icon: "∞", tone: "from-amber-50 to-white" },
 ];
 
@@ -51,7 +51,7 @@ export default async function InvitePage() {
 
   const inviteCode = user?.inviteCode ?? "";
   const inviteLink = `${process.env.NEXTAUTH_URL || "http://localhost:3000"}/register?code=${inviteCode}`;
-  const earnedPoints = invitations.length * 50;
+  const earnedPoints = invitations.length * 10;
 
   return (
     <div className="w-full space-y-6 sm:space-y-8">
@@ -208,7 +208,7 @@ export default async function InvitePage() {
           <Step
             num={3}
             title="积分自动到账"
-            desc={<>你和好友各得 <span className="text-sky-700 font-semibold">+50 积分</span>，可用于订阅频道</>}
+            desc={<>你和好友各得 <span className="text-sky-700 font-semibold">+10 积分</span>，可用于订阅频道</>}
           />
         </ol>
       </Card>
@@ -256,7 +256,7 @@ export default async function InvitePage() {
                   </p>
                 </div>
                 <span className="text-xs font-medium text-emerald-600 bg-emerald-50 border border-emerald-100 px-2 py-1 rounded-full whitespace-nowrap">
-                  +50
+                  +10
                 </span>
               </li>
             ))}

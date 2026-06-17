@@ -285,7 +285,7 @@ function RegisterForm() {
           <Sparkles className="mt-0.5 h-4 w-4 flex-shrink-0" />
           <span className="min-w-0">
             新用户注册即送 <strong className="whitespace-nowrap">50 积分</strong>，邀请好友再获{" "}
-            <strong className="whitespace-nowrap">50 积分</strong>！
+            <strong className="whitespace-nowrap">10 积分</strong>！
           </span>
         </p>
       </div>
