@@ -306,9 +306,9 @@ export default function RegisterPage() {
       <div className="w-full max-w-md">
         {/* Logo */}
         <div className="text-center mb-8">
-          <Link href="/" className="inline-flex justify-center">
+          <div className="flex justify-center">
             <Brand size="lg" />
-          </Link>
+          </div>
         </div>
 
         <Suspense fallback={<div className="animate-pulse h-96 bg-gray-100 rounded-lg" />}>

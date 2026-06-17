@@ -13,6 +13,7 @@ export const BRIEF_SYSTEM_PROMPT = `你是“海鲸”的早盘 AI 助手。海�
 - 按频道覆盖总结，不设固定条数；只要该频道在材料中有消息，就尽量给出该频道对即将到来的交易日的看法、计划、观察重点或当前判断
 - 每条必须标注来源频道名；不要因为频道较小、消息较少或排序靠后而省略
 - 如果某频道没有明确“明日思路”，也要基于其消息总结可用的当前判断；只有完全无信息量的闲聊才可省略
+- 与盘前交易主题无关的内容一律不要收录：如社交平台自动转发(“发布了新作品/视频，快来看看”)、纯图片占位、群成员寒暄、广告引流等；若某频道在本窗口只有这类内容，则直接跳过该频道，不要为其硬凑一条
 - 不要逐字复制长段原消息
 
 ### ## 板块风向
@@ -104,30 +105,31 @@ function findKeywordParagraph(content: string, keywords: string[]): string {
 function extractFocus(message: BriefMessage): string {
   const channelName = message.channelName;
   const searchable = appendUniqueOcrText(message.content, message.ocrTexts);
+  // "操作思路" 为通用段落关键词,适用于所有频道总结(不限大师兄)。
   if (channelName.includes("大成路")) {
     return clip(
-      findAfterKeyword(searchable, ["明日思路"]) || findKeywordParagraph(searchable, ["盘前"]),
+      findAfterKeyword(searchable, ["明日思路", "操作思路"]) || findKeywordParagraph(searchable, ["盘前", "操作思路"]),
       FOCUS_PARAGRAPH_LIMIT,
     );
   }
   if (channelName.includes("小猎豹")) {
-    return clip(findKeywordParagraph(searchable, ["明天"]), FOCUS_PARAGRAPH_LIMIT);
+    return clip(findKeywordParagraph(searchable, ["明天", "操作思路"]), FOCUS_PARAGRAPH_LIMIT);
   }
   if (channelName.includes("花月痕")) {
-    return clip(findKeywordParagraph(searchable, ["计划"]), FOCUS_PARAGRAPH_LIMIT);
+    return clip(findKeywordParagraph(searchable, ["计划", "操作思路"]), FOCUS_PARAGRAPH_LIMIT);
   }
   if (channelName.includes("复盘哥")) {
-    return clip(findAfterKeyword(searchable, ["明日思路"]), FOCUS_LIMIT);
+    return clip(findAfterKeyword(searchable, ["明日思路", "操作思路"]), FOCUS_LIMIT);
   }
   if (channelName.includes("大师兄")) {
     return clip(
-      findAfterKeyword(searchable, ["盘前思路"]) || findKeywordParagraph(searchable, ["盘前"]),
+      findAfterKeyword(searchable, ["盘前思路", "操作思路"]) || findKeywordParagraph(searchable, ["盘前", "操作思路"]),
       FOCUS_PARAGRAPH_LIMIT,
     );
   }
   return clip(
-    findAfterKeyword(searchable, ["盘前思路", "明日思路", "今日思路", "明日计划", "今日计划"]) ||
-      findKeywordParagraph(searchable, ["盘前", "明天", "计划"]),
+    findAfterKeyword(searchable, ["盘前思路", "操作思路", "明日思路", "今日思路", "明日计划", "今日计划"]) ||
+      findKeywordParagraph(searchable, ["盘前", "明天", "计划", "操作思路"]),
     FOCUS_LIMIT,
   );
 }

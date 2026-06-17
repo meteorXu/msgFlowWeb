@@ -6,7 +6,10 @@ import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normali
 
 const PROMO_PATTERNS = [
   /(?:加|添加|联系)\s*(?:微信|vx|v信)\s*[：:]?\s*[A-Za-z0-9_-]{4,}/gi,
-  /\bprp\d{4,}\b/gi,
+  /prp\d*/gi,                       // prp / prp78 / prp787 / prp7878(引流号,从严)
+  /[小植]{0,2}物微信\s*[：:]?/g,      // 小植物微信 / 植物微信 / 物微信(OCR 识花变体)
+  /微信\s*[：:][A-Za-z0-9]*/g,        // 微信:<紧邻号>(不吃冒号前内容/空格后正文)
+  /(?:vx|v信)\s*[：:]/gi,             // VX: / v信:
   /防断更\s*\\?\+?\s*(?:微信|小植物VX)/gi,
   /\b(?:522513733|1980845116)\b/g,
 ];

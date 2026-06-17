@@ -154,9 +154,9 @@ export default function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-gray-50 p-4">
       <div className="w-full max-w-md">
         <div className="mb-8 text-center">
-          <Link href="/" className="inline-flex justify-center">
+          <div className="flex justify-center">
             <Brand size="lg" />
-          </Link>
+          </div>
         </div>
 
         <Suspense fallback={<div className="h-96 animate-pulse rounded-lg bg-gray-100" />}>

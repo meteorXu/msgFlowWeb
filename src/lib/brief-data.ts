@@ -18,6 +18,7 @@
 
 import { inflateRawSync } from "node:zlib";
 import { prisma } from "@/lib/db";
+import { appendUniqueOcrText } from "@/lib/text-normalize";
 
 /**
  * 早盘简报排除频道(按 channel.name 精确匹配)。
@@ -25,6 +26,45 @@ import { prisma } from "@/lib/db";
  * 想再加:在数组里 append,部署后下次 cron 生效。
  */
 export const EXCLUDED_BRIEF_CHANNELS = ["黑火信息差", "嗅嗅挖金", "坦途宏观"] as const;
+
+/**
+ * 消息级噪音过滤:剔除与盘前主题无关、无信息量的消息，避免被写进《盘前早知道》。
+ * 例如 B 站等自动转发("我发布了新作品，快来看看！")、纯占位("[图片]；【群友】")。
+ * 注意:带链接素材(docx / 有道云已抓取正文)的消息一律保留——保护大V合集 docx 直出路径。
+ * 想再加规则:往 NOISE_PHRASES 里 append，部署后下次 cron 生效。
+ */
+const NOISE_PHRASES = [
+  "我发布了新作品",
+  "我发布了新视频",
+  "我发布了新专栏",
+  "我上传了",
+  "投稿了",
+  "快来看看",
+];
+// 纯占位 token 与任意【…】标签(频道名/群友/系统消息等)，不计入有效内容；
+// 真实内容通常在括号之外，剥离后若仍有文字则保留，故不会误删带正文的消息。
+const NOISE_PLACEHOLDER_RE = /\[图片\]|\[视频\]|【[^】]*】/g;
+// 标点/分隔/空白，用于判断剥离后是否还剩实质文字。
+const NOISE_SEPARATOR_RE = /[；;，,、。.!！?？·•|\-—~\s]+/g;
+// 入群/退群系统通知(名字可变),如"欢迎 X Parents 加入本群"、"X 退出了群聊"——非有效信息。
+const NOISE_MEMBERSHIP_RE = /欢迎[\s\S]{0,40}?加入(本群|群聊|本群聊|群)|[^；;。\n]{1,30}?(?:退出了?|被移出)(本群|群聊|群)/g;
+
+function isNoiseMessage(m: BriefMessage): boolean {
+  // 有 docx 链接，或有已成功抓取正文的链接 → 一定保留（携带素材，且保护大V合集 docx）。
+  const hasMaterialLink = m.links.some(
+    (l) => l.urlType === "docx" || (l.fetchStatus === "success" && Boolean(l.extractedText?.trim())),
+  );
+  if (hasMaterialLink) return false;
+
+  const text = appendUniqueOcrText(m.content, m.ocrTexts);
+  // 先剥占位 token，再剥已知自动转发短语，最后剥分隔符——若无实质文字残留则判为噪音。
+  let remainder = text.replace(NOISE_PLACEHOLDER_RE, "");
+  remainder = remainder.replace(NOISE_MEMBERSHIP_RE, "");
+  for (const phrase of NOISE_PHRASES) remainder = remainder.split(phrase).join("");
+  remainder = remainder.replace(NOISE_SEPARATOR_RE, "").trim();
+  // 仅当剥离已知噪音后毫无实质文字残留时才判为噪音，避免误删短的真实信号。
+  return remainder.length === 0;
+}
 
 export interface BriefWindow {
   startIso: string; // 前一交易日 18:00
@@ -574,21 +614,28 @@ export async function gatherBriefData(
   const includeIds = regularChannels.map((c) => c.id);
   const bigVIds = bigVChannels.map((c) => c.id);
 
-  const messages = includeIds.length
+  const messages = (includeIds.length
     ? await fetchMessagesWithLinks(includeIds, window.startIso, window.endIso)
-    : [];
+    : []
+  ).filter((m) => !isNoiseMessage(m));
   const bigVStartIso = new Date(
     new Date(window.startIso).getTime() - BIGV_WINDOW_EXTRA_HOURS * 3_600_000,
   ).toISOString();
-  const bigVMessages = bigVIds.length
+  const bigVMessages = (bigVIds.length
     ? await fetchMessagesWithLinks(bigVIds, bigVStartIso, window.endIso)
-    : [];
+    : []
+  ).filter((m) => !isNoiseMessage(m));
+
+  // source 只统计过滤后实际有材料的频道，避免 LLM 去覆盖一个只剩噪音的频道。
+  const presentNames = Array.from(
+    new Set([...messages, ...bigVMessages].map((m) => m.channelName)),
+  );
 
   return {
     window,
     source: {
-      channelCount: includeChannels.length,
-      channelNames: includeChannels.map((c) => c.name),
+      channelCount: presentNames.length,
+      channelNames: presentNames,
       messageCount: messages.length + bigVMessages.length,
       excludedChannelNames: excludedHits,
     },
