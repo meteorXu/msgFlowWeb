@@ -17,8 +17,9 @@
  */
 
 import { prisma } from "@/lib/db";
-import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { hydrateLinks } from "@/lib/brief-link-hydration";
+import { isNoiseMessage } from "@/lib/brief-noise";
+import { beijingNow, computeBriefWindow, toBeijingWallClock } from "@/lib/brief-window";
 import type {
   BriefData,
   BriefLink,
@@ -26,7 +27,6 @@ import type {
   BriefSourceInfo,
   BriefTemperature,
   BriefTopPath,
-  BriefWindow,
   BriefWordCloud,
 } from "@/lib/brief-types";
 
@@ -36,103 +36,6 @@ import type {
  * 想再加:在数组里 append,部署后下次 cron 生效。
  */
 export const EXCLUDED_BRIEF_CHANNELS = ["黑火信息差", "嗅嗅挖金", "坦途宏观"] as const;
-
-/**
- * 消息级噪音过滤:剔除与盘前主题无关、无信息量的消息，避免被写进《盘前早知道》。
- * 例如 B 站等自动转发("我发布了新作品，快来看看！")、纯占位("[图片]；【群友】")。
- * 注意:带链接素材(docx / 有道云已抓取正文)的消息一律保留——保护大V合集 docx 直出路径。
- * 想再加规则:往 NOISE_PHRASES 里 append，部署后下次 cron 生效。
- */
-const NOISE_PHRASES = [
-  "我发布了新作品",
-  "我发布了新视频",
-  "我发布了新专栏",
-  "我上传了",
-  "投稿了",
-  "快来看看",
-];
-// 纯占位 token 与任意【…】标签(频道名/群友/系统消息等)，不计入有效内容；
-// 真实内容通常在括号之外，剥离后若仍有文字则保留，故不会误删带正文的消息。
-const NOISE_PLACEHOLDER_RE = /\[图片\]|\[视频\]|【[^】]*】/g;
-// 标点/分隔/空白，用于判断剥离后是否还剩实质文字。
-const NOISE_SEPARATOR_RE = /[；;，,、。.!！?？·•|\-—~\s]+/g;
-// 入群/退群系统通知(名字可变),如"欢迎 X Parents 加入本群"、"X 退出了群聊"——非有效信息。
-const NOISE_MEMBERSHIP_RE = /欢迎[\s\S]{0,40}?加入(本群|群聊|本群聊|群)|[^；;。\n]{1,30}?(?:退出了?|被移出)(本群|群聊|群)/g;
-
-function isNoiseMessage(m: BriefMessage): boolean {
-  // 有 docx 链接，或有已成功抓取正文的链接 → 一定保留（携带素材，且保护大V合集 docx）。
-  const hasMaterialLink = m.links.some(
-    (l) => l.urlType === "docx" || (l.fetchStatus === "success" && Boolean(l.extractedText?.trim())),
-  );
-  if (hasMaterialLink) return false;
-
-  const text = appendUniqueOcrText(m.content, m.ocrTexts);
-  // 先剥占位 token，再剥已知自动转发短语，最后剥分隔符——若无实质文字残留则判为噪音。
-  let remainder = text.replace(NOISE_PLACEHOLDER_RE, "");
-  remainder = remainder.replace(NOISE_MEMBERSHIP_RE, "");
-  for (const phrase of NOISE_PHRASES) remainder = remainder.split(phrase).join("");
-  remainder = remainder.replace(NOISE_SEPARATOR_RE, "").trim();
-  // 仅当剥离已知噪音后毫无实质文字残留时才判为噪音，避免误删短的真实信号。
-  return remainder.length === 0;
-}
-
-// -------- 时间窗 --------
-
-const BRIEF_START_HOUR = 18;
-const BRIEF_END_HOUR = 9;
-const BRIEF_END_MINUTE = 0;
-
-function beijingNow(): Date {
-  // server 用真实时间戳,业务用固定 UTC+8 wall clock 解释,不依赖运行时本地时区。
-  return new Date();
-}
-
-function toBeijingWallClock(date: Date): Date {
-  return new Date(date.getTime() + 8 * 3_600_000);
-}
-
-function formatBeijingWallClock(dt: Date): string {
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")} ${String(dt.getUTCHours()).padStart(2, "0")}:${String(dt.getUTCMinutes()).padStart(2, "0")}`;
-}
-
-function previousWeekdayOffset(day: number): number {
-  // UTC day: 0 Sunday, 1 Monday ... 6 Saturday.
-  if (day === 1) return 3;
-  if (day === 0) return 2;
-  return 1;
-}
-
-export function computeBriefWindow(
-  now: Date = beijingNow(),
-  opts: { endAt?: Date } = {},
-): BriefWindow {
-  // 用 UTC+8 解释"前一交易日 18:00 / 今天 09:00"。
-  // 手动生成时,endAt = 点击时刻,数据窗变为 [前一交易日 18:00, 点击时刻)。
-  // 这里按工作日处理交易日; 法定节假日休市可后续接入交易日历表。
-  const bj = toBeijingWallClock(now);
-
-  const y = bj.getUTCFullYear();
-  const m = bj.getUTCMonth();
-  const d = bj.getUTCDate();
-
-  // 前一交易日 18:00 (Asia/Shanghai)
-  const start = new Date(Date.UTC(y, m, d - previousWeekdayOffset(bj.getUTCDay()), BRIEF_START_HOUR, 0, 0));
-  // 今天 09:00 (Asia/Shanghai),或手动点击时刻
-  const scheduledEnd = new Date(Date.UTC(y, m, d, BRIEF_END_HOUR, BRIEF_END_MINUTE, 0));
-  const currentEnd = toBeijingWallClock(opts.endAt ?? now);
-  const end = currentEnd.getTime() < scheduledEnd.getTime() ? currentEnd : scheduledEnd;
-
-  // 重新转回 UTC ISO(用真实时间戳)
-  const startIso = new Date(start.getTime() - 8 * 3_600_000).toISOString();
-  const endIso = new Date(end.getTime() - 8 * 3_600_000).toISOString();
-
-  return {
-    startIso,
-    endIso,
-    startLabel: formatBeijingWallClock(start),
-    endLabel: formatBeijingWallClock(end),
-  };
-}
 
 // -------- 单条消息 + 它的 links --------
 
