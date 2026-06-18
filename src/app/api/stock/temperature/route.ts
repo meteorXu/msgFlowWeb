@@ -41,16 +41,6 @@ interface PreviousLimitUpStats {
   limitUpAgain: number;
 }
 
-function isTradingHours(now: Date = new Date()): boolean {
-  const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
-  const beijing = new Date(utc + 8 * 3_600_000);
-  const day = beijing.getUTCDay();
-  if (day === 0 || day === 6) return false;
-  const minutes = beijing.getUTCHours() * 60 + beijing.getUTCMinutes();
-  return (minutes >= 9 * 60 + 30 && minutes <= 11 * 60 + 30) ||
-         (minutes >= 13 * 60 && minutes <= 15 * 60);
-}
-
 function isST(name: string): boolean {
   const normalized = name.toUpperCase();
   return normalized.includes("ST") || name.includes("退");
@@ -347,6 +337,30 @@ function parseStored(value: string): Record<string, any> {
   }
 }
 
+function isLegacySnapshot(stored: Record<string, any> | null): boolean {
+  return Boolean(
+    stored &&
+    (
+      typeof stored.marketMedian === "undefined" ||
+      typeof stored.averageChangePercent === "undefined" ||
+      typeof stored.strongUpCount === "undefined" ||
+      typeof stored.shortTermScore === "undefined" ||
+      typeof stored.snapshotDate === "undefined"
+    ),
+  );
+}
+
+function cachedTemperatureResponse(stored: Record<string, any>, sMaxage: number, staleWhileRevalidate: number) {
+  return NextResponse.json(
+    { ...stored, timestamp: stored.updatedAt, cached: true },
+    {
+      headers: {
+        "Cache-Control": `public, s-maxage=${sMaxage}, stale-while-revalidate=${staleWhileRevalidate}`,
+      },
+    },
+  );
+}
+
 export async function GET() {
   try {
     const cached = await prisma.systemSettings.findUnique({
@@ -358,59 +372,29 @@ export async function GET() {
     const storedUpdatedAt = stored?.updatedAt ? new Date(stored.updatedAt).getTime() : 0;
     const ageMs = storedUpdatedAt ? now - storedUpdatedAt : Infinity;
     const isStale = ageMs > STALE_THRESHOLD_MS;
-    const isLegacySnapshot = Boolean(
-      stored &&
-      (
-        typeof stored.marketMedian === "undefined" ||
-        typeof stored.averageChangePercent === "undefined" ||
-        typeof stored.strongUpCount === "undefined" ||
-        typeof stored.shortTermScore === "undefined" ||
-        typeof stored.snapshotDate === "undefined"
-      ),
-    );
+    const legacySnapshot = isLegacySnapshot(stored);
     const canFetch = now - lastFetchAttempt > FETCH_DEDUP_MS;
 
-    if ((isStale || isLegacySnapshot) && canFetch) {
+    if ((isStale || legacySnapshot) && canFetch) {
       lastFetchAttempt = now;
-      if (isLegacySnapshot) {
+      if (legacySnapshot) {
         const refreshed = await fetchAndStoreFromSina();
         if (refreshed) {
           const next = await prisma.systemSettings.findUnique({ where: { key: "stock_temperature" } });
           const nextStored = next ? parseStored(next.value) : null;
           if (nextStored) {
-            return NextResponse.json(
-              { ...nextStored, timestamp: nextStored.updatedAt, cached: true },
-              {
-                headers: {
-                  "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
-                },
-              },
-            );
+            return cachedTemperatureResponse(nextStored, 30, 60);
           }
         }
       }
       if (cached && stored) {
         void fetchAndStoreFromSina();
-        return NextResponse.json(
-          { ...stored, timestamp: stored.updatedAt, cached: true },
-          {
-            headers: {
-              "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
-            },
-          }
-        );
+        return cachedTemperatureResponse(stored, 30, 60);
       }
     }
 
     if (cached && stored) {
-      return NextResponse.json(
-        { ...stored, timestamp: stored.updatedAt, cached: true },
-        {
-          headers: {
-            "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
-          },
-        }
-      );
+      return cachedTemperatureResponse(stored, 60, 300);
     }
 
     if (canFetch) {
