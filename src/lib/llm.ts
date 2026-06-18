@@ -7,76 +7,14 @@
  *
  * Baidu/Qianfan coding endpoints are explicitly blocked at runtime.
  */
-import { prisma } from "@/lib/db";
 import { assertAllowedEndpoint, DEFAULT_PRIMARY_MODEL, DEFAULT_PRIMARY_PROVIDER, DEFAULT_TIMEOUT_MS, resolveFallbackConfig, resolvePrimaryConfig } from "@/lib/llm-config";
+import { shouldFallback } from "@/lib/llm-fallback";
 import { buildAnthropicBody, buildMinimaxBody, buildOpenAIResponsesBody, isResponsesEndpoint, minimaxBusinessError, parseAnthropicResponse, parseMinimaxResponse, parseOpenAIResponse } from "@/lib/llm-protocol";
 import { logError, logInfo, logWarn, requestId } from "@/lib/server-log";
+import { estimateCost, recordUsage } from "@/lib/llm-usage";
 import type { CallLLMOptions, LLMProvider, LLMResult, ResolvedProviderConfig } from "@/lib/llm-types";
 
 export type { CallLLMOptions, LLMError, LLMMessage, LLMProvider, LLMResult, LLMSuccess } from "@/lib/llm-types";
-
-// ---- cost estimation ----
-
-function estimateCost(provider: LLMProvider, inputTokens: number, outputTokens: number): number {
-  if (provider === "minimax") {
-    const inputPer1K = 0.001;
-    const outputPer1K = 0.008;
-    return (inputTokens / 1000) * inputPer1K + (outputTokens / 1000) * outputPer1K;
-  }
-  return 0;
-}
-
-// ---- usage recording ----
-
-async function recordUsage(
-  model: string,
-  inputTokens: number,
-  outputTokens: number,
-  cost: number,
-  channelId: string | null | undefined,
-): Promise<void> {
-  try {
-    await prisma.lLMUsage.create({
-      data: {
-        model,
-        inputTokens,
-        outputTokens,
-        cost,
-        channelId: channelId ?? null,
-      },
-    });
-  } catch (error) {
-    console.error("[llm] LLMUsage write failed:", error);
-  }
-}
-
-// ---- fallback decision ----
-
-function shouldFallback(error: string): boolean {
-  const n = error.toLowerCase();
-  return (
-    n.includes("http 429") ||
-    n.includes("http 401") ||
-    n.includes("http 403") ||
-    n.includes("http 500") ||
-    n.includes("http 502") ||
-    n.includes("http 503") ||
-    n.includes("http 504") ||
-    n.includes("unauthorized") ||
-    n.includes("forbidden") ||
-    n.includes("api key") ||
-    n.includes("quota") ||
-    n.includes("insufficient") ||
-    n.includes("rate limit") ||
-    n.includes("usage limit") ||
-    n.includes("weekly usage") ||
-    n.includes("business status 2056") ||
-    n.includes("empty llm content") ||
-    n.includes("余额") ||
-    n.includes("超限") ||
-    n.includes("timeout")
-  );
-}
 
 // ---- single provider call (with 1 retry on 5xx) ----
 
