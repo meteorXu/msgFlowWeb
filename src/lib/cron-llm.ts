@@ -5,11 +5,11 @@ const CURRENT_CONVERSATION_FALLBACK = {
   fallbackEndpoint:
     process.env.CRON_CURRENT_CONVERSATION_LLM_ENDPOINT?.trim()
     || process.env.LLM_FALLBACK_ENDPOINT?.trim()
-    || "https://new.sharedchat.cc/codex/v1/responses",
+    || "https://api.asiai.cloud/v1/chat/completions",
   fallbackModel:
     process.env.CRON_CURRENT_CONVERSATION_LLM_MODEL?.trim()
     || process.env.LLM_FALLBACK_MODEL?.trim()
-    || "gpt-5.5",
+    || "gpt-5.4",
   fallbackApiKey:
     process.env.CRON_CURRENT_CONVERSATION_LLM_API_KEY?.trim()
     || process.env.LLM_FALLBACK_API_KEY?.trim()

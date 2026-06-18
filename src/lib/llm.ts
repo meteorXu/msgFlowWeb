@@ -16,8 +16,8 @@ const DEFAULT_PRIMARY_ENDPOINT = "https://api.minimaxi.com/v1/text/chatcompletio
 const DEFAULT_PRIMARY_MODEL = "MiniMax-Text-01";
 
 const DEFAULT_FALLBACK_PROVIDER = "openai" as const;
-const DEFAULT_FALLBACK_ENDPOINT = "https://new.sharedchat.cc/codex/v1/responses";
-const DEFAULT_FALLBACK_MODEL = "gpt-5.5";
+const DEFAULT_FALLBACK_ENDPOINT = "https://api.asiai.cloud/v1/chat/completions";
+const DEFAULT_FALLBACK_MODEL = "gpt-5.4";
 
 // ---- 超时 / 费用 ----
 
@@ -93,7 +93,10 @@ function normalizeEndpoint(endpoint: string): string {
 
 function normalizeFallbackEndpoint(endpoint: string | null): string {
   const normalized = normalizeEndpoint(endpoint || DEFAULT_FALLBACK_ENDPOINT);
-  return normalized === "https://anytokens.cc" ? DEFAULT_FALLBACK_ENDPOINT : normalized;
+  return normalized === "https://anytokens.cc"
+    || normalized === "https://new.sharedchat.cc/codex/v1/responses"
+    ? DEFAULT_FALLBACK_ENDPOINT
+    : normalized;
 }
 
 function isForbiddenEndpoint(endpoint: string): boolean {
