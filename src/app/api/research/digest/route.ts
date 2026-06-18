@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
 
   logInfo("research_digest_api", "post_disabled", { reqId, url: req.nextUrl.pathname });
   return NextResponse.json(
-    { error: "manual_generation_disabled", message: "research digest is generated hourly from the latest 24h research-channel window" },
+    { error: "manual_generation_disabled", message: "research digest is generated every 3 hours from the latest 24h research-channel window" },
     { status: 405, headers: { "Cache-Control": "private, no-store" } },
   );
 }

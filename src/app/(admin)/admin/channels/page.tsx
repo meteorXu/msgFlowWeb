@@ -14,6 +14,7 @@ interface Channel {
   icon: string | null;
   isActive: boolean;
   isListed: boolean;
+  ocrEnabled: boolean;
   feishuChatIds: string;
   monthlyCost: number;
   weight: number;
@@ -130,6 +131,7 @@ export default function AdminChannelsPage() {
     weight: 5,
     isActive: true,
     isListed: true,
+    ocrEnabled: true,
     isResearch: false,
     initTime: "",
   });
@@ -260,6 +262,7 @@ export default function AdminChannelsPage() {
       weight: channel.weight ?? 5,
       isActive: channel.isActive,
       isListed: channel.isListed,
+      ocrEnabled: channel.ocrEnabled ?? true,
       isResearch: channel.category === "research",
       initTime: channel.initTime || "",
     });
@@ -279,6 +282,7 @@ export default function AdminChannelsPage() {
       weight: 5,
       isActive: true,
       isListed: true,
+      ocrEnabled: true,
       isResearch: false,
       initTime: "",
     });
@@ -554,6 +558,22 @@ export default function AdminChannelsPage() {
                   </span>
                 </span>
               </label>
+              <label className="flex items-start gap-3 border border-ink/15 bg-paper-tint px-4 py-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formData.ocrEnabled}
+                  onChange={(e) => setFormData({ ...formData, ocrEnabled: e.target.checked })}
+                  className="mt-1 h-4 w-4 accent-ink"
+                />
+                <span>
+                  <span className="block font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                    图片 OCR · OCR
+                  </span>
+                  <span className="mt-1 block text-sm text-ink-soft">
+                    取消勾选后，该频道图片跳过 OCR，直接存为 [图片]（用于图片量过大的频道）
+                  </span>
+                </span>
+              </label>
             </div>
             <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-ink/10">
               <Button
@@ -685,6 +705,11 @@ export default function AdminChannelsPage() {
                         ) : (
                           <span className="font-mono text-[10px] uppercase tracking-widest text-ft-red border border-ft-red/40 bg-ft-red/5 px-1.5 py-0.5">
                             下架
+                          </span>
+                        )}
+                        {channel.ocrEnabled === false && (
+                          <span className="font-mono text-[10px] uppercase tracking-widest text-amber-700 border border-amber-600/40 bg-amber-50 px-1.5 py-0.5">
+                            OCR 关
                           </span>
                         )}
                       </div>

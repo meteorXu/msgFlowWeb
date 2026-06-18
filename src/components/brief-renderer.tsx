@@ -64,9 +64,9 @@ function parseSections(content: string): { title: string; lines: string[] }[] {
     }
 
     const heading = !inFence
-      ? rawLine.match(/^#{2,3}\s+(.+?)\s*$/) ??
-        rawLine.match(/^([一二三四五六七八九十]+[、.．]\s*.+?)\s*$/) ??
-        rawLine.match(/^(\d+[、.．]\s*.+?)\s*$/)
+      ? rawLine.match(/^#{2,3}\s+(.+?)\s*$/)
+        ?? rawLine.match(/^([一二三四五六七八九十]+[、.]\s*.+?)\s*$/)
+        ?? rawLine.match(/^(\d+[、.]\s*.+?)\s*$/)
       : null;
     if (heading) {
       current = { title: heading[1], lines: [] };
@@ -103,9 +103,44 @@ function stripBullet(line: string): string {
   return line.replace(/^[-*]\s+/, "").trim();
 }
 
+function extractInsightHeading(line: string): string | null {
+  const trimmed = line.trim();
+  const directHeading = trimmed.match(/^#{4,6}\s+\*\*(.+?)\*\*\s*$/);
+  if (directHeading) return directHeading[1].trim();
+
+  const bulletHeading = trimmed.match(/^[-*]\s+\*\*((?:\d+(?:\.\d+)+|\d+)\s+.+?)\*\*\s*$/);
+  if (bulletHeading) return bulletHeading[1].trim();
+
+  return null;
+}
+
+function renderInsightHeading(title: string, key: string) {
+  return (
+    <div
+      key={key}
+      className="relative overflow-hidden rounded-md border border-slate-900/10 bg-[linear-gradient(135deg,#0f172a_0%,#1e293b_58%,#334155_100%)] px-4 py-3 text-white shadow-[0_10px_30px_-18px_rgba(15,23,42,0.9)]"
+    >
+      <div className="absolute inset-y-0 left-0 w-1.5 bg-amber-400" />
+      <div className="pl-2">
+        <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.24em] text-amber-200/90">
+          Key View
+        </div>
+        <h4 className="text-base font-extrabold leading-7 tracking-tight md:text-[17px]">
+          <LinkifiedText text={title} className="font-inherit text-inherit" />
+        </h4>
+      </div>
+    </div>
+  );
+}
+
 function renderLine(line: string, key: string, compact: boolean) {
   const trimmed = line.trim();
   if (!trimmed) return null;
+
+  const insightHeading = extractInsightHeading(trimmed);
+  if (insightHeading) {
+    return renderInsightHeading(insightHeading, key);
+  }
 
   const channelMatch = trimmed.match(/^[-*]\s+\*\*(.+?)\*\*[:：]\s*(.*)$/);
   if (channelMatch) {

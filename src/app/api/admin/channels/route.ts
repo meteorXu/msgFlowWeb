@@ -36,6 +36,7 @@ export async function GET() {
         icon: string | null;
         isActive: boolean;
         isListed: boolean;
+        ocrEnabled: boolean;
         feishuChatIds: string;
         monthlyCost: number;
         weight: number;
@@ -55,6 +56,7 @@ export async function GET() {
         c.icon,
         c."isActive",
         c."isListed",
+        c."ocrEnabled",
         c."feishuChatIds",
         c."monthlyCost",
         c.weight,
@@ -111,7 +113,7 @@ export async function POST(req: Request) {
 
   try {
     const body = await req.json();
-    const { name, description, icon, monthlyCost, weight, isListed, initTime, category } = body;
+    const { name, description, icon, monthlyCost, weight, isListed, ocrEnabled, initTime, category } = body;
     const feishuChatIds = normalizeFeishuChatIds(body);
     const normalizedCategory = category === "research" ? "research" : (category || null);
 
@@ -128,6 +130,7 @@ export async function POST(req: Request) {
         monthlyCost: typeof monthlyCost === "number" ? monthlyCost : 10,
         weight: typeof weight === "number" ? weight : 5,
         isListed: normalizedCategory === "research" ? false : (typeof isListed === "boolean" ? isListed : true),
+        ocrEnabled: typeof ocrEnabled === "boolean" ? ocrEnabled : true,
         initTime: initTime || null,
         category: normalizedCategory,
       },

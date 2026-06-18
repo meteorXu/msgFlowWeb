@@ -30,7 +30,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   try {
     const { id } = await params;
     const body = await req.json();
-    const { name, description, icon, monthlyCost, weight, isActive, isListed, initTime, category } = body;
+    const { name, description, icon, monthlyCost, weight, isActive, isListed, ocrEnabled, initTime, category } = body;
     const feishuChatIds = normalizeFeishuChatIds(body);
     const normalizedCategory = category === "research" ? "research" : (category ?? null);
 
@@ -50,6 +50,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         weight: typeof weight === "number" ? weight : 5,
         isActive: typeof isActive === "boolean" ? isActive : true,
         isListed: normalizedCategory === "research" ? false : (typeof isListed === "boolean" ? isListed : true),
+        ocrEnabled: typeof ocrEnabled === "boolean" ? ocrEnabled : true,
         initTime: initTime || null,
         category: normalizedCategory,
       },

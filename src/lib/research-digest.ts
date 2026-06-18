@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/db";
+import { withCronConversationFallback } from "@/lib/cron-llm";
+import { callLLM } from "@/lib/llm";
 import { runMapReduceSummary } from "@/lib/map-reduce-summary";
 import { isAudioUrl } from "@/lib/message-artifacts";
 import { finishReportRun, startReportRun } from "@/lib/report-run";
@@ -24,6 +26,10 @@ export interface CachedResearchDigest {
   outputTokens: number;
   cost: number;
   latencyMs: number;
+  lastMessageAt?: string | null;
+  lastMessageId?: string | null;
+  incrementMessageCount?: number;
+  incremental?: boolean;
 }
 
 const SOURCE_TEXT_LIMIT = 3_000;
@@ -114,6 +120,18 @@ function researchMergePrompt(window: { startLabel: string; endLabel: string }): 
   ].join("\n");
 }
 
+function researchIncrementalMergePrompt(window: { startLabel: string; endLabel: string }): string {
+  return [
+    `请把“上一版智库聚合”和“新增消息摘要”合并成最新版智库聚合，时间窗口：${window.startLabel} ~ ${window.endLabel}。`,
+    "要求：",
+    "1. 保留上一版仍然有效的主线、证据链、分歧和跟踪清单。",
+    "2. 把新增消息里的新事实、新催化、新风险合并进去，不要简单追加。",
+    "3. 如果新增消息修正了上一版判断，以新增消息为准，并写清变化。",
+    "4. 输出仍使用：今日主线、重点机会与催化、分歧与风险、分频道摘要、跟踪清单。",
+    "5. 不要编造材料里没有的标的、评级、价格、确定性结论。",
+  ].join("\n");
+}
+
 function buildMessageBlock(row: {
   id: string;
   content: string;
@@ -179,7 +197,8 @@ export async function getOrGenerateResearchDigest(
   const now = opts.now ?? new Date();
   const key = researchDigestKeyForDate(now);
   const existing = await readResearchDigestFromCache(key);
-  if (existing && !opts.force) {
+  const shouldCheckIncremental = (opts.trigger ?? "api") === "cron";
+  if (existing && !opts.force && !shouldCheckIncremental) {
     logInfo("research_digest", "cache_hit", { key, model: existing.model });
     return { ok: true, key, digest: existing, regenerated: false };
   }
@@ -204,10 +223,33 @@ export async function getOrGenerateResearchDigest(
     return { ok: false, key, digest: existing, regenerated: false, error: "no_research_channels" };
   }
 
+  const incrementalCursorIso = existing && !opts.force
+    ? (existing.lastMessageAt ?? existing.window?.endIso ?? null)
+    : null;
+  const incrementalCursor = incrementalCursorIso ? new Date(incrementalCursorIso) : null;
+  const lowerBound =
+    incrementalCursor && !Number.isNaN(incrementalCursor.getTime()) && incrementalCursor > window.start
+      ? { gt: incrementalCursor }
+      : { gte: window.start };
+  const baseWhere = {
+    channelId: { in: channelIds },
+    createdAt: { gte: window.start, lte: window.end },
+  };
+  const rowsWhere = {
+    channelId: { in: channelIds },
+    createdAt: { ...lowerBound, lte: window.end },
+  };
+
+  const totalMessageCount = await prisma.message.count({ where: baseWhere });
+  const latestMessage = await prisma.message.findFirst({
+    where: baseWhere,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { id: true, createdAt: true },
+  });
+
   const rows = await prisma.message.findMany({
     where: {
-      channelId: { in: channelIds },
-      createdAt: { gte: window.start, lte: window.end },
+      ...rowsWhere,
     },
     orderBy: { createdAt: "asc" },
     select: {
@@ -271,9 +313,33 @@ export async function getOrGenerateResearchDigest(
     windowStart: window.start.toISOString(),
     windowEnd: window.end.toISOString(),
     force: opts.force === true,
+    incremental: Boolean(existing && !opts.force),
+    incrementalCursor: incrementalCursor?.toISOString() ?? null,
+    totalMessageCount,
   });
 
   if (blocks.length === 0) {
+    if (existing && !opts.force) {
+      await finishReportRun(runId, {
+        status: "skipped",
+        sourceCount: channels.length,
+        messageCount: 0,
+        errorMessage: "no_new_messages",
+        meta: {
+          incremental: true,
+          incrementalCursor: incrementalCursor?.toISOString() ?? null,
+          totalMessageCount,
+          latestMessageAt: latestMessage?.createdAt.toISOString() ?? null,
+        },
+      });
+      logInfo("research_digest", "no_new_messages", {
+        key,
+        channelCount: channels.length,
+        incrementalCursor: incrementalCursor?.toISOString() ?? null,
+        latestMessageAt: latestMessage?.createdAt.toISOString() ?? null,
+      });
+      return { ok: true, key, digest: existing, regenerated: false };
+    }
     await finishReportRun(runId, {
       status: "skipped",
       sourceCount: channels.length,
@@ -284,8 +350,10 @@ export async function getOrGenerateResearchDigest(
     return { ok: false, key, digest: existing, regenerated: false, error: "no_recent_messages" };
   }
 
+  const incremental = Boolean(existing && !opts.force);
   const llmRes = await runMapReduceSummary({
-    purpose: "research_digest",
+    llmOverrides: withCronConversationFallback({}),
+    purpose: incremental ? "research_digest_incremental" : "research_digest",
     systemPrompt: researchSystemPrompt(),
     chunkPrompt: researchChunkPrompt(window),
     mergePrompt: researchMergePrompt(window),
@@ -326,10 +394,69 @@ export async function getOrGenerateResearchDigest(
     };
   }
 
+  let content = llmRes.content.trim();
+  let model = llmRes.model;
+  let inputTokens = llmRes.inputTokens;
+  let outputTokens = llmRes.outputTokens;
+  let cost = llmRes.cost;
+  let latencyMs = llmRes.latencyMs;
+  let chunkCount = llmRes.chunkCount;
+
+  if (incremental && existing) {
+    const mergeRes = await callLLM({
+      ...withCronConversationFallback({}),
+      messages: [
+        { role: "system", content: researchSystemPrompt() },
+        {
+          role: "user",
+          content: [
+            researchIncrementalMergePrompt(window),
+            "# 上一版智库聚合",
+            existing.content,
+            "# 新增消息摘要",
+            llmRes.content.trim(),
+          ].join("\n\n"),
+        },
+      ],
+      temperature: 0.25,
+      maxTokens: 3000,
+      timeoutMs: 80_000,
+      purpose: "research_digest:incremental_merge",
+    });
+    latencyMs += mergeRes.latencyMs;
+    if (!mergeRes.ok || !mergeRes.content.trim()) {
+      const error = mergeRes.ok ? "empty_incremental_merge_content" : mergeRes.error;
+      await finishReportRun(runId, {
+        status: "error",
+        sourceCount: channels.length,
+        messageCount: rows.length,
+        chunkCount,
+        inputTokens,
+        outputTokens,
+        cost,
+        errorMessage: error,
+        meta: { incremental: true, linkCount, audioLinkCount, audioSummaryCount, totalMessageCount },
+      });
+      logWarn("research_digest", "incremental_merge_failed", {
+        key,
+        error,
+        model: mergeRes.model,
+        provider: mergeRes.provider,
+      });
+      return { ok: false, key, digest: existing, regenerated: false, error };
+    }
+    content = mergeRes.content.trim();
+    model = mergeRes.model;
+    inputTokens += mergeRes.inputTokens;
+    outputTokens += mergeRes.outputTokens;
+    cost += mergeRes.cost;
+    chunkCount += 1;
+  }
+
   const digest: CachedResearchDigest = {
-    content: llmRes.content.trim(),
+    content,
     generatedAt: new Date().toISOString(),
-    model: llmRes.model,
+    model,
     window: {
       startIso: window.start.toISOString(),
       endIso: window.end.toISOString(),
@@ -337,12 +464,16 @@ export async function getOrGenerateResearchDigest(
       endLabel: window.endLabel,
     },
     sourceCount: channels.length,
-    messageCount: rows.length,
-    chunkCount: llmRes.chunkCount,
-    inputTokens: llmRes.inputTokens,
-    outputTokens: llmRes.outputTokens,
-    cost: llmRes.cost,
-    latencyMs: llmRes.latencyMs,
+    messageCount: totalMessageCount,
+    chunkCount,
+    inputTokens,
+    outputTokens,
+    cost,
+    latencyMs,
+    lastMessageAt: latestMessage?.createdAt.toISOString() ?? existing?.lastMessageAt ?? null,
+    lastMessageId: latestMessage?.id ?? existing?.lastMessageId ?? null,
+    incrementMessageCount: incremental ? rows.length : totalMessageCount,
+    incremental,
   };
 
   await writeResearchDigestToCache(key, digest);
@@ -354,7 +485,15 @@ export async function getOrGenerateResearchDigest(
     inputTokens: digest.inputTokens,
     outputTokens: digest.outputTokens,
     cost: digest.cost,
-    meta: { linkCount, audioLinkCount, audioSummaryCount },
+    meta: {
+      linkCount,
+      audioLinkCount,
+      audioSummaryCount,
+      incremental,
+      totalMessageCount,
+      lastMessageAt: digest.lastMessageAt,
+      lastMessageId: digest.lastMessageId,
+    },
   });
   logInfo("research_digest", "generated", {
     key,

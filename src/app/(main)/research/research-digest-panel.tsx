@@ -65,13 +65,13 @@ export default function ResearchDigestPanel() {
             </h2>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
               {digest
-                ? "按过去 24 小时智库信源滚动生成，压缩卖方研报、机构点评和产业链线索，保留可跟踪结论。"
-                : "后台每小时刷新过去 24 小时智库频道内容，生成前先展示最新信源脉络。"}
+                ? "按过去 24 小时智库信源滚动生成，聚合卖方研报、机构点评和产业链线索，每 3 小时更新一次，兼顾研究时效与 LLM token 成本。"
+                : "后台每 3 小时刷新过去 24 小时智库频道内容，生成前先展示最新信源脉络。"}
             </p>
           </div>
           <div className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border border-primary/25 bg-white/80 px-3.5 text-sm font-medium text-primary shadow-sm">
             <Clock className="h-4 w-4" />
-            每小时滚动刷新
+            每 3 小时滚动刷新
           </div>
         </div>
         {digest && (
@@ -120,7 +120,7 @@ export default function ResearchDigestPanel() {
           </div>
         ) : (
           <div className="rounded-md border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
-            今日尚未生成智库聚合；可先查看下方 24 小时信源脉络。
+            今日尚未生成智库聚合，可先查看下方 24 小时信源脉络。
           </div>
         )}
       </CardContent>

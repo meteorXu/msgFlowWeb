@@ -10,7 +10,7 @@ async function handle(req: NextRequest) {
   if (authError) return authError;
 
   const forceParam = req.nextUrl.searchParams.get("force");
-  const force = forceParam == null ? true : forceParam === "1";
+  const force = forceParam === "1";
   const key = researchDigestKeyForDate();
   const startedAt = new Date().toISOString();
   const result = await getOrGenerateResearchDigest({ force, trigger: "cron" });
