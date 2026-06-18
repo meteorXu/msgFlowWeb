@@ -7,14 +7,11 @@ import useSWR from "swr";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
-  Clock,
   Loader2,
   Menu,
-  X,
   Rss,
   MessageSquare,
   ChevronRight,
-  Star,
 } from "lucide-react";
 import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
 import { trackAction } from "@/lib/track";
@@ -22,6 +19,7 @@ import { formatRelativeZhCn, formatZhCnDateTime } from "@/lib/format-utils";
 import { LinkifiedText } from "@/components/linkified-text";
 import { toast } from "sonner";
 import type { ChannelBadgeInfo, ChannelFeed, ChannelFeedMeta } from "@/lib/channel-feed-types";
+import { ChannelSidebar } from "./channel-sidebar";
 
 
 const PAGE_SIZE = 50;
@@ -312,11 +310,11 @@ export default function ZhijianPage() {
     }
   }, [feed]);
 
-  const sortedBadges = [...badges].sort((a, b) => {
+  const sortedBadges = useMemo(() => [...badges].sort((a, b) => {
     if (!a.lastMessageAt) return 1;
     if (!b.lastMessageAt) return -1;
     return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
-  });
+  }), [badges]);
 
   // Display messages oldest-first (newest at bottom)
   const displayMessages = feed ? [...feed.messages].reverse() : [];
@@ -347,125 +345,16 @@ export default function ZhijianPage() {
         />
       )}
 
-      {/* Left Sidebar - Channel List */}
-      <aside
-        className={`fixed inset-y-16 left-0 z-30 w-72 bg-white border-r border-gray-200 overflow-y-auto transform transition-transform duration-200 md:static md:translate-x-0 md:inset-y-auto md:flex md:flex-col ${
-          sidebarOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
-      >
-        {/* Sidebar header */}
-        <div className="flex-shrink-0 px-5 pt-5 pb-3 border-b border-gray-100">
-          <div className="flex items-center justify-between mb-1">
-            <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
-              <Rss className="w-4 h-4 text-sky-600" />
-              实时情报流
-            </h2>
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(false)}
-              className="md:hidden p-1 rounded text-gray-500 hover:bg-gray-100"
-              aria-label="关闭侧栏"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="flex items-center gap-3 text-xs text-gray-500">
-            <span>
-              <span className="font-semibold text-gray-900 tabular-nums">
-                {sortedBadges.length}
-              </span>{" "}
-              个频道
-            </span>
-            {totalUnread > 0 && (
-              <>
-                <span className="w-1 h-1 rounded-full bg-gray-300" />
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-                  <span className="font-semibold text-red-600 tabular-nums">
-                    {totalUnread}
-                  </span>{" "}
-                  条未读
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Channel list — 1px scroll region. Starred group (常看)
-            sits on top; the rest under 其他频道. Within each group,
-            rows are sorted by lastMessageAt desc. */}
-        <div className="flex-1 overflow-y-auto p-2">
-          {sortedBadges.length > 0 ? (
-            (() => {
-              const starred = sortedBadges.filter((b) => b.isStarred);
-              const others = sortedBadges.filter((b) => !b.isStarred);
-              return (
-                <div className="space-y-3">
-                  {starred.length > 0 && (
-                    <SidebarGroup
-                      label="常用"
-                      count={starred.length}
-                      showCount
-                    >
-                      <ul className="space-y-0.5">
-                        {starred.map((badge) => (
-                          <SidebarRow
-                            key={badge.channelId}
-                            badge={badge}
-                            isActive={selectedChannelId === badge.channelId}
-                            isPending={pendingStars.has(badge.channelId)}
-                            onSelect={handleSelectChannel}
-                            onToggleStar={handleToggleStar}
-                          />
-                        ))}
-                      </ul>
-                    </SidebarGroup>
-                  )}
-                  {others.length > 0 && (
-                    <SidebarGroup
-                      label={starred.length > 0 ? "其他频道" : undefined}
-                      count={others.length}
-                    >
-                      <ul className="space-y-0.5">
-                        {others.map((badge) => (
-                          <SidebarRow
-                            key={badge.channelId}
-                            badge={badge}
-                            isActive={selectedChannelId === badge.channelId}
-                            isPending={pendingStars.has(badge.channelId)}
-                            onSelect={handleSelectChannel}
-                            onToggleStar={handleToggleStar}
-                          />
-                        ))}
-                      </ul>
-                    </SidebarGroup>
-                  )}
-                </div>
-              );
-            })()
-          ) : (
-            <div className="text-center py-12 px-4">
-              <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                <MessageSquare className="w-7 h-7 text-gray-400" />
-              </div>
-              <h3 className="text-sm font-medium text-gray-900 mb-1">
-                还没有订阅频道
-              </h3>
-              <p className="text-xs text-gray-500 mb-4">
-                订阅频道后即可查看最新消息
-              </p>
-              <Link
-                href="/channels"
-                onClick={() => setSidebarOpen(false)}
-                className="inline-flex items-center gap-1 text-sm text-sky-600 hover:text-sky-700 font-medium"
-              >
-                去订阅
-                <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-          )}
-        </div>
-      </aside>
+      <ChannelSidebar
+        isOpen={sidebarOpen}
+        badges={sortedBadges}
+        selectedChannelId={selectedChannelId}
+        pendingStars={pendingStars}
+        totalUnread={totalUnread}
+        onClose={() => setSidebarOpen(false)}
+        onSelect={handleSelectChannel}
+        onToggleStar={handleToggleStar}
+      />
 
       {/* Right Content - Message Feed */}
       <div className="flex-1 flex flex-col min-w-0">
@@ -646,127 +535,4 @@ export default function ZhijianPage() {
   );
 }
 
-// SidebarGroup — a labelled group of rows. Label is omitted when falsy
-// (used for the lone "其他频道" group when no stars exist yet, so we
-// don't show a redundant header above the only list).
-function SidebarGroup({
-  label,
-  count,
-  showCount = false,
-  children,
-}: {
-  label?: string;
-  count: number;
-  showCount?: boolean;
-  children: React.ReactNode;
-}) {
-  if (!label) return <>{children}</>;
-  return (
-    <div>
-      <div className="flex items-center justify-between px-3 pt-1 pb-1.5">
-        <span className="text-[10px] font-semibold uppercase tracking-widest text-gray-400">
-          {label}
-        </span>
-        {showCount && (
-          <span className="text-[10px] font-medium text-gray-400 tabular-nums">
-            {count}
-          </span>
-        )}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function SidebarRow({
-  badge,
-  isActive,
-  isPending,
-  onSelect,
-  onToggleStar,
-}: {
-  badge: ChannelBadgeInfo;
-  isActive: boolean;
-  isPending: boolean;
-  onSelect: (id: string) => void;
-  onToggleStar: (id: string, starred: boolean, e: React.MouseEvent) => void;
-}) {
-  return (
-    <li>
-      <div
-        className={`group relative flex items-center gap-3 pl-3 pr-1.5 py-2 rounded-lg transition-colors ${
-          isActive
-            ? "bg-sky-50 text-sky-900"
-            : "text-gray-700 hover:bg-gray-50"
-        }`}
-      >
-        <button
-          onClick={() => onSelect(badge.channelId)}
-          aria-current={isActive ? "true" : undefined}
-          className="flex-1 min-w-0 flex items-center gap-3 text-left"
-        >
-          <div
-            className={`relative w-10 h-10 rounded-lg flex items-center justify-center text-lg flex-shrink-0 ${
-              isActive ? "bg-sky-100" : "bg-gray-100"
-            }`}
-          >
-            <span>{badge.channelIcon || "📢"}</span>
-            {badge.hasUnread && (
-              <span
-                className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white"
-                aria-label="有未读消息"
-              />
-            )}
-          </div>
-          <div className="flex-1 min-w-0">
-            <span
-              className={`block truncate text-sm ${
-                isActive ? "font-semibold" : "font-medium"
-              }`}
-            >
-              {badge.channelName}
-            </span>
-            <div className="flex items-center gap-1 mt-0.5 text-[11px] text-gray-400 tabular-nums">
-              {badge.lastMessageAt ? (
-                <>
-                  <Clock className="w-3 h-3 flex-shrink-0" />
-                  <span className="truncate">
-                    {formatRelativeZhCn(badge.lastMessageAt)}
-                  </span>
-                </>
-              ) : (
-                <span>暂无更新</span>
-              )}
-            </div>
-          </div>
-        </button>
-
-        {/* Star toggle — always visible & filled when starred, otherwise
-            appears on row hover. Click is scoped to the button so the
-            underlying select-channel handler doesn't fire. */}
-        <button
-          onClick={(e) => onToggleStar(badge.channelId, badge.isStarred, e)}
-          disabled={isPending}
-          aria-label={badge.isStarred ? "取消收藏" : "收藏频道"}
-          aria-pressed={badge.isStarred}
-          className={`flex-shrink-0 w-8 h-8 rounded-md flex items-center justify-center transition-all disabled:opacity-50 ${
-            badge.isStarred
-              ? "text-amber-500 hover:bg-amber-50"
-              : "text-gray-300 opacity-0 group-hover:opacity-100 hover:text-amber-500 hover:bg-amber-50 focus-visible:opacity-100"
-          }`}
-        >
-          <Star
-            className="w-4 h-4"
-            fill={badge.isStarred ? "currentColor" : "none"}
-            strokeWidth={badge.isStarred ? 1.5 : 2}
-          />
-        </button>
-
-        {isActive && (
-          <ChevronRight className="w-4 h-4 text-sky-500 flex-shrink-0 mr-1" />
-        )}
-      </div>
-    </li>
-  );
-}
 
