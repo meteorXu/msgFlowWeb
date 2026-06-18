@@ -6,6 +6,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Plus, Edit2, Trash2, MessageSquare, X, Check, SendHorizontal } from "lucide-react";
+import {
+  DEFAULT_CHANNEL_FORM_DATA,
+  buildChannelPayload,
+  firstChatId,
+  parseChatIds,
+  type ChannelFormData,
+} from "@/lib/admin-channel-form";
 
 interface Channel {
   id: string;
@@ -23,11 +30,6 @@ interface Channel {
   subscriberCount?: number;
   messageCount?: number;
   latestMessageAt?: string | null;
-}
-
-interface ParsedChatId {
-  chat_id: string;
-  chat_group_name?: string;
 }
 
 const CHANNEL_ICON_OPTIONS = [
@@ -86,32 +88,6 @@ const CHANNEL_ICON_OPTIONS = [
   "🧱",
 ];
 
-function parseChatIds(chatIdsStr: string): ParsedChatId[] {
-  try {
-    const parsed = JSON.parse(chatIdsStr);
-    if (Array.isArray(parsed)) return parsed;
-    return parsed.split(",").map((id: string) => ({ chat_id: id.trim() }));
-  } catch {
-    if (chatIdsStr.includes(",")) {
-      return chatIdsStr.split(",").map((id: string) => ({ chat_id: id.trim() }));
-    }
-    return [{ chat_id: chatIdsStr }];
-  }
-}
-
-function firstChatId(chatIdsStr: string): ParsedChatId {
-  return parseChatIds(chatIdsStr).find((entry) => entry.chat_id) ?? { chat_id: "" };
-}
-
-function buildFeishuChatIds(chatId: string, chatGroupName: string, fallbackName: string): string {
-  return JSON.stringify([
-    {
-      chat_id: chatId.trim(),
-      chat_group_name: (chatGroupName.trim() || fallbackName.trim()),
-    },
-  ]);
-}
-
 export default function AdminChannelsPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [loading, setLoading] = useState(true);
@@ -120,21 +96,7 @@ export default function AdminChannelsPage() {
   const [manualMessage, setManualMessage] = useState("");
   const [postingMessage, setPostingMessage] = useState(false);
   const [showForm, setShowForm] = useState(false);
-  const [formData, setFormData] = useState({
-    name: "",
-    description: "",
-    icon: "",
-    feishuChatIds: "",
-    chatId: "",
-    chatGroupName: "",
-    monthlyCost: 10,
-    weight: 5,
-    isActive: true,
-    isListed: true,
-    ocrEnabled: true,
-    isResearch: false,
-    initTime: "",
-  });
+  const [formData, setFormData] = useState<ChannelFormData>(DEFAULT_CHANNEL_FORM_DATA);
   const formRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -170,12 +132,7 @@ export default function AdminChannelsPage() {
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     try {
-      const payload = {
-        ...formData,
-        isListed: formData.isResearch ? false : formData.isListed,
-        category: formData.isResearch ? "research" : null,
-        feishuChatIds: buildFeishuChatIds(formData.chatId, formData.chatGroupName, formData.name),
-      };
+      const payload = buildChannelPayload(formData);
       const url = editingChannel
         ? `/api/admin/channels/${editingChannel.id}`
         : "/api/admin/channels";
@@ -271,21 +228,7 @@ export default function AdminChannelsPage() {
 
   function resetForm() {
     setEditingChannel(null);
-    setFormData({
-      name: "",
-      description: "",
-      icon: "",
-      feishuChatIds: "",
-      chatId: "",
-      chatGroupName: "",
-      monthlyCost: 10,
-      weight: 5,
-      isActive: true,
-      isListed: true,
-      ocrEnabled: true,
-      isResearch: false,
-      initTime: "",
-    });
+    setFormData(DEFAULT_CHANNEL_FORM_DATA);
     setShowForm(false);
   }
 

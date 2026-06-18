@@ -1,0 +1,77 @@
+export interface ParsedChatId {
+  chat_id: string;
+  chat_group_name?: string;
+}
+
+export interface ChannelFormData {
+  name: string;
+  description: string;
+  icon: string;
+  feishuChatIds: string;
+  chatId: string;
+  chatGroupName: string;
+  monthlyCost: number;
+  weight: number;
+  isActive: boolean;
+  isListed: boolean;
+  ocrEnabled: boolean;
+  isResearch: boolean;
+  initTime: string;
+}
+
+export const DEFAULT_CHANNEL_FORM_DATA: ChannelFormData = {
+  name: "",
+  description: "",
+  icon: "",
+  feishuChatIds: "",
+  chatId: "",
+  chatGroupName: "",
+  monthlyCost: 10,
+  weight: 5,
+  isActive: true,
+  isListed: true,
+  ocrEnabled: true,
+  isResearch: false,
+  initTime: "",
+};
+
+export function parseChatIds(chatIdsStr: string): ParsedChatId[] {
+  try {
+    const parsed = JSON.parse(chatIdsStr);
+    if (Array.isArray(parsed)) return parsed;
+    return String(parsed)
+      .split(",")
+      .map((id) => ({ chat_id: id.trim() }))
+      .filter((entry) => entry.chat_id);
+  } catch {
+    if (chatIdsStr.includes(",")) {
+      return chatIdsStr
+        .split(",")
+        .map((id) => ({ chat_id: id.trim() }))
+        .filter((entry) => entry.chat_id);
+    }
+    return chatIdsStr.trim() ? [{ chat_id: chatIdsStr.trim() }] : [];
+  }
+}
+
+export function firstChatId(chatIdsStr: string): ParsedChatId {
+  return parseChatIds(chatIdsStr).find((entry) => entry.chat_id) ?? { chat_id: "" };
+}
+
+export function buildFeishuChatIds(chatId: string, chatGroupName: string, fallbackName: string): string {
+  return JSON.stringify([
+    {
+      chat_id: chatId.trim(),
+      chat_group_name: chatGroupName.trim() || fallbackName.trim(),
+    },
+  ]);
+}
+
+export function buildChannelPayload(formData: ChannelFormData) {
+  return {
+    ...formData,
+    isListed: formData.isResearch ? false : formData.isListed,
+    category: formData.isResearch ? "research" : null,
+    feishuChatIds: buildFeishuChatIds(formData.chatId, formData.chatGroupName, formData.name),
+  };
+}

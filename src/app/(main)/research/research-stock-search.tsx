@@ -16,32 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LinkifiedText } from "@/components/linkified-text";
 import type { ResearchSearchItem, ResearchSearchResult } from "@/lib/research-search";
-
-function formatTime(value: string): string {
-  return new Date(value).toLocaleString("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function clip(text: string, max = 260): string {
-  const normalized = text.trim();
-  return normalized.length > max ? `${normalized.slice(0, max)}...` : normalized;
-}
-
-async function fetchSearch(query: string, scope: "hot" | "history"): Promise<ResearchSearchResult> {
-  const res = await fetch(
-    `/api/research/search?q=${encodeURIComponent(query)}&scope=${scope}`,
-    { cache: "no-store" },
-  );
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
-  return data;
-}
+import { clipText, fetchResearchSearch, formatResearchTime } from "@/lib/research-ui";
 
 export default function ResearchStockSearch() {
   const [input, setInput] = useState("");
@@ -77,7 +52,7 @@ export default function ResearchStockSearch() {
     setHistoryLoaded(false);
     setHistoryItems([]);
     try {
-      const result = await fetchSearch(nextQuery, "hot");
+      const result = await fetchResearchSearch(nextQuery, "hot");
       setHotItems(result.items);
     } catch (err) {
       setHotItems([]);
@@ -92,7 +67,7 @@ export default function ResearchStockSearch() {
     setLoadingHistory(true);
     setError("");
     try {
-      const result = await fetchSearch(query, "history");
+      const result = await fetchResearchSearch(query, "history");
       setHistoryItems(result.items);
       setHistoryLoaded(true);
     } catch (err) {
@@ -189,7 +164,7 @@ export default function ResearchStockSearch() {
                     </span>
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-slate-950">{item.channelName}</p>
-                      <p className="text-xs text-slate-500">{formatTime(item.createdAt)}</p>
+                      <p className="text-xs text-slate-500">{formatResearchTime(item.createdAt)}</p>
                     </div>
                   </div>
                   <span className="mt-3 inline-flex border border-slate-200 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
@@ -199,7 +174,7 @@ export default function ResearchStockSearch() {
 
                 <div className="min-w-0">
                   <div className="text-sm leading-7 text-slate-800">
-                    <LinkifiedText text={clip(item.content)} />
+                    <LinkifiedText text={clipText(item.content)} />
                   </div>
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     {item.links.map((link, index) => (
