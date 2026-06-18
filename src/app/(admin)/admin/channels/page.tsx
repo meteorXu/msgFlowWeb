@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Plus, Edit2, Trash2, MessageSquare, X, Check, SendHorizontal } from "lucide-react";
 import {
+  CHANNEL_ICON_OPTIONS,
   DEFAULT_CHANNEL_FORM_DATA,
   buildChannelPayload,
   firstChatId,
@@ -31,62 +32,6 @@ interface Channel {
   messageCount?: number;
   latestMessageAt?: string | null;
 }
-
-const CHANNEL_ICON_OPTIONS = [
-  "📢",
-  "📰",
-  "📊",
-  "📈",
-  "📉",
-  "💹",
-  "🏦",
-  "🏛️",
-  "🧠",
-  "🔎",
-  "📌",
-  "⭐",
-  "🔥",
-  "⚡",
-  "🎯",
-  "💡",
-  "🧾",
-  "📑",
-  "📚",
-  "🎙️",
-  "🎧",
-  "🔊",
-  "📺",
-  "🌏",
-  "🧭",
-  "🧪",
-  "🤖",
-  "💬",
-  "🛎️",
-  "🔔",
-  "📦",
-  "🚀",
-  "🗂️",
-  "📎",
-  "📡",
-  "🌐",
-  "🔍",
-  "💰",
-  "🕯️",
-  "🐱",
-  "🐆",
-  "🛣️",
-  "🌊",
-  "🌅",
-  "🍊",
-  "💗",
-  "⛏️",
-  "⚔️",
-  "🎓",
-  "🔭",
-  "🧮",
-  "🏹",
-  "🧱",
-];
 
 export default function AdminChannelsPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
