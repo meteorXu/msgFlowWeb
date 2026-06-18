@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
 import { trackAction } from "@/lib/track";
+import { formatZhCnDate, formatZhCnDateTime, formatZhCnTime } from "@/lib/format-utils";
 import { LinkifiedText } from "@/components/linkified-text";
 import { toast } from "sonner";
 
@@ -79,7 +80,7 @@ function formatRelative(iso: string | null | undefined): string {
   const d = new Date(iso);
   const now = Date.now();
   const diff = now - d.getTime();
-  if (diff < 0) return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  if (diff < 0) return formatZhCnTime(d, { hour: "2-digit", minute: "2-digit" });
   if (diff < 60_000) return "刚刚";
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
@@ -92,12 +93,12 @@ function formatRelative(iso: string | null | undefined): string {
   const that = startOfDay(d.getTime());
   const dayDiff = Math.round((today - that) / 86_400_000);
   if (dayDiff === 1) {
-    return `昨天 ${d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
+    return `昨天 ${formatZhCnTime(d, { hour: "2-digit", minute: "2-digit" })}`;
   }
   if (dayDiff < 7) {
     return `${dayDiff} 天前`;
   }
-  return d.toLocaleDateString("zh-CN", {
+  return formatZhCnDate(d, {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -386,17 +387,6 @@ export default function ZhijianPage() {
     return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
   });
 
-  const formatDate = (isoString: string | null) => {
-    if (!isoString) return "";
-    const d = new Date(isoString);
-    return d.toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  };
-
   // Display messages oldest-first (newest at bottom)
   const displayMessages = feed ? [...feed.messages].reverse() : [];
 
@@ -665,7 +655,12 @@ export default function ZhijianPage() {
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-2 mb-1.5">
                             <span className="text-xs text-gray-500 tabular-nums">
-                              {formatDate(msg.createdAt)}
+                              {formatZhCnDateTime(msg.createdAt, {
+                                month: "2-digit",
+                                day: "2-digit",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
                             </span>
                           </div>
                           {msg.content && (

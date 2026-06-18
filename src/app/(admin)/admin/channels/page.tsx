@@ -14,6 +14,7 @@ import {
   parseChatIds,
   type ChannelFormData,
 } from "@/lib/admin-channel-form";
+import { formatZhCnDateTime, formatZhCnDate } from "@/lib/format-utils";
 
 interface Channel {
   id: string;
@@ -182,16 +183,6 @@ export default function AdminChannelsPage() {
     setManualMessage("");
     setShowForm(false);
     setEditingChannel(null);
-  }
-
-  function formatAdminDate(iso: string | null | undefined): string {
-    if (!iso) return "—";
-    return new Date(iso).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
   }
 
   if (loading) {
@@ -636,7 +627,12 @@ export default function AdminChannelsPage() {
                         <div className="border border-ink/10 bg-paper px-2 py-1.5">
                           <span className="block text-ink-pale">Latest</span>
                           <span className="text-xs font-bold text-ink tabular-nums">
-                            {formatAdminDate(channel.latestMessageAt)}
+                            {channel.latestMessageAt ? formatZhCnDateTime(channel.latestMessageAt, {
+                              month: "2-digit",
+                              day: "2-digit",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            }) : "—"}
                           </span>
                         </div>
                       </div>
@@ -654,7 +650,7 @@ export default function AdminChannelsPage() {
                       </p>
                       {channel.initTime && (
                         <p className="font-mono text-[10px] text-ink-pale mt-1 hidden sm:block">
-                          {new Date(channel.initTime).toLocaleDateString("zh-CN")}
+                          {formatZhCnDate(channel.initTime)}
                         </p>
                       )}
                     </div>
@@ -664,7 +660,7 @@ export default function AdminChannelsPage() {
                   <div className="mt-3 pl-9 sm:pl-0 flex items-center gap-2">
                     {channel.initTime && (
                       <p className="font-mono text-[10px] text-ink-pale sm:hidden">
-                        起始 · {new Date(channel.initTime).toLocaleDateString("zh-CN")}
+                        起始 · {formatZhCnDate(channel.initTime)}
                       </p>
                     )}
                     <div className="ml-auto flex gap-2">
