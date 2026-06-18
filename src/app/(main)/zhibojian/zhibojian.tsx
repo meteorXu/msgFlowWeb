@@ -88,8 +88,9 @@ export default function ZhijianPage() {
     };
   }, [finishChannelSession]);
 
-  const loadFeed = useCallback(async (channelId: string) => {
-    setLoading(true);
+  const loadFeed = useCallback(async (channelId: string, opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true;
+    if (!silent) setLoading(true);
     try {
       const res = await jitterFetch(
         `/api/channels/feed/${channelId}?page=1&pageSize=${PAGE_SIZE}`,
@@ -99,12 +100,13 @@ export default function ZhijianPage() {
       if (res.ok) {
         const data = (await res.json()) as ChannelFeed;
         setFeed(data);
-        shouldScrollToBottomRef.current = true;
+        // 静默刷新(SSE 推送触发)不强制滚到底,避免打断正在翻看历史的用户。
+        if (!silent) shouldScrollToBottomRef.current = true;
       }
     } catch (e) {
       console.error("Feed load failed:", e);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -168,6 +170,30 @@ export default function ZhijianPage() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [requestedChannelId, badges, selectRequestedChannel]);
+
+  // 服务端推送(SSE):当前频道有新消息时即时(防抖)重取 feed。
+  // EventSource 同源自动带 cookie 鉴权;断线由浏览器自动重连,badges 45s 轮询作兜底。
+  useEffect(() => {
+    if (!selectedChannelId) return;
+    const channelId = selectedChannelId;
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+    const es = new EventSource(`/api/channels/stream/${channelId}`);
+    es.addEventListener("new-message", () => {
+      // 合并突发:连发多条只触发一次重取。
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        loadFeed(channelId, { silent: true });
+        markRead(channelId);
+      }, 800);
+    });
+    es.onerror = () => {
+      // EventSource 会自动重连,这里静默即可(有 badge 轮询兜底)。
+    };
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      es.close();
+    };
+  }, [selectedChannelId, loadFeed, markRead]);
 
   const handleSelectChannel = (channelId: string) => {
     if (channelId === selectedChannelId) return;

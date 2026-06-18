@@ -4,6 +4,7 @@ import { requireBearerSecret } from "@/lib/bearer-auth";
 import { parseImageEntries, parseLinkEntries, type IngestMessage } from "@/lib/ingest-payload";
 import { logError, logInfo, requestId } from "@/lib/server-log";
 import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normalize";
+import { publishChannelEvent } from "@/lib/redis-pubsub";
 
 const PROMO_PATTERNS = [
   /(?:加|添加|联系)\s*(?:微信|vx|v信)\s*[：:]?\s*[A-Za-z0-9_-]{4,}/gi,
@@ -227,6 +228,15 @@ export async function POST(req: NextRequest) {
     });
     const { newCount, updatedImageCount, updatedMessageCount } = ingestResult;
     const skipCount = messages.length - newCount;
+
+    // 有新消息 → 推送实时信号给正在看该频道的 SSE 连接(best-effort,失败不影响入库返回)。
+    if (newCount > 0) {
+      try {
+        await publishChannelEvent(channelId, { type: "new", count: newCount });
+      } catch {
+        // 推送失败时客户端仍有 badge 轮询兜底。
+      }
+    }
 
     logInfo("ingest", "request_completed", {
       reqId,
