@@ -1,4 +1,4 @@
-import type { BriefData, BriefMessage } from "./brief-data";
+import type { BriefData, BriefMessage } from "./brief-types";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 
 export const BRIEF_SYSTEM_PROMPT = `你是“海鲸”的早盘 AI 助手。海鲸聚合多个一线 KOL 和机构飞书群消息，你每天 09:00(Asia/Shanghai)为订阅用户生成一份《盘前早知道》。

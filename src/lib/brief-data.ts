@@ -19,6 +19,16 @@
 import { inflateRawSync } from "node:zlib";
 import { prisma } from "@/lib/db";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
+import type {
+  BriefData,
+  BriefLink,
+  BriefMessage,
+  BriefSourceInfo,
+  BriefTemperature,
+  BriefTopPath,
+  BriefWindow,
+  BriefWordCloud,
+} from "@/lib/brief-types";
 
 /**
  * 早盘简报排除频道(按 channel.name 精确匹配)。
@@ -64,70 +74,6 @@ function isNoiseMessage(m: BriefMessage): boolean {
   remainder = remainder.replace(NOISE_SEPARATOR_RE, "").trim();
   // 仅当剥离已知噪音后毫无实质文字残留时才判为噪音，避免误删短的真实信号。
   return remainder.length === 0;
-}
-
-export interface BriefWindow {
-  startIso: string; // 前一交易日 18:00
-  endIso: string;   // 今天 09:00,手动生成时为点击时刻
-  startLabel: string; // "2026-06-03 18:00"
-  endLabel: string;   // "2026-06-04 09:00"
-}
-
-export interface BriefLink {
-  id: string;
-  url: string;
-  urlType: string;
-  extractedText: string | null;
-  fetchStatus: string;
-  errorMessage: string | null;
-}
-
-export interface BriefMessage {
-  id: string;
-  channelId: string;
-  channelName: string;
-  content: string;
-  createdAt: string;
-  links: BriefLink[];
-  ocrTexts: string[];
-}
-
-export interface BriefWordCloud {
-  word: string;
-  count: number;
-}
-
-export interface BriefTemperature {
-  raw: Record<string, unknown> | null;
-  /** 简化的强弱比,例如 "2345↑ / 1234↓";缺数据时为 null */
-  summary: string | null;
-}
-
-export interface BriefTopPath {
-  path: string;
-  events: number;
-  totalDurationMs: number;
-}
-
-export interface BriefSourceInfo {
-  /** 实际命中的非排除频道数(用来回显 + 健康检查) */
-  channelCount: number;
-  /** 命中的频道名列表 */
-  channelNames: string[];
-  /** 命中的消息总数(在 take 上限内) */
-  messageCount: number;
-  /** 命中的频道中实际被排除的(理论上应该等于 EXCLUDED_BRIEF_CHANNELS 的命中子集) */
-  excludedChannelNames: string[];
-}
-
-export interface BriefData {
-  window: BriefWindow;
-  source: BriefSourceInfo;
-  bigVMessages: BriefMessage[];
-  messages: BriefMessage[];
-  wordCloud: BriefWordCloud[];
-  temperature: BriefTemperature;
-  topPaths: BriefTopPath[];
 }
 
 // -------- 时间窗 --------
