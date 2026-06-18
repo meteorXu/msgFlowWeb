@@ -229,10 +229,16 @@ export async function POST(req: NextRequest) {
     const { newCount, updatedImageCount, updatedMessageCount } = ingestResult;
     const skipCount = messages.length - newCount;
 
-    // 有新消息 → 推送实时信号给正在看该频道的 SSE 连接(best-effort,失败不影响入库返回)。
-    if (newCount > 0) {
+    // 有新消息或内容更新 → 推送实时信号给正在看该频道的 SSE 连接(best-effort,不影响返回)。
+    // 注意:全能的野人等图片群的正文是 OCR 补写,走的是 UPDATE(newCount=0,
+    // updatedImageCount/updatedMessageCount>0),所以更新也要推,否则补上的文字不会实时显示。
+    if (newCount > 0 || updatedMessageCount > 0 || updatedImageCount > 0) {
       try {
-        await publishChannelEvent(channelId, { type: "new", count: newCount });
+        await publishChannelEvent(channelId, {
+          type: "new",
+          count: newCount,
+          updated: updatedMessageCount + updatedImageCount,
+        });
       } catch {
         // 推送失败时客户端仍有 badge 轮询兜底。
       }
