@@ -18,47 +18,11 @@ import {
 } from "lucide-react";
 import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
 import { trackAction } from "@/lib/track";
-import { formatZhCnDate, formatZhCnDateTime, formatZhCnTime } from "@/lib/format-utils";
+import { formatRelativeZhCn, formatZhCnDateTime } from "@/lib/format-utils";
 import { LinkifiedText } from "@/components/linkified-text";
 import { toast } from "sonner";
+import type { ChannelBadgeInfo, ChannelFeed, ChannelFeedMeta } from "@/lib/channel-feed-types";
 
-interface BadgeInfo {
-  channelId: string;
-  channelName: string;
-  channelIcon: string | null;
-  hasUnread: boolean;
-  isStarred: boolean;
-  lastReadAt: string | null;
-  lastMessageAt: string | null;
-}
-
-interface ChannelMeta {
-  name: string;
-  icon: string | null;
-  description: string | null;
-}
-
-interface Message {
-  id: string;
-  content: string;
-  images: string | null;
-  createdAt: string;
-  imagesList: { imageKey: string; ocrText: string | null }[];
-}
-
-interface ChannelFeed {
-  channel: ChannelMeta | null;
-  messages: Message[];
-  lastReadAt: string | null;
-  pagination: {
-    page: number;
-    pageSize: number;
-    total: number | null;
-    totalPages: number | null;
-    hasMore: boolean;
-    nextCursor: string | null;
-  };
-}
 
 const PAGE_SIZE = 50;
 const BADGES_REFRESH_INTERVAL_MS = 45_000;
@@ -72,39 +36,6 @@ const swrFetcher = async (url: string) => {
   return res.json();
 };
 
-// Format a timestamp as a short relative string ("刚刚", "5 分钟前",
-// "2 小时前", "昨天 14:23", "03-15 09:00"). Same-day uses relative;
-// older uses absolute date+time.
-function formatRelative(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  const now = Date.now();
-  const diff = now - d.getTime();
-  if (diff < 0) return formatZhCnTime(d, { hour: "2-digit", minute: "2-digit" });
-  if (diff < 60_000) return "刚刚";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  const startOfDay = (t: number) => {
-    const x = new Date(t);
-    x.setHours(0, 0, 0, 0);
-    return x.getTime();
-  };
-  const today = startOfDay(now);
-  const that = startOfDay(d.getTime());
-  const dayDiff = Math.round((today - that) / 86_400_000);
-  if (dayDiff === 1) {
-    return `昨天 ${formatZhCnTime(d, { hour: "2-digit", minute: "2-digit" })}`;
-  }
-  if (dayDiff < 7) {
-    return `${dayDiff} 天前`;
-  }
-  return formatZhCnDate(d, {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
 
 export default function ZhijianPage() {
   const searchParams = useSearchParams();
@@ -117,7 +48,7 @@ export default function ZhijianPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // Keep unread badges fresh without turning every open tab into a DB poller.
-  const { data: badgesData, mutate: mutateBadges } = useSWR<{ badges: BadgeInfo[] }>(
+  const { data: badgesData, mutate: mutateBadges } = useSWR<{ badges: ChannelBadgeInfo[] }>(
     "/api/channels/badges",
     swrFetcher,
     { refreshInterval: BADGES_REFRESH_INTERVAL_MS, revalidateOnFocus: true, dedupingInterval: 10_000 }
@@ -223,7 +154,7 @@ export default function ZhijianPage() {
   }, [mutateBadges]);
 
   const selectRequestedChannel = useCallback(
-    (channelId: string, badge: BadgeInfo | undefined) => {
+    (channelId: string, badge: ChannelBadgeInfo | undefined) => {
       setReadSnapshot(badge?.lastReadAt ?? null);
       setSelectedChannelId(channelId);
       setFeed(null);
@@ -401,7 +332,7 @@ export default function ZhijianPage() {
   const selectedBadge = selectedChannelId
     ? sortedBadges.find((b) => b.channelId === selectedChannelId)
     : null;
-  const selectedMeta: ChannelMeta | null = feed?.channel ?? (selectedBadge
+  const selectedMeta: ChannelFeedMeta | null = feed?.channel ?? (selectedBadge
     ? { name: selectedBadge.channelName, icon: selectedBadge.channelIcon, description: null }
     : null);
 
@@ -599,7 +530,7 @@ export default function ZhijianPage() {
                         <span>
                           最近更新{" "}
                           <span className="text-gray-700 tabular-nums">
-                            {formatRelative(selectedBadge.lastMessageAt)}
+                            {formatRelativeZhCn(selectedBadge.lastMessageAt)}
                           </span>
                         </span>
                       </>
@@ -754,7 +685,7 @@ function SidebarRow({
   onSelect,
   onToggleStar,
 }: {
-  badge: BadgeInfo;
+  badge: ChannelBadgeInfo;
   isActive: boolean;
   isPending: boolean;
   onSelect: (id: string) => void;
@@ -800,7 +731,7 @@ function SidebarRow({
                 <>
                   <Clock className="w-3 h-3 flex-shrink-0" />
                   <span className="truncate">
-                    {formatRelative(badge.lastMessageAt)}
+                    {formatRelativeZhCn(badge.lastMessageAt)}
                   </span>
                 </>
               ) : (
