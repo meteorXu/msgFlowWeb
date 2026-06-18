@@ -1,5 +1,10 @@
 import type { ResearchSearchItem } from "@/lib/research-search";
-import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
+import {
+  includesAnyKeyword as includesAny,
+  matchedResearchTags as matchedTags,
+  normalizeResearchText as normalizeText,
+  pickResearchSnippet as pickSnippet,
+} from "@/lib/research-fact-utils";
 
 export type ResearchFactStatus = "watching" | "verified" | "risk" | "invalidated";
 
@@ -113,50 +118,11 @@ export function statusLabel(status: ResearchFactStatus): string {
   }
 }
 
-function normalizeText(text: string): string {
-  return normalizeHtmlWhitespace(text)
-    .replace(/\r/g, "\n")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-function includesAny(text: string, keywords: string[]): boolean {
-  return keywords.some((keyword) => text.includes(keyword));
-}
-
-function splitSegments(text: string): string[] {
-  return normalizeText(text)
-    .split(/[\n。；;!?！？]/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-}
-
-function clip(text: string, max = 180): string {
-  const normalized = normalizeText(text);
-  return normalized.length > max ? `${normalized.slice(0, max)}...` : normalized;
-}
-
-function pickSnippet(item: ResearchSearchItem, query: string, keywords: string[]): string {
-  const segments = splitSegments(item.content);
-  const matched =
-    segments.find((segment) => segment.includes(query) && includesAny(segment, keywords)) ??
-    segments.find((segment) => segment.includes(query)) ??
-    segments.find((segment) => includesAny(segment, keywords)) ??
-    segments[0] ??
-    item.content;
-  return clip(matched);
-}
-
 function inferStatus(text: string): ResearchFactStatus {
   for (const rule of STATUS_RULES) {
     if (includesAny(text, rule.keywords)) return rule.status;
   }
   return "watching";
-}
-
-function matchedTags(text: string, keywords: string[]): string[] {
-  return keywords.filter((keyword) => text.includes(keyword)).slice(0, 4);
 }
 
 function normalizeFactKeyText(text: string): string {

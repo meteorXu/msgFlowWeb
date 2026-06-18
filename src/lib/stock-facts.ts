@@ -2,7 +2,12 @@ import crypto from "crypto";
 import { prisma } from "@/lib/db";
 import type { ResearchFactCategory, ResearchFactStatus } from "@/lib/research-dossier";
 import type { ResearchSearchItem } from "@/lib/research-search";
-import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
+import {
+  includesAnyKeyword as includesAny,
+  matchedResearchTags as matchedTags,
+  normalizeResearchText as normalizeText,
+  pickResearchSnippet,
+} from "@/lib/research-fact-utils";
 
 export interface PersistedStockFactEvidence {
   source: string;
@@ -51,23 +56,6 @@ const CATEGORY_RULES: { category: ResearchFactCategory; title: string; keywords:
   { category: "refutation", title: "证伪与澄清", keywords: ["辟谣", "澄清", "否认", "取消", "未获", "未确认", "未达成"] },
 ];
 
-function normalizeText(text: string): string {
-  return normalizeHtmlWhitespace(text).replace(/\r/g, "\n").replace(/[ \t]+/g, " ").trim();
-}
-
-function clip(text: string, max = 220): string {
-  const normalized = normalizeText(text);
-  return normalized.length > max ? `${normalized.slice(0, max)}...` : normalized;
-}
-
-function includesAny(text: string, keywords: string[]): boolean {
-  return keywords.some((keyword) => text.includes(keyword));
-}
-
-function matchedTags(text: string, keywords: string[]): string[] {
-  return keywords.filter((keyword) => text.includes(keyword)).slice(0, 4);
-}
-
 function inferStatus(text: string): ResearchFactStatus {
   if (includesAny(text, ["辟谣", "澄清", "否认", "取消", "未确认"])) return "invalidated";
   if (includesAny(text, ["风险", "减持", "监管", "下滑", "压力", "不及预期"])) return "risk";
@@ -75,22 +63,8 @@ function inferStatus(text: string): ResearchFactStatus {
   return "watching";
 }
 
-function splitSegments(text: string): string[] {
-  return normalizeText(text)
-    .split(/[\n。；;!?！？]/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-}
-
 function pickSnippet(item: ResearchSearchItem, query: string, keywords: string[]): string {
-  const segments = splitSegments(item.content);
-  const matched =
-    segments.find((segment) => segment.includes(query) && includesAny(segment, keywords)) ??
-    segments.find((segment) => segment.includes(query)) ??
-    segments.find((segment) => includesAny(segment, keywords)) ??
-    segments[0] ??
-    item.content;
-  return clip(matched);
+  return pickResearchSnippet(item, query, keywords, 220);
 }
 
 function normalizeFactIdentityText(text: string): string {
