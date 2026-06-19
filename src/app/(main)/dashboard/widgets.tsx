@@ -90,6 +90,14 @@ interface SignalCloudNode extends WordCloudItem {
   weight: number;
   heat: number;
   share: number;
+  tilt: number;
+}
+
+interface SignalCloudBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 const swrFetcher = async (url: string) => {
@@ -211,26 +219,74 @@ function signalHeatColor(heat: number): string {
   return `hsl(${hue.toFixed(0)} ${saturation.toFixed(0)}% ${lightness.toFixed(0)}%)`;
 }
 
-function signalCloudPosition(index: number): { x: number; y: number } {
-  if (index === 0) return { x: 50, y: 50 };
+function signalCloudTilt(rank: number): number {
+  return rank % 4 === 1 ? -5 : rank % 4 === 2 ? 4 : rank % 4 === 3 ? -2 : 2;
+}
 
-  const ringPlans = [
-    { start: 1, end: 6, radiusX: 16, radiusY: 14, phase: -90 },
-    { start: 7, end: 16, radiusX: 28, radiusY: 24, phase: -74 },
-    { start: 17, end: 29, radiusX: 37, radiusY: 31, phase: -86 },
-    { start: 30, end: 41, radiusX: 43, radiusY: 35, phase: -66 },
-    { start: 42, end: MAX_SIGNAL_CLOUD_WORDS - 1, radiusX: 45, radiusY: 27, phase: -52 },
-  ];
-
-  const plan = ringPlans.find((item) => index >= item.start && index <= item.end) ?? ringPlans[ringPlans.length - 1];
-  const ringIndex = index - plan.start;
-  const ringCount = plan.end - plan.start + 1;
-  const angle = ((ringIndex / ringCount) * 360 + plan.phase + (index % 2 === 0 ? 5 : -4)) * (Math.PI / 180);
-
+function estimateSignalWordBox(word: string, size: number): { width: number; height: number } {
+  const length = Array.from(word).reduce((sum, char) => {
+    return sum + (/[\x00-\x7F]/.test(char) ? 0.55 : 1);
+  }, 0);
   return {
-    x: 50 + Math.cos(angle) * plan.radiusX,
-    y: 50 + Math.sin(angle) * plan.radiusY,
+    width: Math.min(26, Math.max(5.5, (length * size * 0.7) / 4.6)),
+    height: Math.min(9.5, Math.max(3.6, (size * 1.18) / 4.6)),
   };
+}
+
+function boxesOverlap(a: SignalCloudBox, b: SignalCloudBox, gap: number): boolean {
+  return Math.abs(a.x - b.x) < (a.width + b.width) / 2 + gap
+    && Math.abs(a.y - b.y) < (a.height + b.height) / 2 + gap;
+}
+
+function isInsideSignalCircle(box: SignalCloudBox): boolean {
+  const radius = 47;
+  const samples = [
+    [box.x - box.width / 2, box.y - box.height / 2],
+    [box.x + box.width / 2, box.y - box.height / 2],
+    [box.x - box.width / 2, box.y + box.height / 2],
+    [box.x + box.width / 2, box.y + box.height / 2],
+  ];
+  return samples.every(([x, y]) => {
+    const dx = x - 50;
+    const dy = y - 50;
+    return dx * dx + dy * dy <= radius * radius;
+  });
+}
+
+function signalCloudPosition(index: number, word: string, size: number, placed: SignalCloudBox[]): SignalCloudBox {
+  const estimated = estimateSignalWordBox(word, size);
+  const makeBox = (x: number, y: number): SignalCloudBox => ({ x, y, ...estimated });
+  const centerBox = makeBox(50, 50);
+  if (index === 0 || (isInsideSignalCircle(centerBox) && placed.every((box) => !boxesOverlap(centerBox, box, 0.8)))) {
+    return centerBox;
+  }
+
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  const startAngle = index * goldenAngle;
+  for (let step = 1; step <= 520; step++) {
+    const radius = Math.min(45, 2.6 + step * 0.36);
+    const angle = startAngle + step * goldenAngle;
+    const x = 50 + Math.cos(angle) * radius;
+    const y = 50 + Math.sin(angle) * radius * 0.92;
+    const candidate = makeBox(x, y);
+    const gap = index < 12 ? 1.15 : index < 30 ? 0.75 : 0.35;
+    if (isInsideSignalCircle(candidate) && placed.every((box) => !boxesOverlap(candidate, box, gap))) {
+      return candidate;
+    }
+  }
+
+  for (let ring = 10; ring <= 45; ring += 2.4) {
+    const points = Math.max(10, Math.round(ring * 0.9));
+    for (let point = 0; point < points; point++) {
+      const angle = startAngle + (point / points) * Math.PI * 2;
+      const candidate = makeBox(50 + Math.cos(angle) * ring, 50 + Math.sin(angle) * ring * 0.92);
+      if (isInsideSignalCircle(candidate) && placed.every((box) => !boxesOverlap(candidate, box, 0.1))) {
+        return candidate;
+      }
+    }
+  }
+
+  return centerBox;
 }
 
 function buildSignalCloudNodes(words: WordCloudItem[]): SignalCloudNode[] {
@@ -241,22 +297,28 @@ function buildSignalCloudNodes(words: WordCloudItem[]): SignalCloudNode[] {
   const totalSelectedCount = counts.reduce((sum, count) => sum + count, 0);
   const maxShare = Math.max(...counts.map((count) => count / totalSelectedCount));
 
+  const placed: SignalCloudBox[] = [];
+
   return selected.map((item, index) => {
     const rank = index + 1;
     const share = totalSelectedCount > 0 ? item.count / totalSelectedCount : 0;
     const shareRatio = maxShare > 0 ? share / maxShare : 0;
     const heat = selected.length === 1 ? 1 : 1 - index / (selected.length - 1);
-    const position = signalCloudPosition(index);
+    const size = 12 + Math.pow(shareRatio, 0.52) * 40;
+    const position = signalCloudPosition(index, item.word, size, placed);
+    placed.push(position);
 
     return {
       ...item,
       rank,
-      ...position,
-      size: 13 + Math.pow(shareRatio, 0.52) * 39,
+      x: position.x,
+      y: position.y,
+      size,
       color: signalHeatColor(heat),
       weight: rank <= 3 ? 800 : rank <= 12 ? 700 : 600,
       heat,
       share,
+      tilt: signalCloudTilt(rank),
     };
   });
 }
@@ -589,7 +651,7 @@ export default function DashboardWidgets() {
                     "--delay": `${item.rank * 24}ms`,
                     "--heat": item.heat,
                     "--share": item.share,
-                    "--tilt": `${item.rank % 4 === 1 ? -5 : item.rank % 4 === 2 ? 4 : item.rank % 4 === 3 ? -2 : 2}deg`,
+                    "--tilt": `${item.tilt}deg`,
                   } as CSSProperties}
                   title={`${WORD_CLOUD_SCOPE_LABEL[cloudScope]} · ${item.word}: ${item.count} 次提及，占 Top ${signalCloudNodes.length} ${(item.share * 100).toFixed(1)}%`}
                 >
