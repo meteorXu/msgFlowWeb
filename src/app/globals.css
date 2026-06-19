@@ -114,10 +114,16 @@
   .bg-gold       { background: var(--gold); }
 
   .signal-cloud-2d {
+    animation: signal-cloud-panel-in 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
     contain: layout paint;
     border-radius: 999px;
     background:
       radial-gradient(circle at 50% 50%, rgb(255 255 255) 0 61%, rgb(249 250 251) 100%);
+  }
+
+  .signal-cloud-2d-research {
+    background:
+      radial-gradient(circle at 50% 50%, rgb(255 255 255) 0 61%, rgb(248 250 252) 100%);
   }
 
   .signal-cloud-field {
@@ -137,6 +143,13 @@
     border-radius: 999px;
     box-shadow: inset 0 0 34px rgb(15 23 42 / 0.035);
     content: "";
+  }
+
+  .signal-cloud-2d-research .signal-cloud-field {
+    background:
+      radial-gradient(circle at 48% 48%, rgb(6 182 212 / 0.055) 0 10%, transparent 31%),
+      radial-gradient(circle at 57% 58%, rgb(220 38 38 / 0.042) 0 18%, transparent 57%),
+      radial-gradient(circle at 50% 50%, white 0 70%, #f8fafc 100%);
   }
 
   .signal-cloud-word {
@@ -188,7 +201,15 @@
     }
   }
 
+  @keyframes signal-cloud-panel-in {
+    from {
+      opacity: 0.2;
+      transform: translateY(4px) scale(0.985);
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    .signal-cloud-2d,
     .signal-cloud-word {
       animation: none;
     }

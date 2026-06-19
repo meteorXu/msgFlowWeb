@@ -56,10 +56,23 @@ interface WordCloudItem {
 
 interface WordCloudResponse {
   words: WordCloudItem[];
-  updatedAt: string;
+  updatedAt: string | null;
   cached?: boolean;
   stale?: boolean;
+  clouds?: Record<WordCloudScope, {
+    words: WordCloudItem[];
+    updatedAt: string | null;
+    cached?: boolean;
+    stale?: boolean;
+  }>;
 }
+
+type WordCloudScope = "market" | "research";
+
+const WORD_CLOUD_SCOPE_LABEL: Record<WordCloudScope, string> = {
+  market: "盘面",
+  research: "智库",
+};
 
 interface TemperatureBand {
   label: string;
@@ -273,9 +286,16 @@ export default function DashboardWidgets() {
   );
 
   const stockData = stockRaw ?? null;
-  const wordCloud = cloudRaw?.words ?? [];
+  const [cloudScope, setCloudScope] = useState<WordCloudScope>("market");
+  const marketCloud = cloudRaw?.clouds?.market?.words ?? cloudRaw?.words ?? [];
+  const researchCloud = cloudRaw?.clouds?.research?.words ?? [];
+  const activeWordCloud = cloudScope === "research" && researchCloud.length > 0 ? researchCloud : marketCloud;
+  const wordCloud = activeWordCloud;
   const loading = stockLoading || cloudLoading;
-  const cloudUpdatedAt = cloudRaw?.updatedAt;
+  const cloudUpdatedAt = cloudScope === "research"
+    ? cloudRaw?.clouds?.research?.updatedAt
+    : cloudRaw?.clouds?.market?.updatedAt ?? cloudRaw?.updatedAt;
+  const hasResearchCloud = researchCloud.length > 0;
 
   const temperatureBand = stockData ? getTemperatureBand(stockData) : null;
   const totalStocks = stockData
@@ -305,11 +325,19 @@ export default function DashboardWidgets() {
   const totalCount = wordCloud.reduce((sum, w) => sum + w.count, 0);
   const signalCloudNodes = useMemo(() => buildSignalCloudNodes(wordCloud), [wordCloud]);
 
-  // Drive the entrance animation: re-key the cloud when data first arrives.
+  useEffect(() => {
+    if (!hasResearchCloud || marketCloud.length === 0) return;
+    const timer = window.setInterval(() => {
+      setCloudScope((scope) => scope === "market" ? "research" : "market");
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [hasResearchCloud, marketCloud.length]);
+
+  // Drive the entrance animation: re-key the cloud when data first arrives or the scope rotates.
   const [cloudKey, setCloudKey] = useState(0);
   useEffect(() => {
     if (wordCloud.length > 0) setCloudKey((k) => k + 1);
-  }, [wordCloud]);
+  }, [cloudScope, wordCloud]);
 
   return (
     <>
@@ -508,7 +536,7 @@ export default function DashboardWidgets() {
               <h3 className="text-lg font-semibold text-ink">盘面高频信号</h3>
             </div>
             <p className="text-[11px] text-ink-mute font-mono uppercase tracking-widest">
-              Today · Top {signalCloudNodes.length || MAX_SIGNAL_CLOUD_WORDS}
+              {WORD_CLOUD_SCOPE_LABEL[cloudScope]} · Today · Top {signalCloudNodes.length || MAX_SIGNAL_CLOUD_WORDS}
               {cloudUpdatedAt && (
                 <span className="ml-2 normal-case tracking-normal">
                   · {formatDateTime(cloudUpdatedAt)}
@@ -522,7 +550,7 @@ export default function DashboardWidgets() {
                 {totalCount.toLocaleString()}
               </div>
               <div className="text-[10px] text-ink-mute font-mono uppercase tracking-widest mt-1">
-                mentions
+                {WORD_CLOUD_SCOPE_LABEL[cloudScope]} mentions
               </div>
             </div>
           )}
@@ -537,18 +565,19 @@ export default function DashboardWidgets() {
             今日暂无高频信号
           </div>
         ) : (
-          <div key={cloudKey} className="flex min-h-0 flex-1 flex-col">
-            <div className="signal-cloud-2d relative mx-auto aspect-square w-full max-w-[460px] overflow-hidden">
+          <div key={cloudKey} className="signal-cloud-stage flex min-h-0 flex-1 flex-col">
+            <div className={`signal-cloud-2d relative mx-auto aspect-square w-full max-w-[460px] overflow-hidden ${cloudScope === "research" ? "signal-cloud-2d-research" : ""}`}>
               <div className="signal-cloud-field" />
               {signalCloudNodes.map((item) => (
                 <Link
-                  key={item.word}
+                  key={`${cloudScope}-${item.word}`}
                   href="/zhibojian"
                   onClick={() => trackAction("open_word_from_cloud", {
                     word: item.word,
                     count: item.count,
                     rank: item.rank,
                     display: "circle_heat_cloud",
+                    scope: cloudScope,
                   })}
                   className={`signal-cloud-word ${item.rank === 1 ? "signal-cloud-word-hot" : ""}`}
                   style={{
@@ -562,13 +591,19 @@ export default function DashboardWidgets() {
                     "--share": item.share,
                     "--tilt": `${item.rank % 4 === 1 ? -5 : item.rank % 4 === 2 ? 4 : item.rank % 4 === 3 ? -2 : 2}deg`,
                   } as CSSProperties}
-                  title={`${item.word}: ${item.count} 次提及，占 Top ${signalCloudNodes.length} ${(item.share * 100).toFixed(1)}%`}
+                  title={`${WORD_CLOUD_SCOPE_LABEL[cloudScope]} · ${item.word}: ${item.count} 次提及，占 Top ${signalCloudNodes.length} ${(item.share * 100).toFixed(1)}%`}
                 >
                   {item.word}
                 </Link>
               ))}
             </div>
             <div className="mt-2 flex items-center justify-center gap-2 text-[10px] font-mono uppercase tracking-widest text-ink-mute">
+              <span className={cloudScope === "market" ? "text-ink" : ""}>盘面</span>
+              <span className="h-1 w-8 rounded-full bg-rule/10">
+                <span className={`block h-full w-1/2 rounded-full bg-ft-red transition-transform duration-700 ${cloudScope === "research" ? "translate-x-full" : ""}`} />
+              </span>
+              <span className={cloudScope === "research" ? "text-ink" : ""}>智库</span>
+              <span className="mx-1 text-ink-pale">/</span>
               <span>High</span>
               <span className="h-1.5 w-28 rounded-full bg-[linear-gradient(90deg,#dc2626,#f97316,#facc15,#22c55e,#06b6d4)]" />
               <span>Low</span>

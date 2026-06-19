@@ -4,6 +4,32 @@ import { prisma } from "@/lib/db";
 import stockNamesData from "../../../../stock_names.json";
 
 const WORD_CLOUD_LIMIT = 50;
+type WordCloudScope = "market" | "research";
+const WORD_CLOUD_SCOPES: WordCloudScope[] = ["market", "research"];
+const WORD_CLOUD_CACHE = {
+  market: {
+    wordsKey: "word_cloud",
+    updatedAtKey: "word_cloud_updated_at",
+    description: "Top 50 market high-frequency words",
+  },
+  research: {
+    wordsKey: "word_cloud_research",
+    updatedAtKey: "word_cloud_research_updated_at",
+    description: "Top 50 research high-frequency words",
+  },
+} as const;
+
+interface WordCloudItem {
+  word: string;
+  count: number;
+}
+
+interface WordCloudPayload {
+  words: WordCloudItem[];
+  updatedAt: string | null;
+  cached: boolean;
+  stale?: boolean;
+}
 
 // Whitelist Set for fast O(1) lookup
 const FINANCIAL_WHITELIST = new Set([
@@ -94,7 +120,7 @@ function isValidWord(word: string): boolean {
   return FINANCIAL_WHITELIST.has(word);
 }
 
-async function calculateWordCloud(): Promise<{ word: string; count: number }[]> {
+async function calculateWordCloud(scope: WordCloudScope): Promise<WordCloudItem[]> {
   try {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -104,7 +130,27 @@ async function calculateWordCloud(): Promise<{ word: string; count: number }[]> 
     // are screenshots with a short caption ("看图" / "如图" etc.), so
     // scanning only `content` would just count the boilerplate and
     // miss the actual market vocabulary living in MessageImage.ocrText.
-    const messages = await prisma.$queryRaw<
+    const messages = scope === "research"
+      ? await prisma.$queryRaw<
+        { content: string | null; ocrText: string | null }[]
+      >`
+        SELECT
+          m."content" AS "content",
+          (
+            SELECT string_agg(mi."ocrText", E'\n')
+            FROM "MessageImage" mi
+            WHERE mi."messageId" = m."id"
+              AND mi."ocrStatus" = 'success'
+              AND mi."ocrText" IS NOT NULL
+          ) AS "ocrText"
+        FROM "Message" m
+        JOIN "Channel" c ON c.id = m."channelId"
+        WHERE m."createdAt" >= ${today}
+          AND c."isActive" = true
+          AND c."category" = 'research'
+          AND c."name" NOT IN (${Prisma.join(EXCLUDED_CHANNEL_NAMES)})
+      `
+      : await prisma.$queryRaw<
       { content: string | null; ocrText: string | null }[]
     >`
       SELECT
@@ -121,6 +167,7 @@ async function calculateWordCloud(): Promise<{ word: string; count: number }[]> 
       WHERE m."createdAt" >= ${today}
         AND c."isActive" = true
         AND c."isListed" = true
+        AND c."category" IS DISTINCT FROM 'research'
         AND c."name" NOT IN (${Prisma.join(EXCLUDED_CHANNEL_NAMES)})
     `;
 
@@ -166,20 +213,21 @@ async function calculateWordCloud(): Promise<{ word: string; count: number }[]> 
   }
 }
 
-async function recomputeAndPersist(): Promise<{ word: string; count: number }[] | null> {
-  const words = await calculateWordCloud();
+async function recomputeAndPersist(scope: WordCloudScope): Promise<WordCloudItem[] | null> {
+  const words = await calculateWordCloud(scope);
   if (words.length === 0) return null;
   const nowIso = new Date().toISOString();
+  const cache = WORD_CLOUD_CACHE[scope];
   await prisma.$transaction([
     prisma.systemSettings.upsert({
-      where: { key: "word_cloud" },
+      where: { key: cache.wordsKey },
       update: { value: JSON.stringify(words) },
-      create: { key: "word_cloud", value: JSON.stringify(words), description: "Top 50 high-frequency words" },
+      create: { key: cache.wordsKey, value: JSON.stringify(words), description: cache.description },
     }),
     prisma.systemSettings.upsert({
-      where: { key: "word_cloud_updated_at" },
+      where: { key: cache.updatedAtKey },
       update: { value: nowIso },
-      create: { key: "word_cloud_updated_at", value: nowIso, description: "Word cloud cache time" },
+      create: { key: cache.updatedAtKey, value: nowIso, description: "Word cloud cache time" },
     }),
   ]);
   return words;
@@ -188,7 +236,7 @@ async function recomputeAndPersist(): Promise<{ word: string; count: number }[] 
 // In-flight dedup: if a recompute is already running, callers share the
 // same promise instead of triggering N parallel recomputes. (Only useful
 // within the current Node process, but it still helps during traffic bursts.)
-let inflight: Promise<{ word: string; count: number }[] | null> | null = null;
+let inflight: Promise<unknown> | null = null;
 
 // 1-min TTL. Linux cron refreshes the cache regularly, while the GET handler
 // also refreshes stale data on demand so the page stays useful after restarts.
@@ -198,23 +246,51 @@ export async function GET() {
   try {
     // Single round-trip: fetch both cache keys in parallel-friendly order
     const settings = await prisma.systemSettings.findMany({
-      where: { key: { in: ["word_cloud", "word_cloud_updated_at"] } },
+      where: {
+        key: {
+          in: WORD_CLOUD_SCOPES.flatMap((scope) => [
+            WORD_CLOUD_CACHE[scope].wordsKey,
+            WORD_CLOUD_CACHE[scope].updatedAtKey,
+          ]),
+        },
+      },
     });
-    const cloudEntry = settings.find((s) => s.key === "word_cloud");
-    const updatedAtEntry = settings.find((s) => s.key === "word_cloud_updated_at");
 
-    const cacheAge = updatedAtEntry
-      ? Date.now() - new Date(updatedAtEntry.value).getTime()
-      : Infinity;
-    const isCacheValid = cacheAge < CACHE_TTL_MS;
+    const clouds = Object.fromEntries(
+      WORD_CLOUD_SCOPES.map((scope) => {
+        const cache = WORD_CLOUD_CACHE[scope];
+        const cloudEntry = settings.find((s) => s.key === cache.wordsKey);
+        const updatedAtEntry = settings.find((s) => s.key === cache.updatedAtKey);
+        const cacheAge = updatedAtEntry
+          ? Date.now() - new Date(updatedAtEntry.value).getTime()
+          : Infinity;
+        const stale = cacheAge >= CACHE_TTL_MS;
+        let words: WordCloudItem[] = [];
+        try {
+          words = cloudEntry ? JSON.parse(cloudEntry.value) : [];
+        } catch {
+          words = [];
+        }
+        return [scope, {
+          words,
+          updatedAt: updatedAtEntry?.value ?? null,
+          cached: Boolean(cloudEntry),
+          stale,
+        } satisfies WordCloudPayload];
+      })
+    ) as Record<WordCloudScope, WordCloudPayload>;
+
+    const staleScopes = WORD_CLOUD_SCOPES.filter((scope) => clouds[scope].stale || clouds[scope].words.length === 0);
+    const isCacheValid = staleScopes.length === 0;
 
     // Hot path: cache is fresh, return immediately.
-    if (isCacheValid && cloudEntry) {
+    if (isCacheValid) {
       return NextResponse.json(
         {
-          words: JSON.parse(cloudEntry.value),
-          updatedAt: updatedAtEntry!.value,
+          words: clouds.market.words,
+          updatedAt: clouds.market.updatedAt,
           cached: true,
+          clouds,
         },
         {
           headers: {
@@ -227,10 +303,10 @@ export async function GET() {
     // Cache exists but is stale: serve stale immediately + kick off a
     // deduped background recompute. Next visitor after it finishes
     // gets fresh data within CACHE_TTL_MS.
-    if (cloudEntry && updatedAtEntry && !inflight) {
+    if (staleScopes.length > 0 && !inflight) {
       // Best-effort fire-and-forget. If the app restarts before this finishes,
       // the next stale request falls through to the sync recompute path below.
-      inflight = recomputeAndPersist()
+      inflight = Promise.all(staleScopes.map((scope) => recomputeAndPersist(scope)))
         .catch((e) => {
           console.error("WordCloud background recompute failed:", e);
           return null;
@@ -240,13 +316,14 @@ export async function GET() {
         });
     }
 
-    if (cloudEntry && updatedAtEntry) {
+    if (clouds.market.words.length > 0 || clouds.research.words.length > 0) {
       return NextResponse.json(
         {
-          words: JSON.parse(cloudEntry.value),
-          updatedAt: updatedAtEntry.value,
+          words: clouds.market.words,
+          updatedAt: clouds.market.updatedAt,
           cached: true,
           stale: true,
+          clouds,
         },
         {
           headers: {
@@ -257,19 +334,14 @@ export async function GET() {
     }
 
     const nowIso = new Date().toISOString();
-    if (!inflight) {
-      inflight = recomputeAndPersist()
-        .catch((e) => {
-          console.error("WordCloud cold background recompute failed:", e);
-          return null;
-        })
-        .finally(() => {
-          inflight = null;
-        });
-    }
-
     return NextResponse.json(
-      { words: [], updatedAt: nowIso, cached: false, pending: true },
+      {
+        words: [],
+        updatedAt: nowIso,
+        cached: false,
+        pending: true,
+        clouds,
+      },
       {
         headers: {
           "Cache-Control": "public, s-maxage=10, stale-while-revalidate=60",

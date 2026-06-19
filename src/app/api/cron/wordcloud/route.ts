@@ -7,6 +7,20 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const WORD_CLOUD_LIMIT = 50;
+type WordCloudScope = "market" | "research";
+const WORD_CLOUD_SCOPES: WordCloudScope[] = ["market", "research"];
+const WORD_CLOUD_CACHE = {
+  market: {
+    wordsKey: "word_cloud",
+    updatedAtKey: "word_cloud_updated_at",
+    description: "Top 50 market high-frequency words",
+  },
+  research: {
+    wordsKey: "word_cloud_research",
+    updatedAtKey: "word_cloud_research_updated_at",
+    description: "Top 50 research high-frequency words",
+  },
+} as const;
 const EXCLUDED_CHANNEL_NAMES = ["嗅嗅挖金"];
 const FINANCIAL_WHITELIST = new Set<string>([
   "买入","卖出","建仓","加仓","减仓","清仓","满仓","空仓","补仓",
@@ -65,13 +79,20 @@ function isValidWord(w: string) {
   return FINANCIAL_WHITELIST.has(w);
 }
 
-async function recompute(): Promise<{ word: string; count: number }[]> {
+async function recompute(scope: WordCloudScope): Promise<{ word: string; count: number }[]> {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const messages = await prisma.message.findMany({
     where: {
       createdAt: { gte: today },
-      channel: { name: { notIn: EXCLUDED_CHANNEL_NAMES } },
+      channel: scope === "research"
+        ? { isActive: true, category: "research", name: { notIn: EXCLUDED_CHANNEL_NAMES } }
+        : {
+            isActive: true,
+            isListed: true,
+            name: { notIn: EXCLUDED_CHANNEL_NAMES },
+            OR: [{ category: null }, { category: { not: "research" } }],
+          },
     },
     select: { content: true },
   });
@@ -95,19 +116,37 @@ export async function GET(req: NextRequest) {
   if (authError) return authError;
 
   try {
-    const words = await recompute();
     const nowIso = new Date().toISOString();
-    if (words.length > 0) {
+    const results = await Promise.all(WORD_CLOUD_SCOPES.map(async (scope) => {
+      const words = await recompute(scope);
+      const cache = WORD_CLOUD_CACHE[scope];
+      if (words.length > 0) {
+        await prisma.$transaction([
+          prisma.systemSettings.upsert({
+            where: { key: cache.wordsKey },
+            update: { value: JSON.stringify(words) },
+            create: {
+              key: cache.wordsKey,
+              value: JSON.stringify(words),
+              description: cache.description,
+            },
+          }),
+          prisma.systemSettings.upsert({
+            where: { key: cache.updatedAtKey },
+            update: { value: nowIso },
+            create: {
+              key: cache.updatedAtKey,
+              value: nowIso,
+              description: "Word cloud cache time",
+            },
+          }),
+        ]);
+      }
+      return [scope, words.length] as const;
+    }));
+    const wordCounts = Object.fromEntries(results);
+    if (wordCounts.market === 0 && wordCounts.research === 0) {
       await prisma.$transaction([
-        prisma.systemSettings.upsert({
-          where: { key: "word_cloud" },
-          update: { value: JSON.stringify(words) },
-          create: {
-            key: "word_cloud",
-            value: JSON.stringify(words),
-            description: "Top 50 high-frequency words",
-          },
-        }),
         prisma.systemSettings.upsert({
           where: { key: "word_cloud_updated_at" },
           update: { value: nowIso },
@@ -117,11 +156,21 @@ export async function GET(req: NextRequest) {
             description: "Word cloud cache time",
           },
         }),
+        prisma.systemSettings.upsert({
+          where: { key: "word_cloud_research_updated_at" },
+          update: { value: nowIso },
+          create: {
+            key: "word_cloud_research_updated_at",
+            value: nowIso,
+            description: "Word cloud cache time",
+          },
+        }),
       ]);
     }
     return NextResponse.json({
       success: true,
-      wordCount: words.length,
+      wordCount: wordCounts.market ?? 0,
+      wordCounts,
       updatedAt: nowIso,
     });
   } catch (error) {
