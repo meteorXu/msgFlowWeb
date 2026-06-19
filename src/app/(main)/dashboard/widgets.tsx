@@ -76,6 +76,7 @@ interface SignalCloudNode extends WordCloudItem {
   color: string;
   weight: number;
   heat: number;
+  share: number;
 }
 
 const swrFetcher = async (url: string) => {
@@ -89,7 +90,7 @@ const swrFetcher = async (url: string) => {
 const UP_COLOR = "#ef4444";
 const DOWN_COLOR = "#22c55e";
 const FLAT_COLOR = "#9ca3af";
-const MAX_SIGNAL_CLOUD_WORDS = 40;
+const MAX_SIGNAL_CLOUD_WORDS = 50;
 
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -190,15 +191,11 @@ function metricBgTone(value: number | null | undefined): string {
   return value > 0 ? "bg-red-50 border-red-100" : "bg-green-50 border-green-100";
 }
 
-function signalHeatColor(heat: number, rank: number, total: number): string {
-  if (rank === 1) return "#dc2626";
-  if (rank === total) return "#2563eb";
-
-  const rankJitter = ((rank * 17) % 23) - 11;
-  const hue = Math.max(0, Math.min(215, (1 - heat) * 215 + rankJitter * 0.8));
-  const saturation = 78 + ((rank * 7) % 14);
-  const lightness = 43 + ((rank * 5) % 10);
-  return `hsl(${hue.toFixed(0)} ${saturation}% ${lightness}%)`;
+function signalHeatColor(heat: number): string {
+  const hue = (1 - heat) * 185;
+  const saturation = 84 - (1 - heat) * 10;
+  const lightness = 45 + (1 - Math.abs(heat - 0.5) * 2) * 4;
+  return `hsl(${hue.toFixed(0)} ${saturation.toFixed(0)}% ${lightness.toFixed(0)}%)`;
 }
 
 function signalCloudPosition(index: number): { x: number; y: number } {
@@ -208,7 +205,8 @@ function signalCloudPosition(index: number): { x: number; y: number } {
     { start: 1, end: 6, radiusX: 18, radiusY: 15, phase: -90 },
     { start: 7, end: 16, radiusX: 31, radiusY: 26, phase: -74 },
     { start: 17, end: 29, radiusX: 41, radiusY: 34, phase: -86 },
-    { start: 30, end: MAX_SIGNAL_CLOUD_WORDS - 1, radiusX: 47, radiusY: 39, phase: -66 },
+    { start: 30, end: 41, radiusX: 47, radiusY: 39, phase: -66 },
+    { start: 42, end: MAX_SIGNAL_CLOUD_WORDS - 1, radiusX: 49, radiusY: 29, phase: -52 },
   ];
 
   const plan = ringPlans.find((item) => index >= item.start && index <= item.end) ?? ringPlans[ringPlans.length - 1];
@@ -227,25 +225,25 @@ function buildSignalCloudNodes(words: WordCloudItem[]): SignalCloudNode[] {
   if (selected.length === 0) return [];
 
   const counts = selected.map((item) => item.count);
-  const maxCount = Math.max(...counts);
-  const minCount = Math.min(...counts);
-  const countRange = Math.max(1, maxCount - minCount);
+  const totalSelectedCount = counts.reduce((sum, count) => sum + count, 0);
+  const maxShare = Math.max(...counts.map((count) => count / totalSelectedCount));
 
   return selected.map((item, index) => {
     const rank = index + 1;
-    const countHeat = (item.count - minCount) / countRange;
-    const rankHeat = selected.length === 1 ? 1 : 1 - index / (selected.length - 1);
-    const heat = maxCount === minCount ? rankHeat : countHeat * 0.82 + rankHeat * 0.18;
+    const share = totalSelectedCount > 0 ? item.count / totalSelectedCount : 0;
+    const shareRatio = maxShare > 0 ? share / maxShare : 0;
+    const heat = selected.length === 1 ? 1 : 1 - index / (selected.length - 1);
     const position = signalCloudPosition(index);
 
     return {
       ...item,
       rank,
       ...position,
-      size: rank === 1 ? 48 : 14 + Math.pow(heat, 0.62) * 25,
-      color: signalHeatColor(heat, rank, selected.length),
-      weight: rank <= 3 ? 800 : rank <= 10 ? 700 : 600,
+      size: 13 + Math.pow(shareRatio, 0.52) * 39,
+      color: signalHeatColor(heat),
+      weight: rank <= 3 ? 800 : rank <= 12 ? 700 : 600,
       heat,
+      share,
     };
   });
 }
@@ -566,9 +564,10 @@ export default function DashboardWidgets() {
                     "--weight": item.weight,
                     "--delay": `${item.rank * 24}ms`,
                     "--heat": item.heat,
+                    "--share": item.share,
                     "--tilt": `${item.rank % 4 === 1 ? -5 : item.rank % 4 === 2 ? 4 : item.rank % 4 === 3 ? -2 : 2}deg`,
                   } as CSSProperties}
-                  title={`${item.word}: ${item.count} 次提及`}
+                  title={`${item.word}: ${item.count} 次提及，占 Top ${signalCloudNodes.length} ${(item.share * 100).toFixed(1)}%`}
                 >
                   {item.word}
                 </Link>
@@ -576,7 +575,7 @@ export default function DashboardWidgets() {
             </div>
             <div className="mt-3 flex items-center justify-center gap-2 text-[10px] font-mono uppercase tracking-widest text-ink-mute">
               <span>High</span>
-              <span className="h-1.5 w-24 rounded-full bg-[linear-gradient(90deg,#dc2626,#f59e0b,#7c3aed,#2563eb)]" />
+              <span className="h-1.5 w-28 rounded-full bg-[linear-gradient(90deg,#dc2626,#f97316,#facc15,#22c55e,#06b6d4)]" />
               <span>Low</span>
             </div>
           </div>
