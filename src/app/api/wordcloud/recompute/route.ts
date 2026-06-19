@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { verifyAdminToken } from "@/lib/admin-auth";
 import { prisma } from "@/lib/db";
 
+const WORD_CLOUD_LIMIT = 50;
+
 // Chinese stopwords
 const STOPWORDS = new Set([
   "的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都", "一", "一个",
@@ -78,18 +80,18 @@ export async function POST() {
       }
     }
 
-    const top20 = Array.from(wordCounts.entries())
+    const topWords = Array.from(wordCounts.entries())
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 20)
+      .slice(0, WORD_CLOUD_LIMIT)
       .map(([word, count]) => ({ word, count }));
 
     await prisma.systemSettings.upsert({
       where: { key: "word_cloud" },
-      update: { value: JSON.stringify(top20) },
+      update: { value: JSON.stringify(topWords) },
       create: {
         key: "word_cloud",
-        value: JSON.stringify(top20),
-        description: "Today's top 20 high-frequency words",
+        value: JSON.stringify(topWords),
+        description: "Today's top 50 high-frequency words",
       },
     });
 
@@ -103,7 +105,7 @@ export async function POST() {
       },
     });
 
-    return NextResponse.json({ success: true, words: top20 });
+    return NextResponse.json({ success: true, words: topWords });
   } catch (error) {
     console.error("WordCloud recompute error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

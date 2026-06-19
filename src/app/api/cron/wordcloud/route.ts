@@ -6,6 +6,7 @@ import { requireBearerSecret } from "@/lib/bearer-auth";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+const WORD_CLOUD_LIMIT = 50;
 const EXCLUDED_CHANNEL_NAMES = ["嗅嗅挖金"];
 const FINANCIAL_WHITELIST = new Set<string>([
   "买入","卖出","建仓","加仓","减仓","清仓","满仓","空仓","补仓",
@@ -83,7 +84,7 @@ async function recompute(): Promise<{ word: string; count: number }[]> {
   }
   return Array.from(wordCounts.entries())
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 20)
+    .slice(0, WORD_CLOUD_LIMIT)
     .map(([word, count]) => ({ word, count }));
 }
 
@@ -104,7 +105,7 @@ export async function GET(req: NextRequest) {
           create: {
             key: "word_cloud",
             value: JSON.stringify(words),
-            description: "Top 20 high-frequency words",
+            description: "Top 50 high-frequency words",
           },
         }),
         prisma.systemSettings.upsert({

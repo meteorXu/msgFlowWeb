@@ -3,6 +3,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import stockNamesData from "../../../../stock_names.json";
 
+const WORD_CLOUD_LIMIT = 50;
+
 // Whitelist Set for fast O(1) lookup
 const FINANCIAL_WHITELIST = new Set([
   // Core trading actions
@@ -154,7 +156,7 @@ async function calculateWordCloud(): Promise<{ word: string; count: number }[]> 
     const filtered = Array.from(wordCounts.entries())
       .filter(([word]) => isValidWord(word))
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 20)
+      .slice(0, WORD_CLOUD_LIMIT)
       .map(([word, count]) => ({ word, count }));
 
     return filtered;
@@ -172,7 +174,7 @@ async function recomputeAndPersist(): Promise<{ word: string; count: number }[] 
     prisma.systemSettings.upsert({
       where: { key: "word_cloud" },
       update: { value: JSON.stringify(words) },
-      create: { key: "word_cloud", value: JSON.stringify(words), description: "Top 20 high-frequency words" },
+      create: { key: "word_cloud", value: JSON.stringify(words), description: "Top 50 high-frequency words" },
     }),
     prisma.systemSettings.upsert({
       where: { key: "word_cloud_updated_at" },
