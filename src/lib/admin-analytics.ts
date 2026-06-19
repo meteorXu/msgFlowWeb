@@ -1,0 +1,446 @@
+import { prisma } from "@/lib/db";
+
+const RECENT_PAGE_SIZE = 30;
+
+export type LifecycleStage = "new" | "returning" | "engaged" | "deep";
+
+export function safeParseAnalyticsMeta(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+export function analyticsLifecycleStage(input: {
+  firstSeenAt: Date;
+  totalDurMs: number;
+  visitCount: number;
+  actionCount: number;
+  activeDays: number;
+  since: Date;
+}): LifecycleStage {
+  if (input.totalDurMs >= 30 * 60_000 || input.actionCount >= 20 || input.activeDays >= 7) return "deep";
+  if (input.totalDurMs >= 10 * 60_000 || input.actionCount >= 5 || input.visitCount >= 10) return "engaged";
+  if (input.firstSeenAt.getTime() >= input.since.getTime()) return "new";
+  return "returning";
+}
+
+export async function loadAdminAnalytics(days: number, recentPage: number) {
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  const recentWhere = { createdAt: { gte: since } };
+
+  const summaryPromise = prisma.$queryRaw<
+    {
+      total_events: bigint;
+      unique_users: bigint;
+      page_views: bigint;
+      actions: bigint;
+      total_dwell_ms: bigint | null;
+    }[]
+  >`
+    SELECT
+      COUNT(*) AS total_events,
+      COUNT(DISTINCT "userId") AS unique_users,
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL) AS page_views,
+      COUNT(*) FILTER (WHERE "eventType" = 'action') AS actions,
+      COALESCE(SUM("durationMs") FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      ), 0)::bigint AS total_dwell_ms
+    FROM "PageEvent"
+    WHERE "createdAt" >= ${since}
+  `;
+
+  const topPathsPromise = prisma.$queryRaw<
+    {
+      path: string;
+      visits: bigint;
+      actions: bigint;
+      total_dur_ms: bigint | null;
+      duration_samples: bigint;
+      last_seen_at: Date;
+    }[]
+  >`
+    SELECT
+      "path",
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL)::bigint AS visits,
+      COUNT(*) FILTER (WHERE "eventType" = 'action')::bigint AS actions,
+      COALESCE(SUM("durationMs") FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      ), 0)::bigint AS total_dur_ms,
+      COUNT(*) FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      )::bigint AS duration_samples,
+      MAX("createdAt") AS last_seen_at
+    FROM "PageEvent"
+    WHERE "createdAt" >= ${since}
+    GROUP BY "path"
+    ORDER BY total_dur_ms DESC, actions DESC, visits DESC, last_seen_at DESC
+    LIMIT 20
+  `;
+
+  const dailyPromise = prisma.$queryRaw<
+    {
+      day: Date;
+      unique_users: bigint;
+      total_events: bigint;
+      page_views: bigint;
+      actions: bigint;
+      avg_dur_ms: number | null;
+    }[]
+  >`
+    SELECT
+      date_trunc('day', "createdAt")::date AS day,
+      COUNT(DISTINCT "userId") AS unique_users,
+      COUNT(*) AS total_events,
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL) AS page_views,
+      COUNT(*) FILTER (WHERE "eventType" = 'action') AS actions,
+      AVG("durationMs") FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      )::float AS avg_dur_ms
+    FROM "PageEvent"
+    WHERE "createdAt" >= ${since}
+    GROUP BY 1
+    ORDER BY 1 ASC
+  `;
+
+  const actionBreakdownPromise = prisma.pageEvent.groupBy({
+    by: ["path"],
+    where: { eventType: "action", createdAt: { gte: since } },
+    _count: { _all: true },
+    orderBy: { _count: { path: "desc" } },
+    take: 20,
+  });
+
+  const deviceDistributionPromise = prisma.$queryRaw<
+    {
+      device_type: string;
+      os: string;
+      browser: string;
+      unique_users: bigint;
+      total_events: bigint;
+      visits: bigint;
+      actions: bigint;
+      total_dur_ms: bigint | null;
+    }[]
+  >`
+    SELECT
+      COALESCE(NULLIF("meta"::jsonb ->> 'deviceType', ''), 'unknown') AS device_type,
+      COALESCE(NULLIF("meta"::jsonb ->> 'os', ''), 'unknown') AS os,
+      COALESCE(NULLIF("meta"::jsonb ->> 'browser', ''), 'unknown') AS browser,
+      COUNT(DISTINCT "userId")::bigint AS unique_users,
+      COUNT(*)::bigint AS total_events,
+      COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL)::bigint AS visits,
+      COUNT(*) FILTER (WHERE "eventType" = 'action')::bigint AS actions,
+      COALESCE(SUM("durationMs") FILTER (
+        WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+      ), 0)::bigint AS total_dur_ms
+    FROM "PageEvent"
+    WHERE "createdAt" >= ${since} AND "meta" IS NOT NULL
+    GROUP BY 1, 2, 3
+    ORDER BY total_events DESC
+    LIMIT 20
+  `;
+
+  const deviceInterestPathsPromise = prisma.$queryRaw<
+    {
+      device_type: string;
+      path: string;
+      visits: bigint;
+      actions: bigint;
+      total_dur_ms: bigint | null;
+    }[]
+  >`
+    WITH path_stats AS (
+      SELECT
+        COALESCE(NULLIF("meta"::jsonb ->> 'deviceType', ''), 'unknown') AS device_type,
+        "path",
+        COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "durationMs" IS NULL)::bigint AS visits,
+        COUNT(*) FILTER (WHERE "eventType" = 'action')::bigint AS actions,
+        COALESCE(SUM("durationMs") FILTER (
+          WHERE "eventType" = 'page_view' AND "durationMs" IS NOT NULL
+        ), 0)::bigint AS total_dur_ms,
+        MAX("createdAt") AS last_seen_at
+      FROM "PageEvent"
+      WHERE "createdAt" >= ${since} AND "meta" IS NOT NULL
+      GROUP BY 1, 2
+    ),
+    ranked AS (
+      SELECT
+        *,
+        ROW_NUMBER() OVER (
+          PARTITION BY device_type
+          ORDER BY total_dur_ms DESC, actions DESC, visits DESC, last_seen_at DESC
+        ) AS row_num
+      FROM path_stats
+    )
+    SELECT device_type, "path", visits, actions, total_dur_ms
+    FROM ranked
+    WHERE row_num <= 5
+    ORDER BY device_type ASC, row_num ASC
+  `;
+
+  const zhibojianChannelStatsPromise = prisma.$queryRaw<
+    {
+      channel_id: string;
+      channel_name: string | null;
+      opens: bigint;
+      dwell_ms: bigint | null;
+      last_seen_at: Date;
+    }[]
+  >`
+    SELECT
+      "meta"::jsonb ->> 'channelId' AS channel_id,
+      NULLIF(MAX("meta"::jsonb ->> 'channelName'), '') AS channel_name,
+      COUNT(*) FILTER (
+        WHERE "eventType" = 'action'
+          AND ("meta"::jsonb ->> 'name') IN ('open_channel', 'open_channel_from_link')
+      )::bigint AS opens,
+      COALESCE(SUM((("meta"::jsonb ->> 'dwellMs')::numeric)) FILTER (
+        WHERE "eventType" = 'action' AND ("meta"::jsonb ->> 'name') = 'channel_dwell'
+      ), 0)::bigint AS dwell_ms,
+      MAX("createdAt") AS last_seen_at
+    FROM "PageEvent"
+    WHERE "createdAt" >= ${since}
+      AND "path" LIKE '/zhibojian%'
+      AND "meta" IS NOT NULL
+      AND ("meta"::jsonb ? 'channelId')
+    GROUP BY 1
+    ORDER BY dwell_ms DESC, opens DESC, last_seen_at DESC
+    LIMIT 30
+  `;
+
+  const recentPromise = prisma.pageEvent.findMany({
+    where: recentWhere,
+    orderBy: { createdAt: "desc" },
+    skip: (recentPage - 1) * RECENT_PAGE_SIZE,
+    take: RECENT_PAGE_SIZE,
+    select: {
+      id: true,
+      eventType: true,
+      path: true,
+      durationMs: true,
+      meta: true,
+      createdAt: true,
+      user: { select: { email: true, name: true } },
+    },
+  });
+
+  const recentTotalPromise = prisma.pageEvent.count({
+    where: recentWhere,
+  });
+
+  const dwellPromise = prisma.$queryRaw<
+    {
+      userId: string;
+      email: string;
+      username: string | null;
+      total_dur_ms: bigint;
+      visit_count: bigint;
+      action_count: bigint;
+      event_count: bigint;
+      active_days: bigint;
+      first_seen_at: Date;
+      last_seen_at: Date;
+      favorite_path: string | null;
+      favorite_path_dur_ms: bigint | null;
+      favorite_path_visits: bigint | null;
+      favorite_path_actions: bigint | null;
+    }[]
+  >`
+    WITH user_summary AS (
+      SELECT
+        pe."userId",
+        u.email,
+        u.name AS username,
+        COALESCE(SUM(pe."durationMs") FILTER (
+          WHERE pe."eventType" = 'page_view' AND pe."durationMs" IS NOT NULL
+        ), 0)::bigint AS total_dur_ms,
+        COUNT(*) FILTER (
+          WHERE pe."eventType" = 'page_view' AND pe."durationMs" IS NULL
+        )::bigint AS visit_count,
+        COUNT(*) FILTER (WHERE pe."eventType" = 'action')::bigint AS action_count,
+        COUNT(*)::bigint AS event_count,
+        COUNT(DISTINCT date_trunc('day', pe."createdAt"))::bigint AS active_days,
+        MIN(pe."createdAt") AS first_seen_at,
+        MAX(pe."createdAt") AS last_seen_at
+      FROM "PageEvent" pe
+      JOIN "User" u ON u.id = pe."userId"
+      WHERE pe."createdAt" >= ${since}
+      GROUP BY pe."userId", u.email, u.name
+    ),
+    path_stats AS (
+      SELECT
+        pe."userId",
+        pe."path",
+        COALESCE(SUM(pe."durationMs") FILTER (
+          WHERE pe."eventType" = 'page_view' AND pe."durationMs" IS NOT NULL
+        ), 0)::bigint AS total_dur_ms,
+        COUNT(*) FILTER (
+          WHERE pe."eventType" = 'page_view' AND pe."durationMs" IS NULL
+        )::bigint AS visit_count,
+        COUNT(*) FILTER (WHERE pe."eventType" = 'action')::bigint AS action_count,
+        MAX(pe."createdAt") AS last_seen_at
+      FROM "PageEvent" pe
+      WHERE pe."createdAt" >= ${since}
+      GROUP BY pe."userId", pe."path"
+    ),
+    favorite_paths AS (
+      SELECT DISTINCT ON ("userId")
+        "userId",
+        "path",
+        total_dur_ms,
+        visit_count,
+        action_count
+      FROM path_stats
+      ORDER BY "userId", total_dur_ms DESC, action_count DESC, visit_count DESC, last_seen_at DESC
+    )
+    SELECT
+      us."userId",
+      us.email,
+      us.username,
+      us.total_dur_ms,
+      us.visit_count,
+      us.action_count,
+      us.event_count,
+      us.active_days,
+      us.first_seen_at,
+      us.last_seen_at,
+      fp."path" AS favorite_path,
+      fp.total_dur_ms AS favorite_path_dur_ms,
+      fp.visit_count AS favorite_path_visits,
+      fp.action_count AS favorite_path_actions
+    FROM user_summary us
+    LEFT JOIN favorite_paths fp ON fp."userId" = us."userId"
+    ORDER BY us.total_dur_ms DESC, us.action_count DESC, us.visit_count DESC, us.last_seen_at DESC
+    LIMIT 30
+  `;
+
+  const [
+    [summary],
+    topPaths,
+    daily,
+    actionBreakdown,
+    deviceDistribution,
+    deviceInterestPaths,
+    zhibojianChannelStats,
+    recent,
+    recentTotal,
+    dwell,
+  ] =
+    await Promise.all([
+      summaryPromise,
+      topPathsPromise,
+      dailyPromise,
+      actionBreakdownPromise,
+      deviceDistributionPromise,
+      deviceInterestPathsPromise,
+      zhibojianChannelStatsPromise,
+      recentPromise,
+      recentTotalPromise,
+      dwellPromise,
+    ]);
+
+  return {
+    days,
+    summary: {
+      totalEvents: Number(summary?.total_events ?? 0),
+      uniqueUsers: Number(summary?.unique_users ?? 0),
+      peakDailyUsers: daily.reduce((max, day) => Math.max(max, Number(day.unique_users)), 0),
+      pageViews: Number(summary?.page_views ?? 0),
+      actions: Number(summary?.actions ?? 0),
+      totalDwellMs: Number(summary?.total_dwell_ms ?? 0),
+    },
+    topPaths: topPaths.map((path) => ({
+      path: path.path,
+      views: Number(path.visits),
+      actions: Number(path.actions),
+      totalDurMs: Number(path.total_dur_ms ?? 0),
+      avgDurMs:
+        Number(path.duration_samples) > 0
+          ? Math.round(Number(path.total_dur_ms ?? 0) / Number(path.duration_samples))
+          : 0,
+      lastSeenAt: path.last_seen_at.toISOString(),
+    })),
+    daily: daily.map((day) => ({
+      day: day.day.toISOString().slice(0, 10),
+      uniqueUsers: Number(day.unique_users),
+      totalEvents: Number(day.total_events),
+      pageViews: Number(day.page_views),
+      actions: Number(day.actions),
+      avgDurMs: day.avg_dur_ms ? Math.round(day.avg_dur_ms) : 0,
+    })),
+    actions: actionBreakdown.map((action) => ({
+      path: action.path,
+      count: action._count._all,
+    })),
+    deviceDistribution: deviceDistribution.map((item) => ({
+      deviceType: item.device_type,
+      os: item.os,
+      browser: item.browser,
+      uniqueUsers: Number(item.unique_users),
+      totalEvents: Number(item.total_events),
+      views: Number(item.visits),
+      actions: Number(item.actions),
+      totalDurMs: Number(item.total_dur_ms ?? 0),
+    })),
+    deviceInterestPaths: deviceInterestPaths.map((item) => ({
+      deviceType: item.device_type,
+      path: item.path,
+      views: Number(item.visits),
+      actions: Number(item.actions),
+      totalDurMs: Number(item.total_dur_ms ?? 0),
+    })),
+    zhibojianChannelStats: zhibojianChannelStats.map((item) => ({
+      channelId: item.channel_id,
+      channelName: item.channel_name ?? item.channel_id,
+      opens: Number(item.opens),
+      totalDurMs: Number(item.dwell_ms ?? 0),
+      lastSeenAt: item.last_seen_at.toISOString(),
+    })),
+    dwell: dwell.map((row) => ({
+      userId: row.userId,
+      email: row.email,
+      username: row.username,
+      totalDurMs: Number(row.total_dur_ms),
+      viewCount: Number(row.visit_count),
+      actionCount: Number(row.action_count),
+      eventCount: Number(row.event_count),
+      activeDays: Number(row.active_days),
+      firstSeenAt: row.first_seen_at.toISOString(),
+      lastSeenAt: row.last_seen_at.toISOString(),
+      lifecycleStage: analyticsLifecycleStage({
+        firstSeenAt: row.first_seen_at,
+        totalDurMs: Number(row.total_dur_ms),
+        visitCount: Number(row.visit_count),
+        actionCount: Number(row.action_count),
+        activeDays: Number(row.active_days),
+        since,
+      }),
+      favoritePath: row.favorite_path
+        ? {
+            path: row.favorite_path,
+            totalDurMs: Number(row.favorite_path_dur_ms ?? 0),
+            views: Number(row.favorite_path_visits ?? 0),
+            actions: Number(row.favorite_path_actions ?? 0),
+          }
+        : null,
+    })),
+    recent: {
+      page: recentPage,
+      pageSize: RECENT_PAGE_SIZE,
+      total: recentTotal,
+      totalPages: Math.max(1, Math.ceil(recentTotal / RECENT_PAGE_SIZE)),
+      items: recent.map((item) => ({
+        id: item.id,
+        eventType: item.eventType,
+        path: item.path,
+        durationMs: item.durationMs,
+        meta: item.meta ? safeParseAnalyticsMeta(item.meta) : null,
+        email: item.user.email,
+        username: item.user.name,
+        createdAt: item.createdAt.toISOString(),
+      })),
+    },
+  };
+}
