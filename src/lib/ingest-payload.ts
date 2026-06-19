@@ -15,9 +15,44 @@ export type LinkEntry = {
 export interface IngestMessage {
   feishuMsgId?: string;
   content?: string;
-  images?: string | string[];
+  images?: string | (string | Partial<ImageEntry>)[];
   links?: string | string[] | Partial<LinkEntry>[];
   createdAt?: string;
+}
+
+export interface IngestRequest {
+  channelId: string;
+  messages: IngestMessage[];
+}
+
+export type IngestPayloadParseResult =
+  | { ok: true; value: IngestRequest }
+  | {
+      ok: false;
+      error: "invalid_payload";
+      details: {
+        hasChannelId: boolean;
+        messagesIsArray: boolean;
+      };
+    };
+
+export const INGEST_CONTRACT_VERSION = 1;
+
+export function parseIngestRequest(payload: unknown): IngestPayloadParseResult {
+  const input = payload as { channelId?: unknown; messages?: unknown };
+  const channelId = typeof input?.channelId === "string" ? input.channelId.trim() : "";
+  const messages = input?.messages;
+  if (!channelId || !Array.isArray(messages)) {
+    return {
+      ok: false,
+      error: "invalid_payload",
+      details: {
+        hasChannelId: Boolean(channelId),
+        messagesIsArray: Array.isArray(messages),
+      },
+    };
+  }
+  return { ok: true, value: { channelId, messages: messages as IngestMessage[] } };
 }
 
 function isImageObject(value: unknown): value is Partial<ImageEntry> & { imageKey: string } {
@@ -59,7 +94,16 @@ export function parseImageEntries(images: IngestMessage["images"]): ImageEntry[]
     }
   } else if (Array.isArray(images)) {
     for (const item of images) {
-      if (typeof item === "string") appendStringKey(item);
+      if (typeof item === "string") {
+        appendStringKey(item);
+      } else if (isImageObject(item)) {
+        const status = item.ocrStatus;
+        imageEntries.push({
+          imageKey: item.imageKey,
+          ocrText: item.ocrText || "",
+          ocrStatus: status === "success" || status === "failed" ? status : "pending",
+        });
+      }
     }
   }
 

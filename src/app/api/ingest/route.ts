@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireBearerSecret } from "@/lib/bearer-auth";
-import { parseImageEntries, parseLinkEntries, type IngestMessage } from "@/lib/ingest-payload";
+import { parseImageEntries, parseIngestRequest, parseLinkEntries } from "@/lib/ingest-payload";
 import { logError, logInfo, requestId } from "@/lib/server-log";
 import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normalize";
 import { publishChannelEvent } from "@/lib/redis-pubsub";
@@ -34,16 +34,17 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { channelId, messages } = await req.json() as { channelId?: string; messages?: IngestMessage[] };
+    const parsedPayload = parseIngestRequest(await req.json());
 
-    if (!channelId || !messages || !Array.isArray(messages)) {
+    if (!parsedPayload.ok) {
       logInfo("ingest", "invalid_payload", {
         reqId,
-        hasChannelId: Boolean(channelId),
-        messagesIsArray: Array.isArray(messages),
+        ...parsedPayload.details,
       });
       return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
     }
+
+    const { channelId, messages } = parsedPayload.value;
 
     logInfo("ingest", "request_received", {
       reqId,
