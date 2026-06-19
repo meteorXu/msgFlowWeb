@@ -202,11 +202,11 @@ function signalCloudPosition(index: number): { x: number; y: number } {
   if (index === 0) return { x: 50, y: 50 };
 
   const ringPlans = [
-    { start: 1, end: 6, radiusX: 18, radiusY: 15, phase: -90 },
-    { start: 7, end: 16, radiusX: 31, radiusY: 26, phase: -74 },
-    { start: 17, end: 29, radiusX: 41, radiusY: 34, phase: -86 },
-    { start: 30, end: 41, radiusX: 47, radiusY: 39, phase: -66 },
-    { start: 42, end: MAX_SIGNAL_CLOUD_WORDS - 1, radiusX: 49, radiusY: 29, phase: -52 },
+    { start: 1, end: 6, radiusX: 16, radiusY: 14, phase: -90 },
+    { start: 7, end: 16, radiusX: 28, radiusY: 24, phase: -74 },
+    { start: 17, end: 29, radiusX: 37, radiusY: 31, phase: -86 },
+    { start: 30, end: 41, radiusX: 43, radiusY: 35, phase: -66 },
+    { start: 42, end: MAX_SIGNAL_CLOUD_WORDS - 1, radiusX: 45, radiusY: 27, phase: -52 },
   ];
 
   const plan = ringPlans.find((item) => index >= item.start && index <= item.end) ?? ringPlans[ringPlans.length - 1];
@@ -538,13 +538,8 @@ export default function DashboardWidgets() {
           </div>
         ) : (
           <div key={cloudKey} className="flex min-h-0 flex-1 flex-col">
-            <div className="signal-cloud-2d relative mx-auto h-[320px] w-full max-w-[600px] overflow-hidden rounded-lg border border-rule/10 bg-[linear-gradient(180deg,#fff,#fafafa)] sm:h-[350px] lg:h-[365px]">
+            <div className="signal-cloud-2d relative mx-auto aspect-square w-full max-w-[460px] overflow-hidden">
               <div className="signal-cloud-field" />
-              <div className="signal-cloud-ring signal-cloud-ring-a" />
-              <div className="signal-cloud-ring signal-cloud-ring-b" />
-              <div className="signal-cloud-ring signal-cloud-ring-c" />
-              <div className="signal-cloud-axis signal-cloud-axis-x" />
-              <div className="signal-cloud-axis signal-cloud-axis-y" />
               {signalCloudNodes.map((item) => (
                 <Link
                   key={item.word}
@@ -573,7 +568,7 @@ export default function DashboardWidgets() {
                 </Link>
               ))}
             </div>
-            <div className="mt-3 flex items-center justify-center gap-2 text-[10px] font-mono uppercase tracking-widest text-ink-mute">
+            <div className="mt-2 flex items-center justify-center gap-2 text-[10px] font-mono uppercase tracking-widest text-ink-mute">
               <span>High</span>
               <span className="h-1.5 w-28 rounded-full bg-[linear-gradient(90deg,#dc2626,#f97316,#facc15,#22c55e,#06b6d4)]" />
               <span>Low</span>
