@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { Card } from "@/components/ui/card";
-import { Loader2, TrendingUp, TrendingDown, Minus, Sparkles, Flame, Gauge } from "lucide-react";
+import { Loader2, TrendingUp, TrendingDown, Minus, Sparkles, Gauge } from "lucide-react";
 import {
   BarChart,
   Bar,
@@ -68,14 +68,14 @@ interface TemperatureBand {
   text: string;
 }
 
-interface SignalSphereNode extends WordCloudItem {
+interface SignalCloudNode extends WordCloudItem {
   rank: number;
-  ratio: number;
   x: number;
   y: number;
-  z: number;
   size: number;
-  opacity: number;
+  color: string;
+  weight: number;
+  heat: number;
 }
 
 const swrFetcher = async (url: string) => {
@@ -89,6 +89,7 @@ const swrFetcher = async (url: string) => {
 const UP_COLOR = "#ef4444";
 const DOWN_COLOR = "#22c55e";
 const FLAT_COLOR = "#9ca3af";
+const MAX_SIGNAL_CLOUD_WORDS = 40;
 
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -189,29 +190,62 @@ function metricBgTone(value: number | null | undefined): string {
   return value > 0 ? "bg-red-50 border-red-100" : "bg-green-50 border-green-100";
 }
 
-function buildSignalSphereNodes(words: WordCloudItem[], maxCount: number): SignalSphereNode[] {
-  const selected = words.slice(0, 20);
-  const count = selected.length;
-  if (count === 0) return [];
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+function signalHeatColor(heat: number, rank: number, total: number): string {
+  if (rank === 1) return "#dc2626";
+  if (rank === total) return "#2563eb";
+
+  const rankJitter = ((rank * 17) % 23) - 11;
+  const hue = Math.max(0, Math.min(215, (1 - heat) * 215 + rankJitter * 0.8));
+  const saturation = 78 + ((rank * 7) % 14);
+  const lightness = 43 + ((rank * 5) % 10);
+  return `hsl(${hue.toFixed(0)} ${saturation}% ${lightness}%)`;
+}
+
+function signalCloudPosition(index: number): { x: number; y: number } {
+  if (index === 0) return { x: 50, y: 50 };
+
+  const ringPlans = [
+    { start: 1, end: 6, radiusX: 18, radiusY: 15, phase: -90 },
+    { start: 7, end: 16, radiusX: 31, radiusY: 26, phase: -74 },
+    { start: 17, end: 29, radiusX: 41, radiusY: 34, phase: -86 },
+    { start: 30, end: MAX_SIGNAL_CLOUD_WORDS - 1, radiusX: 47, radiusY: 39, phase: -66 },
+  ];
+
+  const plan = ringPlans.find((item) => index >= item.start && index <= item.end) ?? ringPlans[ringPlans.length - 1];
+  const ringIndex = index - plan.start;
+  const ringCount = plan.end - plan.start + 1;
+  const angle = ((ringIndex / ringCount) * 360 + plan.phase + (index % 2 === 0 ? 5 : -4)) * (Math.PI / 180);
+
+  return {
+    x: 50 + Math.cos(angle) * plan.radiusX,
+    y: 50 + Math.sin(angle) * plan.radiusY,
+  };
+}
+
+function buildSignalCloudNodes(words: WordCloudItem[]): SignalCloudNode[] {
+  const selected = words.slice(0, MAX_SIGNAL_CLOUD_WORDS);
+  if (selected.length === 0) return [];
+
+  const counts = selected.map((item) => item.count);
+  const maxCount = Math.max(...counts);
+  const minCount = Math.min(...counts);
+  const countRange = Math.max(1, maxCount - minCount);
 
   return selected.map((item, index) => {
-    const y = count === 1 ? 0 : 1 - (index / (count - 1)) * 2;
-    const radius = Math.sqrt(Math.max(0, 1 - y * y));
-    const theta = index * goldenAngle;
-    const x = Math.cos(theta) * radius;
-    const z = Math.sin(theta) * radius;
-    const ratio = item.count / maxCount;
+    const rank = index + 1;
+    const countHeat = (item.count - minCount) / countRange;
+    const rankHeat = selected.length === 1 ? 1 : 1 - index / (selected.length - 1);
+    const heat = maxCount === minCount ? rankHeat : countHeat * 0.82 + rankHeat * 0.18;
+    const position = signalCloudPosition(index);
 
     return {
       ...item,
-      rank: index + 1,
-      ratio,
-      x,
-      y,
-      z,
-      size: 12 + ratio * 14,
-      opacity: 0.42 + ((z + 1) / 2) * 0.38 + ratio * 0.2,
+      rank,
+      ...position,
+      size: rank === 1 ? 48 : 14 + Math.pow(heat, 0.62) * 25,
+      color: signalHeatColor(heat, rank, selected.length),
+      weight: rank <= 3 ? 800 : rank <= 10 ? 700 : 600,
+      heat,
     };
   });
 }
@@ -270,17 +304,8 @@ export default function DashboardWidgets() {
       ].filter((d) => d.count > 0)
     : []
 
-  const maxCount = wordCloud.length > 0 ? Math.max(...wordCloud.map((w) => w.count)) : 1;
   const totalCount = wordCloud.reduce((sum, w) => sum + w.count, 0);
-  const sphereNodes = useMemo(() => buildSignalSphereNodes(wordCloud, maxCount), [maxCount, wordCloud]);
-  const signalRows = wordCloud.slice(0, 8).map((item, index) => {
-    const ratio = item.count / maxCount;
-    return {
-      ...item,
-      rank: index + 1,
-      ratio,
-    };
-  });
+  const signalCloudNodes = useMemo(() => buildSignalCloudNodes(wordCloud), [wordCloud]);
 
   // Drive the entrance animation: re-key the cloud when data first arrives.
   const [cloudKey, setCloudKey] = useState(0);
@@ -476,7 +501,7 @@ export default function DashboardWidgets() {
         )}
       </Card>
 
-      {/* Word Cloud — 3D signal sphere + readable top-N list */}
+      {/* Word Cloud — circular heat map */}
       <Card className="flex h-full min-h-[430px] flex-col overflow-hidden p-6">
         <div className="flex items-start justify-between mb-5">
           <div>
@@ -485,7 +510,7 @@ export default function DashboardWidgets() {
               <h3 className="text-lg font-semibold text-ink">盘面高频信号</h3>
             </div>
             <p className="text-[11px] text-ink-mute font-mono uppercase tracking-widest">
-              Today · Top {wordCloud.length || 20}
+              Today · Top {signalCloudNodes.length || MAX_SIGNAL_CLOUD_WORDS}
               {cloudUpdatedAt && (
                 <span className="ml-2 normal-case tracking-normal">
                   · {formatDateTime(cloudUpdatedAt)}
@@ -514,96 +539,45 @@ export default function DashboardWidgets() {
             今日暂无高频信号
           </div>
         ) : (
-          <div key={cloudKey} className="grid flex-1 gap-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(220px,0.9fr)]">
-            <div className="signal-sphere relative mx-auto h-[250px] w-full max-w-[340px] overflow-hidden rounded-lg border border-rule/10 bg-[linear-gradient(180deg,#fff,#fafafa)]">
-              <div className="signal-sphere-grid" />
-              <div className="signal-sphere-ring signal-sphere-ring-a" />
-              <div className="signal-sphere-ring signal-sphere-ring-b" />
-              <div className="signal-sphere-ring signal-sphere-ring-c" />
-              <div className="signal-sphere-core">
-                <span>HOT</span>
-                <strong>{wordCloud[0]?.word}</strong>
-              </div>
-              <div className="signal-sphere-rotor">
-                {sphereNodes.map((item) => {
-                  const left = 50 + item.x * 38;
-                  const top = 50 + item.y * 34;
-                  const zLift = item.z * 18;
-                  return (
-                    <Link
-                      key={item.word}
-                      href="/zhibojian"
-                      onClick={() => trackAction("open_word_from_cloud", {
-                        word: item.word,
-                        count: item.count,
-                        rank: item.rank,
-                        display: "sphere",
-                      })}
-                      className="signal-sphere-word"
-                      style={{
-                        "--x": `${left}%`,
-                        "--y": `${top}%`,
-                        "--z": `${zLift}px`,
-                        "--size": `${item.size}px`,
-                        "--opacity": item.opacity,
-                        "--delay": `${item.rank * 35}ms`,
-                      } as CSSProperties}
-                      title={`${item.word}: ${item.count} 次提及`}
-                    >
-                      {item.rank <= 3 && <Flame className="h-3 w-3" />}
-                      <span>{item.word}</span>
-                    </Link>
-                  );
-                })}
-              </div>
+          <div key={cloudKey} className="flex min-h-0 flex-1 flex-col">
+            <div className="signal-cloud-2d relative mx-auto h-[320px] w-full max-w-[600px] overflow-hidden rounded-lg border border-rule/10 bg-[linear-gradient(180deg,#fff,#fafafa)] sm:h-[350px] lg:h-[365px]">
+              <div className="signal-cloud-field" />
+              <div className="signal-cloud-ring signal-cloud-ring-a" />
+              <div className="signal-cloud-ring signal-cloud-ring-b" />
+              <div className="signal-cloud-ring signal-cloud-ring-c" />
+              <div className="signal-cloud-axis signal-cloud-axis-x" />
+              <div className="signal-cloud-axis signal-cloud-axis-y" />
+              {signalCloudNodes.map((item) => (
+                <Link
+                  key={item.word}
+                  href="/zhibojian"
+                  onClick={() => trackAction("open_word_from_cloud", {
+                    word: item.word,
+                    count: item.count,
+                    rank: item.rank,
+                    display: "circle_heat_cloud",
+                  })}
+                  className={`signal-cloud-word ${item.rank === 1 ? "signal-cloud-word-hot" : ""}`}
+                  style={{
+                    "--x": `${item.x}%`,
+                    "--y": `${item.y}%`,
+                    "--size": `${item.size}px`,
+                    "--color": item.color,
+                    "--weight": item.weight,
+                    "--delay": `${item.rank * 24}ms`,
+                    "--heat": item.heat,
+                    "--tilt": `${item.rank % 4 === 1 ? -5 : item.rank % 4 === 2 ? 4 : item.rank % 4 === 3 ? -2 : 2}deg`,
+                  } as CSSProperties}
+                  title={`${item.word}: ${item.count} 次提及`}
+                >
+                  {item.word}
+                </Link>
+              ))}
             </div>
-
-            <div className="min-w-0">
-              <div className="mb-3 flex items-center justify-between">
-                <p className="text-[10px] text-ink-mute font-mono uppercase tracking-widest">
-                  Signal Intensity
-                </p>
-                <span className="rounded-full border border-rule/10 bg-paper-tint px-2 py-0.5 text-[10px] text-ink-mute">
-                  TOP {signalRows.length}
-                </span>
-              </div>
-              <ol className="space-y-2">
-                {signalRows.map((item) => {
-                  return (
-                    <li key={item.word}>
-                      <Link
-                        href="/zhibojian"
-                        onClick={() => trackAction("open_word_from_cloud", {
-                          word: item.word,
-                          count: item.count,
-                          rank: item.rank,
-                          display: "intensity_list",
-                        })}
-                        className="group grid grid-cols-[2rem_minmax(4rem,6rem)_minmax(0,1fr)_3.25rem] items-center gap-2 rounded px-2 py-1.5 transition-colors hover:bg-paper-tint"
-                      >
-                        <span className="font-mono text-[10px] text-ink-pale tabular-nums">
-                          {String(item.rank).padStart(2, "0")}
-                        </span>
-                        <span className="min-w-0 truncate font-serif-cn text-base text-ink transition-colors group-hover:text-ft-red">
-                          {item.word}
-                        </span>
-                        <div className="relative h-2 min-w-[2rem] overflow-hidden rounded-full bg-rule/10">
-                          <div
-                            className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-ft-red to-gold"
-                            style={{
-                              width: `${item.ratio * 100}%`,
-                              transition: "width 600ms cubic-bezier(0.16, 1, 0.3, 1)",
-                            }}
-                          />
-                        </div>
-                        <span className="font-mono text-xs text-ink-soft tabular-nums text-right">
-                          {item.count.toLocaleString()}
-                        </span>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ol>
+            <div className="mt-3 flex items-center justify-center gap-2 text-[10px] font-mono uppercase tracking-widest text-ink-mute">
+              <span>High</span>
+              <span className="h-1.5 w-24 rounded-full bg-[linear-gradient(90deg,#dc2626,#f59e0b,#7c3aed,#2563eb)]" />
+              <span>Low</span>
             </div>
           </div>
         )}
