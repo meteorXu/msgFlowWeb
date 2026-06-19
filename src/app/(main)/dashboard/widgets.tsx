@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { Card } from "@/components/ui/card";
-import { Loader2, TrendingUp, TrendingDown, Minus, Sparkles, ArrowUpRight } from "lucide-react";
+import { Loader2, TrendingUp, TrendingDown, Minus, Sparkles, Flame, Gauge } from "lucide-react";
 import {
   BarChart,
   Bar,
@@ -164,6 +164,28 @@ function formatMetric(value: number | null | undefined, suffix = ""): string {
   return typeof value === "number" && Number.isFinite(value) ? `${value}${suffix}` : "-";
 }
 
+function formatSignedMetric(value: number | null | undefined, suffix = "%"): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "-";
+  return `${value > 0 ? "+" : ""}${value}${suffix}`;
+}
+
+function metricTone(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value === 0) return "text-gray-500";
+  return value > 0 ? "text-red-500" : "text-green-500";
+}
+
+function metricBgTone(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value === 0) return "bg-gray-50 border-gray-200";
+  return value > 0 ? "bg-red-50 border-red-100" : "bg-green-50 border-green-100";
+}
+
+function signalHeatLabel(ratio: number): string {
+  if (ratio >= 0.78) return "爆发";
+  if (ratio >= 0.52) return "升温";
+  if (ratio >= 0.28) return "活跃";
+  return "跟踪";
+}
+
 export default function DashboardWidgets() {
   // SWR with 60s polling — matches the server-side wordcloud cache TTL so
   // each new request has a chance of hitting fresh data, and the stock
@@ -223,6 +245,16 @@ export default function DashboardWidgets() {
 
   const maxCount = wordCloud.length > 0 ? Math.max(...wordCloud.map((w) => w.count)) : 1;
   const totalCount = wordCloud.reduce((sum, w) => sum + w.count, 0);
+  const signalRows = wordCloud.slice(0, 8).map((item, index) => {
+    const ratio = item.count / maxCount;
+    return {
+      ...item,
+      rank: index + 1,
+      ratio,
+      share: totalCount > 0 ? Math.round((item.count / totalCount) * 100) : 0,
+      heat: signalHeatLabel(ratio),
+    };
+  });
 
   // Drive the entrance animation: re-key the cloud when data first arrives.
   const [cloudKey, setCloudKey] = useState(0);
@@ -233,7 +265,7 @@ export default function DashboardWidgets() {
   return (
     <>
       {/* Stock Temperature + Bar Chart */}
-      <Card className="p-6">
+      <Card className="flex h-full min-h-[430px] flex-col p-6">
         <div className="flex items-start justify-between gap-3 mb-4">
           <div>
             <h3 className="text-lg font-semibold text-gray-900">A股温度计</h3>
@@ -260,50 +292,116 @@ export default function DashboardWidgets() {
             <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
           </div>
         ) : stockData && temperatureBand ? (
-          <div className="flex flex-col gap-4 sm:flex-row">
-            {/* Left: Temperature Gauge */}
-            <div className="flex flex-row items-center gap-4 sm:w-32 sm:flex-col sm:gap-2 sm:flex-shrink-0">
-              <div
-                className={`w-20 h-20 rounded-full bg-gradient-to-br ${temperatureBand.gradient} flex items-center justify-center flex-col shadow-lg flex-shrink-0`}
-              >
-                <span className="text-white font-bold text-2xl">
-                  {stockData.temperature.toFixed(0)}°
-                </span>
+          <div className="flex flex-1 flex-col gap-5">
+            <div className="grid gap-4 xl:grid-cols-[210px_minmax(0,1fr)]">
+              <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`flex h-24 w-24 shrink-0 flex-col items-center justify-center rounded-full bg-gradient-to-br ${temperatureBand.gradient} shadow-lg`}
+                  >
+                    <span className="text-3xl font-bold leading-none text-white">
+                      {stockData.temperature.toFixed(0)}°
+                    </span>
+                    <span className="mt-1 text-[10px] font-medium uppercase tracking-[0.18em] text-white/80">
+                      temp
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <div className={`text-2xl font-bold ${temperatureBand.text}`}>
+                      {temperatureBand.label}
+                    </div>
+                    <div className="mt-1 text-xs text-gray-500">上涨占比 {upRatio}%</div>
+                    <div className="mt-3 flex items-center gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1 text-red-500 tabular-nums">
+                        <TrendingUp className="h-3.5 w-3.5" />
+                        {stockData.upCount.toLocaleString()}
+                      </span>
+                      <span className="text-gray-300">/</span>
+                      <span className="inline-flex items-center gap-1 text-green-500 tabular-nums">
+                        <TrendingDown className="h-3.5 w-3.5" />
+                        {stockData.downCount.toLocaleString()}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-gray-400 tabular-nums">
+                        <Minus className="h-3.5 w-3.5" />
+                        {stockData.flatCount.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-4 overflow-hidden rounded-full bg-gray-100">
+                  <div className="flex h-2">
+                    <div className="bg-red-500" style={{ width: `${upRatio}%` }} />
+                    <div
+                      className="bg-gray-300"
+                      style={{
+                        width: `${totalStocks > 0 ? Math.round((stockData.flatCount / totalStocks) * 100) : 0}%`,
+                      }}
+                    />
+                    <div className="flex-1 bg-green-500" />
+                  </div>
+                </div>
               </div>
-              <div className="min-w-0 sm:text-center">
-                <div className={`text-xl font-bold ${temperatureBand.text}`}>
-                  {temperatureBand.label}
+
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                <div className={`rounded-lg border p-3 ${metricBgTone(stockData.marketMedian)}`}>
+                  <div className="text-[11px] font-medium text-gray-500">市场中位数</div>
+                  <div className={`mt-1 text-xl font-semibold tabular-nums ${metricTone(stockData.marketMedian)}`}>
+                    {formatSignedMetric(stockData.marketMedian)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-gray-400">个股真实体感</div>
                 </div>
-                <div className="mt-1 text-xs text-gray-500">
-                  上涨占比 {upRatio}%
+                <div className={`rounded-lg border p-3 ${metricBgTone(stockData.averageChangePercent)}`}>
+                  <div className="text-[11px] font-medium text-gray-500">平均涨跌幅</div>
+                  <div className={`mt-1 text-xl font-semibold tabular-nums ${metricTone(stockData.averageChangePercent)}`}>
+                    {formatSignedMetric(stockData.averageChangePercent)}
+                  </div>
+                  <div className="mt-1 text-[11px] text-gray-400">全样本均值</div>
                 </div>
-                <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs sm:block sm:space-y-1">
-                  <span className="text-red-500 tabular-nums">
-                    <TrendingUp className="w-3 h-3 inline mr-0.5" />
-                    上涨 {stockData.upCount.toLocaleString()}
-                  </span>
-                  <span className="text-green-500 tabular-nums">
-                    <TrendingDown className="w-3 h-3 inline mr-0.5" />
-                    下跌 {stockData.downCount.toLocaleString()}
-                  </span>
-                  <span className="text-gray-400 tabular-nums">
-                    <Minus className="w-3 h-3 inline mr-0.5" />
-                    平盘 {stockData.flatCount.toLocaleString()}
-                  </span>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  <div className="text-[11px] font-medium text-gray-500">强弱对抗</div>
+                  <div className="mt-1 flex items-baseline gap-1 text-xl font-semibold tabular-nums">
+                    <span className="text-red-500">{stockData.strongUpCount ?? 0}</span>
+                    <span className="text-sm text-gray-300">/</span>
+                    <span className="text-green-500">{stockData.strongDownCount ?? 0}</span>
+                  </div>
+                  <div className="mt-1 text-[11px] text-gray-400">强涨 / 强跌</div>
                 </div>
-                <div className="mt-2 flex gap-3 text-xs text-gray-400 sm:block sm:space-y-0.5">
-                  <div>中位数 {formatMetric(stockData.marketMedian, "%")}</div>
-                  <div>平均 {formatMetric(stockData.averageChangePercent, "%")}</div>
-                  <div>强涨 {stockData.strongUpCount ?? 0} / 强跌 {stockData.strongDownCount ?? 0}</div>
-                  <div>短线情绪 {formatMetric(stockData.shortTermScore, "")}</div>
-                  <div>封板率 {formatMetric(stockData.sealRate, "%")} / 炸板率 {formatMetric(stockData.failRate, "%")}</div>
-                  {previousLimitUpLabel ? <div>昨涨停 {previousLimitUpLabel}</div> : null}
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  <div className="flex items-center gap-1 text-[11px] font-medium text-gray-500">
+                    <Gauge className="h-3 w-3" />
+                    短线情绪
+                  </div>
+                  <div className="mt-1 text-xl font-semibold tabular-nums text-gray-900">
+                    {formatMetric(stockData.shortTermScore, "")}
+                  </div>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-200">
+                    <div
+                      className="h-full rounded-full bg-amber-500"
+                      style={{ width: `${Math.max(0, Math.min(100, stockData.shortTermScore ?? 0))}%` }}
+                    />
+                  </div>
+                </div>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  <div className="text-[11px] font-medium text-gray-500">打板反馈</div>
+                  <div className="mt-1 flex items-baseline gap-1 text-xl font-semibold tabular-nums">
+                    <span className="text-red-500">{formatMetric(stockData.sealRate, "%")}</span>
+                    <span className="text-sm text-gray-300">/</span>
+                    <span className="text-green-500">{formatMetric(stockData.failRate, "%")}</span>
+                  </div>
+                  <div className="mt-1 text-[11px] text-gray-400">封板 / 炸板</div>
+                </div>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  <div className="text-[11px] font-medium text-gray-500">昨涨停反馈</div>
+                  <div className="mt-1 text-sm font-semibold tabular-nums text-gray-900">
+                    {previousLimitUpLabel ?? "-"}
+                  </div>
+                  <div className="mt-1 text-[11px] text-gray-400">平均 / 红盘数</div>
                 </div>
               </div>
             </div>
 
-            {/* Right: Bar Chart */}
-            <div className="flex-1 h-44 min-w-0">
+            <div className="h-40 min-w-0 flex-1">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData} margin={{ top: 2, right: 2, left: -20, bottom: 0 }}>
                   <XAxis dataKey="id" hide />
@@ -346,7 +444,7 @@ export default function DashboardWidgets() {
       </Card>
 
       {/* Word Cloud — editorial top-N + tiered pill cloud */}
-      <Card className="p-6">
+      <Card className="flex h-full min-h-[430px] flex-col p-6">
         <div className="flex items-start justify-between mb-5">
           <div>
             <div className="flex items-center gap-2 mb-1">
@@ -384,10 +482,8 @@ export default function DashboardWidgets() {
           </div>
         ) : (
           <div key={cloudKey}>
-            {/* Top 3 — editorial hero bars */}
             <ol className="space-y-2 mb-5 pb-5 border-b border-rule/15">
-              {wordCloud.slice(0, 3).map((item, i) => {
-                const ratio = item.count / maxCount;
+              {signalRows.slice(0, 5).map((item) => {
                 return (
                   <li key={item.word}>
                     <Link
@@ -395,44 +491,45 @@ export default function DashboardWidgets() {
                       onClick={() => trackAction("open_word_from_cloud", {
                         word: item.word,
                         count: item.count,
-                        rank: i + 1,
+                        rank: item.rank,
                       })}
-                      className="group flex items-center gap-3 -mx-2 px-2 py-1.5 rounded transition-colors hover:bg-paper-tint"
+                      className="group grid grid-cols-[2rem_minmax(4rem,7rem)_minmax(0,1fr)_3.5rem_3rem] items-center gap-2 -mx-2 rounded px-2 py-1.5 transition-colors hover:bg-paper-tint"
                     >
                       <span className="font-mono text-[10px] text-ink-pale tabular-nums w-5">
-                        {String(i + 1).padStart(2, "0")}
+                        {String(item.rank).padStart(2, "0")}
                       </span>
-                      <span className="font-serif-cn text-lg text-ink group-hover:text-ft-red transition-colors min-w-0 truncate w-20">
+                      <span className="min-w-0 truncate font-serif-cn text-lg text-ink transition-colors group-hover:text-ft-red">
                         {item.word}
                       </span>
-                      <div className="flex-1 h-[3px] bg-rule/10 relative overflow-hidden min-w-[2rem]">
+                      <div className="relative h-2 min-w-[2rem] overflow-hidden rounded-full bg-rule/10">
                         <div
-                          className="absolute inset-y-0 left-0 bg-gradient-to-r from-ft-red to-gold origin-left"
+                          className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-ft-red to-gold"
                           style={{
-                            width: `${ratio * 100}%`,
-                            transform: "scaleX(1)",
+                            width: `${item.ratio * 100}%`,
                             transition: "width 600ms cubic-bezier(0.16, 1, 0.3, 1)",
                           }}
                         />
                       </div>
-                      <span className="font-mono text-xs text-ink-soft tabular-nums w-12 text-right">
+                      <span className="font-mono text-xs text-ink-soft tabular-nums text-right">
                         {item.count.toLocaleString()}
                       </span>
-                      <ArrowUpRight className="w-3.5 h-3.5 text-ink-pale group-hover:text-ft-red transition-colors flex-shrink-0" />
+                      <span className="inline-flex items-center justify-end gap-1 text-[10px] font-medium text-amber-700">
+                        {item.rank <= 3 && <Flame className="h-3 w-3" />}
+                        {item.heat}
+                      </span>
                     </Link>
                   </li>
                 );
               })}
             </ol>
 
-            {/* 4-20 — tiered pill cloud */}
-            {wordCloud.length > 3 && (
+            {wordCloud.length > 5 && (
               <div>
                 <p className="text-[10px] text-ink-mute font-mono uppercase tracking-widest mb-3">
-                  其余热门 · {wordCloud.length - 3} terms
+                  热点梯队 · {wordCloud.length - 5} terms
                 </p>
                 <div className="flex flex-wrap gap-1.5">
-                  {wordCloud.slice(3).map((item, i) => {
+                  {wordCloud.slice(5).map((item, i) => {
                     const ratio = item.count / maxCount;
                     const tier =
                       ratio > 0.5 ? "hot" : ratio > 0.25 ? "warm" : "cool";
