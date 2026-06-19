@@ -399,11 +399,9 @@ export default function ZhijianPage() {
         feed={feed}
         displayMessages={displayMessages}
         readSnapshot={readSnapshot}
-        totalUnread={totalUnread}
         sortedBadgeCount={sortedBadges.length}
         scrollContainerRef={scrollContainerRef}
         messagesEndRef={messagesEndRef}
-        onOpenSidebar={() => setSidebarOpen(true)}
         onLoadMore={handleLoadMore}
       />
     </div>

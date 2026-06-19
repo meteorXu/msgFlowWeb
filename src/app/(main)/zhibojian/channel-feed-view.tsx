@@ -2,7 +2,7 @@
 
 import { Fragment } from "react";
 import Link from "next/link";
-import { ChevronRight, Loader2, Menu, MessageSquare, Rss } from "lucide-react";
+import { ChevronRight, Loader2, MessageSquare, Rss } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { LinkifiedText } from "@/components/linkified-text";
@@ -18,11 +18,9 @@ interface ChannelFeedViewProps {
   feed: ChannelFeed | null;
   displayMessages: ChannelFeed["messages"];
   readSnapshot: string | null;
-  totalUnread: number;
   sortedBadgeCount: number;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
-  onOpenSidebar: () => void;
   onLoadMore: () => void;
 }
 
@@ -35,37 +33,22 @@ export function ChannelFeedView({
   feed,
   displayMessages,
   readSnapshot,
-  totalUnread,
   sortedBadgeCount,
   scrollContainerRef,
   messagesEndRef,
-  onOpenSidebar,
   onLoadMore,
 }: ChannelFeedViewProps) {
   return (
     <div className="flex-1 flex flex-col min-w-0">
-      <div className="md:hidden flex items-center gap-2 px-4 py-2 border-b border-gray-200 bg-white">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onOpenSidebar}
-          className="gap-1.5"
-        >
-          <Menu className="w-4 h-4" />
-          频道
-          {totalUnread > 0 && (
-            <span className="inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full bg-red-500 text-white text-[10px] font-semibold tabular-nums">
-              {totalUnread}
-            </span>
-          )}
-        </Button>
-        {selectedMeta && (
+      {/* 移动端顶栏只显示当前频道名作上下文;打开频道列表改由左缘把手负责(见 zhibojian.tsx)。
+          没选频道时不显示此栏,避免空栏。 */}
+      {selectedMeta && (
+        <div className="md:hidden flex items-center gap-2 px-4 py-2 border-b border-gray-200 bg-white">
           <span className="text-sm text-gray-700 truncate font-medium">
             {selectedMeta.name}
           </span>
-        )}
-      </div>
+        </div>
+      )}
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto bg-slate-50/45">
         {loading ? (
           <div className="flex items-center justify-center h-full">
