@@ -1,0 +1,43 @@
+# Architecture Memory
+
+This file records the current module map after the 2026 architecture cleanup.
+Keep it updated when moving ownership boundaries or deleting legacy paths.
+
+## Repositories
+
+- `msgFlowWeb`: Next.js product, database schema, user/admin UI, ingest API, cron APIs, research and market dashboards.
+- `msgflowtrading`: Feishu collector and worker runtime. It parses messages, downloads/OCRs images, builds structured ingest payloads, and pushes webhook cards.
+
+## msgFlowWeb Boundaries
+
+- `src/app/api/**/route.ts`: HTTP boundary only. Keep authentication, response shape, and cache headers here.
+- `src/lib/**`: business logic and shared data access. Route-specific algorithms should move here once reused by cron/admin/user paths.
+- `src/app/(main)/**`: user-facing UI.
+- `src/app/(admin)/**`: admin UI.
+- `prisma/schema.prisma` and `prisma/migrations/**`: database contract.
+- `tests/business/**`: fast unit tests for pure business rules and payload contracts.
+
+## Shared Domain Modules
+
+- `src/lib/wordcloud.ts`: single source for word cloud scopes, whitelist/blocklist, OCR-aware message aggregation, cache keys, and recompute/persist logic. Do not duplicate word cloud extraction in route files.
+- `src/lib/ingest-payload.ts`: single source for ingest payload parsing and structured-only message validity.
+- `src/lib/stock-temperature-*`: A-share temperature model, types, and cache helpers.
+- `src/lib/research-*` and `src/lib/stock-facts.ts`: research digest, stock dossier, fact normalization, and dedupe.
+
+## msgflowtrading Boundaries
+
+- `msgflow_worker.py`: orchestration of Feishu fetch, filters, ingest queue, OCR retry, and webhook sends.
+- `worker_message_pipeline.py`: pure per-message assembly helpers.
+- `ingest_contract.py`: canonical producer-side payload format for `/api/ingest`.
+- `ocr_image_pipeline.py`, `ocr_engine.py`, `ocr_cache.py`, `ocr_quality.py`: OCR download/compression, providers, caching, and quality gates.
+- `ocr_orphan_reconcile.py`: repairs DB-pending OCR images back into the worker retry outbox.
+- `message_parser.py`, `content_filter.py`, `link_fetcher.py`: parsing and text/link cleanup utilities.
+- `state_store.py`: local cursor/outbox/state persistence.
+
+## Cleanup Rules
+
+- Do not store UI placeholders such as `[图片]` in `Message.content`; use structured image records and UI fallback text.
+- Message IDs in worker diagnostics should be logged in full. Truncate user IDs and long content previews only.
+- Do not add one-off probe scripts at repository root. Put reusable diagnostics under `scripts/` with parameters, or keep local-only probes untracked.
+- Keep `sync_config.json` as runtime configuration. Avoid committing environment-specific edits unless intentionally changing the checked-in example contract.
+- Web changes that affect runtime behavior must be built, committed, pushed when GitHub is reachable, and deployed to `/opt/msgflow/msgFlowWeb`.
