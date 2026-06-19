@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
@@ -358,6 +359,24 @@ export default function ZhijianPage() {
           onClick={() => setSidebarOpen(false)}
           aria-hidden="true"
         />
+      )}
+
+      {/* 移动端:菜单收起时,左缘常驻一个"把手",一指即可重新拉出抽屉。
+          仅移动端显示(md:hidden),PC 端侧栏常驻、不需要。 */}
+      {!sidebarOpen && (
+        <button
+          type="button"
+          onClick={() => setSidebarOpen(true)}
+          aria-label="打开频道列表"
+          className="fixed left-0 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1 rounded-r-xl border border-l-0 border-gray-200 bg-white/95 py-3 pl-1 pr-1.5 shadow-lg backdrop-blur active:bg-gray-100 md:hidden"
+        >
+          <ChevronRight className="h-5 w-5 text-sky-600" />
+          {totalUnread > 0 && (
+            <span className="inline-flex h-[1.1rem] min-w-[1.1rem] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold tabular-nums text-white">
+              {totalUnread}
+            </span>
+          )}
+        </button>
       )}
 
       <ChannelSidebar
