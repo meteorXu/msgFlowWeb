@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  hasIngestMessagePayload,
   parseImageEntries,
   parseIngestRequest,
   parseLinkEntries,
@@ -27,6 +28,20 @@ test("parseIngestRequest rejects missing channel or message array", () => {
     assert.equal(parsed.details.hasChannelId, false);
     assert.equal(parsed.details.messagesIsArray, false);
   }
+});
+
+test("hasIngestMessagePayload accepts structured-only messages", () => {
+  assert.equal(hasIngestMessagePayload({ feishuMsgId: "m1", content: "" }), false);
+  assert.equal(hasIngestMessagePayload({
+    feishuMsgId: "m2",
+    content: "",
+    images: [{ imageKey: "img-1", ocrStatus: "pending" }],
+  }), true);
+  assert.equal(hasIngestMessagePayload({
+    feishuMsgId: "m3",
+    content: "",
+    links: [{ url: "https://example.com/a" }],
+  }), true);
 });
 
 test("parseImageEntries accepts structured arrays and legacy JSON strings", () => {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireBearerSecret } from "@/lib/bearer-auth";
-import { parseImageEntries, parseIngestRequest, parseLinkEntries } from "@/lib/ingest-payload";
+import { hasIngestMessagePayload, parseImageEntries, parseIngestRequest, parseLinkEntries } from "@/lib/ingest-payload";
 import { logError, logInfo, requestId } from "@/lib/server-log";
 import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normalize";
 import { publishChannelEvent } from "@/lib/redis-pubsub";
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
       withImages: messages.filter((msg) => parseImageEntries(msg.images).length > 0).length,
     });
 
-    const validMessages = messages.filter((msg) => Boolean(msg.feishuMsgId && msg.content));
+    const validMessages = messages.filter((msg) => Boolean(msg.feishuMsgId && hasIngestMessagePayload(msg)));
     const cleanedCount = validMessages.filter((msg) => {
       if (isPromotionalContent(String(msg.content ?? ""))) return true;
       return parseImageEntries(msg.images).some((entry) => isPromotionalContent(entry.ocrText ?? ""));
@@ -77,14 +77,14 @@ export async function POST(req: NextRequest) {
         const linkEntries = parseLinkEntries(msg.links);
         return {
           feishuMsgId: msg.feishuMsgId as string,
-          content: cleanPromotionalContent(msg.content as string),
+          content: cleanPromotionalContent(String(msg.content ?? "")),
           createdAt: msg.createdAt ? new Date(msg.createdAt) : new Date(),
           images: imageKeys.length > 0 ? JSON.stringify(imageKeys) : null,
           imageEntries,
           linkEntries,
         };
       })
-      .filter((msg) => msg.content.length > 0);
+      .filter((msg) => msg.content.length > 0 || msg.imageEntries.length > 0 || msg.linkEntries.length > 0);
 
     const uniqueMessages = Array.from(
       new Map(parsedMessages.map((msg) => [msg.feishuMsgId, msg])).values(),

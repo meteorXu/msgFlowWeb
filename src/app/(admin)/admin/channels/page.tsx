@@ -451,7 +451,7 @@ export default function AdminChannelsPage() {
                     图片 OCR · OCR
                   </span>
                   <span className="mt-1 block text-sm text-ink-soft">
-                    取消勾选后，该频道图片跳过 OCR，直接存为 [图片]（用于图片量过大的频道）
+                    取消勾选后，该频道图片跳过 OCR，仅保留结构化图片记录（用于图片量过大的频道）
                   </span>
                 </span>
               </label>

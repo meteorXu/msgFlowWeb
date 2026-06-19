@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
       m."feishuMsgId" AS "feishuMsgId",
       c.id AS "channelId",
       c.name AS "channelName",
-      COALESCE(m.content, '[图片]') AS "content",
+      COALESCE(m.content, '') AS "content",
       to_char(m."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "createdAt"
     FROM "MessageImage" mi
     JOIN "Message" m ON m.id = mi."messageId"

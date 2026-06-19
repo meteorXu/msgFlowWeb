@@ -55,6 +55,23 @@ export function parseIngestRequest(payload: unknown): IngestPayloadParseResult {
   return { ok: true, value: { channelId, messages: messages as IngestMessage[] } };
 }
 
+function normalizeIngestText(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#160;/gi, " ")
+    .replace(/&#x[aA]0;/g, " ")
+    .replace(/\u00a0/g, " ")
+    .trim();
+}
+
+export function hasIngestMessagePayload(msg: IngestMessage): boolean {
+  return (
+    normalizeIngestText(msg.content).length > 0 ||
+    parseImageEntries(msg.images).length > 0 ||
+    parseLinkEntries(msg.links).length > 0
+  );
+}
+
 function isImageObject(value: unknown): value is Partial<ImageEntry> & { imageKey: string } {
   return (
     typeof value === "object" &&

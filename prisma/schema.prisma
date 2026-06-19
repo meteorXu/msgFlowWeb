@@ -52,7 +52,7 @@ model Channel {
   icon          String?
   isActive      Boolean        @default(true)
   isListed      Boolean        @default(true) // 用户端是否上架展示/可订阅
-  ocrEnabled    Boolean        @default(true) // 是否对该频道图片做 OCR；false 则 worker 跳过 OCR，直接存 [图片]
+  ocrEnabled    Boolean        @default(true) // 是否对该频道图片做 OCR；false 则 worker 跳过 OCR，仅保留结构化图片记录
   feishuChatIds String
   webhooks      String? // JSON array of webhook URLs
   monthlyCost   Int            @default(10)
