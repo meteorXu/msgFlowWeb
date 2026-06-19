@@ -95,7 +95,9 @@ export default function AdminChannelsPage() {
         resetForm();
         fetchChannels();
       } else {
-        toast.error("保存失败");
+        // 展示服务端具体提示(如 chat_id 重复),而非笼统"保存失败"。
+        const data = await res.json().catch(() => null);
+        toast.error(data?.error || "保存失败");
       }
     } catch {
       toast.error("发生错误");

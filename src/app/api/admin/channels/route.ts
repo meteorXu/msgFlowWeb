@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyAdminToken } from "@/lib/admin-auth";
+import { parseChatIds } from "@/lib/admin-channel-form";
 
 function normalizeFeishuChatIds(input: {
   feishuChatIds?: string;
@@ -119,6 +120,22 @@ export async function POST(req: Request) {
 
     if (!name || !feishuChatIds) {
       return NextResponse.json({ error: "Name and feishuChatIds are required" }, { status: 400 });
+    }
+
+    // chat_id 重复校验:同一飞书群不允许接入两个频道。chat_id 是长唯一串(oc_...),
+    // 用 contains 子串匹配既准又简单;命中则提示修改、不创建。
+    const chatIds = parseChatIds(feishuChatIds).map((e) => e.chat_id).filter(Boolean);
+    for (const chatId of chatIds) {
+      const existing = await prisma.channel.findFirst({
+        where: { feishuChatIds: { contains: chatId } },
+        select: { id: true, name: true },
+      });
+      if (existing) {
+        return NextResponse.json(
+          { error: `chat_id ${chatId} 已被频道「${existing.name}」使用，请修改 Chat ID 后再创建` },
+          { status: 409 },
+        );
+      }
     }
 
     const channel = await prisma.channel.create({

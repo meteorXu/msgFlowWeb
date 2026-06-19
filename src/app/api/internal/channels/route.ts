@@ -6,24 +6,6 @@ export async function GET(req: NextRequest) {
   const authError = requireBearerSecret(req, "INGEST_SECRET");
   if (authError) return authError;
 
-  const disableZeroSubscriberOcr = req.nextUrl.searchParams.get("disableZeroSubscriberOcr") === "1";
-
-  if (disableZeroSubscriberOcr) {
-    await prisma.$executeRaw`
-      UPDATE "Channel" c
-      SET "ocrEnabled" = false,
-          "updatedAt" = NOW()
-      WHERE c."isActive" = true
-        AND c."ocrEnabled" = true
-        AND NOT EXISTS (
-          SELECT 1
-          FROM "Subscription" s
-          WHERE s."channelId" = c.id
-            AND (s."expiresAt" IS NULL OR s."expiresAt" > NOW())
-        )
-    `;
-  }
-
   const channels = await prisma.$queryRaw<
     {
       id: string;
