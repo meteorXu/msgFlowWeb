@@ -222,9 +222,6 @@ export default function DashboardWidgets() {
   const upRatio = stockData && totalStocks > 0
     ? Math.round((stockData.upCount / totalStocks) * 100)
     : 0;
-  const previousLimitUpLabel = stockData?.previousLimitUp?.available
-    ? `${formatMetric(stockData.previousLimitUp.averageChangePercent, "%")} / 红盘 ${stockData.previousLimitUp.redCount}`
-    : null;
 
   // Build independent chart data from buckets (X-axis labels hidden — Tooltip shows range+count on hover)
   const chartData = stockData?.buckets
@@ -343,7 +340,7 @@ export default function DashboardWidgets() {
                 </div>
               </div>
 
-              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid gap-2 sm:grid-cols-2">
                 <div className={`rounded-lg border p-3 ${metricBgTone(stockData.marketMedian)}`}>
                   <div className="text-[11px] font-medium text-gray-500">市场中位数</div>
                   <div className={`mt-1 text-xl font-semibold tabular-nums ${metricTone(stockData.marketMedian)}`}>
@@ -360,10 +357,10 @@ export default function DashboardWidgets() {
                 </div>
                 <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
                   <div className="text-[11px] font-medium text-gray-500">强弱对抗</div>
-                  <div className="mt-1 flex items-baseline gap-1 text-xl font-semibold tabular-nums">
-                    <span className="text-red-500">{stockData.strongUpCount ?? 0}</span>
+                  <div className="mt-1 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-baseline gap-1 text-lg font-semibold tabular-nums">
+                    <span className="min-w-0 truncate text-red-500">{(stockData.strongUpCount ?? 0).toLocaleString()}</span>
                     <span className="text-sm text-gray-300">/</span>
-                    <span className="text-green-500">{stockData.strongDownCount ?? 0}</span>
+                    <span className="min-w-0 truncate text-green-500">{(stockData.strongDownCount ?? 0).toLocaleString()}</span>
                   </div>
                   <div className="mt-1 text-[11px] text-gray-400">强涨 / 强跌</div>
                 </div>
@@ -384,19 +381,12 @@ export default function DashboardWidgets() {
                 </div>
                 <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
                   <div className="text-[11px] font-medium text-gray-500">打板反馈</div>
-                  <div className="mt-1 flex items-baseline gap-1 text-xl font-semibold tabular-nums">
-                    <span className="text-red-500">{formatMetric(stockData.sealRate, "%")}</span>
+                  <div className="mt-1 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-baseline gap-1 text-lg font-semibold tabular-nums">
+                    <span className="min-w-0 truncate text-red-500">{formatMetric(stockData.sealRate, "%")}</span>
                     <span className="text-sm text-gray-300">/</span>
-                    <span className="text-green-500">{formatMetric(stockData.failRate, "%")}</span>
+                    <span className="min-w-0 truncate text-green-500">{formatMetric(stockData.failRate, "%")}</span>
                   </div>
                   <div className="mt-1 text-[11px] text-gray-400">封板 / 炸板</div>
-                </div>
-                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-                  <div className="text-[11px] font-medium text-gray-500">昨涨停反馈</div>
-                  <div className="mt-1 text-sm font-semibold tabular-nums text-gray-900">
-                    {previousLimitUpLabel ?? "-"}
-                  </div>
-                  <div className="mt-1 text-[11px] text-gray-400">平均 / 红盘数</div>
                 </div>
               </div>
             </div>
