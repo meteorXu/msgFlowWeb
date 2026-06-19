@@ -1,13 +1,14 @@
-import crypto from "crypto";
 import { prisma } from "@/lib/db";
-import type { ResearchFactCategory, ResearchFactStatus } from "@/lib/research-dossier";
-import type { ResearchSearchItem } from "@/lib/research-search";
 import {
-  includesAnyKeyword as includesAny,
-  matchedResearchTags as matchedTags,
-  normalizeResearchText as normalizeText,
-  pickResearchSnippet,
-} from "@/lib/research-fact-utils";
+  buildCanonicalResearchFact,
+  buildResearchFactDisplayHash,
+  buildSourceKey,
+  canonicalFactText,
+  compareResearchFactPriority,
+  type ResearchFactCategory,
+  type ResearchFactStatus,
+} from "@/lib/research-fact-model";
+import type { ResearchSearchItem } from "@/lib/research-search";
 
 export interface PersistedStockFactEvidence {
   source: string;
@@ -47,109 +48,22 @@ interface StockFactSeed {
   sourceHash: string;
 }
 
-const CATEGORY_RULES: { category: ResearchFactCategory; title: string; keywords: string[] }[] = [
-  { category: "catalyst", title: "催化与事件", keywords: ["催化", "订单", "中标", "发布", "落地", "并购", "扩产", "新品", "签约"] },
-  { category: "performance", title: "业绩与经营", keywords: ["业绩", "利润", "收入", "毛利", "同比", "环比", "出货", "产能"] },
-  { category: "industry", title: "产业链与景气", keywords: ["产业链", "供需", "库存", "景气", "价格", "替代", "算力", "渗透率"] },
-  { category: "institution", title: "机构调研与卖方观点", keywords: ["调研", "纪要", "机构", "卖方", "研报", "深度", "会议"] },
-  { category: "risk", title: "风险与分歧", keywords: ["风险", "减持", "监管", "下滑", "压力", "不及预期", "竞争"] },
-  { category: "refutation", title: "证伪与澄清", keywords: ["辟谣", "澄清", "否认", "取消", "未获", "未确认", "未达成"] },
-];
-
-function inferStatus(text: string): ResearchFactStatus {
-  if (includesAny(text, ["辟谣", "澄清", "否认", "取消", "未确认"])) return "invalidated";
-  if (includesAny(text, ["风险", "减持", "监管", "下滑", "压力", "不及预期"])) return "risk";
-  if (includesAny(text, ["验证", "确认", "公告", "落地", "兑现", "已获", "签约"])) return "verified";
-  return "watching";
-}
-
-function pickSnippet(item: ResearchSearchItem, query: string, keywords: string[]): string {
-  return pickResearchSnippet(item, query, keywords, 220);
-}
-
-function normalizeFactIdentityText(text: string): string {
-  return normalizeText(text)
-    .replace(/https?:\/\/\S+/gi, "")
-    .replace(/\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/g, "")
-    .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, "")
-    .replace(/\s+/g, "")
-    .slice(0, 120);
-}
-
-function buildFactIdentityHash(input: {
-  stockName: string;
-  category: ResearchFactCategory;
-  title: string;
-  summary: string;
-}): string {
-  return crypto
-    .createHash("sha1")
-    .update(
-      JSON.stringify({
-        stockName: normalizeText(input.stockName),
-        category: input.category,
-        title: input.title,
-        summary: normalizeFactIdentityText(input.summary),
-      }),
-    )
-    .digest("hex");
-}
-
-function buildSourceKey(item: ResearchSearchItem, category: ResearchFactCategory): string {
-  return `${item.id}:${category}`;
-}
-
 export function inferStockFacts(stockName: string, items: ResearchSearchItem[]) {
-  const query = normalizeText(stockName);
-  const facts: StockFactSeed[] = [];
-
-  for (const item of items) {
-    const text = normalizeText(item.content);
-    const matchedRules = CATEGORY_RULES.filter((rule) => includesAny(text, rule.keywords));
-
-    if (matchedRules.length === 0) {
-      const category: ResearchFactCategory = "source";
-      const status = inferStatus(text);
-      facts.push({
-        id: buildSourceKey(item, category),
-        category,
-        status,
-        title: "原始线索",
-        summary: pickSnippet(item, query, [query]),
-        tags: query ? [query] : [],
+  return items
+    .map((item) => {
+      const fact = buildCanonicalResearchFact(stockName, item);
+      return {
+        id: buildSourceKey(item, fact.category),
+        category: fact.category,
+        status: fact.status,
+        title: fact.title,
+        summary: fact.summary,
+        tags: fact.tags,
         item,
-        sourceHash: buildFactIdentityHash({
-          stockName,
-          category,
-          title: "原始线索",
-          summary: pickSnippet(item, query, [query]),
-        }),
-      });
-      continue;
-    }
-
-    for (const rule of matchedRules) {
-      const status = inferStatus(text);
-      const summary = pickSnippet(item, query, rule.keywords);
-      facts.push({
-        id: buildSourceKey(item, rule.category),
-        category: rule.category,
-        status,
-        title: rule.title,
-        summary,
-        tags: matchedTags(text, rule.keywords),
-        item,
-        sourceHash: buildFactIdentityHash({
-          stockName,
-          category: rule.category,
-          title: rule.title,
-          summary,
-        }),
-      });
-    }
-  }
-
-  return facts.sort((a, b) => new Date(b.item.createdAt).getTime() - new Date(a.item.createdAt).getTime());
+        sourceHash: fact.sourceHash,
+      };
+    })
+    .sort((a, b) => new Date(b.item.createdAt).getTime() - new Date(a.item.createdAt).getTime());
 }
 
 export async function persistStockFacts(stockName: string, items: ResearchSearchItem[]) {
@@ -233,50 +147,87 @@ export async function readStockFacts(stockName: string): Promise<PersistedStockF
   for (const row of rows) {
     const category = row.category as ResearchFactCategory;
     const status = row.status as ResearchFactStatus;
-    const identity = buildFactIdentityHash({
+    const identity = buildResearchFactDisplayHash({
       stockName: row.stockName,
-      category,
-      title: row.title,
       summary: row.summary,
     });
     const evidence = row.evidence.map((item) => ({
       ...item,
       messageCreatedAt: item.messageCreatedAt.toISOString(),
     }));
+    const next: PersistedStockFact = {
+      id: row.id,
+      stockName: row.stockName,
+      category,
+      status,
+      title: row.title,
+      summary: row.summary,
+      tags: parseTags(row.tags),
+      firstSeenAt: row.firstSeenAt.toISOString(),
+      latestSeenAt: row.latestSeenAt.toISOString(),
+      sourceHash: row.sourceHash,
+      evidence,
+    };
     const existing = byIdentity.get(identity);
     if (!existing) {
-      byIdentity.set(identity, {
-        ...row,
-        category,
-        status,
-        tags: parseTags(row.tags),
-        firstSeenAt: row.firstSeenAt.toISOString(),
-        latestSeenAt: row.latestSeenAt.toISOString(),
-        evidence,
-      });
+      byIdentity.set(identity, next);
       continue;
     }
 
-    const evidenceByKey = new Map(
-      existing.evidence.map((item) => [`${item.source}:${item.sourceKey}`, item]),
-    );
-    for (const item of evidence) {
-      evidenceByKey.set(`${item.source}:${item.sourceKey}`, item);
-    }
-    existing.firstSeenAt = new Date(existing.firstSeenAt) <= row.firstSeenAt
-      ? existing.firstSeenAt
-      : row.firstSeenAt.toISOString();
-    existing.latestSeenAt = new Date(existing.latestSeenAt) >= row.latestSeenAt
-      ? existing.latestSeenAt
-      : row.latestSeenAt.toISOString();
-    existing.evidence = Array.from(evidenceByKey.values()).sort(
-      (a, b) => new Date(b.messageCreatedAt).getTime() - new Date(a.messageCreatedAt).getTime(),
-    );
+    byIdentity.set(identity, mergePersistedStockFacts(existing, next));
   }
 
   return Array.from(byIdentity.values()).sort(
     (a, b) => new Date(b.latestSeenAt).getTime() - new Date(a.latestSeenAt).getTime(),
   );
+}
+
+function mergePersistedStockFacts(
+  existing: PersistedStockFact,
+  next: PersistedStockFact,
+): PersistedStockFact {
+  const preferred = compareResearchFactPriority(next, existing) < 0 ? next : existing;
+  const firstSeenAt = new Date(existing.firstSeenAt) <= new Date(next.firstSeenAt)
+    ? existing.firstSeenAt
+    : next.firstSeenAt;
+  const latestSeenAt = new Date(existing.latestSeenAt) >= new Date(next.latestSeenAt)
+    ? existing.latestSeenAt
+    : next.latestSeenAt;
+
+  return {
+    ...preferred,
+    tags: mergeTags(existing.tags, next.tags),
+    firstSeenAt,
+    latestSeenAt,
+    evidence: mergeEvidence(existing.evidence, next.evidence),
+  };
+}
+
+function mergeTags(a: string[], b: string[]): string[] {
+  return Array.from(new Set([...a, ...b].filter(Boolean))).slice(0, 8);
+}
+
+function mergeEvidence(
+  a: PersistedStockFactEvidence[],
+  b: PersistedStockFactEvidence[],
+): PersistedStockFactEvidence[] {
+  const byKey = new Map<string, PersistedStockFactEvidence>();
+  for (const item of [...a, ...b]) {
+    const key = evidenceDedupeKey(item);
+    const existing = byKey.get(key);
+    if (!existing || new Date(item.messageCreatedAt).getTime() > new Date(existing.messageCreatedAt).getTime()) {
+      byKey.set(key, item);
+    }
+  }
+  return Array.from(byKey.values()).sort(
+    (left, right) => new Date(right.messageCreatedAt).getTime() - new Date(left.messageCreatedAt).getTime(),
+  );
+}
+
+function evidenceDedupeKey(item: PersistedStockFactEvidence): string {
+  const sourceKey = item.sourceKey.replace(/:(catalyst|performance|industry|institution|risk|refutation|source)$/u, "");
+  const sourceId = item.originalMessageId ?? item.messageId ?? sourceKey;
+  return `${item.source}:${sourceId}:${canonicalFactText(item.snippet, 160)}`;
 }
 
 function parseTags(value: string | null): string[] {
