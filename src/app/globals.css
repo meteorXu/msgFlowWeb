@@ -112,6 +112,165 @@
   .text-down     { color: var(--down-green); }
   .text-gold     { color: var(--gold); }
   .bg-gold       { background: var(--gold); }
+
+  .signal-sphere {
+    perspective: 900px;
+    contain: layout paint;
+  }
+
+  .signal-sphere-grid {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(90deg, color-mix(in oklch, var(--rule) 7%, transparent) 1px, transparent 1px),
+      linear-gradient(0deg, color-mix(in oklch, var(--rule) 7%, transparent) 1px, transparent 1px);
+    background-size: 28px 28px;
+    mask-image: radial-gradient(circle at 50% 50%, black 0 56%, transparent 78%);
+    opacity: 0.5;
+  }
+
+  .signal-sphere-ring {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    border: 1px solid color-mix(in oklch, var(--ft-red) 26%, transparent);
+    border-radius: 999px;
+    transform: translate(-50%, -50%);
+  }
+
+  .signal-sphere-ring-a {
+    width: 72%;
+    height: 72%;
+    animation: signal-ring-roll 18s linear infinite;
+  }
+
+  .signal-sphere-ring-b {
+    width: 58%;
+    height: 58%;
+    border-color: color-mix(in oklch, var(--gold) 32%, transparent);
+    transform: translate(-50%, -50%) rotateX(64deg);
+    animation: signal-ring-roll-reverse 22s linear infinite;
+  }
+
+  .signal-sphere-ring-c {
+    width: 80%;
+    height: 34%;
+    border-color: color-mix(in oklch, var(--rule) 14%, transparent);
+    transform: translate(-50%, -50%) rotateZ(-12deg);
+  }
+
+  .signal-sphere-core {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    display: grid;
+    width: 86px;
+    height: 86px;
+    place-items: center;
+    border: 1px solid color-mix(in oklch, var(--ft-red) 24%, transparent);
+    border-radius: 999px;
+    background:
+      radial-gradient(circle at 40% 32%, color-mix(in oklch, var(--ft-red) 16%, white), transparent 58%),
+      color-mix(in oklch, var(--paper) 88%, white);
+    box-shadow: 0 16px 42px rgb(15 23 42 / 0.08);
+    transform: translate(-50%, -50%);
+    text-align: center;
+  }
+
+  .signal-sphere-core span {
+    font-family: var(--font-geist-mono), ui-monospace, monospace;
+    font-size: 9px;
+    letter-spacing: 0.2em;
+    color: var(--ink-mute);
+  }
+
+  .signal-sphere-core strong {
+    max-width: 70px;
+    overflow: hidden;
+    color: var(--ft-red);
+    font-family: var(--font-serif-cn), "Songti SC", "STSong", serif;
+    font-size: 16px;
+    line-height: 1.1;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .signal-sphere-rotor {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+    animation: signal-sphere-drift 26s linear infinite;
+  }
+
+  .signal-sphere-word {
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    max-width: 84px;
+    padding: 2px 5px;
+    border: 1px solid color-mix(in oklch, var(--rule) 8%, transparent);
+    border-radius: 999px;
+    background: color-mix(in oklch, var(--paper) 86%, transparent);
+    box-shadow: 0 8px 22px rgb(15 23 42 / 0.07);
+    color: var(--ink);
+    font-family: var(--font-serif-cn), "Songti SC", "STSong", serif;
+    font-size: var(--size);
+    line-height: 1.2;
+    opacity: var(--opacity);
+    transform: translate3d(-50%, -50%, var(--z));
+    transition: border-color 150ms ease, color 150ms ease, opacity 150ms ease, transform 150ms ease;
+    white-space: nowrap;
+    animation: signal-word-arrive 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation-delay: var(--delay);
+  }
+
+  .signal-sphere-word span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .signal-sphere-word:hover {
+    z-index: 3;
+    border-color: color-mix(in oklch, var(--ft-red) 38%, transparent);
+    color: var(--ft-red);
+    opacity: 1;
+    transform: translate3d(-50%, -50%, calc(var(--z) + 16px)) scale(1.08);
+  }
+
+  @keyframes signal-sphere-drift {
+    from { transform: rotateY(0deg) rotateX(8deg); }
+    to { transform: rotateY(360deg) rotateX(8deg); }
+  }
+
+  @keyframes signal-ring-roll {
+    from { transform: translate(-50%, -50%) rotateX(58deg) rotateZ(0deg); }
+    to { transform: translate(-50%, -50%) rotateX(58deg) rotateZ(360deg); }
+  }
+
+  @keyframes signal-ring-roll-reverse {
+    from { transform: translate(-50%, -50%) rotateX(64deg) rotateZ(360deg); }
+    to { transform: translate(-50%, -50%) rotateX(64deg) rotateZ(0deg); }
+  }
+
+  @keyframes signal-word-arrive {
+    from {
+      opacity: 0;
+      transform: translate3d(-50%, -50%, -60px) scale(0.88);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .signal-sphere-rotor,
+    .signal-sphere-ring-a,
+    .signal-sphere-ring-b,
+    .signal-sphere-word {
+      animation: none;
+    }
+  }
 }
 
 .dark {

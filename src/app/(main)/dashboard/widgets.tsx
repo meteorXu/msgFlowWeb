@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { Card } from "@/components/ui/card";
@@ -66,6 +66,16 @@ interface TemperatureBand {
   summary: string;
   gradient: string;
   text: string;
+}
+
+interface SignalSphereNode extends WordCloudItem {
+  rank: number;
+  ratio: number;
+  x: number;
+  y: number;
+  z: number;
+  size: number;
+  opacity: number;
 }
 
 const swrFetcher = async (url: string) => {
@@ -179,11 +189,31 @@ function metricBgTone(value: number | null | undefined): string {
   return value > 0 ? "bg-red-50 border-red-100" : "bg-green-50 border-green-100";
 }
 
-function signalHeatLabel(ratio: number): string {
-  if (ratio >= 0.78) return "爆发";
-  if (ratio >= 0.52) return "升温";
-  if (ratio >= 0.28) return "活跃";
-  return "跟踪";
+function buildSignalSphereNodes(words: WordCloudItem[], maxCount: number): SignalSphereNode[] {
+  const selected = words.slice(0, 20);
+  const count = selected.length;
+  if (count === 0) return [];
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
+  return selected.map((item, index) => {
+    const y = count === 1 ? 0 : 1 - (index / (count - 1)) * 2;
+    const radius = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = index * goldenAngle;
+    const x = Math.cos(theta) * radius;
+    const z = Math.sin(theta) * radius;
+    const ratio = item.count / maxCount;
+
+    return {
+      ...item,
+      rank: index + 1,
+      ratio,
+      x,
+      y,
+      z,
+      size: 12 + ratio * 14,
+      opacity: 0.42 + ((z + 1) / 2) * 0.38 + ratio * 0.2,
+    };
+  });
 }
 
 export default function DashboardWidgets() {
@@ -242,14 +272,13 @@ export default function DashboardWidgets() {
 
   const maxCount = wordCloud.length > 0 ? Math.max(...wordCloud.map((w) => w.count)) : 1;
   const totalCount = wordCloud.reduce((sum, w) => sum + w.count, 0);
+  const sphereNodes = useMemo(() => buildSignalSphereNodes(wordCloud, maxCount), [maxCount, wordCloud]);
   const signalRows = wordCloud.slice(0, 8).map((item, index) => {
     const ratio = item.count / maxCount;
     return {
       ...item,
       rank: index + 1,
       ratio,
-      share: totalCount > 0 ? Math.round((item.count / totalCount) * 100) : 0,
-      heat: signalHeatLabel(ratio),
     };
   });
 
@@ -308,20 +337,34 @@ export default function DashboardWidgets() {
                       {temperatureBand.label}
                     </div>
                     <div className="mt-1 text-xs text-gray-500">上涨占比 {upRatio}%</div>
-                    <div className="mt-3 flex items-center gap-2 text-xs">
-                      <span className="inline-flex items-center gap-1 text-red-500 tabular-nums">
-                        <TrendingUp className="h-3.5 w-3.5" />
-                        {stockData.upCount.toLocaleString()}
-                      </span>
-                      <span className="text-gray-300">/</span>
-                      <span className="inline-flex items-center gap-1 text-green-500 tabular-nums">
-                        <TrendingDown className="h-3.5 w-3.5" />
-                        {stockData.downCount.toLocaleString()}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-gray-400 tabular-nums">
-                        <Minus className="h-3.5 w-3.5" />
-                        {stockData.flatCount.toLocaleString()}
-                      </span>
+                    <div className="mt-3 grid gap-1 text-xs">
+                      <div className="grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-2">
+                        <span className="inline-flex items-center gap-1 text-gray-500">
+                          <TrendingUp className="h-3.5 w-3.5 text-red-500" />
+                          上涨
+                        </span>
+                        <span className="min-w-0 truncate text-right font-semibold tabular-nums text-red-500">
+                          {stockData.upCount.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-2">
+                        <span className="inline-flex items-center gap-1 text-gray-500">
+                          <TrendingDown className="h-3.5 w-3.5 text-green-500" />
+                          下跌
+                        </span>
+                        <span className="min-w-0 truncate text-right font-semibold tabular-nums text-green-500">
+                          {stockData.downCount.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-2">
+                        <span className="inline-flex items-center gap-1 text-gray-500">
+                          <Minus className="h-3.5 w-3.5 text-gray-400" />
+                          平盘
+                        </span>
+                        <span className="min-w-0 truncate text-right font-semibold tabular-nums text-gray-400">
+                          {stockData.flatCount.toLocaleString()}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -433,8 +476,8 @@ export default function DashboardWidgets() {
         )}
       </Card>
 
-      {/* Word Cloud — editorial top-N + tiered pill cloud */}
-      <Card className="flex h-full min-h-[430px] flex-col p-6">
+      {/* Word Cloud — 3D signal sphere + readable top-N list */}
+      <Card className="flex h-full min-h-[430px] flex-col overflow-hidden p-6">
         <div className="flex items-start justify-between mb-5">
           <div>
             <div className="flex items-center gap-2 mb-1">
@@ -471,86 +514,97 @@ export default function DashboardWidgets() {
             今日暂无高频信号
           </div>
         ) : (
-          <div key={cloudKey}>
-            <ol className="space-y-2 mb-5 pb-5 border-b border-rule/15">
-              {signalRows.slice(0, 5).map((item) => {
-                return (
-                  <li key={item.word}>
+          <div key={cloudKey} className="grid flex-1 gap-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(220px,0.9fr)]">
+            <div className="signal-sphere relative mx-auto h-[250px] w-full max-w-[340px] overflow-hidden rounded-lg border border-rule/10 bg-[linear-gradient(180deg,#fff,#fafafa)]">
+              <div className="signal-sphere-grid" />
+              <div className="signal-sphere-ring signal-sphere-ring-a" />
+              <div className="signal-sphere-ring signal-sphere-ring-b" />
+              <div className="signal-sphere-ring signal-sphere-ring-c" />
+              <div className="signal-sphere-core">
+                <span>HOT</span>
+                <strong>{wordCloud[0]?.word}</strong>
+              </div>
+              <div className="signal-sphere-rotor">
+                {sphereNodes.map((item) => {
+                  const left = 50 + item.x * 38;
+                  const top = 50 + item.y * 34;
+                  const zLift = item.z * 18;
+                  return (
                     <Link
+                      key={item.word}
                       href="/zhibojian"
                       onClick={() => trackAction("open_word_from_cloud", {
                         word: item.word,
                         count: item.count,
                         rank: item.rank,
+                        display: "sphere",
                       })}
-                      className="group grid grid-cols-[2rem_minmax(4rem,7rem)_minmax(0,1fr)_3.5rem_3rem] items-center gap-2 -mx-2 rounded px-2 py-1.5 transition-colors hover:bg-paper-tint"
+                      className="signal-sphere-word"
+                      style={{
+                        "--x": `${left}%`,
+                        "--y": `${top}%`,
+                        "--z": `${zLift}px`,
+                        "--size": `${item.size}px`,
+                        "--opacity": item.opacity,
+                        "--delay": `${item.rank * 35}ms`,
+                      } as CSSProperties}
+                      title={`${item.word}: ${item.count} 次提及`}
                     >
-                      <span className="font-mono text-[10px] text-ink-pale tabular-nums w-5">
-                        {String(item.rank).padStart(2, "0")}
-                      </span>
-                      <span className="min-w-0 truncate font-serif-cn text-lg text-ink transition-colors group-hover:text-ft-red">
-                        {item.word}
-                      </span>
-                      <div className="relative h-2 min-w-[2rem] overflow-hidden rounded-full bg-rule/10">
-                        <div
-                          className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-ft-red to-gold"
-                          style={{
-                            width: `${item.ratio * 100}%`,
-                            transition: "width 600ms cubic-bezier(0.16, 1, 0.3, 1)",
-                          }}
-                        />
-                      </div>
-                      <span className="font-mono text-xs text-ink-soft tabular-nums text-right">
-                        {item.count.toLocaleString()}
-                      </span>
-                      <span className="inline-flex items-center justify-end gap-1 text-[10px] font-medium text-amber-700">
-                        {item.rank <= 3 && <Flame className="h-3 w-3" />}
-                        {item.heat}
-                      </span>
+                      {item.rank <= 3 && <Flame className="h-3 w-3" />}
+                      <span>{item.word}</span>
                     </Link>
-                  </li>
-                );
-              })}
-            </ol>
+                  );
+                })}
+              </div>
+            </div>
 
-            {wordCloud.length > 5 && (
-              <div>
-                <p className="text-[10px] text-ink-mute font-mono uppercase tracking-widest mb-3">
-                  热点梯队 · {wordCloud.length - 5} terms
+            <div className="min-w-0">
+              <div className="mb-3 flex items-center justify-between">
+                <p className="text-[10px] text-ink-mute font-mono uppercase tracking-widest">
+                  Signal Intensity
                 </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {wordCloud.slice(5).map((item, i) => {
-                    const ratio = item.count / maxCount;
-                    const tier =
-                      ratio > 0.5 ? "hot" : ratio > 0.25 ? "warm" : "cool";
-                    const tierStyle = {
-                      hot: "bg-up/[0.06] text-up ring-1 ring-up/20 hover:bg-up/[0.12] hover:ring-up/40",
-                      warm: "bg-gold/[0.08] text-amber-700 ring-1 ring-gold/30 hover:bg-gold/[0.16] hover:ring-gold/50",
-                      cool: "bg-paper-tint text-ink-soft ring-1 ring-rule/10 hover:bg-rule/[0.06] hover:ring-rule/20",
-                    }[tier];
-                    return (
+                <span className="rounded-full border border-rule/10 bg-paper-tint px-2 py-0.5 text-[10px] text-ink-mute">
+                  TOP {signalRows.length}
+                </span>
+              </div>
+              <ol className="space-y-2">
+                {signalRows.map((item) => {
+                  return (
+                    <li key={item.word}>
                       <Link
-                        key={item.word}
                         href="/zhibojian"
                         onClick={() => trackAction("open_word_from_cloud", {
                           word: item.word,
                           count: item.count,
-                          tier,
+                          rank: item.rank,
+                          display: "intensity_list",
                         })}
-                        className={`group inline-flex items-baseline gap-1.5 rounded-full px-2.5 py-1 text-sm transition-all hover:scale-[1.04] hover:shadow-sm ${tierStyle} animate-in fade-in slide-in-from-bottom-2 duration-500 fill-mode-backwards`}
-                        style={{ animationDelay: `${i * 35}ms` }}
-                        title={`${item.count} 次提及`}
+                        className="group grid grid-cols-[2rem_minmax(4rem,6rem)_minmax(0,1fr)_3.25rem] items-center gap-2 rounded px-2 py-1.5 transition-colors hover:bg-paper-tint"
                       >
-                        <span className="font-serif-cn font-medium">{item.word}</span>
-                        <span className="font-mono text-[10px] opacity-60 tabular-nums">
-                          {item.count}
+                        <span className="font-mono text-[10px] text-ink-pale tabular-nums">
+                          {String(item.rank).padStart(2, "0")}
+                        </span>
+                        <span className="min-w-0 truncate font-serif-cn text-base text-ink transition-colors group-hover:text-ft-red">
+                          {item.word}
+                        </span>
+                        <div className="relative h-2 min-w-[2rem] overflow-hidden rounded-full bg-rule/10">
+                          <div
+                            className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-ft-red to-gold"
+                            style={{
+                              width: `${item.ratio * 100}%`,
+                              transition: "width 600ms cubic-bezier(0.16, 1, 0.3, 1)",
+                            }}
+                          />
+                        </div>
+                        <span className="font-mono text-xs text-ink-soft tabular-nums text-right">
+                          {item.count.toLocaleString()}
                         </span>
                       </Link>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
           </div>
         )}
       </Card>
