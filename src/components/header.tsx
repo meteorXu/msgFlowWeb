@@ -52,6 +52,14 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
               消息流
             </NavLink>
             <NavLink
+              href="/stock"
+              current={pathname?.startsWith("/stock") ?? false}
+              className={navBtn}
+            >
+              <span className="hidden sm:inline">个股体检</span>
+              <span className="sm:hidden">体检</span>
+            </NavLink>
+            <NavLink
               href="/channels"
               current={pathname === "/channels"}
               className={navBtn}
