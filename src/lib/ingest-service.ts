@@ -1,0 +1,308 @@
+import { prisma } from "@/lib/db";
+import {
+  hasIngestMessagePayload,
+  parseImageEntries,
+  parseLinkEntries,
+  type ImageEntry,
+  type IngestMessage,
+  type LinkEntry,
+} from "@/lib/ingest-payload";
+import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normalize";
+
+const PROMO_PATTERNS = [
+  /(?:加|添加|联系)\s*(?:微信|vx|v信)\s*[：:]?\s*[A-Za-z0-9_-]{4,}/gi,
+  /prp\d*/gi,
+  /[小植]{0,2}物微信\s*[：:]?/g,
+  /微信\s*[：:][A-Za-z0-9]*/g,
+  /(?:vx|v信)\s*[：:]/gi,
+  /防断更\s*\\?\+?\s*(?:微信|小植物VX)/gi,
+  /\b(?:522513733|1980845116)\b/g,
+];
+
+export interface IngestRequestMetrics {
+  total: number;
+  withLinks: number;
+  withImages: number;
+}
+
+export interface IngestProcessResult {
+  newCount: number;
+  skipCount: number;
+  updatedImageCount: number;
+  updatedMessageCount: number;
+  cleanedCount: number;
+  total: number;
+  linkCandidates: number;
+  linksCreated: number;
+  linksExisting: number;
+}
+
+interface ParsedIngestMessage {
+  feishuMsgId: string;
+  content: string;
+  createdAt: Date;
+  images: string | null;
+  imageEntries: ImageEntry[];
+  linkEntries: LinkEntry[];
+}
+
+interface ImageRow {
+  feishuMsgId: string;
+  messageId: string;
+  imageKey: string;
+  ocrText: string | null;
+  ocrStatus: ImageEntry["ocrStatus"];
+}
+
+interface LinkCandidate {
+  messageId: string;
+  url: string;
+  urlType: string;
+  extractedText: string | null;
+  fetchStatus: string;
+  fetchedAt: Date | null;
+  errorMessage: string | null;
+}
+
+export function getIngestRequestMetrics(messages: IngestMessage[]): IngestRequestMetrics {
+  return {
+    total: messages.length,
+    withLinks: messages.filter((msg) => parseLinkEntries(msg.links).length > 0).length,
+    withImages: messages.filter((msg) => parseImageEntries(msg.images).length > 0).length,
+  };
+}
+
+export function isPromotionalContent(content: string): boolean {
+  return PROMO_PATTERNS.some((pattern) => {
+    pattern.lastIndex = 0;
+    return pattern.test(content);
+  });
+}
+
+export function cleanPromotionalContent(content: string): string {
+  const normalized = normalizeHtmlWhitespace(content);
+  return PROMO_PATTERNS.reduce((text, pattern) => {
+    pattern.lastIndex = 0;
+    return text.replace(pattern, "");
+  }, normalized).trim();
+}
+
+export function prepareIngestMessages(messages: IngestMessage[]): {
+  cleanedCount: number;
+  uniqueMessages: ParsedIngestMessage[];
+} {
+  const validMessages = messages.filter((msg) => Boolean(msg.feishuMsgId && hasIngestMessagePayload(msg)));
+  const cleanedCount = validMessages.filter((msg) => {
+    if (isPromotionalContent(String(msg.content ?? ""))) return true;
+    return parseImageEntries(msg.images).some((entry) => isPromotionalContent(entry.ocrText ?? ""));
+  }).length;
+
+  const parsedMessages = validMessages
+    .map((msg) => {
+      const imageEntries = parseImageEntries(msg.images).map((entry) => ({
+        ...entry,
+        ocrText: cleanPromotionalContent(entry.ocrText || ""),
+      }));
+      const imageKeys = imageEntries.map((entry) => entry.imageKey);
+      const linkEntries = parseLinkEntries(msg.links);
+      return {
+        feishuMsgId: msg.feishuMsgId as string,
+        content: cleanPromotionalContent(String(msg.content ?? "")),
+        createdAt: msg.createdAt ? new Date(msg.createdAt) : new Date(),
+        images: imageKeys.length > 0 ? JSON.stringify(imageKeys) : null,
+        imageEntries,
+        linkEntries,
+      };
+    })
+    .filter((msg) => msg.content.length > 0 || msg.imageEntries.length > 0 || msg.linkEntries.length > 0);
+
+  return {
+    cleanedCount,
+    uniqueMessages: Array.from(new Map(parsedMessages.map((msg) => [msg.feishuMsgId, msg])).values()),
+  };
+}
+
+export async function ingestChannelMessages(
+  channelId: string,
+  messages: IngestMessage[],
+): Promise<IngestProcessResult> {
+  const { cleanedCount, uniqueMessages } = prepareIngestMessages(messages);
+
+  const emptyResult = {
+    newCount: 0,
+    updatedImageCount: 0,
+    updatedMessageCount: 0,
+    linkCandidates: 0,
+    linksCreated: 0,
+    linksExisting: 0,
+  };
+
+  const ingestResult = uniqueMessages.length === 0
+    ? emptyResult
+    : await prisma.$transaction(async (tx) => {
+        const created = await tx.message.createMany({
+          data: uniqueMessages.map((msg) => ({
+            channelId,
+            feishuMsgId: msg.feishuMsgId,
+            content: msg.content,
+            images: msg.images,
+            createdAt: msg.createdAt,
+          })),
+          skipDuplicates: true,
+        });
+
+        const rows = await tx.message.findMany({
+          where: { feishuMsgId: { in: uniqueMessages.map((msg) => msg.feishuMsgId) } },
+          select: { id: true, feishuMsgId: true, content: true },
+        });
+        const idByFeishuMsgId = new Map(rows.map((row) => [row.feishuMsgId, row.id]));
+        const messageById = new Map(rows.map((row) => [row.id, row]));
+        const imageRows = buildImageRows(uniqueMessages, idByFeishuMsgId);
+        const linkCandidates = buildLinkCandidates(uniqueMessages, idByFeishuMsgId);
+
+        const imageResult = imageRows.length > 0
+          ? await upsertImageRows(tx, imageRows, messageById)
+          : { updatedImageCount: 0, updatedMessageCount: 0 };
+        const linkResult = linkCandidates.length > 0
+          ? await insertNewLinks(tx, linkCandidates)
+          : { linksCreated: 0, linksExisting: 0 };
+
+        return {
+          newCount: created.count,
+          updatedImageCount: imageResult.updatedImageCount,
+          updatedMessageCount: imageResult.updatedMessageCount,
+          linkCandidates: linkCandidates.length,
+          linksCreated: linkResult.linksCreated,
+          linksExisting: linkResult.linksExisting,
+        };
+      });
+
+  return {
+    ...ingestResult,
+    cleanedCount,
+    skipCount: messages.length - ingestResult.newCount,
+    total: messages.length,
+  };
+}
+
+function buildImageRows(
+  messages: ParsedIngestMessage[],
+  idByFeishuMsgId: Map<string, string>,
+): ImageRow[] {
+  return messages.flatMap((msg) => {
+    const messageId = idByFeishuMsgId.get(msg.feishuMsgId);
+    if (!messageId) return [];
+    return msg.imageEntries.map((entry) => ({
+      feishuMsgId: msg.feishuMsgId,
+      messageId,
+      imageKey: entry.imageKey,
+      ocrText: entry.ocrText || null,
+      ocrStatus: entry.ocrStatus,
+    }));
+  });
+}
+
+function buildLinkCandidates(
+  messages: ParsedIngestMessage[],
+  idByFeishuMsgId: Map<string, string>,
+): LinkCandidate[] {
+  return messages.flatMap((msg) => {
+    const messageId = idByFeishuMsgId.get(msg.feishuMsgId);
+    if (!messageId) return [];
+    return msg.linkEntries.map((entry) => ({
+      messageId,
+      url: entry.url,
+      urlType: entry.urlType,
+      extractedText: entry.extractedText,
+      fetchStatus: entry.fetchStatus,
+      fetchedAt: entry.fetchStatus === "success" ? new Date() : null,
+      errorMessage: entry.errorMessage,
+    }));
+  });
+}
+
+async function upsertImageRows(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  imageRows: ImageRow[],
+  messageById: Map<string, { id: string; content: string }>,
+): Promise<{ updatedImageCount: number; updatedMessageCount: number }> {
+  await tx.messageImage.createMany({
+    data: imageRows.map(({ feishuMsgId: _feishuMsgId, ...row }) => row),
+    skipDuplicates: true,
+  });
+
+  const successfulImageRows = imageRows.filter(
+    (row) => row.ocrStatus === "success" && typeof row.ocrText === "string" && row.ocrText.length > 0,
+  );
+  let updatedImageCount = 0;
+  let updatedMessageCount = 0;
+
+  for (const row of successfulImageRows) {
+    const updated = await tx.messageImage.updateMany({
+      where: {
+        imageKey: row.imageKey,
+        OR: [
+          { ocrStatus: { not: "success" } },
+          { ocrText: null },
+          { ocrText: "" },
+        ],
+      },
+      data: {
+        ocrText: row.ocrText,
+        ocrStatus: "success",
+      },
+    });
+    updatedImageCount += updated.count;
+  }
+
+  const ocrTextsByMessageId = groupOcrTextsByMessageId(successfulImageRows);
+  for (const [messageId, texts] of ocrTextsByMessageId) {
+    const message = messageById.get(messageId);
+    if (!message) continue;
+    const nextContent = appendUniqueOcrText(message.content, texts);
+    if (nextContent === normalizeHtmlWhitespace(message.content)) continue;
+    await tx.message.update({
+      where: { id: messageId },
+      data: { content: nextContent },
+    });
+    updatedMessageCount += 1;
+  }
+
+  return { updatedImageCount, updatedMessageCount };
+}
+
+function groupOcrTextsByMessageId(imageRows: ImageRow[]): Map<string, string[]> {
+  const ocrTextsByMessageId = new Map<string, string[]>();
+  for (const row of imageRows) {
+    const text = row.ocrText?.trim();
+    if (!text) continue;
+    const existing = ocrTextsByMessageId.get(row.messageId) ?? [];
+    existing.push(text);
+    ocrTextsByMessageId.set(row.messageId, existing);
+  }
+  return ocrTextsByMessageId;
+}
+
+async function insertNewLinks(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  linkCandidates: LinkCandidate[],
+): Promise<{ linksCreated: number; linksExisting: number }> {
+  const existingLinks = await tx.messageLink.findMany({
+    where: {
+      OR: linkCandidates.map((link) => ({
+        messageId: link.messageId,
+        url: link.url,
+      })),
+    },
+    select: { messageId: true, url: true },
+  });
+  const existingKeys = new Set(existingLinks.map((link) => `${link.messageId}\n${link.url}`));
+  const linkRows = linkCandidates.filter((link) => !existingKeys.has(`${link.messageId}\n${link.url}`));
+  if (linkRows.length > 0) {
+    await tx.messageLink.createMany({ data: linkRows, skipDuplicates: true });
+  }
+  return {
+    linksCreated: linkRows.length,
+    linksExisting: existingLinks.length,
+  };
+}
