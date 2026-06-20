@@ -104,7 +104,7 @@ async function buildDiagnosis(stockName: string): Promise<StockDiagnosis> {
   if (mentions.count === 0) return emptyDiagnosis(stockName);
 
   const llm = await callLLM({
-    messages: buildDiagnosisMessages(stockName, mentions.items),
+    messages: buildDiagnosisMessages(stockName, mentions.items.slice(0, 36)),
     purpose: "stock_diagnosis",
     maxTokens: 1400,
     temperature: 0.4,
@@ -138,11 +138,25 @@ async function buildDiagnosis(stockName: string): Promise<StockDiagnosis> {
   };
 }
 
+// 失败结果不入缓存:loader 抛出 → cachedJson 不写缓存,LLM 恢复后下次请求即自愈。
+class DiagnosisSoftFail extends Error {
+  constructor(public result: StockDiagnosis) {
+    super("diagnosis_soft_fail");
+  }
+}
+
 export async function getStockDiagnosis(stockName: string): Promise<StockDiagnosis> {
   const name = String(stockName ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
   if (name.length < 2) return emptyDiagnosis(name);
   const dayBucket = new Date().toISOString().slice(0, 13); // 按"小时"分桶,配合 3h TTL
-  return cachedJson(`ai:stock-diagnosis:v1:${name}:${dayBucket}`, CACHE_TTL_SECONDS, () =>
-    buildDiagnosis(name),
-  );
+  try {
+    return await cachedJson(`ai:stock-diagnosis:v1:${name}:${dayBucket}`, CACHE_TTL_SECONDS, async () => {
+      const r = await buildDiagnosis(name);
+      if (!r.found) throw new DiagnosisSoftFail(r);
+      return r;
+    });
+  } catch (e) {
+    if (e instanceof DiagnosisSoftFail) return e.result;
+    throw e;
+  }
 }

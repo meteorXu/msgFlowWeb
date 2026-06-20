@@ -48,23 +48,23 @@ export default function StockDiagnosisPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-md px-4 py-5">
+    <div className="mx-auto w-full max-w-md bg-paper px-4 py-5 text-ink">
       <button
         onClick={() => router.push("/stock")}
-        className="mb-4 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-700"
+        className="mb-4 inline-flex items-center gap-1 text-sm text-ink-mute hover:text-ft-red"
       >
         <ArrowLeft className="h-4 w-4" /> 换一只票
       </button>
 
       {loading && (
-        <div className="flex flex-col items-center justify-center py-20 text-slate-400">
+        <div className="flex flex-col items-center justify-center py-20 text-ink-pale">
           <Loader2 className="h-8 w-8 animate-spin" />
-          <p className="mt-3 text-sm">AI 正在翻群里大佬怎么看「{stockName}」…</p>
+          <p className="mt-3 font-serif-cn text-sm">AI 正在翻群里大佬怎么看「{stockName}」…</p>
         </div>
       )}
 
       {!loading && error && (
-        <div className="rounded-xl border border-rose-100 bg-rose-50 p-5 text-center text-sm text-rose-600">{error}</div>
+        <div className="border border-ft-red/30 bg-paper-tint p-5 text-center text-sm text-ft-red">{error}</div>
       )}
 
       {!loading && !error && data && (
@@ -78,15 +78,15 @@ export default function StockDiagnosisPage() {
 
       {/* 换票搜索 */}
       <form onSubmit={search} className="mt-8">
-        <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 shadow-sm">
-          <Search className="h-4 w-4 text-slate-400" />
+        <div className="flex items-center gap-2 border border-ink bg-paper px-4 py-2">
+          <Search className="h-4 w-4 text-ink-pale" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="输入别的股票名,看大佬怎么看"
-            className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
+            className="flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-pale"
           />
-          <button type="submit" className="rounded-full bg-slate-900 px-3 py-1 text-xs font-medium text-white">
+          <button type="submit" className="bg-ink px-3 py-1 text-xs font-medium text-paper hover:bg-ink-soft">
             体检
           </button>
         </div>
