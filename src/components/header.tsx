@@ -60,6 +60,14 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
               <span className="sm:hidden">体检</span>
             </NavLink>
             <NavLink
+              href="/recap"
+              current={pathname?.startsWith("/recap") ?? false}
+              className={navBtn}
+            >
+              <span className="hidden sm:inline">盘后复盘</span>
+              <span className="sm:hidden">复盘</span>
+            </NavLink>
+            <NavLink
               href="/channels"
               current={pathname === "/channels"}
               className={navBtn}
