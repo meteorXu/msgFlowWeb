@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { askHaijing } from "@/lib/ask-haijing";
+import { logAiCall } from "@/lib/ai-usage-log";
 
 export const dynamic = "force-dynamic";
 
@@ -16,5 +17,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "question_too_short", message: "问题太短啦,具体点试试" }, { status: 400 });
   }
   const answer = await askHaijing(question);
+  await logAiCall(session.user.id, "ask_haijing", {
+    q: question.slice(0, 60),
+    grounded: answer.grounded,
+    blocked: answer.blocked === true,
+  });
   return NextResponse.json(answer);
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getMarketSentiment } from "@/lib/market-sentiment";
+import { logAiCall } from "@/lib/ai-usage-log";
 
 export const dynamic = "force-dynamic";
 
@@ -10,5 +11,7 @@ export async function GET() {
   if (!session?.user?.id) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
-  return NextResponse.json(await getMarketSentiment(), { headers: { "Cache-Control": "private, max-age=120" } });
+  const sentiment = await getMarketSentiment();
+  await logAiCall(session.user.id, "market_sentiment", { found: sentiment.found });
+  return NextResponse.json(sentiment, { headers: { "Cache-Control": "private, max-age=120" } });
 }

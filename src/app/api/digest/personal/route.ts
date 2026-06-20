@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getPersonalDigest } from "@/lib/personal-digest";
+import { logAiCall } from "@/lib/ai-usage-log";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +11,7 @@ export async function GET() {
   if (!session?.user?.id) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
-  return NextResponse.json(await getPersonalDigest(session.user.id), {
-    headers: { "Cache-Control": "private, no-store" },
-  });
+  const digest = await getPersonalDigest(session.user.id);
+  await logAiCall(session.user.id, "personal_digest", { found: digest.found, subscribed: digest.subscribedCount });
+  return NextResponse.json(digest, { headers: { "Cache-Control": "private, no-store" } });
 }

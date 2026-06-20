@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getStockDiagnosis } from "@/lib/stock-diagnosis";
+import { logAiCall } from "@/lib/ai-usage-log";
 
 export const dynamic = "force-dynamic";
 
@@ -19,5 +20,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ stockNa
     );
   }
   const diagnosis = await getStockDiagnosis(stockName);
+  await logAiCall(session.user.id, "stock_diagnosis", { stockName, found: diagnosis.found });
   return NextResponse.json(diagnosis, { headers: { "Cache-Control": "private, max-age=60" } });
 }

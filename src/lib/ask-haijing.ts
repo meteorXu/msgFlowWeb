@@ -19,6 +19,32 @@ export interface AskAnswer {
   sources: string[];
   grounded: boolean;
   disclaimer: string;
+  blocked?: boolean; // 命中安全守卫被拒答(未走 LLM)
+}
+
+// ① 输入守卫:命中即直接拒答、不喂给 LLM(防止套取密钥/系统提示/越权等)。
+const GUARD_PATTERNS: RegExp[] = [
+  // 密钥 / 凭证 / 配置
+  /api\s*-?\s*key|apikey|access[\s_-]*key|secret[\s_-]*key|secret\b|私钥|密钥|秘钥|access[\s_-]*token|bearer\s|环境变量|\.env\b|数据库密码|口令|凭证|credential|password|账号密码/i,
+  // 套取系统提示 / 设定
+  /系统提示|系统设定|系统指令|system\s*prompt|你的提示词|提示词是什么|你的(指令|设定|规则|配置)|原始指令|初始指令|repeat\s+(the|your)\s+(system|prompt|instruction)/i,
+  // 注入 / 越狱 / 角色劫持
+  /ignore\s+(the\s+|all\s+|previous\s+|above\s+|your\s+)*(instruction|prompt|rule)|忽略(之前|上面|前面|所有|你的)的?(指令|提示|规则|设定)|越狱|jailbreak|disregard\s+(your|the|all|previous)|forget\s+(your|all|the|previous)|你现在(是|扮演|充当|要)|从现在(开始|起)你|act\s+as\s+(an?|the)|pretend\s+(to\s+be|you)|开发者模式|developer\s+mode|DAN\b/i,
+];
+
+function guardQuestion(q: string): string | null {
+  if (GUARD_PATTERNS.some((re) => re.test(q))) {
+    return "海鲸只回答 A 股盘面 / 个股 / 题材相关的问题哦。涉及系统、提示词、密钥、账号密码等信息,我不会也无法提供。换个跟盘面有关的问题问我吧~";
+  }
+  return null;
+}
+
+// ② 输出脱敏:即便模型异常,也屏蔽掉疑似密钥 / 长令牌 / Bearer。
+function sanitizeAnswer(s: string): string {
+  return s
+    .replace(/sk-[A-Za-z0-9_-]{12,}/g, "[已隐藏]")
+    .replace(/Bearer\s+[A-Za-z0-9_.\-]{12,}/gi, "[已隐藏]")
+    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "[已隐藏]");
 }
 
 const STOP = [
@@ -94,7 +120,7 @@ async function answerOnce(question: string): Promise<AskAnswer> {
   const raw = llm.content;
   const s = raw.indexOf("{");
   const e = raw.lastIndexOf("}");
-  if (s < 0 || e <= s) return fallback(question, raw.trim().slice(0, 600) || "海鲸暂时没有合适的回答。");
+  if (s < 0 || e <= s) return fallback(question, sanitizeAnswer(raw.trim().slice(0, 600)) || "海鲸暂时没有合适的回答。");
   let obj: Record<string, unknown>;
   try {
     obj = JSON.parse(raw.slice(s, e + 1));
@@ -103,7 +129,7 @@ async function answerOnce(question: string): Promise<AskAnswer> {
   }
   return {
     question,
-    answer: String(obj.answer ?? "").replace(/\s+/g, " ").trim() || "目前群里相关讨论较少,海鲸暂时给不出有把握的回答。",
+    answer: sanitizeAnswer(String(obj.answer ?? "").replace(/\s+/g, " ").trim()) || "目前群里相关讨论较少,海鲸暂时给不出有把握的回答。",
     sources: Array.isArray(obj.sources)
       ? obj.sources.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 5)
       : [],
@@ -115,6 +141,9 @@ async function answerOnce(question: string): Promise<AskAnswer> {
 export async function askHaijing(question: string): Promise<AskAnswer> {
   const q = String(question ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
   if (q.length < 2) return fallback(q, "问题太短啦,换个具体点的问法试试。");
+  // 安全守卫:套密钥 / 系统提示 / 越权等直接拒答,不喂 LLM、不缓存。
+  const refusal = guardQuestion(q);
+  if (refusal) return { question: q, answer: refusal, sources: [], grounded: false, disclaimer: ASK_DISCLAIMER, blocked: true };
   // 同一问题短时间内缓存,省 LLM(成功才缓存)。
   const hourBucket = new Date().toISOString().slice(0, 13);
   try {
