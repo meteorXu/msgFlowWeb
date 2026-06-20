@@ -25,6 +25,7 @@ Keep it updated when moving ownership boundaries or deleting legacy paths.
 - `src/lib/subscription-service.ts`: single source for user/admin channel subscribe/unsubscribe validation, point debit/refund, subscription upserts/deletes, star cleanup, and subscription point-history remarks.
 - `src/lib/admin-channel-service.ts`: single source for admin channel listing, create/update normalization, Feishu chat id uniqueness checks, and channel deletion.
 - `src/lib/admin-user-service.ts` and `src/lib/admin-user-analytics-service.ts`: single source for admin user detail/update workflows and per-user behavior analytics. Keep admin user route files as authentication and response mapping only.
+- `src/lib/dashboard-recent.ts`: single source for the dashboard recent-message query, cache key, limit normalization, and response mapping.
 - `src/lib/stock-temperature-*`: A-share temperature model, types, and cache helpers.
 - `src/lib/research-*` and `src/lib/stock-facts.ts`: research digest, stock dossier, fact normalization, and dedupe.
 
@@ -32,6 +33,7 @@ Keep it updated when moving ownership boundaries or deleting legacy paths.
 
 - `msgflow_worker.py`: orchestration of Feishu fetch, filters, ingest queue, OCR retry, and webhook sends.
 - `worker_message_pipeline.py`: pure per-message assembly helpers.
+- `worker_url_seen.py`: persistent URL dedupe file loading, compaction, and stable writes.
 - `ingest_contract.py`: canonical producer-side payload format for `/api/ingest`.
 - `ocr_image_pipeline.py`, `ocr_engine.py`, `ocr_cache.py`, `ocr_quality.py`: OCR download/compression, providers, caching, and quality gates.
 - `ocr_orphan_reconcile.py`: repairs DB-pending OCR images back into the worker retry outbox.
