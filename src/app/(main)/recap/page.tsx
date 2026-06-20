@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import SaveImageButton from "@/components/save-image-button";
+import { ShareableCardView } from "@/components/shareable-card-view";
 import { MarketRecapCard } from "@/components/market-recap-card";
 import type { MarketRecap } from "@/lib/market-recap";
 
@@ -34,7 +34,7 @@ export default function RecapPage() {
   }, []);
 
   return (
-    <div className="mx-auto w-full max-w-md px-4 py-6">
+    <div className="mx-auto w-full max-w-md px-4 py-6 md:max-w-3xl">
       <div className="mb-4 text-center">
         <h1 className="text-xl font-bold text-slate-900">盘后复盘</h1>
         <p className="mt-1 text-sm text-slate-500">AI 把今天各群盘面,复盘成一张人话卡片</p>
@@ -52,12 +52,10 @@ export default function RecapPage() {
       )}
 
       {!loading && !error && data && (
-        <>
-          <MarketRecapCard data={data} />
-          <div className="mt-4 flex items-center justify-center">
-            <SaveImageButton targetId="market-recap-card" filename={`${data.date}-盘后复盘.png`} label="保存图片去分享" />
-          </div>
-        </>
+        <ShareableCardView
+          renderCard={({ cardId, desktop }) => <MarketRecapCard data={data} cardId={cardId} desktop={desktop} />}
+          shareFilename={`${data.date}-盘后复盘.png`}
+        />
       )}
     </div>
   );

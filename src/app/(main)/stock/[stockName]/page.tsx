@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Loader2, Search } from "lucide-react";
-import SaveImageButton from "@/components/save-image-button";
+import { ShareableCardView } from "@/components/shareable-card-view";
 import { StockDiagnosisCard } from "@/components/stock-diagnosis-card";
 import type { StockDiagnosis } from "@/lib/stock-diagnosis";
 
@@ -48,7 +48,7 @@ export default function StockDiagnosisPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-md px-4 py-5">
+    <div className="mx-auto w-full max-w-md px-4 py-5 md:max-w-3xl">
       <button
         onClick={() => router.push("/stock")}
         className="mb-4 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-sky-600"
@@ -68,12 +68,10 @@ export default function StockDiagnosisPage() {
       )}
 
       {!loading && !error && data && (
-        <>
-          <StockDiagnosisCard data={data} />
-          <div className="mt-4 flex items-center justify-center gap-3">
-            <SaveImageButton targetId="stock-diagnosis-card" filename={`${stockName}-观点体检.png`} label="保存图片去分享" />
-          </div>
-        </>
+        <ShareableCardView
+          renderCard={({ cardId, desktop }) => <StockDiagnosisCard data={data} cardId={cardId} desktop={desktop} />}
+          shareFilename={`${stockName}-观点体检.png`}
+        />
       )}
 
       {/* 换票搜索 */}

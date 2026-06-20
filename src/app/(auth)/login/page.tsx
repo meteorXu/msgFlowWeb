@@ -3,7 +3,7 @@ import LoginForm from "./login-form";
 
 function normalizeCallbackUrl(value: string | undefined): string {
   if (!value || !value.startsWith("/") || value.startsWith("//")) {
-    return "/dashboard";
+    return "/home";
   }
   return value;
 }

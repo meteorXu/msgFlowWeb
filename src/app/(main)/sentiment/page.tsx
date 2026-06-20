@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import SaveImageButton from "@/components/save-image-button";
+import { ShareableCardView } from "@/components/shareable-card-view";
 import { MarketSentimentCard } from "@/components/market-sentiment-card";
 import type { MarketSentiment } from "@/lib/market-sentiment";
 
@@ -34,7 +34,7 @@ export default function SentimentPage() {
   }, []);
 
   return (
-    <div className="mx-auto w-full max-w-md px-4 py-6">
+    <div className="mx-auto w-full max-w-md px-4 py-6 md:max-w-3xl">
       <div className="mb-4 text-center">
         <h1 className="text-xl font-bold text-slate-900">情绪温度计</h1>
         <p className="mt-1 text-sm text-slate-500">AI 用人话告诉你今天市场情绪如何</p>
@@ -52,12 +52,10 @@ export default function SentimentPage() {
       )}
 
       {!loading && !error && data && (
-        <>
-          <MarketSentimentCard data={data} />
-          <div className="mt-4 flex items-center justify-center">
-            <SaveImageButton targetId="market-sentiment-card" filename={`${data.date}-市场情绪.png`} label="保存图片去分享" />
-          </div>
-        </>
+        <ShareableCardView
+          renderCard={({ cardId, desktop }) => <MarketSentimentCard data={data} cardId={cardId} desktop={desktop} />}
+          shareFilename={`${data.date}-市场情绪.png`}
+        />
       )}
     </div>
   );

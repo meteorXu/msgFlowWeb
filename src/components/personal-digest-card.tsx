@@ -1,10 +1,24 @@
 import type { PersonalDigest } from "@/lib/personal-digest";
 
-/** AI 个性化早晚报卡(展示组件)。user 前台风格。根节点带 id 供截图分享。 */
-export function PersonalDigestCard({ data, cardId = "personal-digest-card" }: { data: PersonalDigest; cardId?: string }) {
+/**
+ * AI 个性化早晚报卡。user 前台风格。
+ * desktop=true → 桌面版(更宽 + 频道双栏);默认 → 竖版手机卡(分享导出用)。
+ */
+export function PersonalDigestCard({
+  data,
+  cardId = "personal-digest-card",
+  desktop = false,
+}: {
+  data: PersonalDigest;
+  cardId?: string;
+  desktop?: boolean;
+}) {
   const asOf = data.asOf.replace("T", " ").slice(5, 16);
   return (
-    <div id={cardId} className="mx-auto w-full max-w-md overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+    <div
+      id={cardId}
+      className={`mx-auto w-full overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm ${desktop ? "max-w-2xl" : "max-w-md"}`}
+    >
       <div className="bg-sky-50 px-5 py-4">
         <h2 className="text-lg font-bold text-slate-900">📩 你的贴身简报</h2>
         <p className="mt-0.5 text-xs text-slate-500">{data.date} · 基于你订阅的 {data.subscribedCount} 个频道</p>
@@ -15,9 +29,9 @@ export function PersonalDigestCard({ data, cardId = "personal-digest-card" }: { 
       </div>
 
       {data.channels.length > 0 && (
-        <ul className="mt-3 divide-y divide-gray-100">
+        <ul className={desktop ? "grid grid-cols-2 gap-x-8 px-5 pt-2" : ""}>
           {data.channels.map((c, i) => (
-            <li key={i} className="px-5 py-3">
+            <li key={i} className={desktop ? "py-3" : "border-t border-gray-100 px-5 py-3 first:border-t-0"}>
               <span className="rounded bg-sky-50 px-1.5 py-0.5 text-xs font-medium text-sky-700">{c.name}</span>
               <p className="mt-1.5 text-sm leading-6 text-slate-700">{c.summary}</p>
             </li>

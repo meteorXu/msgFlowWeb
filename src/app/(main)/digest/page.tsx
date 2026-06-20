@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
-import SaveImageButton from "@/components/save-image-button";
+import { ShareableCardView } from "@/components/shareable-card-view";
 import { PersonalDigestCard } from "@/components/personal-digest-card";
 import type { PersonalDigest } from "@/lib/personal-digest";
 
@@ -35,7 +35,7 @@ export default function DigestPage() {
   }, []);
 
   return (
-    <div className="mx-auto w-full max-w-md px-4 py-6">
+    <div className="mx-auto w-full max-w-md px-4 py-6 md:max-w-3xl">
       <div className="mb-4 text-center">
         <h1 className="text-xl font-bold text-slate-900">我的贴身简报</h1>
         <p className="mt-1 text-sm text-slate-500">AI 只看你订阅的频道,汇总今天的动态</p>
@@ -54,17 +54,18 @@ export default function DigestPage() {
 
       {!loading && !error && data && (
         <>
-          <PersonalDigestCard data={data} />
-          <div className="mt-4 flex items-center justify-center gap-3">
-            {data.found && (
-              <SaveImageButton targetId="personal-digest-card" filename={`${data.date}-我的简报.png`} label="保存图片去分享" />
-            )}
-            {data.subscribedCount === 0 && (
+          <ShareableCardView
+            renderCard={({ cardId, desktop }) => <PersonalDigestCard data={data} cardId={cardId} desktop={desktop} />}
+            shareFilename={`${data.date}-我的简报.png`}
+            canShare={data.found}
+          />
+          {data.subscribedCount === 0 && (
+            <div className="mt-4 flex items-center justify-center">
               <Link href="/channels" className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700">
                 去订阅频道
               </Link>
-            )}
-          </div>
+            </div>
+          )}
         </>
       )}
     </div>

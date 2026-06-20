@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import SaveImageButton from "@/components/save-image-button";
+import { ShareableCardView } from "@/components/shareable-card-view";
 import { HotThemesCard } from "@/components/hot-themes-card";
 import type { HotThemes } from "@/lib/hot-themes";
 
@@ -34,7 +34,7 @@ export default function ThemesPage() {
   }, []);
 
   return (
-    <div className="mx-auto w-full max-w-md px-4 py-6">
+    <div className="mx-auto w-full max-w-md px-4 py-6 md:max-w-3xl">
       <div className="mb-4 text-center">
         <h1 className="text-xl font-bold text-slate-900">今日题材</h1>
         <p className="mt-1 text-sm text-slate-500">AI 把今天各群最热的题材,一图讲清楚</p>
@@ -52,12 +52,10 @@ export default function ThemesPage() {
       )}
 
       {!loading && !error && data && (
-        <>
-          <HotThemesCard data={data} />
-          <div className="mt-4 flex items-center justify-center">
-            <SaveImageButton targetId="hot-themes-card" filename={`${data.date}-今日题材.png`} label="保存图片去分享" />
-          </div>
-        </>
+        <ShareableCardView
+          renderCard={({ cardId, desktop }) => <HotThemesCard data={data} cardId={cardId} desktop={desktop} />}
+          shareFilename={`${data.date}-今日题材.png`}
+        />
       )}
     </div>
   );
