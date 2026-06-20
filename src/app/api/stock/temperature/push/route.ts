@@ -8,7 +8,6 @@ const CRAWLER_TOKEN = "f3639f58cf3abb68b5fd963f898fefcefa12c6bb8ebfb92d7ae4b298d
 
 export async function POST(req: NextRequest) {
   try {
-    const data = await req.json();
     const authHeader = req.headers.get("authorization");
     const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
 
@@ -21,6 +20,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const data = await req.json();
     const snapshot = buildPushedStockTemperatureSnapshot(data);
     if (!snapshot) {
       return NextResponse.json({ error: "Invalid data" }, { status: 400 });
