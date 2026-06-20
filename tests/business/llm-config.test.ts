@@ -40,7 +40,7 @@ test("resolveFallbackConfigs orders current conversation LLM before legacy fallb
     process.env.LLM_FIRST_FALLBACK_ENDPOINT = "https://new.sharedchat.cc/codex/v1/responses";
     process.env.LLM_FIRST_FALLBACK_MODEL = "gpt-current";
     process.env.LLM_FIRST_FALLBACK_API_KEY = "current-key";
-    process.env.LLM_FALLBACK_ENDPOINT = "https://api.asiai.cloud/v1/chat/completions";
+    process.env.LLM_FALLBACK_ENDPOINT = "https://legacy.example/v1/responses";
     process.env.LLM_FALLBACK_MODEL = "gpt-legacy";
     process.env.LLM_FALLBACK_API_KEY = "legacy-key";
 
@@ -51,7 +51,7 @@ test("resolveFallbackConfigs orders current conversation LLM before legacy fallb
     assert.equal(fallbacks[0].endpoint, "https://new.sharedchat.cc/codex/v1/responses");
     assert.equal(fallbacks[0].model, "gpt-current");
     assert.equal(fallbacks[0].apiKey, "current-key");
-    assert.equal(fallbacks[1].endpoint, "https://api.asiai.cloud/v1/chat/completions");
+    assert.equal(fallbacks[1].endpoint, "https://legacy.example/v1/responses");
     assert.equal(fallbacks[1].model, "gpt-legacy");
     assert.equal(fallbacks[1].apiKey, "legacy-key");
   });
@@ -62,7 +62,7 @@ test("resolveFallbackConfigs keeps legacy fallback as second fallback when cron 
     process.env.CRON_CURRENT_CONVERSATION_LLM_ENDPOINT = "https://new.sharedchat.cc/codex/v1/responses";
     process.env.CRON_CURRENT_CONVERSATION_LLM_MODEL = "gpt-current";
     process.env.CRON_CURRENT_CONVERSATION_LLM_API_KEY = "current-key";
-    process.env.LLM_FALLBACK_ENDPOINT = "https://api.asiai.cloud/v1/chat/completions";
+    process.env.LLM_FALLBACK_ENDPOINT = "https://legacy.example/v1/responses";
     process.env.LLM_FALLBACK_MODEL = "gpt-legacy";
     process.env.LLM_FALLBACK_API_KEY = "legacy-key";
 
@@ -71,7 +71,7 @@ test("resolveFallbackConfigs keeps legacy fallback as second fallback when cron 
     assert.equal(fallbacks.length, 2);
     assert.equal(fallbacks[0].endpoint, "https://new.sharedchat.cc/codex/v1/responses");
     assert.equal(fallbacks[0].model, "gpt-current");
-    assert.equal(fallbacks[1].endpoint, "https://api.asiai.cloud/v1/chat/completions");
+    assert.equal(fallbacks[1].endpoint, "https://legacy.example/v1/responses");
     assert.equal(fallbacks[1].model, "gpt-legacy");
   });
 });
@@ -80,14 +80,14 @@ test("resolveFallbackConfigs skips first fallback when it has no api key", () =>
   withCleanEnv(() => {
     process.env.LLM_FIRST_FALLBACK_ENDPOINT = "https://new.sharedchat.cc/codex/v1/responses";
     process.env.LLM_FIRST_FALLBACK_MODEL = "gpt-current";
-    process.env.LLM_FALLBACK_ENDPOINT = "https://api.asiai.cloud/v1/chat/completions";
+    process.env.LLM_FALLBACK_ENDPOINT = "https://legacy.example/v1/responses";
     process.env.LLM_FALLBACK_MODEL = "gpt-legacy";
     process.env.LLM_FALLBACK_API_KEY = "legacy-key";
 
     const fallbacks = resolveFallbackConfigs({ messages: [] });
 
     assert.equal(fallbacks.length, 1);
-    assert.equal(fallbacks[0].endpoint, "https://api.asiai.cloud/v1/chat/completions");
+    assert.equal(fallbacks[0].endpoint, "https://legacy.example/v1/responses");
     assert.equal(fallbacks[0].model, "gpt-legacy");
   });
 });

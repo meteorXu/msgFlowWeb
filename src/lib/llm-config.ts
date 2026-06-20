@@ -9,7 +9,6 @@ const DEFAULT_CURRENT_CONVERSATION_FALLBACK_ENDPOINT = "https://new.sharedchat.c
 const DEFAULT_CURRENT_CONVERSATION_FALLBACK_MODEL = "gpt-5.4";
 
 const DEFAULT_SECONDARY_FALLBACK_PROVIDER = "openai" as const;
-const DEFAULT_SECONDARY_FALLBACK_ENDPOINT = "https://api.asiai.cloud/v1/chat/completions";
 const DEFAULT_SECONDARY_FALLBACK_MODEL = "gpt-5.4";
 
 function firstNonEmpty(names: readonly string[]): string | null {
@@ -24,11 +23,8 @@ function normalizeEndpoint(endpoint: string): string {
   return endpoint.trim().replace(/\/+$/, "");
 }
 
-function normalizeSecondFallbackEndpoint(endpoint: string | null): string {
-  const normalized = normalizeEndpoint(endpoint || DEFAULT_SECONDARY_FALLBACK_ENDPOINT);
-  return normalized === "https://anytokens.cc"
-    ? DEFAULT_SECONDARY_FALLBACK_ENDPOINT
-    : normalized;
+function normalizeOptionalEndpoint(endpoint: string | null): string | null {
+  return endpoint ? normalizeEndpoint(endpoint) : null;
 }
 
 function isForbiddenEndpoint(endpoint: string): boolean {
@@ -164,15 +160,18 @@ export function resolveFallbackConfigs(opts: CallLLMOptions): ResolvedProviderCo
   }
 
   if (secondEnvProvider !== "none" && secondEnvProvider !== "off") {
-    pushConfiguredFallback(
-      fallbacks,
-      resolveOpenAIConfig({
-        provider: secondEnvProvider,
-        endpoint: normalizeSecondFallbackEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT")),
-        model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_SECONDARY_FALLBACK_MODEL,
-        apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY") ?? "",
-      }),
-    );
+    const endpoint = normalizeOptionalEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT"));
+    if (endpoint) {
+      pushConfiguredFallback(
+        fallbacks,
+        resolveOpenAIConfig({
+          provider: secondEnvProvider,
+          endpoint,
+          model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_SECONDARY_FALLBACK_MODEL,
+          apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY") ?? "",
+        }),
+      );
+    }
   }
 
   return fallbacks;
@@ -185,9 +184,11 @@ export function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderCon
   const provider = (envProvider || DEFAULT_SECONDARY_FALLBACK_PROVIDER) as LLMProvider;
 
   if (provider === "minimax") {
+    const endpoint = normalizeOptionalEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT"));
+    if (!endpoint) return null;
     return {
       provider,
-      endpoint: normalizeSecondFallbackEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT")),
+      endpoint,
       model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_SECONDARY_FALLBACK_MODEL,
       apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY")
         ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY"])
@@ -196,17 +197,21 @@ export function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderCon
   }
 
   if (provider === "anthropic") {
+    const endpoint = normalizeOptionalEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT"));
+    if (!endpoint) return null;
     return {
       provider,
-      endpoint: normalizeSecondFallbackEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT")),
+      endpoint,
       model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
       apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY") ?? "",
     };
   }
 
+  const endpoint = normalizeOptionalEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT"));
+  if (!endpoint) return null;
   return {
     provider: "openai",
-    endpoint: normalizeSecondFallbackEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT")),
+    endpoint,
     model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
     apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY") ?? envStr("OPENAI_API_KEY") ?? "",
   };
