@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { ArrowRight, BadgePercent, BookOpenText, Radio, ShieldCheck, Waves } from "lucide-react";
+import { redirect } from "next/navigation";
+import { ArrowRight, ClipboardList, Flame, MessageCircleQuestion, Radio, Stethoscope } from "lucide-react";
+import { auth } from "@/lib/auth";
 import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/site-metadata";
 
 const homeJsonLd = {
@@ -36,139 +37,121 @@ const homeJsonLd = {
         "@type": "Offer",
         price: "0",
         priceCurrency: "CNY",
-        description: "注册后可访问公开频道、盘前早知道和部分研究入口。",
+        description: "注册后可使用 AI 个股体检、盘后复盘、问海鲸等功能。",
       },
     },
   ],
 };
 
-export default function HomePage() {
+const AI_FEATURES = [
+  { icon: Stethoscope, name: "个股 AI 体检", desc: "输入你手里的票,AI 把一线大佬 / 机构最近怎么看它,提炼成一张人话卡片。" },
+  { icon: ClipboardList, name: "盘后复盘", desc: "今天发生了啥、明天看什么,一张看得懂、能分享的复盘卡。" },
+  { icon: Flame, name: "今日题材", desc: "今天最热的题材,一图讲清楚为什么火、涉及哪些股。" },
+  { icon: MessageCircleQuestion, name: "问海鲸", desc: "盘面问题随便问,AI 基于一线情报,用大白话回答并注明来源。" },
+];
+
+export default async function LandingPage() {
+  const session = await auth();
+  if (session?.user) redirect("/home"); // 已登录直接进工作台
+
   return (
     <div className="min-h-screen bg-gray-50">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd) }}
-      />
-      <header className="sticky top-0 z-50 border-b border-gray-200 bg-white">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 items-center justify-between">
-            <Brand href="/" size="md" />
-            <div className="flex gap-3">
-              <Link href="/login">
-                <Button variant="ghost">登录</Button>
-              </Link>
-              <Link href="/register">
-                <Button>注册</Button>
-              </Link>
-            </div>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd) }} />
+
+      {/* 顶栏 */}
+      <header className="sticky top-0 z-50 border-b border-gray-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+          <Brand href="/" size="md" />
+          <div className="flex items-center gap-2">
+            <Link href="/login">
+              <Button variant="ghost" className="h-9">登录</Button>
+            </Link>
+            <Link href="/register">
+              <Button className="h-9 bg-sky-600 hover:bg-sky-700">免费注册</Button>
+            </Link>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
-        <section className="mb-16 text-center">
+      <main className="mx-auto max-w-6xl px-4 sm:px-6">
+        {/* Hero */}
+        <section className="py-16 text-center md:py-24">
           <Brand size="xl" showSlogan className="mb-6 items-center" />
-          <p className="mb-2 font-display text-2xl italic text-sky-800 md:text-3xl">
-            "The first to feel the tide."
-          </p>
-          <h1 className="mx-auto max-w-4xl text-4xl font-semibold tracking-tight text-gray-950 md:text-6xl">
-            盘前情报、个股事实账本和盘后验证链
+          <h1 className="mx-auto max-w-3xl text-3xl font-bold tracking-tight text-slate-900 md:text-5xl">
+            一线大佬、机构的盘面情报,AI 帮你看懂
           </h1>
-          <p className="mx-auto mt-5 max-w-2xl text-base leading-8 text-ink-soft md:text-lg">
-            聚合一线信源、卖方研报、产业链异动和事件催化，把碎片市场噪音压缩成可追踪、可验证、可复盘的交易研究底稿。
+          <p className="mx-auto mt-5 max-w-2xl text-base leading-8 text-slate-600 md:text-lg">
+            海鲸聚合几十个一线 KOL / 机构群的实时讨论、研报与产业链动向,用 AI 翻译成你看得懂、能分享的人话卡片。
           </p>
           <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-            <Link href="/zhibojian">
-              <Button size="lg" className="h-12 bg-sky-900 px-10 text-lg hover:bg-sky-950">
-                开始接入消息流
+            <Link href="/register">
+              <Button size="lg" className="h-12 bg-sky-600 px-10 text-base hover:bg-sky-700">
+                免费注册,开始用 AI 看盘
               </Button>
             </Link>
-            <Link href="/research">
-              <Button size="lg" variant="outline" className="h-12 px-8">
-                查看个股情报档案
-                <ArrowRight className="h-4 w-4" />
+            <Link href="/login">
+              <Button size="lg" variant="outline" className="h-12 px-8 text-base">
+                已有账号,登录
               </Button>
             </Link>
           </div>
-
-          <Link
-            href="/brief/today"
-            className="mx-auto mt-5 flex max-w-xl items-center justify-between gap-3 rounded-lg border border-amber-300 bg-white px-4 py-3 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-md"
-          >
-            <span className="flex min-w-0 items-center gap-3">
-              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-amber-100 text-amber-700">
-                <BadgePercent className="h-5 w-5" />
-              </span>
-              <span className="min-w-0">
-                <span className="mb-1 inline-flex rounded bg-red-600 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-white">
-                  限时免费
-                </span>
-                <span className="block truncate text-sm font-semibold text-gray-950">
-                  盘前早知道：隔夜观点、题材催化、开盘风险与待验证清单
-                </span>
-              </span>
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-sky-800">
-              查看
-              <ArrowRight className="h-4 w-4" />
-            </span>
-          </Link>
         </section>
 
-        <section className="grid grid-cols-1 gap-6 md:grid-cols-3">
-          <Link href="/zhibojian" className="block">
-            <Card className="h-full rounded-lg p-6 text-center transition-all hover:-translate-y-0.5 hover:border-sky-200 hover:shadow-md">
-              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-md bg-sky-100">
-                <Radio className="h-6 w-6 text-sky-700" />
-              </div>
-              <h2 className="mb-2 font-semibold text-gray-900">一线信源实时接入</h2>
-              <p className="text-sm leading-6 text-gray-600">
-                覆盖交易席位、研究频道和事件源，从信号出现开始保留来源和时间线。
-              </p>
-            </Card>
-          </Link>
-          <Link href="/brief/today" className="block">
-            <Card className="h-full rounded-lg p-6 text-center transition-all hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-md">
-              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-md bg-emerald-100">
-                <Waves className="h-6 w-6 text-emerald-600" />
-              </div>
-              <h2 className="mb-2 font-semibold text-gray-900">盘前策略与待验证清单</h2>
-              <p className="text-sm leading-6 text-gray-600">
-                把隔夜观点压缩成开盘前简报，并保留盘后要核对的假设和风险点。
-              </p>
-            </Card>
-          </Link>
-          <Link href="/research" className="block">
-            <Card className="h-full rounded-lg p-6 text-center transition-all hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-md">
-              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-md bg-amber-100">
-                <BookOpenText className="h-6 w-6 text-amber-700" />
-              </div>
-              <h2 className="mb-2 font-semibold text-gray-900">个股情报档案</h2>
-              <p className="text-sm leading-6 text-gray-600">
-                将催化、业绩、机构观点、风险和反证沉淀成可追溯的事实账本。
-              </p>
-            </Card>
-          </Link>
+        {/* AI 功能 */}
+        <section className="pb-4">
+          <h2 className="mb-1 text-center text-xl font-bold text-slate-900 md:text-2xl">AI 能帮你做什么</h2>
+          <p className="mb-8 text-center text-sm text-slate-500">把碎片化的盘面噪音,变成看得懂、能行动、能分享的内容</p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {AI_FEATURES.map((f) => (
+              <Link
+                key={f.name}
+                href="/register"
+                className="group flex items-start gap-4 rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition-colors hover:border-sky-300"
+              >
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600">
+                  <f.icon className="h-6 w-6" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 font-semibold text-slate-900">
+                    {f.name}
+                    <ArrowRight className="h-4 w-4 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-sky-400" />
+                  </div>
+                  <p className="mt-1 text-sm leading-6 text-slate-500">{f.desc}</p>
+                </div>
+              </Link>
+            ))}
+          </div>
         </section>
 
-        <section className="mt-10 rounded-lg border border-gray-200 bg-white p-5">
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div>
-              <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-gray-950">
-                <ShieldCheck className="h-4 w-4 text-sky-800" />
-                研究闭环
-              </div>
-              <p className="text-sm leading-6 text-gray-600">
-                从盘前假设、盘中观察到盘后验证，MsgFlow 现在更像交易研究操作台，而不是消息列表。
+        {/* 底层能力 */}
+        <section className="py-10">
+          <div className="flex items-center gap-4 rounded-xl border border-gray-200 bg-white p-5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+              <Radio className="h-6 w-6" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-semibold text-slate-900">还有:一线情报实时流 + 盘前早知道</h3>
+              <p className="mt-1 text-sm leading-6 text-slate-500">
+                订阅你关注的频道,实时看一线信源;每天开盘前还有 AI 生成的《盘前早知道》。
               </p>
             </div>
-            <Link href="/research">
-              <Button variant="outline" className="h-9">
-                进入首页
-                <ArrowRight className="h-4 w-4" />
+          </div>
+        </section>
+
+        {/* 结尾 CTA */}
+        <section className="pb-16 text-center">
+          <div className="rounded-2xl bg-sky-600 px-6 py-10 text-white md:py-12">
+            <h2 className="text-2xl font-bold md:text-3xl">现在免费注册,开始用 AI 看盘</h2>
+            <p className="mx-auto mt-2 max-w-xl text-sm text-sky-100">注册即可使用 AI 个股体检、盘后复盘、问海鲸等全部功能。</p>
+            <Link href="/register" className="mt-6 inline-block">
+              <Button size="lg" className="h-12 bg-white px-10 text-base text-sky-700 hover:bg-sky-50">
+                免费注册
               </Button>
             </Link>
           </div>
+          <p className="mt-6 text-xs leading-5 text-slate-400">
+            海鲸为信息聚合与观点呈现工具,不构成任何投资建议。市场有风险,决策需独立判断。
+          </p>
         </section>
       </main>
     </div>
