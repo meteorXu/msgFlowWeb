@@ -78,12 +78,12 @@ export default function HomePage() {
             聚合一线信源、卖方研报、产业链异动和事件催化，把碎片市场噪音压缩成可追踪、可验证、可复盘的交易研究底稿。
           </p>
           <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-            <Link href="/register">
+            <Link href="/zhibojian">
               <Button size="lg" className="h-12 bg-sky-900 px-10 text-lg hover:bg-sky-950">
                 开始接入消息流
               </Button>
             </Link>
-            <Link href="/research-intelligence">
+            <Link href="/research">
               <Button size="lg" variant="outline" className="h-12 px-8">
                 查看个股情报档案
                 <ArrowRight className="h-4 w-4" />
@@ -92,7 +92,7 @@ export default function HomePage() {
           </div>
 
           <Link
-            href="/register?next=%2Fbrief%2Ftoday"
+            href="/brief/today"
             className="mx-auto mt-5 flex max-w-xl items-center justify-between gap-3 rounded-lg border border-amber-300 bg-white px-4 py-3 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-md"
           >
             <span className="flex min-w-0 items-center gap-3">
@@ -116,7 +116,7 @@ export default function HomePage() {
         </section>
 
         <section className="grid grid-cols-1 gap-6 md:grid-cols-3">
-          <Link href="/live-market-feed" className="block">
+          <Link href="/zhibojian" className="block">
             <Card className="h-full rounded-lg p-6 text-center transition-all hover:-translate-y-0.5 hover:border-sky-200 hover:shadow-md">
               <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-md bg-sky-100">
                 <Radio className="h-6 w-6 text-sky-700" />
@@ -127,7 +127,7 @@ export default function HomePage() {
               </p>
             </Card>
           </Link>
-          <Link href="/premarket-brief" className="block">
+          <Link href="/brief/today" className="block">
             <Card className="h-full rounded-lg p-6 text-center transition-all hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-md">
               <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-md bg-emerald-100">
                 <Waves className="h-6 w-6 text-emerald-600" />
@@ -138,7 +138,7 @@ export default function HomePage() {
               </p>
             </Card>
           </Link>
-          <Link href="/research-intelligence" className="block">
+          <Link href="/research" className="block">
             <Card className="h-full rounded-lg p-6 text-center transition-all hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-md">
               <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-md bg-amber-100">
                 <BookOpenText className="h-6 w-6 text-amber-700" />
@@ -162,7 +162,7 @@ export default function HomePage() {
                 从盘前假设、盘中观察到盘后验证，MsgFlow 现在更像交易研究操作台，而不是消息列表。
               </p>
             </div>
-            <Link href="/register?next=%2Fresearch">
+            <Link href="/research">
               <Button variant="outline" className="h-9">
                 进入首页
                 <ArrowRight className="h-4 w-4" />

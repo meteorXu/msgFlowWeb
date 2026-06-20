@@ -15,7 +15,7 @@ export default function ResearchIntelligencePage() {
       eyebrow={`${SITE_NAME} / Research Intelligence`}
       title="个股情报档案：把碎片研报沉淀成事实验证链"
       description="今日智库不只做消息聚合。系统会围绕个股名称搜索近 7 天热库与历史归档，把催化、业绩、产业链、机构观点、风险和反证整理成可追溯的事实账本，方便后续盘后验证和长期复盘。"
-      primaryHref="/register?next=%2Fresearch"
+      primaryHref="/research"
       primaryLabel="进入今日智库"
       secondaryHref="/premarket-brief"
       secondaryLabel="查看盘前早知道"

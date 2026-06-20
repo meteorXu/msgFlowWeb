@@ -14,7 +14,7 @@ export default function LiveMarketFeedPage() {
       eyebrow={`${SITE_NAME} / Live Market Feed`}
       title="直播间消息流：按频道追踪A股信源、OCR和链接资料"
       description="消息流是海鲸的信息入口，按频道展示来自大V、机构、题材和研究信源的消息。系统将文本、图片OCR、链接资料和订阅状态统一入库，让用户在同一页面追踪消息脉络。"
-      primaryHref="/register?next=%2Fzhibojian"
+      primaryHref="/zhibojian"
       primaryLabel="进入直播间"
       secondaryHref="/research-intelligence"
       secondaryLabel="了解机构智库"

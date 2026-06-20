@@ -15,7 +15,7 @@ export default function PremarketBriefPage() {
       eyebrow={`${SITE_NAME} / Pre-Market Brief`}
       title="A股盘前早知道：把隔夜信号压缩成开盘前情报"
       description="围绕真实开盘窗口组织内容，不只是摘要消息，而是把隔夜观点、题材催化、盘前风险和待验证线索整理成能直接用于盘前复盘的结构化情报。"
-      primaryHref="/register?next=%2Fbrief%2Ftoday"
+      primaryHref="/brief/today"
       primaryLabel="查看盘前早知道"
       secondaryHref="/"
       secondaryLabel="返回首页"
