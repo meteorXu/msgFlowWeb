@@ -23,6 +23,7 @@ Keep it updated when moving ownership boundaries or deleting legacy paths.
 - `src/lib/ingest-payload.ts`: single source for ingest payload parsing and structured-only message validity.
 - `src/lib/ingest-service.ts`: single source for Web-side ingest normalization, promo cleanup, message/image/link persistence, and ingest counters. Keep `/api/ingest` as an HTTP/logging/SSE boundary.
 - `src/lib/subscription-service.ts`: single source for channel subscribe/unsubscribe validation, point debit/refund, subscription upserts, and subscription point-history remarks.
+- `src/lib/admin-channel-service.ts`: single source for admin channel listing, create/update normalization, Feishu chat id uniqueness checks, and channel deletion.
 - `src/lib/stock-temperature-*`: A-share temperature model, types, and cache helpers.
 - `src/lib/research-*` and `src/lib/stock-facts.ts`: research digest, stock dossier, fact normalization, and dedupe.
 

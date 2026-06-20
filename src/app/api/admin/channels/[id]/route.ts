@@ -1,24 +1,16 @@
-import { NextRequest } from "next/server";
-import { prisma } from "@/lib/db";
 import { verifyAdminToken } from "@/lib/admin-auth";
+import {
+  AdminChannelError,
+  deleteAdminChannel,
+  updateAdminChannel,
+} from "@/lib/admin-channel-service";
 
-function normalizeFeishuChatIds(input: {
-  feishuChatIds?: string;
-  chatId?: string;
-  chatGroupName?: string;
-  name?: string;
-}): string {
-  if (typeof input.feishuChatIds === "string" && input.feishuChatIds.trim()) {
-    return input.feishuChatIds.trim();
-  }
-  const chatId = typeof input.chatId === "string" ? input.chatId.trim() : "";
-  if (!chatId) return "";
-  return JSON.stringify([
-    {
-      chat_id: chatId,
-      chat_group_name: (input.chatGroupName || input.name || "").trim(),
-    },
-  ]);
+function adminChannelErrorResponse(error: unknown): Response | null {
+  if (!(error instanceof AdminChannelError)) return null;
+  return Response.json(
+    { error: error.message },
+    { status: error.code === "DUPLICATE_CHAT_ID" ? 409 : 400 },
+  );
 }
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -29,35 +21,11 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 
   try {
     const { id } = await params;
-    const body = await req.json();
-    const { name, description, icon, monthlyCost, weight, isActive, isListed, ocrEnabled, initTime, category } = body;
-    const feishuChatIds = normalizeFeishuChatIds(body);
-    const normalizedCategory = category === "research" ? "research" : (category ?? null);
-
-    // Input validation
-    if (!name || !feishuChatIds) {
-      return new Response("Name and feishuChatIds are required", { status: 400 });
-    }
-
-    const channel = await prisma.channel.update({
-      where: { id },
-      data: {
-        name,
-        description,
-        icon,
-        feishuChatIds,
-        monthlyCost: typeof monthlyCost === "number" ? monthlyCost : 10,
-        weight: typeof weight === "number" ? weight : 5,
-        isActive: typeof isActive === "boolean" ? isActive : true,
-        isListed: normalizedCategory === "research" ? false : (typeof isListed === "boolean" ? isListed : true),
-        ocrEnabled: typeof ocrEnabled === "boolean" ? ocrEnabled : true,
-        initTime: initTime || null,
-        category: normalizedCategory,
-      },
-    });
-
-    return Response.json(channel);
+    return Response.json(await updateAdminChannel(id, await req.json()));
   } catch (error) {
+    const response = adminChannelErrorResponse(error);
+    if (response) return response;
+
     console.error("Failed to update channel:", error);
     return new Response("Failed to update", { status: 500 });
   }
@@ -71,11 +39,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
 
   try {
     const { id } = await params;
-
-    await prisma.channel.delete({
-      where: { id },
-    });
-
+    await deleteAdminChannel(id);
     return Response.json({ success: true });
   } catch (error) {
     console.error("Failed to delete channel:", error);
