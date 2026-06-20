@@ -1,0 +1,43 @@
+import { prisma } from "@/lib/db";
+import { appendUniqueOcrText } from "@/lib/text-normalize";
+
+/**
+ * 取"今天各群盘面讨论材料" —— 盘后复盘 / 题材聚合 / 情绪温度 / 个性化早晚报共用。
+ * 全部上架激活频道近 N 小时消息(正文 + 成功 OCR 文本),拼成喂 LLM 的材料串。
+ */
+export interface TodayMaterial {
+  material: string;
+  count: number;
+}
+
+export async function gatherTodayMaterial(
+  opts: { hours?: number; max?: number; perMsgLen?: number } = {},
+): Promise<TodayMaterial> {
+  const hours = opts.hours ?? 13;
+  const max = opts.max ?? 80;
+  const perMsgLen = opts.perMsgLen ?? 240;
+  const start = new Date(Date.now() - hours * 3600_000);
+  const rows = await prisma.message.findMany({
+    where: { createdAt: { gte: start }, channel: { isActive: true, isListed: true } },
+    orderBy: { createdAt: "desc" },
+    take: 400,
+    select: {
+      content: true,
+      channel: { select: { name: true } },
+      imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
+    },
+  });
+  const items = rows
+    .map((r) => {
+      const text = appendUniqueOcrText(
+        r.content,
+        r.imagesList.map((i) => i.ocrText).filter((t): t is string => Boolean(t)),
+      )
+        .replace(/\s+/g, " ")
+        .trim();
+      return text ? `〔${r.channel.name}〕${text.slice(0, perMsgLen)}` : "";
+    })
+    .filter(Boolean)
+    .slice(0, max);
+  return { material: items.join("\n"), count: items.length };
+}

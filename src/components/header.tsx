@@ -34,12 +34,12 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
     <header className="bg-white/95 backdrop-blur border-b border-gray-200 sticky top-0 z-50">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-14 sm:h-16">
-          <Brand href="/dashboard" size="md" />
+          <Brand href="/home" size="md" />
 
           <nav className="flex items-center gap-0.5 sm:gap-1">
             <NavLink
-              href="/dashboard"
-              current={pathname === "/dashboard"}
+              href="/home"
+              current={pathname === "/home"}
               className={navBtn}
             >
               首页
@@ -66,6 +66,14 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
             >
               <span className="hidden sm:inline">盘后复盘</span>
               <span className="sm:hidden">复盘</span>
+            </NavLink>
+            <NavLink
+              href="/themes"
+              current={pathname?.startsWith("/themes") ?? false}
+              className={navBtn}
+            >
+              <span className="hidden sm:inline">今日题材</span>
+              <span className="sm:hidden">题材</span>
             </NavLink>
             <NavLink
               href="/channels"
