@@ -13,7 +13,7 @@ export default async function ResearchStockPage({
 }) {
   const session = await auth();
   if (!session?.user) {
-    redirect(`/login?next=${encodeURIComponent("/research")}`);
+    redirect(`/login?callbackUrl=${encodeURIComponent("/research")}`);
   }
   if (!session.user.isVip) {
     redirect("/research");

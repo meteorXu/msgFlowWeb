@@ -1,6 +1,5 @@
-import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { redirect } from "next/navigation";
+import { getCurrentMainUser } from "@/lib/current-user";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
@@ -12,46 +11,7 @@ import HeroBanner from "./hero-banner";
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const session = await auth();
-  if (!session?.user) redirect("/login");
-
-  // Server side: only the small, user-specific reads.
-  // Heavy reads (recent messages, stock temp, wordcloud) are now
-  // client-side via SWR so the server can return the shell immediately.
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      points: true,
-      subscriptions: {
-        where: {
-          OR: [
-            { expiresAt: null },
-            { expiresAt: { gt: new Date() } },
-          ],
-          channel: {
-            isActive: true,
-            isListed: true,
-          },
-        },
-        select: {
-          channelId: true,
-          channel: {
-            select: {
-              id: true,
-              name: true,
-              description: true,
-              icon: true,
-            },
-          },
-        },
-      },
-    },
-  });
-
-  if (!user) redirect("/login");
+  const { user } = await getCurrentMainUser();
   const displayName = user.name ? `@${user.name}` : `用户 ${user.id.slice(-6)}`;
   const activeChannelCount = user.subscriptions.length === 0
     ? await prisma.channel.count({ where: { isActive: true, isListed: true } })
@@ -59,13 +19,11 @@ export default async function DashboardPage() {
 
   return (
     <div className="w-full space-y-8">
-      {/* Onboarding hero — only for new users (0 subscriptions).
-          Auto-dismisses on first subscription; can be closed manually. */}
+      {/* Onboarding hero: only for new users (0 subscriptions). */}
       {user.subscriptions.length === 0 && (
         <HeroBanner channelCount={activeChannelCount} />
       )}
 
-      {/* Welcome Section */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
           <div className="w-12 h-12 bg-gradient-to-br from-sky-700 to-sky-950 rounded-xl flex items-center justify-center">
@@ -81,7 +39,6 @@ export default async function DashboardPage() {
         </Badge>
       </div>
 
-      {/* Stock Temperature + WordCloud (client-side) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <DashboardWidgets />
       </div>
@@ -145,7 +102,6 @@ export default async function DashboardPage() {
         </Link>
       </div>
 
-      {/* Subscribed Channels */}
       {user.subscriptions.length > 0 && (
         <Card className="p-6">
           <div className="flex items-center justify-between mb-5">
@@ -163,7 +119,7 @@ export default async function DashboardPage() {
                 className="flex items-center gap-3 p-3 rounded-lg border border-gray-200 hover:border-gray-300 hover:bg-gray-50 transition-colors"
               >
                 <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-lg flex-shrink-0">
-                  {sub.channel.icon || "📢"}
+                  {sub.channel.icon || "📰"}
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-gray-900 truncate">{sub.channel.name}</p>
@@ -178,7 +134,6 @@ export default async function DashboardPage() {
         </Card>
       )}
 
-      {/* Recent Messages — client-side SWR with 20s polling */}
       <RecentMessages />
     </div>
   );

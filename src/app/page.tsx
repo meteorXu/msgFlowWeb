@@ -1,5 +1,3 @@
-import { auth } from "@/lib/auth";
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import { ArrowRight, BadgePercent, BookOpenText, Radio, ShieldCheck, Waves } from "lucide-react";
 import { Brand } from "@/components/brand";
@@ -44,13 +42,7 @@ const homeJsonLd = {
   ],
 };
 
-export default async function HomePage() {
-  const session = await auth();
-
-  if (session?.user) {
-    redirect("/dashboard");
-  }
-
+export default function HomePage() {
   return (
     <div className="min-h-screen bg-gray-50">
       <script
