@@ -1,5 +1,13 @@
 import type { MarketSentiment } from "@/lib/market-sentiment";
-import { sentimentEmoji } from "@/lib/market-sentiment";
+
+// 在卡片内自带 emoji 映射:客户端组件只能从服务端 lib 做 import type,
+// 不能运行时 import(否则会把 prisma 等 node 依赖打进客户端包,next build 失败)。
+const MOOD_EMOJI: Record<string, string> = {
+  亢奋: "🤩", 偏暖: "🙂", 中性: "😐", 偏冷: "🥶", 谨慎: "😟", 分歧大: "🤔",
+};
+function sentimentEmoji(mood: string): string {
+  return MOOD_EMOJI[mood] ?? "😐";
+}
 
 /** AI 情绪温度计卡(展示组件)。user 前台风格。根节点带 id 供截图分享。 */
 export function MarketSentimentCard({ data, cardId = "market-sentiment-card" }: { data: MarketSentiment; cardId?: string }) {
