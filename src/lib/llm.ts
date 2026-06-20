@@ -3,11 +3,12 @@
  *
  * Default provider order:
  *   1. primary: MiniMax ChatCompletion (MiniMax-Text-01)
- *   2. fallback: OpenAI-compatible endpoint, if configured
+ *   2. first fallback: current-conversation OpenAI-compatible endpoint
+ *   3. second fallback: previously configured OpenAI-compatible endpoint
  *
  * Baidu/Qianfan coding endpoints are explicitly blocked at runtime.
  */
-import { assertAllowedEndpoint, DEFAULT_PRIMARY_MODEL, DEFAULT_PRIMARY_PROVIDER, DEFAULT_TIMEOUT_MS, resolveFallbackConfig, resolvePrimaryConfig } from "@/lib/llm-config";
+import { assertAllowedEndpoint, DEFAULT_PRIMARY_MODEL, DEFAULT_PRIMARY_PROVIDER, DEFAULT_TIMEOUT_MS, resolveFallbackConfigs, resolvePrimaryConfig } from "@/lib/llm-config";
 import { shouldFallback } from "@/lib/llm-fallback";
 import { buildAnthropicBody, buildMinimaxBody, buildOpenAIResponsesBody, isResponsesEndpoint, minimaxBusinessError, parseAnthropicResponse, parseMinimaxResponse, parseOpenAIResponse } from "@/lib/llm-protocol";
 import { logError, logInfo, logWarn, requestId } from "@/lib/server-log";
@@ -235,22 +236,23 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
     if (primaryResult.ok) return primaryResult;
   }
 
-  // Try fallback
-  let fallback: ResolvedProviderConfig | null = null;
+  // Try fallbacks in priority order: current conversation LLM, then legacy fallback.
+  let fallbacks: ResolvedProviderConfig[] = [];
   try {
-    fallback = resolveFallbackConfig(opts);
-    if (fallback) assertAllowedEndpoint(fallback, "fallback");
+    fallbacks = resolveFallbackConfigs(opts);
+    for (const fallback of fallbacks) assertAllowedEndpoint(fallback, "fallback");
   } catch (error) {
     logError("llm", "fallback_config_resolution_failed", error, {
       purpose: opts.purpose ?? "unspecified",
     });
   }
 
-  // Skip fallback if same provider+model as primary (would just fail again)
-  if (
-    !fallback ||
-    (primary && fallback.provider === primary.provider && fallback.model === primary.model)
-  ) {
+  fallbacks = fallbacks.filter((fallback) => !primary
+    || fallback.provider !== primary.provider
+    || fallback.model !== primary.model
+    || fallback.endpoint !== primary.endpoint);
+
+  if (fallbacks.length === 0) {
     if (primaryResult) return primaryResult;
     return {
       ok: false,
@@ -272,23 +274,31 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
     return primaryResult;
   }
 
-  if (fallback) {
+  const failures: string[] = [];
+  for (const [index, fallback] of fallbacks.entries()) {
     logInfo("llm", "fallback_attempt", {
       purpose: opts.purpose ?? "unspecified",
+      rank: index + 1,
       provider: fallback.provider,
       model: fallback.model,
       endpoint: fallback.endpoint,
       primaryError: primaryResult?.ok === false ? primaryResult.error : primaryConfigError,
     });
-  }
-  const fallbackResult = await callProvider(fallback, opts);
-  if (fallbackResult.ok) return fallbackResult;
+    const fallbackResult = await callProvider(fallback, opts);
+    if (fallbackResult.ok) return fallbackResult;
 
+    failures.push(`fallback${index + 1}(${fallback.provider}:${fallback.model}) failed: ${fallbackResult.error}`);
+  }
+
+  const lastFallback = fallbacks[fallbacks.length - 1];
   return {
-    ...fallbackResult,
+    ok: false,
+    model: lastFallback.model,
+    provider: lastFallback.provider,
+    latencyMs: 0,
     error: primaryResult
-      ? `primary(${primaryResult.provider}:${primaryResult.model}) failed: ${primaryResult.error}; fallback(${fallback.provider}:${fallback.model}) failed: ${fallbackResult.error}`
-      : `primary unavailable: ${primaryConfigError}; fallback(${fallback.provider}:${fallback.model}) failed: ${fallbackResult.error}`,
+      ? `primary(${primaryResult.provider}:${primaryResult.model}) failed: ${primaryResult.error}; ${failures.join("; ")}`
+      : `primary unavailable: ${primaryConfigError}; ${failures.join("; ")}`,
   };
 }
 

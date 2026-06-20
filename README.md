@@ -28,7 +28,8 @@ For higher concurrency, keep Postgres as the write source of truth and add press
 - `CRON_SECRET`: bearer token required by cron endpoints.
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`: email delivery.
 - `LLM_PROVIDER`, `LLM_ENDPOINT`, `LLM_MODEL`, `MINIMAX_API_KEY`: optional primary LLM settings.
-- `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_ENDPOINT`, `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_API_KEY`: optional fallback LLM settings. Current GPT fallback uses `https://api.asiai.cloud/v1/chat/completions` with model `gpt-5.4`.
+- `LLM_FIRST_FALLBACK_PROVIDER`, `LLM_FIRST_FALLBACK_ENDPOINT`, `LLM_FIRST_FALLBACK_MODEL`, `LLM_FIRST_FALLBACK_API_KEY`: first fallback LLM settings. Defaults to the current-conversation OpenAI-compatible endpoint.
+- `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_ENDPOINT`, `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_API_KEY`: second fallback LLM settings. Current GPT fallback uses `https://api.asiai.cloud/v1/chat/completions` with model `gpt-5.4`.
 
 Do not commit webhook URLs, ingest tokens, Feishu credentials, or user notification IDs.
 
