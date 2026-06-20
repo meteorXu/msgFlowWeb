@@ -4,6 +4,7 @@ import stockNamesData from "../../stock_names.json";
 
 export const WORD_CLOUD_LIMIT = 50;
 export const WORD_CLOUD_CACHE_TTL_MS = 60 * 1000;
+export const WORD_CLOUD_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export type WordCloudScope = "market" | "research";
 export const WORD_CLOUD_SCOPES: WordCloudScope[] = ["market", "research"];
@@ -138,9 +139,12 @@ export function countWordCloudTerms(texts: string[], limit = WORD_CLOUD_LIMIT): 
     .map(([word, count]) => ({ word, count }));
 }
 
+export function wordCloudWindowStart(now: Date = new Date()): Date {
+  return new Date(now.getTime() - WORD_CLOUD_WINDOW_MS);
+}
+
 export async function calculateWordCloud(scope: WordCloudScope): Promise<WordCloudItem[]> {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const since = wordCloudWindowStart();
 
   const messages = scope === "research"
     ? await prisma.$queryRaw<{ content: string | null; ocrText: string | null }[]>`
@@ -155,7 +159,7 @@ export async function calculateWordCloud(scope: WordCloudScope): Promise<WordClo
         ) AS "ocrText"
       FROM "Message" m
       JOIN "Channel" c ON c.id = m."channelId"
-      WHERE m."createdAt" >= ${today}
+      WHERE m."createdAt" >= ${since}
         AND c."isActive" = true
         AND c."category" = 'research'
         AND c."name" NOT IN (${Prisma.join(EXCLUDED_CHANNEL_NAMES)})
@@ -172,7 +176,7 @@ export async function calculateWordCloud(scope: WordCloudScope): Promise<WordClo
         ) AS "ocrText"
       FROM "Message" m
       JOIN "Channel" c ON c.id = m."channelId"
-      WHERE m."createdAt" >= ${today}
+      WHERE m."createdAt" >= ${since}
         AND c."isActive" = true
         AND c."isListed" = true
         AND c."category" IS DISTINCT FROM 'research'

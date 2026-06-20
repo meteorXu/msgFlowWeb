@@ -4,6 +4,8 @@ import {
   countWordCloudTerms,
   extractWordCloudCandidates,
   isValidWordCloudWord,
+  WORD_CLOUD_WINDOW_MS,
+  wordCloudWindowStart,
 } from "@/lib/wordcloud";
 
 test("extractWordCloudCandidates creates two to four character terms", () => {
@@ -33,4 +35,11 @@ test("countWordCloudTerms ranks whitelist words by frequency", () => {
     { word: "拉升", count: 2 },
     { word: "新能源", count: 2 },
   ]);
+});
+
+test("wordCloudWindowStart uses a rolling 24 hour window", () => {
+  const now = new Date("2026-06-20T12:30:00Z");
+
+  assert.equal(WORD_CLOUD_WINDOW_MS, 24 * 60 * 60 * 1000);
+  assert.equal(wordCloudWindowStart(now).toISOString(), "2026-06-19T12:30:00.000Z");
 });
