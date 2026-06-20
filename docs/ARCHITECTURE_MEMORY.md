@@ -27,7 +27,7 @@ Keep it updated when moving ownership boundaries or deleting legacy paths.
 - `src/lib/admin-user-service.ts` and `src/lib/admin-user-analytics-service.ts`: single source for admin user detail/update workflows and per-user behavior analytics. Keep admin user route files as authentication and response mapping only.
 - `src/lib/dashboard-recent.ts`: single source for the dashboard recent-message query, cache key, limit normalization, and response mapping.
 - `src/lib/tracking-service.ts`: single source for page-event body limits, user-agent parsing, event validation, duration clamping, and compact analytics metadata mapping.
-- `src/lib/stock-temperature-*`: A-share temperature model, types, and cache helpers.
+- `src/lib/stock-temperature-*`: A-share temperature model, Sina refresh workflow, crawler-push snapshot normalization, types, and cache helpers.
 - `src/lib/research-*` and `src/lib/stock-facts.ts`: research digest, stock dossier, fact normalization, and dedupe.
 
 ## msgflowtrading Boundaries
