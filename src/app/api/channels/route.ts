@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { cachedJson } from "@/lib/cache";
-import { prisma } from "@/lib/db";
+import { loadPublicChannels } from "@/lib/channel-list-service";
 
 export const revalidate = 30; // public channel list — serve from ISR for 30s
 
@@ -8,55 +7,7 @@ export const revalidate = 30; // public channel list — serve from ISR for 30s
 // Single round-trip with correlated subqueries.
 export async function GET() {
   try {
-    const result = await cachedJson("api:channels:v1", 45, async () => {
-      const rows = await prisma.$queryRaw<
-        {
-          id: string;
-          name: string;
-          description: string | null;
-          icon: string | null;
-          monthlyCost: number;
-          weight: number;
-          isActive: boolean;
-          isListed: boolean;
-          latestMessageAt: Date | null;
-        }[]
-      >`
-        SELECT
-          c.id,
-          c.name,
-          c.description,
-          c.icon,
-          c."monthlyCost",
-          c.weight,
-          c."isActive",
-          c."isListed",
-          latest."latestMessageAt"
-        FROM "Channel" c
-        LEFT JOIN LATERAL (
-          SELECT m."createdAt" AS "latestMessageAt"
-          FROM "Message" m
-          WHERE m."channelId" = c.id
-          ORDER BY m."createdAt" DESC
-          LIMIT 1
-        ) latest ON true
-        WHERE c."isActive" = true AND c."isListed" = true
-          AND c.category IS DISTINCT FROM 'research'
-        ORDER BY c.weight DESC, c."createdAt" ASC
-      `;
-
-      return rows.map((r) => ({
-        id: r.id,
-        name: r.name,
-        description: r.description,
-        icon: r.icon,
-        monthlyCost: r.monthlyCost,
-        weight: r.weight,
-        isActive: r.isActive,
-        isListed: r.isListed,
-        latestMessageAt: r.latestMessageAt?.toISOString() ?? null,
-      }));
-    });
+    const result = await loadPublicChannels();
 
     return NextResponse.json(result, {
       headers: {

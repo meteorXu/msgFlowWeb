@@ -26,6 +26,7 @@ Keep it updated when moving ownership boundaries or deleting legacy paths.
 - `src/lib/admin-channel-service.ts`: single source for admin channel listing, create/update normalization, Feishu chat id uniqueness checks, and channel deletion.
 - `src/lib/admin-user-service.ts` and `src/lib/admin-user-analytics-service.ts`: single source for admin user detail/update workflows and per-user behavior analytics. Keep admin user route files as authentication and response mapping only.
 - `src/lib/dashboard-recent.ts`: single source for the dashboard recent-message query, cache key, limit normalization, and response mapping.
+- `src/lib/channel-list-service.ts`: single source for public channel list, channel unread badges, subscribed-channel membership rows, cache keys, and response mapping.
 - `src/lib/tracking-service.ts`: single source for page-event body limits, user-agent parsing, event validation, duration clamping, and compact analytics metadata mapping.
 - `src/lib/stock-temperature-*`: A-share temperature model, Sina refresh workflow, crawler-push snapshot normalization, types, and cache helpers.
 - `src/lib/audio-transcript-service.ts`: single source for audio transcript payload normalization, transcript artifact upsert, and chunk artifact replacement.
