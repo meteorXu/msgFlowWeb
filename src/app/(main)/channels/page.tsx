@@ -150,7 +150,7 @@ export default function ChannelsPage() {
 
     const actualCost = billingCycle === "annual" ? getAnnualCost(cost) : cost;
     if (userPoints < actualCost) {
-      toast.error("积分不足");
+      toast.error("积分不足，请联系 103451559@qq.com");
       return;
     }
 

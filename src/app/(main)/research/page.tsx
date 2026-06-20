@@ -100,7 +100,7 @@ function VipGate() {
           </div>
           <div className="flex flex-col gap-3 border-t border-border/60 pt-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-muted-foreground">
-              VIP 权限由管理员开通。联系 <span className="font-mono text-foreground">admin@msgflow.vip</span> 申请。
+              VIP 权限由管理员开通。联系 <span className="font-mono text-foreground">103451559@qq.com</span> 申请。
             </p>
             <Link
               href="/channels"
