@@ -27,6 +27,8 @@ function subscriptionErrorResponse(error: unknown): NextResponse | null {
       return NextResponse.json({ error: "Already subscribed" }, { status: 400 });
     case "INSUFFICIENT_POINTS":
       return NextResponse.json({ error: "Insufficient points" }, { status: 400 });
+    default:
+      return null;
   }
 }
 

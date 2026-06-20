@@ -6,7 +6,9 @@ import { annualCost } from "@/lib/subscription-display";
 export type BillingCycle = "monthly" | "annual";
 
 export type SubscriptionErrorCode =
+  | "INVALID_REQUEST"
   | "NOT_SUBSCRIBED"
+  | "SUBSCRIPTION_NOT_FOUND"
   | "CHANNEL_NOT_FOUND"
   | "CHANNEL_INACTIVE"
   | "CHANNEL_UNLISTED"
@@ -38,6 +40,7 @@ export interface SubscribeResult {
 export interface UnsubscribeResult {
   success: true;
   refundAmount: number;
+  remainingDays: number;
 }
 
 export function normalizeBillingCycle(value: unknown): BillingCycle {
@@ -66,6 +69,57 @@ export function calculateSubscriptionRefund(input: {
   return { refundAmount, remainingDays };
 }
 
+async function deleteSubscriptionWithRefund(input: {
+  subscription: {
+    id: string;
+    userId: string;
+    channelId: string;
+    subscribedAt: Date;
+    expiresAt: Date | null;
+    channel: {
+      name: string;
+      monthlyCost: number;
+    };
+  };
+  refundType: string;
+  refundRemark: (refund: RefundResult) => string;
+}): Promise<UnsubscribeResult> {
+  const refund = calculateSubscriptionRefund({
+    expiresAt: input.subscription.expiresAt,
+    subscribedAt: input.subscription.subscribedAt,
+    monthlyCost: input.subscription.channel.monthlyCost,
+  });
+
+  await prisma.$transaction(async (tx) => {
+    await tx.channelStar.deleteMany({
+      where: {
+        userId: input.subscription.userId,
+        channelId: input.subscription.channelId,
+      },
+    });
+    await tx.subscription.delete({
+      where: { id: input.subscription.id },
+    });
+
+    if (refund.refundAmount > 0) {
+      await tx.user.update({
+        where: { id: input.subscription.userId },
+        data: { points: { increment: refund.refundAmount } },
+      });
+      await tx.pointsHistory.create({
+        data: {
+          userId: input.subscription.userId,
+          amount: refund.refundAmount,
+          type: input.refundType,
+          remark: input.refundRemark(refund),
+        },
+      });
+    }
+  });
+
+  return { success: true, ...refund };
+}
+
 export async function unsubscribeFromChannel(userId: string, channelId: string): Promise<UnsubscribeResult> {
   const subscription = await prisma.subscription.findUnique({
     where: {
@@ -81,37 +135,41 @@ export async function unsubscribeFromChannel(userId: string, channelId: string):
     throw new SubscriptionServiceError("NOT_SUBSCRIBED", "Not subscribed");
   }
 
-  const { refundAmount, remainingDays } = calculateSubscriptionRefund({
-    expiresAt: subscription.expiresAt,
-    subscribedAt: subscription.subscribedAt,
-    monthlyCost: subscription.channel.monthlyCost,
+  return deleteSubscriptionWithRefund({
+    subscription,
+    refundType: "subscription_refund",
+    refundRemark: ({ remainingDays }) =>
+      `Cancel ${subscription.channel.name}, refund ${remainingDays} days`,
+  });
+}
+
+export async function unsubscribeByAdmin(
+  adminId: string,
+  subscriptionId: unknown,
+): Promise<UnsubscribeResult> {
+  if (typeof subscriptionId !== "string" || !subscriptionId) {
+    throw new SubscriptionServiceError("INVALID_REQUEST", "Invalid request");
+  }
+
+  const subscription = await prisma.subscription.findUnique({
+    where: { id: subscriptionId },
+    include: {
+      channel: {
+        select: { name: true, monthlyCost: true },
+      },
+    },
   });
 
-  await prisma.$transaction(async (tx) => {
-    await tx.channelStar.deleteMany({
-      where: { userId, channelId },
-    });
-    await tx.subscription.delete({
-      where: { id: subscription.id },
-    });
+  if (!subscription) {
+    throw new SubscriptionServiceError("SUBSCRIPTION_NOT_FOUND", "Subscription not found");
+  }
 
-    if (refundAmount > 0) {
-      await tx.user.update({
-        where: { id: userId },
-        data: { points: { increment: refundAmount } },
-      });
-      await tx.pointsHistory.create({
-        data: {
-          userId,
-          amount: refundAmount,
-          type: "subscription_refund",
-          remark: `Cancel ${subscription.channel.name}, refund ${remainingDays} days`,
-        },
-      });
-    }
+  return deleteSubscriptionWithRefund({
+    subscription,
+    refundType: "admin_subscription_refund",
+    refundRemark: ({ remainingDays }) =>
+      `Admin ${adminId} canceled ${subscription.channel.name}, refund ${remainingDays} days`,
   });
-
-  return { success: true, refundAmount };
 }
 
 export async function subscribeToChannel(
