@@ -52,28 +52,13 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
               消息流
             </NavLink>
             <NavLink
-              href="/stock"
-              current={pathname?.startsWith("/stock") ?? false}
+              href="/ai"
+              current={["/ai", "/stock", "/recap", "/themes", "/sentiment", "/digest", "/ask"].some(
+                (p) => pathname?.startsWith(p) ?? false,
+              )}
               className={navBtn}
             >
-              <span className="hidden sm:inline">个股体检</span>
-              <span className="sm:hidden">体检</span>
-            </NavLink>
-            <NavLink
-              href="/recap"
-              current={pathname?.startsWith("/recap") ?? false}
-              className={navBtn}
-            >
-              <span className="hidden sm:inline">盘后复盘</span>
-              <span className="sm:hidden">复盘</span>
-            </NavLink>
-            <NavLink
-              href="/themes"
-              current={pathname?.startsWith("/themes") ?? false}
-              className={navBtn}
-            >
-              <span className="hidden sm:inline">今日题材</span>
-              <span className="sm:hidden">题材</span>
+              AI 工具
             </NavLink>
             <NavLink
               href="/channels"
