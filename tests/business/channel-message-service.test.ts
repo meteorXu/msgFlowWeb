@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  mapContentMessage,
+  mapFeedMessage,
+  normalizeContentPageParams,
+  normalizeFeedPageParams,
+} from "@/lib/channel-message-service";
+
+test("normalizeContentPageParams clamps pagination and reads content flags", () => {
+  const params = normalizeContentPageParams(new URLSearchParams({
+    page: "-1",
+    pageSize: "999",
+    includeTotal: "1",
+    includeOcr: "1",
+    messageId: "m1",
+  }));
+
+  assert.deepEqual(params, {
+    page: 1,
+    pageSize: 50,
+    includeTotal: true,
+    includeOcr: true,
+    targetMessageId: "m1",
+  });
+});
+
+test("normalizeFeedPageParams accepts only valid cursor dates", () => {
+  const valid = normalizeFeedPageParams(new URLSearchParams({
+    before: "2026-06-20T01:02:03Z",
+  }));
+  assert.equal(valid.useCursor, true);
+  assert.equal(valid.beforeDate?.toISOString(), "2026-06-20T01:02:03.000Z");
+
+  const invalid = normalizeFeedPageParams(new URLSearchParams({
+    before: "bad",
+  }));
+  assert.equal(invalid.useCursor, false);
+  assert.equal(invalid.beforeDate, null);
+});
+
+test("mapContentMessage appends OCR once and hides internal image rows", () => {
+  const mapped = mapContentMessage({
+    id: "m1",
+    content: "hello",
+    imagesList: [
+      { imageKey: "i1", ocrText: "ocr text" },
+      { imageKey: "i2", ocrText: null },
+    ],
+    links: [{ id: "l1", url: "https://example.com", urlType: "other", fetchStatus: "success" }],
+  }, true);
+
+  assert.equal(mapped.id, "m1");
+  assert.match(mapped.content, /hello/);
+  assert.match(mapped.content, /ocr text/);
+  assert.equal(mapped.imagesList, undefined);
+  assert.equal(mapped.links?.length, 1);
+});
+
+test("mapFeedMessage returns legacy feed shape with ISO createdAt", () => {
+  assert.deepEqual(mapFeedMessage({
+    id: "m1",
+    content: "hello",
+    images: null,
+    createdAt: new Date("2026-06-20T01:02:03Z"),
+    imagesList: [{ ocrText: "ocr" }],
+  }), {
+    id: "m1",
+    content: "hello\nocr",
+    images: null,
+    createdAt: "2026-06-20T01:02:03.000Z",
+    imagesList: [],
+  });
+});
