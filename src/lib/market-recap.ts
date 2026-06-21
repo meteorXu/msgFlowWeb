@@ -1,8 +1,7 @@
-import { prisma } from "@/lib/db";
 import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
-import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { buildRecapMessages } from "@/lib/market-recap-prompt";
+import { gatherTodayMaterial, tradingDayStartUtc } from "@/lib/today-material";
 
 /**
  * AI 盘后复盘卡 —— 编排层。
@@ -25,8 +24,6 @@ export interface MarketRecap {
   disclaimer: string;
 }
 
-const LOOKBACK_HOURS = 13; // 覆盖一个交易日(盘后运行时约 09:00→收盘后)
-const MAX_MESSAGES = 80;
 const CACHE_TTL_SECONDS = 2 * 60 * 60;
 
 function beijingDateLabel(d: Date): string {
@@ -37,33 +34,6 @@ function beijingDateLabel(d: Date): string {
 function strArray(v: unknown, max: number): string[] {
   if (!Array.isArray(v)) return [];
   return v.map((x) => String(x ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, max);
-}
-
-async function gatherMaterial(): Promise<{ material: string; count: number }> {
-  const start = new Date(Date.now() - LOOKBACK_HOURS * 3600_000);
-  const rows = await prisma.message.findMany({
-    where: {
-      createdAt: { gte: start },
-      channel: { isActive: true, isListed: true },
-    },
-    orderBy: { createdAt: "desc" },
-    take: 400,
-    select: {
-      content: true,
-      channel: { select: { name: true } },
-      imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
-    },
-  });
-  const items = rows
-    .map((r) => {
-      const text = appendUniqueOcrText(r.content, r.imagesList.map((i) => i.ocrText).filter((t): t is string => Boolean(t)))
-        .replace(/\s+/g, " ")
-        .trim();
-      return text ? `〔${r.channel.name}〕${text.slice(0, 240)}` : "";
-    })
-    .filter(Boolean)
-    .slice(0, MAX_MESSAGES);
-  return { material: items.join("\n"), count: items.length };
 }
 
 function emptyRecap(date: string, count: number, overview?: string): MarketRecap {
@@ -87,7 +57,8 @@ class RecapSoftFail extends Error {
 }
 
 async function buildRecap(date: string): Promise<MarketRecap> {
-  const { material, count } = await gatherMaterial();
+  // 严格对齐当天交易日:北京今天 09:00 → 现在(避免早上打开混进昨晚)。
+  const { material, count } = await gatherTodayMaterial({ since: tradingDayStartUtc(), max: 80 });
   if (count === 0) return emptyRecap(date, 0);
 
   const llm = await callLLM({

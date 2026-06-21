@@ -10,13 +10,25 @@ export interface TodayMaterial {
   count: number;
 }
 
+/** 今天交易日起点:北京时间今天 09:00 对应的 UTC 时刻。 */
+export function tradingDayStartUtc(now: Date = new Date()): Date {
+  const bj = new Date(now.getTime() + 8 * 3600_000); // 平移到北京"墙上时间"
+  return new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate(), 1, 0, 0)); // 09:00 北京 = 01:00 UTC
+}
+
+/** 北京时间今天 00:00 对应的 UTC 时刻。 */
+export function beijingMidnightUtc(now: Date = new Date()): Date {
+  const bj = new Date(now.getTime() + 8 * 3600_000);
+  return new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate()) - 8 * 3600_000);
+}
+
 export async function gatherTodayMaterial(
-  opts: { hours?: number; max?: number; perMsgLen?: number } = {},
+  opts: { hours?: number; since?: Date; max?: number; perMsgLen?: number } = {},
 ): Promise<TodayMaterial> {
   const hours = opts.hours ?? 13;
   const max = opts.max ?? 80;
   const perMsgLen = opts.perMsgLen ?? 240;
-  const start = new Date(Date.now() - hours * 3600_000);
+  const start = opts.since ?? new Date(Date.now() - hours * 3600_000);
   const rows = await prisma.message.findMany({
     where: { createdAt: { gte: start }, channel: { isActive: true, isListed: true } },
     orderBy: { createdAt: "desc" },

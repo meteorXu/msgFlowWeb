@@ -1,6 +1,6 @@
 import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
-import { gatherTodayMaterial } from "@/lib/today-material";
+import { gatherTodayMaterial, tradingDayStartUtc } from "@/lib/today-material";
 import { buildThemesMessages } from "@/lib/hot-themes-prompt";
 
 /**
@@ -44,7 +44,8 @@ class ThemesSoftFail extends Error {
 }
 
 async function build(date: string): Promise<HotThemes> {
-  const { material, count } = await gatherTodayMaterial({ max: 110 });
+  // 严格对齐当天交易日:北京今天 09:00 → 现在。
+  const { material, count } = await gatherTodayMaterial({ since: tradingDayStartUtc(), max: 110 });
   if (count === 0) return empty(date, 0);
 
   const llm = await callLLM({

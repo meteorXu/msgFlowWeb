@@ -5,13 +5,13 @@ import { logAiCall } from "@/lib/ai-usage-log";
 
 export const dynamic = "force-dynamic";
 
-// GET /api/digest/personal — AI 个性化早晚报(按当前登录用户订阅生成)。
+// GET /api/digest/personal — AI 个性化早晚报(按当前登录用户**星标**频道生成)。
 export async function GET() {
   const session = await auth();
   if (!session?.user?.id) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
   const digest = await getPersonalDigest(session.user.id);
-  await logAiCall(session.user.id, "personal_digest", { found: digest.found, subscribed: digest.subscribedCount });
+  await logAiCall(session.user.id, "personal_digest", { found: digest.found, starred: digest.starredCount });
   return NextResponse.json(digest, { headers: { "Cache-Control": "private, no-store" } });
 }

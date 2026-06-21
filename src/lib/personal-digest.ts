@@ -3,45 +3,43 @@ import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { buildDigestMessages } from "@/lib/personal-digest-prompt";
+import { beijingMidnightUtc } from "@/lib/today-material";
 
 /**
- * AI 个性化早晚报编排层。用户订阅频道今日内容 → LLM 贴身简报 → 容错解析 → 按用户+小时缓存。
+ * AI 个性化早晚报编排层。用户**星标**频道当天(北京 00:00→现在)内容 → LLM 贴身简报。
  * 合规:只聚合呈现观点,固定附免责。
  */
 export const DIGEST_DISCLAIMER =
-  "本简报仅聚合呈现你订阅频道的公开观点,不构成任何投资建议。市场有风险,决策需独立判断。";
+  "本简报仅聚合呈现你星标频道的公开观点,不构成任何投资建议。市场有风险,决策需独立判断。";
 
 export interface PersonalDigest {
   date: string;
   found: boolean;
   overall: string;
   channels: { name: string; summary: string }[];
-  subscribedCount: number;
+  starredCount: number;
   asOf: string;
   disclaimer: string;
 }
 
-const LOOKBACK_HOURS = 14;
 const CACHE_TTL_SECONDS = 60 * 60;
+const MAX_MESSAGES = 300;
 
 function beijingDate(d: Date): string {
   return new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
-async function gatherUserMaterial(userId: string): Promise<{ material: string; subCount: number; msgCount: number }> {
-  const now = new Date();
-  const subs = await prisma.subscription.findMany({
-    where: { userId, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-    select: { channelId: true },
-  });
-  const channelIds = subs.map((s) => s.channelId);
-  if (channelIds.length === 0) return { material: "", subCount: 0, msgCount: 0 };
+async function gatherUserMaterial(userId: string): Promise<{ material: string; starCount: number; msgCount: number }> {
+  // 范围:用户星标(ChannelStar)的频道。
+  const stars = await prisma.channelStar.findMany({ where: { userId }, select: { channelId: true } });
+  const channelIds = stars.map((s) => s.channelId);
+  if (channelIds.length === 0) return { material: "", starCount: 0, msgCount: 0 };
 
-  const start = new Date(Date.now() - LOOKBACK_HOURS * 3600_000);
+  // 时间窗:当天北京 00:00 → 现在;总条数 ≤ 300。
   const rows = await prisma.message.findMany({
-    where: { channelId: { in: channelIds }, createdAt: { gte: start }, channel: { isActive: true } },
+    where: { channelId: { in: channelIds }, createdAt: { gte: beijingMidnightUtc() }, channel: { isActive: true } },
     orderBy: { createdAt: "desc" },
-    take: 300,
+    take: MAX_MESSAGES,
     select: {
       content: true,
       channel: { select: { name: true } },
@@ -56,22 +54,22 @@ async function gatherUserMaterial(userId: string): Promise<{ material: string; s
       .trim();
     if (!text) continue;
     const arr = byChannel.get(r.channel.name) ?? [];
-    if (arr.length < 12) arr.push(text.slice(0, 200));
+    if (arr.length < 16) arr.push(text.slice(0, 200));
     byChannel.set(r.channel.name, arr);
   }
   const material = Array.from(byChannel.entries())
     .map(([name, texts]) => `### ${name}\n${texts.map((t) => `- ${t}`).join("\n")}`)
     .join("\n\n");
-  return { material, subCount: channelIds.length, msgCount: rows.length };
+  return { material, starCount: channelIds.length, msgCount: rows.length };
 }
 
-function empty(date: string, subCount: number, overall?: string): PersonalDigest {
+function empty(date: string, starCount: number, overall?: string): PersonalDigest {
   return {
     date,
     found: false,
-    overall: overall ?? (subCount === 0 ? "你还没有订阅任何频道,去「策略信源」订阅几个,就能收到贴身简报了。" : "你订阅的频道今天内容较少,暂无简报。"),
+    overall: overall ?? (starCount === 0 ? "你还没有星标任何频道,去「消息流」给关注的频道点个星标,就能收到贴身简报了。" : "你星标的频道今天内容较少,暂无简报。"),
     channels: [],
-    subscribedCount: subCount,
+    starredCount: starCount,
     asOf: new Date().toISOString(),
     disclaimer: DIGEST_DISCLAIMER,
   };
@@ -84,8 +82,8 @@ class DigestSoftFail extends Error {
 }
 
 async function build(userId: string, date: string): Promise<PersonalDigest> {
-  const { material, subCount, msgCount } = await gatherUserMaterial(userId);
-  if (subCount === 0 || msgCount === 0) return empty(date, subCount);
+  const { material, starCount, msgCount } = await gatherUserMaterial(userId);
+  if (starCount === 0 || msgCount === 0) return empty(date, starCount);
 
   const llm = await callLLM({
     messages: buildDigestMessages(date, material),
@@ -93,17 +91,17 @@ async function build(userId: string, date: string): Promise<PersonalDigest> {
     maxTokens: 1600,
     temperature: 0.4,
   });
-  if (!llm.ok) return empty(date, subCount, "贴身简报暂时生成失败,请稍后再试。");
+  if (!llm.ok) return empty(date, starCount, "贴身简报暂时生成失败,请稍后再试。");
 
   const raw = llm.content;
   const s = raw.indexOf("{");
   const e = raw.lastIndexOf("}");
-  if (s < 0 || e <= s) return empty(date, subCount);
+  if (s < 0 || e <= s) return empty(date, starCount);
   let obj: Record<string, unknown>;
   try {
     obj = JSON.parse(raw.slice(s, e + 1));
   } catch {
-    return empty(date, subCount);
+    return empty(date, starCount);
   }
   const chRaw = Array.isArray(obj.channels) ? obj.channels : [];
   const channels = chRaw
@@ -119,7 +117,7 @@ async function build(userId: string, date: string): Promise<PersonalDigest> {
     found: channels.length > 0,
     overall: String(obj.overall ?? "").replace(/\s+/g, " ").trim() || "你关注的频道今天动态见下。",
     channels,
-    subscribedCount: subCount,
+    starredCount: starCount,
     asOf: new Date().toISOString(),
     disclaimer: DIGEST_DISCLAIMER,
   };
