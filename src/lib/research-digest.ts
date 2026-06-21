@@ -16,6 +16,7 @@ import {
   researchMergePrompt,
   researchSystemPrompt,
 } from "@/lib/research-digest-prompts";
+import { buildResearchDigestSections } from "@/lib/research-digest-structure";
 import type { CachedResearchDigest } from "@/lib/research-digest-types";
 import { listResearchChannels } from "@/lib/research-channels";
 import { logInfo, logWarn } from "@/lib/server-log";
@@ -283,6 +284,7 @@ export async function getOrGenerateResearchDigest(
 
   const digest: CachedResearchDigest = {
     content,
+    sections: buildResearchDigestSections(content),
     generatedAt: new Date().toISOString(),
     model,
     window: {

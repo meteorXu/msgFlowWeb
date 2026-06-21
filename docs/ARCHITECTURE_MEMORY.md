@@ -51,3 +51,8 @@ Keep it updated when moving ownership boundaries or deleting legacy paths.
 - Do not add one-off probe scripts at repository root. Put reusable diagnostics under `scripts/` with parameters, or keep local-only probes untracked.
 - Keep `sync_config.json` as runtime configuration. Avoid committing environment-specific edits unless intentionally changing the checked-in example contract.
 - Web changes that affect runtime behavior must be built, committed, pushed when GitHub is reachable, and deployed to `/opt/msgflow/msgFlowWeb`.
+
+## Git And Packaging Rules
+
+- Before packaging build artifacts or deployment archives, run `git fetch` and `git pull --rebase` in the target repository first.
+- If pull/rebase reports code conflicts, stop immediately and ask the user whether to skip packaging/deployment or how to resolve the conflict. Do not package, deploy, force push, or overwrite remote/user changes while conflicts are unresolved.

@@ -1,5 +1,16 @@
+export type ResearchDigestSectionTone = "slate" | "amber" | "rose" | "sky" | "emerald";
+
+export interface ResearchDigestSection {
+  id: "mainlines" | "catalysts" | "risks" | "channels" | "watchlist";
+  title: string;
+  eyebrow: string;
+  tone: ResearchDigestSectionTone;
+  items: string[];
+}
+
 export interface CachedResearchDigest {
   content: string;
+  sections?: ResearchDigestSection[];
   generatedAt: string;
   model: string;
   window: {
