@@ -5,27 +5,76 @@ import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
 import { PersonalDigestCard } from "@/components/personal-digest-card";
-import type { PersonalDigest } from "@/lib/personal-digest";
+import type { PersonalDigest, DigestChannelList, ChannelDigest } from "@/lib/personal-digest";
+
+interface Row {
+  channelId: string;
+  name: string;
+  count: number;
+  summary?: string;
+  loading: boolean;
+}
+
+const CONCURRENCY = 4;
+const FALLBACK_DISCLAIMER =
+  "本简报仅聚合呈现你订阅频道的公开观点,不构成任何投资建议。市场有风险,决策需独立判断。";
+
+async function runPool<T>(items: T[], limit: number, worker: (item: T) => Promise<void>) {
+  let i = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      await worker(items[i++]);
+    }
+  });
+  await Promise.all(runners);
+}
 
 export default function DigestPage() {
-  const [data, setData] = useState<PersonalDigest | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [date, setDate] = useState("");
+  const [subscribedCount, setSubscribedCount] = useState<number | null>(null);
+  const [disclaimer, setDisclaimer] = useState(FALLBACK_DISCLAIMER);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      setLoading(true);
-      setError(null);
+      setListLoading(true);
+      setListError(null);
       try {
-        const res = await fetch("/api/digest/personal");
+        const res = await fetch("/api/digest/channels");
         if (!res.ok) throw new Error(res.status === 401 ? "请先登录后查看" : "简报生成失败");
-        const d = (await res.json()) as PersonalDigest;
-        if (!cancelled) setData(d);
+        const list = (await res.json()) as DigestChannelList;
+        if (cancelled) return;
+        setDate(list.date);
+        setSubscribedCount(list.subscribedCount);
+        setDisclaimer(list.disclaimer || FALLBACK_DISCLAIMER);
+        setRows(list.channels.map((c) => ({ ...c, loading: true })));
+        setListLoading(false);
+
+        // 逐频道并发拉取摘要(限流),完成一个渲染一个。
+        await runPool(list.channels, CONCURRENCY, async (ch) => {
+          let summary: string | undefined;
+          try {
+            const r = await fetch(`/api/digest/channel/${ch.channelId}`);
+            if (r.ok) {
+              const d = (await r.json()) as ChannelDigest;
+              if (d.found && d.summary) summary = d.summary;
+            }
+          } catch {
+            /* 单频道失败不影响其他;留空即从卡片中略过 */
+          }
+          if (cancelled) return;
+          setRows((prev) =>
+            prev.map((row) => (row.channelId === ch.channelId ? { ...row, loading: false, summary } : row)),
+          );
+        });
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "简报生成失败");
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setListError(e instanceof Error ? e.message : "简报生成失败");
+          setListLoading(false);
+        }
       }
     };
     void load();
@@ -34,37 +83,103 @@ export default function DigestPage() {
     };
   }, []);
 
+  const total = rows.length;
+  const done = rows.filter((r) => !r.loading).length;
+  const allDone = total > 0 && done === total;
+  const resolved = rows.filter((r) => r.summary);
+  const hasContent = resolved.length > 0;
+
+  const cardData: PersonalDigest = {
+    date,
+    found: hasContent,
+    overall:
+      total > 0
+        ? `今天你订阅的频道里有 ${total} 个有新动态,重点见下。`
+        : "今天你订阅的频道动态不多。",
+    channels: resolved.map((r) => ({ name: r.name, summary: r.summary as string })),
+    subscribedCount: subscribedCount ?? 0,
+    asOf: new Date().toISOString(),
+    disclaimer,
+  };
+
   return (
     <div className="mx-auto w-full max-w-md px-4 py-6 md:max-w-3xl">
       <div className="mb-4 text-center">
         <h1 className="text-xl font-bold text-slate-900">我的贴身简报</h1>
-        <p className="mt-1 text-sm text-slate-500">AI 汇总你订阅频道当天(00:00 至今)的动态</p>
+        <p className="mt-1 text-sm text-slate-500">AI 逐个汇总你订阅频道当天(00:00 至今)的动态</p>
       </div>
 
-      {loading && (
+      {listLoading && (
         <div className="flex flex-col items-center justify-center py-20 text-slate-400">
           <Loader2 className="h-8 w-8 animate-spin" />
-          <p className="mt-3 text-sm">AI 正在为你梳理订阅频道的动态…</p>
+          <p className="mt-3 text-sm">正在整理你的订阅频道…</p>
         </div>
       )}
 
-      {!loading && error && (
-        <div className="rounded-xl border border-rose-100 bg-rose-50 p-5 text-center text-sm text-rose-600">{error}</div>
+      {!listLoading && listError && (
+        <div className="rounded-xl border border-rose-100 bg-rose-50 p-5 text-center text-sm text-rose-600">{listError}</div>
       )}
 
-      {!loading && !error && data && (
+      {!listLoading && !listError && subscribedCount === 0 && (
+        <div className="rounded-xl border border-gray-200 bg-white p-6 text-center">
+          <p className="text-sm text-slate-500">你还没有订阅任何频道,订阅几个就能收到贴身简报了。</p>
+          <Link
+            href="/channels"
+            className="mt-4 inline-block rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700"
+          >
+            去订阅频道
+          </Link>
+        </div>
+      )}
+
+      {!listLoading && !listError && subscribedCount !== 0 && total === 0 && (
+        <div className="rounded-xl border border-gray-200 bg-white p-6 text-center text-sm text-slate-500">
+          你订阅的频道今天内容较少,暂无简报。
+        </div>
+      )}
+
+      {!listLoading && !listError && total > 0 && (
         <>
-          <ShareableCardView
-            renderCard={({ cardId, desktop }) => <PersonalDigestCard data={data} cardId={cardId} desktop={desktop} />}
-            shareFilename={`${data.date}-我的简报.png`}
-            canShare={data.found}
-          />
-          {data.subscribedCount === 0 && (
-            <div className="mt-4 flex items-center justify-center">
-              <Link href="/channels" className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700">
-                去订阅频道
-              </Link>
+          {/* 进度:逐频道完成,其余总结中 */}
+          {!allDone && (
+            <div className="mb-3 rounded-xl border border-sky-100 bg-sky-50/60 px-4 py-3">
+              <div className="flex items-center gap-2 text-sm font-medium text-sky-700">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                正在逐个总结频道 {done}/{total}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {rows.map((r) => (
+                  <span
+                    key={r.channelId}
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${
+                      r.loading
+                        ? "bg-white text-slate-400"
+                        : r.summary
+                          ? "bg-emerald-50 text-emerald-600"
+                          : "bg-slate-100 text-slate-400"
+                    }`}
+                  >
+                    {r.loading && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                    {r.name}
+                  </span>
+                ))}
+              </div>
             </div>
+          )}
+
+          {allDone && !hasContent ? (
+            <div className="rounded-xl border border-gray-200 bg-white p-6 text-center text-sm text-slate-500">
+              你订阅的频道今天动态不多,暂无可总结的内容。
+            </div>
+          ) : allDone ? (
+            <ShareableCardView
+              renderCard={({ cardId, desktop }) => <PersonalDigestCard data={cardData} cardId={cardId} desktop={desktop} />}
+              shareFilename={`${date}-我的简报.png`}
+              canShare={hasContent}
+            />
+          ) : (
+            // 加载中:实时预览卡片(暂不开放保存,等全部完成)
+            <PersonalDigestCard data={cardData} />
           )}
         </>
       )}

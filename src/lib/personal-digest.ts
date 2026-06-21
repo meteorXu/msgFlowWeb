@@ -3,17 +3,20 @@ import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
 import type { LLMResult } from "@/lib/llm";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
-import { buildDigestMessages } from "@/lib/personal-digest-prompt";
+import { buildChannelDigestMessages } from "@/lib/personal-digest-prompt";
 import { beijingMidnightUtc } from "@/lib/today-material";
 
 /**
- * AI 个性化早晚报编排层。用户**订阅**频道当天(北京 00:00→现在)内容 → LLM 贴身简报。
+ * AI 个性化贴身简报 —— 按频道分批、渐进式编排层。
+ *   - listDigestChannels:列出用户订阅且"今天有内容"的频道(无 LLM,秒回),驱动前端骨架。
+ *   - getChannelDigest:单频道当天内容 → LLM 1-2 句摘要;只喂一个频道,prompt 小、单次快、不超时。
+ *     按 (channelId, 小时) 缓存,所有订阅该频道的用户共享,极大省调用。
  * 合规:只聚合呈现观点,固定附免责。
- * 防超时:材料按上限截断 + 整体硬时限(provider 慢/重试时也能快速降级,不挂起请求)。
  */
 export const DIGEST_DISCLAIMER =
   "本简报仅聚合呈现你订阅频道的公开观点,不构成任何投资建议。市场有风险,决策需独立判断。";
 
+/** 用于卡片渲染(前端把逐频道结果拼成此结构)。 */
 export interface PersonalDigest {
   date: string;
   found: boolean;
@@ -24,139 +27,157 @@ export interface PersonalDigest {
   disclaimer: string;
 }
 
-const CACHE_TTL_SECONDS = 60 * 60;
-const MAX_MESSAGES = 300;
-const PER_CHANNEL_MSGS = 12;
-const MAX_MATERIAL_CHARS = 12_000; // 喂 LLM 材料上限:订阅多/内容多时截断,避免 prompt 过大拖慢导致超时
-const LLM_TIMEOUT_MS = 30_000; // 单次 provider 调用超时
-const DIGEST_DEADLINE_MS = 55_000; // 整体硬时限:无论 provider 重试/兜底,最长 55s 后降级返回
+export interface DigestChannelRef {
+  channelId: string;
+  name: string;
+  count: number;
+}
+
+export interface DigestChannelList {
+  date: string;
+  subscribedCount: number;
+  channels: DigestChannelRef[];
+  disclaimer: string;
+}
+
+export interface ChannelDigest {
+  channelId: string;
+  name: string;
+  summary: string;
+  found: boolean;
+}
+
+const CHANNEL_CACHE_TTL_SECONDS = 60 * 60;
+const PER_CHANNEL_MSGS = 40;
+const MAX_MATERIAL_CHARS = 4_000; // 单频道材料上限:小 prompt,单次 LLM 快
+const LLM_TIMEOUT_MS = 25_000;
+const CHANNEL_DEADLINE_MS = 40_000; // 单频道整体硬时限,超时友好降级
 
 function beijingDate(d: Date): string {
   return new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
-async function gatherUserMaterial(userId: string): Promise<{ material: string; subCount: number; msgCount: number }> {
+async function activeSubscribedChannelIds(userId: string): Promise<string[]> {
   const now = new Date();
-  // 范围:用户全部有效订阅(未过期)的频道。
   const subs = await prisma.subscription.findMany({
     where: { userId, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
     select: { channelId: true },
   });
-  const channelIds = subs.map((s) => s.channelId);
-  if (channelIds.length === 0) return { material: "", subCount: 0, msgCount: 0 };
+  return subs.map((s) => s.channelId);
+}
 
-  // 时间窗:当天北京 00:00 → 现在;总条数 ≤ 300。
-  const rows = await prisma.message.findMany({
+/** 用户是否有该频道的有效订阅(渐进式单频道接口的鉴权)。 */
+export async function isSubscribedToChannel(userId: string, channelId: string): Promise<boolean> {
+  const now = new Date();
+  const sub = await prisma.subscription.findFirst({
+    where: { userId, channelId, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+    select: { id: true },
+  });
+  return Boolean(sub);
+}
+
+/** 列出"今天有内容"的订阅频道,按今日条数降序。无 LLM。 */
+export async function listDigestChannels(userId: string): Promise<DigestChannelList> {
+  const date = beijingDate(new Date());
+  const channelIds = await activeSubscribedChannelIds(userId);
+  if (channelIds.length === 0) {
+    return { date, subscribedCount: 0, channels: [], disclaimer: DIGEST_DISCLAIMER };
+  }
+
+  const grouped = await prisma.message.groupBy({
+    by: ["channelId"],
     where: { channelId: { in: channelIds }, createdAt: { gte: beijingMidnightUtc() }, channel: { isActive: true } },
+    _count: { _all: true },
+  });
+  if (grouped.length === 0) {
+    return { date, subscribedCount: channelIds.length, channels: [], disclaimer: DIGEST_DISCLAIMER };
+  }
+
+  const names = await prisma.channel.findMany({
+    where: { id: { in: grouped.map((g) => g.channelId) } },
+    select: { id: true, name: true },
+  });
+  const nameById = new Map(names.map((n) => [n.id, n.name]));
+
+  const channels: DigestChannelRef[] = grouped
+    .map((g) => ({ channelId: g.channelId, name: nameById.get(g.channelId) ?? "频道", count: g._count._all }))
+    .sort((a, b) => b.count - a.count);
+
+  return { date, subscribedCount: channelIds.length, channels, disclaimer: DIGEST_DISCLAIMER };
+}
+
+async function gatherChannelMaterial(channelId: string): Promise<{ name: string; material: string; msgCount: number }> {
+  const rows = await prisma.message.findMany({
+    where: { channelId, createdAt: { gte: beijingMidnightUtc() }, channel: { isActive: true } },
     orderBy: { createdAt: "desc" },
-    take: MAX_MESSAGES,
+    take: PER_CHANNEL_MSGS,
     select: {
       content: true,
       channel: { select: { name: true } },
       imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
     },
   });
-  // 按频道分组
-  const byChannel = new Map<string, string[]>();
-  for (const r of rows) {
-    const text = appendUniqueOcrText(r.content, r.imagesList.map((i) => i.ocrText).filter((t): t is string => Boolean(t)))
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!text) continue;
-    const arr = byChannel.get(r.channel.name) ?? [];
-    if (arr.length < PER_CHANNEL_MSGS) arr.push(text.slice(0, 200));
-    byChannel.set(r.channel.name, arr);
-  }
-  let material = Array.from(byChannel.entries())
-    .map(([name, texts]) => `### ${name}\n${texts.map((t) => `- ${t}`).join("\n")}`)
-    .join("\n\n");
+  const name = rows[0]?.channel.name ?? "频道";
+  const texts = rows
+    .map((r) =>
+      appendUniqueOcrText(r.content, r.imagesList.map((i) => i.ocrText).filter((t): t is string => Boolean(t)))
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .filter(Boolean)
+    .map((t) => `- ${t.slice(0, 200)}`);
+  let material = texts.join("\n");
   if (material.length > MAX_MATERIAL_CHARS) material = material.slice(0, MAX_MATERIAL_CHARS);
-  return { material, subCount: channelIds.length, msgCount: rows.length };
+  return { name, material, msgCount: rows.length };
 }
 
-function empty(date: string, subCount: number, overall?: string): PersonalDigest {
-  return {
-    date,
-    found: false,
-    overall: overall ?? (subCount === 0 ? "你还没有订阅任何频道,去「策略信源」订阅几个,就能收到贴身简报了。" : "你订阅的频道今天内容较少,暂无简报。"),
-    channels: [],
-    subscribedCount: subCount,
-    asOf: new Date().toISOString(),
-    disclaimer: DIGEST_DISCLAIMER,
-  };
-}
-
-class DigestSoftFail extends Error {
-  constructor(public result: PersonalDigest) {
-    super("digest_soft_fail");
+class ChannelDigestSoftFail extends Error {
+  constructor(public result: ChannelDigest) {
+    super("channel_digest_soft_fail");
   }
 }
 
-async function build(userId: string, date: string): Promise<PersonalDigest> {
-  const { material, subCount, msgCount } = await gatherUserMaterial(userId);
-  if (subCount === 0 || msgCount === 0) return empty(date, subCount);
+async function buildChannelDigest(channelId: string, date: string): Promise<ChannelDigest> {
+  const { name, material, msgCount } = await gatherChannelMaterial(channelId);
+  if (msgCount === 0 || !material) {
+    return { channelId, name, summary: "", found: false };
+  }
 
-  // 整体硬时限:即便 provider 超时重试 + 兜底切换,也最多等 DIGEST_DEADLINE_MS 后降级,绝不长挂。
   const deadline = new Promise<LLMResult>((resolve) =>
     setTimeout(
-      () => resolve({ ok: false, error: "digest_deadline", model: "", provider: "minimax", latencyMs: DIGEST_DEADLINE_MS }),
-      DIGEST_DEADLINE_MS,
+      () => resolve({ ok: false, error: "channel_digest_deadline", model: "", provider: "minimax", latencyMs: CHANNEL_DEADLINE_MS }),
+      CHANNEL_DEADLINE_MS,
     ),
   );
   const llm = await Promise.race([
     callLLM({
-      messages: buildDigestMessages(date, material),
-      purpose: "personal_digest",
-      maxTokens: 1400,
+      messages: buildChannelDigestMessages(date, name, material),
+      purpose: "personal_digest_channel",
+      maxTokens: 360,
       temperature: 0.4,
       timeoutMs: LLM_TIMEOUT_MS,
     }),
     deadline,
   ]);
-  if (!llm.ok) return empty(date, subCount, "贴身简报暂时生成失败(内容较多或服务繁忙),请稍后再试。");
+  if (!llm.ok) return { channelId, name, summary: "", found: false };
 
-  const raw = llm.content;
-  const s = raw.indexOf("{");
-  const e = raw.lastIndexOf("}");
-  if (s < 0 || e <= s) return empty(date, subCount);
-  let obj: Record<string, unknown>;
-  try {
-    obj = JSON.parse(raw.slice(s, e + 1));
-  } catch {
-    return empty(date, subCount);
-  }
-  const chRaw = Array.isArray(obj.channels) ? obj.channels : [];
-  const channels = chRaw
-    .map((x) => {
-      const o = (x ?? {}) as Record<string, unknown>;
-      return { name: String(o.name ?? "").trim(), summary: String(o.summary ?? "").replace(/\s+/g, " ").trim() };
-    })
-    .filter((c) => c.name && c.summary)
-    .slice(0, 20);
-
-  return {
-    date,
-    found: channels.length > 0,
-    overall: String(obj.overall ?? "").replace(/\s+/g, " ").trim() || "你关注的频道今天动态见下。",
-    channels,
-    subscribedCount: subCount,
-    asOf: new Date().toISOString(),
-    disclaimer: DIGEST_DISCLAIMER,
-  };
+  const summary = llm.content.replace(/\s+/g, " ").trim().slice(0, 300);
+  return { channelId, name, summary, found: Boolean(summary) };
 }
 
-export async function getPersonalDigest(userId: string): Promise<PersonalDigest> {
+/** 单频道摘要,按 (channelId, 小时) 缓存(跨用户共享);失败 soft-fail 不缓存。 */
+export async function getChannelDigest(channelId: string): Promise<ChannelDigest> {
   const now = new Date();
   const date = beijingDate(now);
   const hourBucket = now.toISOString().slice(0, 13);
   try {
-    return await cachedJson(`ai:personal-digest:v1:${userId}:${hourBucket}`, CACHE_TTL_SECONDS, async () => {
-      const r = await build(userId, date);
-      if (!r.found) throw new DigestSoftFail(r);
+    return await cachedJson(`ai:digest-channel:v1:${channelId}:${hourBucket}`, CHANNEL_CACHE_TTL_SECONDS, async () => {
+      const r = await buildChannelDigest(channelId, date);
+      if (!r.found) throw new ChannelDigestSoftFail(r);
       return r;
     });
   } catch (err) {
-    if (err instanceof DigestSoftFail) return err.result;
+    if (err instanceof ChannelDigestSoftFail) return err.result;
     throw err;
   }
 }
