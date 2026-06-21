@@ -54,6 +54,7 @@ def run(cli, cmd, stream=False, timeout=2400):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--files", nargs="+", required=True, help="repo-relative paths to upload")
+    ap.add_argument("--rm", nargs="*", default=[], help="repo-relative paths to delete on server before build")
     ap.add_argument("--markers", nargs="*", default=[], help="strings expected in .next/server after build")
     ap.add_argument("--routes", nargs="*", default=["/home"], help="paths to curl for http status")
     args = ap.parse_args()
@@ -62,6 +63,11 @@ def main():
     cli.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     cli.connect(HOST, port=int(USER), username=SSH_USER, password=get_pw(), timeout=20)
 
+    # 先建好所有目标文件的父目录(SFTP put 不会自动创建)。
+    remote_dirs = sorted({posixpath.dirname(posixpath.join(REMOTE_ROOT, rel)) for rel in args.files})
+    for d in remote_dirs:
+        run(cli, f"mkdir -p '{d}'", timeout=30)
+
     sftp = cli.open_sftp()
     for rel in args.files:
         local = os.path.join(LOCAL_ROOT, rel.replace("/", os.sep))
@@ -69,6 +75,11 @@ def main():
         sftp.put(local, remote)
         print(f"[uploaded] {rel}")
     sftp.close()
+
+    for rel in args.rm:
+        remote = posixpath.join(REMOTE_ROOT, rel)
+        rc, _ = run(cli, f"rm -f '{remote}' && echo removed", timeout=30)
+        print(f"[removed] {rel}")
 
     pgpw = f"export POSTGRES_PASSWORD=\"$(grep -E '^POSTGRES_PASSWORD=' {ENV_FILE} | cut -d= -f2-)\""
     print("\n===== docker compose build app =====")
