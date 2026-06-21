@@ -3,7 +3,8 @@ import { getCurrentMainUser } from "@/lib/current-user";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
-import { ArrowRight, ChevronRight, Radio, Sparkles, Sunrise, User } from "lucide-react";
+import { ArrowRight, ChevronRight, Radio, Sparkles, Sunrise } from "lucide-react";
+import { AnimeAvatar } from "@/components/anime-avatar";
 import DashboardWidgets from "./widgets";
 import RecentMessages from "./recent-messages";
 import HeroBanner from "./hero-banner";
@@ -26,9 +27,7 @@ export default async function DashboardPage() {
 
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <div className="w-12 h-12 bg-gradient-to-br from-sky-700 to-sky-950 rounded-xl flex items-center justify-center">
-            <User className="w-6 h-6 text-white" />
-          </div>
+          <AnimeAvatar seed={user.email || user.id} size="lg" className="rounded-xl" />
           <div>
             <h1 className="text-2xl font-semibold text-gray-900">首页</h1>
             <p className="text-sm text-gray-500">{displayName}</p>

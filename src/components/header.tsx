@@ -5,8 +5,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { LogOut, ChevronDown, User, Gift, Zap, ShieldCheck, ReceiptText } from "lucide-react";
+import { LogOut, ChevronDown, Gift, Zap, ShieldCheck, ReceiptText } from "lucide-react";
 import { Brand } from "@/components/brand";
+import { AnimeAvatar } from "@/components/anime-avatar";
 import { cn } from "@/lib/utils";
 
 interface HeaderProps {
@@ -115,15 +116,7 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
                     {/* User info */}
                     <div className="px-4 py-3 border-b border-gray-100">
                       <div className="flex items-center gap-2.5">
-                        <div className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${
-                          isVip ? "bg-emerald-50" : "bg-sky-50"
-                        }`}>
-                          {isVip ? (
-                            <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                          ) : (
-                            <User className="w-4 h-4 text-sky-700" />
-                          )}
-                        </div>
+                        <AnimeAvatar seed={email || displayName} vip={isVip} size="sm" />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <p className="text-sm font-medium text-gray-900 truncate">
