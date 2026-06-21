@@ -1,11 +1,11 @@
 import type { ResearchDigestSection } from "@/lib/research-digest-types";
 
-const SECTION_DEFS: Omit<ResearchDigestSection, "items">[] = [
-  { id: "mainlines", title: "今日主线", eyebrow: "Thesis", tone: "slate" },
-  { id: "catalysts", title: "机会与催化", eyebrow: "Catalysts", tone: "amber" },
-  { id: "risks", title: "分歧与风险", eyebrow: "Risks", tone: "rose" },
-  { id: "channels", title: "分频道摘要", eyebrow: "Sources", tone: "sky" },
-  { id: "watchlist", title: "跟踪清单", eyebrow: "Watchlist", tone: "emerald" },
+const SECTION_DEFS: Omit<ResearchDigestSection, "items" | "body">[] = [
+  { id: "mainlines", title: "今日主线", eyebrow: "主线判断", tone: "slate" },
+  { id: "catalysts", title: "机会与催化", eyebrow: "催化验证", tone: "amber" },
+  { id: "risks", title: "分歧与风险", eyebrow: "风险反证", tone: "rose" },
+  { id: "channels", title: "分频道摘要", eyebrow: "信源摘要", tone: "sky" },
+  { id: "watchlist", title: "跟踪清单", eyebrow: "后续跟踪", tone: "emerald" },
 ];
 
 const SECTION_ALIASES: Record<ResearchDigestSection["id"], RegExp[]> = {
@@ -26,6 +26,13 @@ function stripMarkdown(line: string): string {
     .trim();
 }
 
+function normalizeText(raw: string): string {
+  return stripMarkdown(raw)
+    .replace(/\s+/g, " ")
+    .replace(/^[:：;；,，.。]+/, "")
+    .trim();
+}
+
 function sectionIdForHeading(heading: string): ResearchDigestSection["id"] | null {
   const clean = stripMarkdown(heading);
   for (const def of SECTION_DEFS) {
@@ -34,79 +41,110 @@ function sectionIdForHeading(heading: string): ResearchDigestSection["id"] | nul
   return null;
 }
 
-function normalizeItem(raw: string): string {
-  return stripMarkdown(raw)
-    .replace(/\s+/g, " ")
-    .replace(/^[:：;；,，.。]+/, "")
-    .trim();
+function looksLikeStandaloneLead(line: string): boolean {
+  const clean = normalizeText(line);
+  return clean.length > 0
+    && clean.length <= 18
+    && !/[。；;，,：:]/.test(clean);
 }
 
-function pushItem(target: string[], raw: string): void {
-  const item = normalizeItem(raw);
+function pushUnique(target: string[], raw: string): void {
+  const item = normalizeText(raw);
   if (item.length < 4) return;
-  if (target.some((existing) => existing === item)) return;
-  target.push(item);
+  if (!target.includes(item)) target.push(item);
+}
+
+function parseItems(lines: string[], sectionId: ResearchDigestSection["id"]): string[] {
+  const items: string[] = [];
+  let current = "";
+  let currentStartedWithLead = false;
+
+  const flush = () => {
+    pushUnique(items, current);
+    current = "";
+    currentStartedWithLead = false;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const bullet = /^[-*+]\s+/.test(line) || /^\d+[.)、]\s+/.test(line);
+    if (bullet) {
+      flush();
+      current = normalizeText(line);
+      continue;
+    }
+
+    if (!current) {
+      current = normalizeText(line);
+      currentStartedWithLead = looksLikeStandaloneLead(line);
+      continue;
+    }
+
+    if (currentStartedWithLead || sectionId === "catalysts") {
+      current = `${current} ${normalizeText(line)}`;
+      continue;
+    }
+
+    flush();
+    current = normalizeText(line);
+    currentStartedWithLead = looksLikeStandaloneLead(line);
+  }
+  flush();
+
+  return items;
 }
 
 function splitLooseItems(content: string): string[] {
   return content
     .split(/\n+|(?<=。)\s*/)
-    .map(normalizeItem)
+    .map(normalizeText)
     .filter((item) => item.length >= 8);
 }
 
 export function buildResearchDigestSections(content: string): ResearchDigestSection[] {
-  const buckets = new Map<ResearchDigestSection["id"], string[]>(
+  const rawBuckets = new Map<ResearchDigestSection["id"], string[]>(
     SECTION_DEFS.map((def) => [def.id, []]),
   );
   let current: ResearchDigestSection["id"] | null = null;
-  let paragraph: string[] = [];
-
-  const flushParagraph = () => {
-    if (!current || paragraph.length === 0) return;
-    pushItem(buckets.get(current)!, paragraph.join(" "));
-    paragraph = [];
-  };
 
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) {
-      flushParagraph();
+      if (current) rawBuckets.get(current)!.push("");
       continue;
     }
 
     if (/^#{1,6}\s+/.test(line)) {
-      flushParagraph();
       current = sectionIdForHeading(line) ?? current;
       continue;
     }
 
     const inferred = !current ? sectionIdForHeading(line) : null;
     if (inferred && line.length <= 28) {
-      flushParagraph();
       current = inferred;
       continue;
     }
 
-    const bullet = /^[-*+]\s+/.test(line) || /^\d+[.)、]\s+/.test(line);
-    if (bullet) {
-      flushParagraph();
-      pushItem(buckets.get(current ?? "mainlines")!, line);
-      continue;
-    }
-
-    paragraph.push(line);
-  }
-  flushParagraph();
-
-  const totalItems = [...buckets.values()].reduce((sum, items) => sum + items.length, 0);
-  if (totalItems === 0) {
-    const loose = splitLooseItems(content).slice(0, 8);
-    for (const item of loose) pushItem(buckets.get("mainlines")!, item);
+    if (current) rawBuckets.get(current)!.push(line);
   }
 
-  return SECTION_DEFS.map((def) => ({
-    ...def,
-    items: (buckets.get(def.id) ?? []).slice(0, def.id === "channels" ? 8 : 6),
-  }));
+  const totalRawLines = [...rawBuckets.values()].reduce(
+    (sum, lines) => sum + lines.filter((line) => line.trim()).length,
+    0,
+  );
+  if (totalRawLines === 0) {
+    rawBuckets.set("mainlines", splitLooseItems(content).slice(0, 8));
+  }
+
+  return SECTION_DEFS.map((def) => {
+    const lines = rawBuckets.get(def.id) ?? [];
+    const items = parseItems(lines, def.id).slice(0, def.id === "channels" ? 10 : 6);
+    return {
+      ...def,
+      body: lines.join("\n").trim(),
+      items,
+    };
+  });
 }

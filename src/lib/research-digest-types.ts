@@ -5,6 +5,7 @@ export interface ResearchDigestSection {
   title: string;
   eyebrow: string;
   tone: ResearchDigestSectionTone;
+  body?: string;
   items: string[];
 }
 
