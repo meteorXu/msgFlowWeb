@@ -46,7 +46,7 @@ export default function AskPage() {
   }
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-8rem)] w-full max-w-2xl flex-col px-4 py-5">
+    <div className="mx-auto flex h-[calc(100dvh-8rem)] w-full max-w-2xl flex-col px-4 py-5">
       <div className="mb-3 flex items-center gap-2">
         <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-50 text-sky-600">
           <Sparkles className="h-5 w-5" />
@@ -120,7 +120,8 @@ export default function AskPage() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="问问今天盘面、某个板块或个股…"
-          className="flex-1 rounded-full border border-gray-200 bg-white px-4 py-2.5 text-sm text-slate-900 outline-none focus:border-sky-300 focus:ring-2 focus:ring-sky-500/20"
+          /* text-base(16px)防止 iOS 聚焦时自动放大页面;sm+ 回到 14px */
+          className="min-w-0 flex-1 rounded-full border border-gray-200 bg-white px-4 py-2.5 text-base text-slate-900 outline-none focus:border-sky-300 focus:ring-2 focus:ring-sky-500/20 sm:text-sm"
         />
         <button
           type="submit"
