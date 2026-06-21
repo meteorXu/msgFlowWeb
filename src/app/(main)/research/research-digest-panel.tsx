@@ -126,14 +126,49 @@ function MainlineContent({ items }: { items: string[] }) {
   );
 }
 
+function splitCatalystText(text: string): string[] {
+  const coarse = text
+    .replace(/([。；;])\s*/g, "$1\n")
+    .split("\n")
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  const chunks: string[] = [];
+  for (const part of coarse) {
+    if (part.length <= 72) {
+      chunks.push(part);
+      continue;
+    }
+
+    let current = "";
+    for (const piece of part.split(/(?<=[，,、])\s*/).filter(Boolean)) {
+      if (current && `${current}${piece}`.length > 56) {
+        chunks.push(current.trim());
+        current = piece;
+      } else {
+        current += piece;
+      }
+    }
+    if (current.trim()) chunks.push(current.trim());
+  }
+
+  return chunks.length > 0 ? chunks : [text];
+}
+
 function CatalystContent({ items }: { items: string[] }) {
   if (items.length === 0) return <EmptySection />;
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {items.map((item, index) => (
-        <p key={index} className="border-l border-amber-300 pl-3 text-sm leading-7 text-slate-700">
-          {item}
-        </p>
+        <div key={index} className="border-l border-amber-300 pl-3">
+          <div className="space-y-2">
+            {splitCatalystText(item).map((line, lineIndex) => (
+              <p key={lineIndex} className="text-sm leading-7 text-slate-700">
+                {line}
+              </p>
+            ))}
+          </div>
+        </div>
       ))}
     </div>
   );
