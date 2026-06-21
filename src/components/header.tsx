@@ -28,58 +28,63 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
   // compact h-8 / px-2.5 size; PC bumps to h-11 / px-4 + a slightly
   // larger font for visual weight.
   const navBtn =
-    "h-9 px-2.5 text-sm sm:h-10 sm:px-3 sm:text-[0.95rem] lg:h-11 lg:px-5 lg:text-base font-medium rounded-lg transition-colors";
+    "h-9 px-2 text-[13px] sm:h-10 sm:px-3 sm:text-[0.95rem] lg:h-11 lg:px-5 lg:text-base font-medium rounded-lg transition-colors";
 
   return (
     <header className="bg-white/95 backdrop-blur border-b border-gray-200 sticky top-0 z-50">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between items-center h-14 sm:h-16">
-          <Brand href="/home" size="md" />
+        <div className="flex justify-between items-center h-14 sm:h-16 gap-1.5 sm:gap-2">
+          <div className="shrink-0">
+            <Brand href="/home" size="md" />
+          </div>
 
-          <nav className="flex items-center gap-0.5 sm:gap-1">
-            <NavLink
-              href="/home"
-              current={pathname === "/home"}
-              className={navBtn}
-            >
-              首页
-            </NavLink>
-            <NavLink
-              href="/zhibojian"
-              current={pathname?.startsWith("/zhibojian") ?? false}
-              className={navBtn}
-            >
-              消息流
-            </NavLink>
-            <NavLink
-              href="/ai"
-              current={["/ai", "/stock", "/recap", "/themes", "/sentiment", "/digest", "/ask"].some(
-                (p) => pathname?.startsWith(p) ?? false,
-              )}
-              className={navBtn}
-            >
-              AI 工具
-            </NavLink>
-            <NavLink
-              href="/channels"
-              current={pathname === "/channels"}
-              className={navBtn}
-            >
-              <span className="hidden sm:inline">策略信源</span>
-              <span className="sm:hidden">信源</span>
-            </NavLink>
-            {isVip && (
+          <nav className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+            {/* 链接条:窄屏可横向收纳滚动(隐藏滚动条),保证整行永不撑破视口 */}
+            <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar sm:gap-1">
               <NavLink
-                href="/research"
-                current={pathname === "/research"}
+                href="/home"
+                current={pathname === "/home"}
                 className={navBtn}
               >
-                智库
+                首页
               </NavLink>
-            )}
+              <NavLink
+                href="/zhibojian"
+                current={pathname?.startsWith("/zhibojian") ?? false}
+                className={navBtn}
+              >
+                消息流
+              </NavLink>
+              <NavLink
+                href="/ai"
+                current={["/ai", "/stock", "/recap", "/themes", "/sentiment", "/digest", "/ask"].some(
+                  (p) => pathname?.startsWith(p) ?? false,
+                )}
+                className={navBtn}
+              >
+                AI 工具
+              </NavLink>
+              <NavLink
+                href="/channels"
+                current={pathname === "/channels"}
+                className={navBtn}
+              >
+                <span className="hidden sm:inline">策略信源</span>
+                <span className="sm:hidden">信源</span>
+              </NavLink>
+              {isVip && (
+                <NavLink
+                  href="/research"
+                  current={pathname === "/research"}
+                  className={navBtn}
+                >
+                  智库
+                </NavLink>
+              )}
+            </div>
 
-            {/* My Dropdown */}
-            <div className="relative">
+            {/* My Dropdown:固定在右侧、移出滚动条,菜单不会被裁切 */}
+            <div className="relative shrink-0">
               <Button
                 variant="ghost"
                 onClick={() => setOpen(!open)}
@@ -105,7 +110,7 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
                   />
                   <div
                     role="menu"
-                    className="absolute right-0 top-full mt-2 w-60 bg-white rounded-xl shadow-lg border border-gray-100 py-2 z-20 animate-in fade-in slide-in-from-top-1 duration-150"
+                    className="absolute right-0 top-full mt-2 w-60 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-lg border border-gray-100 py-2 z-20 animate-in fade-in slide-in-from-top-1 duration-150"
                   >
                     {/* User info */}
                     <div className="px-4 py-3 border-b border-gray-100">

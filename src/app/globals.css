@@ -259,5 +259,19 @@
   }
   html {
     @apply font-sans;
+    /* 全局水平溢出守卫:用 clip(非 hidden)既消除"左右滑出空白",
+       又不会建立滚动容器、不破坏 sticky 顶栏与纵向滚动。 */
+    overflow-x: clip;
+  }
+}
+
+@layer utilities {
+  /* 隐藏滚动条但保留滚动能力(移动端横向收纳条用)。 */
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 }
