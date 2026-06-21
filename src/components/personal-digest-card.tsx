@@ -21,7 +21,7 @@ export function PersonalDigestCard({
     >
       <div className="bg-sky-50 px-5 py-4">
         <h2 className="text-lg font-bold text-slate-900">📩 你的贴身简报</h2>
-        <p className="mt-0.5 text-xs text-slate-500">{data.date} · 基于你星标的 {data.starredCount} 个频道</p>
+        <p className="mt-0.5 text-xs text-slate-500">{data.date} · 基于你订阅的 {data.subscribedCount} 个频道</p>
       </div>
 
       <div className="px-5 pt-4">

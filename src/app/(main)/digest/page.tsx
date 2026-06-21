@@ -38,13 +38,13 @@ export default function DigestPage() {
     <div className="mx-auto w-full max-w-md px-4 py-6 md:max-w-3xl">
       <div className="mb-4 text-center">
         <h1 className="text-xl font-bold text-slate-900">我的贴身简报</h1>
-        <p className="mt-1 text-sm text-slate-500">AI 只看你星标的频道,汇总当天(00:00 至今)的动态</p>
+        <p className="mt-1 text-sm text-slate-500">AI 汇总你订阅频道当天(00:00 至今)的动态</p>
       </div>
 
       {loading && (
         <div className="flex flex-col items-center justify-center py-20 text-slate-400">
           <Loader2 className="h-8 w-8 animate-spin" />
-          <p className="mt-3 text-sm">AI 正在为你梳理星标频道的动态…</p>
+          <p className="mt-3 text-sm">AI 正在为你梳理订阅频道的动态…</p>
         </div>
       )}
 
@@ -59,10 +59,10 @@ export default function DigestPage() {
             shareFilename={`${data.date}-我的简报.png`}
             canShare={data.found}
           />
-          {data.starredCount === 0 && (
+          {data.subscribedCount === 0 && (
             <div className="mt-4 flex items-center justify-center">
-              <Link href="/zhibojian" className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700">
-                去消息流给频道点星标
+              <Link href="/channels" className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700">
+                去订阅频道
               </Link>
             </div>
           )}
