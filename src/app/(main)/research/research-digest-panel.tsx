@@ -106,13 +106,6 @@ function digestSections(digest: ResearchDigest): ResearchDigestSection[] {
     : buildResearchDigestSections(digest.content);
 }
 
-function splitChannelItem(item: string): { name: string; summary: string } {
-  const clean = item.replace(/\*\*/g, "").trim();
-  const match = clean.match(/^(.{2,24}?)[：:]\s*(.+)$/);
-  if (!match) return { name: "信源", summary: clean };
-  return { name: match[1].trim(), summary: match[2].trim() };
-}
-
 function EmptySection() {
   return <p className="text-sm leading-6 text-slate-400">本窗口暂无明确新增信息，等待后续信源补充验证。</p>;
 }
@@ -146,23 +139,6 @@ function CatalystContent({ items }: { items: string[] }) {
   );
 }
 
-function ChannelContent({ items }: { items: string[] }) {
-  if (items.length === 0) return <EmptySection />;
-  return (
-    <div className="space-y-2.5">
-      {items.map((item, index) => {
-        const channel = splitChannelItem(item);
-        return (
-          <div key={index} className="grid gap-2 rounded-md bg-sky-50/70 px-3 py-2.5 sm:grid-cols-[7rem_1fr]">
-            <div className="min-w-0 text-sm font-semibold text-sky-800">{channel.name}</div>
-            <div className="min-w-0 text-sm leading-6 text-slate-700">{channel.summary}</div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 function PlainListContent({ items, tone }: { items: string[]; tone: ResearchDigestSection["tone"] }) {
   if (items.length === 0) return <EmptySection />;
   const chrome = sectionChrome[tone];
@@ -181,7 +157,6 @@ function PlainListContent({ items, tone }: { items: string[]; tone: ResearchDige
 function SectionContent({ section }: { section: ResearchDigestSection }) {
   if (section.id === "mainlines") return <MainlineContent items={section.items} />;
   if (section.id === "catalysts") return <CatalystContent items={section.items} />;
-  if (section.id === "channels") return <ChannelContent items={section.items} />;
   return <PlainListContent items={section.items} tone={section.tone} />;
 }
 
@@ -223,7 +198,8 @@ export default function ResearchDigestPanel() {
     { revalidateOnFocus: false },
   );
   const digest = hasDigestContent(data?.digest) ? data.digest : null;
-  const sections = digest ? digestSections(digest) : [];
+  // "分频道摘要"改由独立的 ResearchChannelDigestPanel 渐进式渲染,这里过滤掉旧的 channels 段。
+  const sections = digest ? digestSections(digest).filter((s) => s.id !== "channels") : [];
 
   return (
     <Card className="mb-8 overflow-hidden border-slate-200 shadow-sm">

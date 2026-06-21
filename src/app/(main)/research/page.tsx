@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import ResearchDigestPanel from "./research-digest-panel";
+import ResearchChannelDigestPanel from "./research-channel-digest-panel";
 import ResearchStockQuickEntry from "./research-stock-quick-entry";
 import ResearchStockSearch from "./research-stock-search";
 import ResearchSourceTimelinePanel from "./research-source-timeline-panel";
@@ -151,6 +152,7 @@ function ResearchList() {
 
       <div className="space-y-8">
         <ResearchDigestPanel />
+        <ResearchChannelDigestPanel />
         <ResearchStockSearch />
         <section className="rounded-lg border border-slate-200 bg-white p-5">
           <div className="flex items-start gap-3">
