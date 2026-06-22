@@ -16,7 +16,7 @@ const TOOLS = [
   { href: "/recap", icon: ClipboardList, tone: "emerald", name: "盘后复盘", desc: "今天发生了啥、明天看什么,一张看得懂、能分享的复盘卡。" },
   { href: "/themes", icon: Flame, tone: "rose", name: "今日题材", desc: "今天最热的题材,一图讲清楚为什么火、涉及哪些股。" },
   { href: "/sentiment", icon: Gauge, tone: "amber", name: "情绪温度计", desc: "今天市场情绪如何,加上给新手的风险提醒。" },
-  { href: "/digest", icon: Mail, tone: "violet", name: "我的贴身简报", desc: "汇总你订阅频道的当天动态,做成专属简报。" },
+  { href: "/digest", icon: Mail, tone: "violet", name: "我的贴身简报", desc: "汇总你订阅频道过去 15 小时的动态,做成专属简报。" },
   { href: "/ask", icon: MessageCircleQuestion, tone: "sky", name: "问海鲸", desc: "盘面问题随便问,AI 基于一线情报用大白话回答并注明来源。" },
 ];
 

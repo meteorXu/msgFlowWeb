@@ -24,6 +24,8 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
   // Display name: 昵称 → 邮箱前缀 → "用户"
   const emailPrefix = email ? email.split("@")[0] : "";
   const displayName = (name && name.trim()) || emailPrefix || "用户";
+  const avatarSeed = email || emailPrefix || displayName;
+  const avatarGenderSeed = name || emailPrefix || displayName;
 
   // Shared classes for top-level nav buttons. Mobile keeps the
   // compact h-8 / px-2.5 size; PC bumps to h-11 / px-4 + a slightly
@@ -116,7 +118,7 @@ export default function Header({ points, email, name, isVip = false }: HeaderPro
                     {/* User info */}
                     <div className="px-4 py-3 border-b border-gray-100">
                       <div className="flex items-center gap-2.5">
-                        <AnimeAvatar seed={email || displayName} vip={isVip} size="sm" />
+                        <AnimeAvatar seed={avatarSeed} genderSeed={avatarGenderSeed} vip={isVip} size="sm" />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <p className="text-sm font-medium text-gray-900 truncate">

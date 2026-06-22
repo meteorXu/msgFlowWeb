@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
 import { PersonalDigestCard } from "@/components/personal-digest-card";
+import { PERSONAL_DIGEST_WINDOW_HOURS } from "@/lib/personal-digest-constants";
 import type { PersonalDigest, DigestChannelList, ChannelDigest } from "@/lib/personal-digest";
 
 interface Row {
@@ -31,6 +32,7 @@ async function runPool<T>(items: T[], limit: number, worker: (item: T) => Promis
 
 export default function DigestPage() {
   const [date, setDate] = useState("");
+  const [windowLabel, setWindowLabel] = useState(`过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时`);
   const [subscribedCount, setSubscribedCount] = useState<number | null>(null);
   const [disclaimer, setDisclaimer] = useState(FALLBACK_DISCLAIMER);
   const [rows, setRows] = useState<Row[]>([]);
@@ -48,6 +50,7 @@ export default function DigestPage() {
         const list = (await res.json()) as DigestChannelList;
         if (cancelled) return;
         setDate(list.date);
+        setWindowLabel(list.windowLabel || `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时`);
         setSubscribedCount(list.subscribedCount);
         setDisclaimer(list.disclaimer || FALLBACK_DISCLAIMER);
         setRows(list.channels.map((c) => ({ ...c, loading: true })));
@@ -91,11 +94,12 @@ export default function DigestPage() {
 
   const cardData: PersonalDigest = {
     date,
+    windowLabel,
     found: hasContent,
     overall:
       total > 0
-        ? `今天你订阅的频道里有 ${total} 个有新动态,重点见下。`
-        : "今天你订阅的频道动态不多。",
+        ? `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时你订阅的频道里有 ${total} 个有新动态,重点见下。`
+        : `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时你订阅的频道动态不多。`,
     channels: resolved.map((r) => ({ name: r.name, summary: r.summary as string })),
     subscribedCount: subscribedCount ?? 0,
     asOf: new Date().toISOString(),
@@ -106,7 +110,7 @@ export default function DigestPage() {
     <div className="mx-auto w-full max-w-md px-4 py-6 md:max-w-3xl">
       <div className="mb-4 text-center">
         <h1 className="text-xl font-bold text-slate-900">我的贴身简报</h1>
-        <p className="mt-1 text-sm text-slate-500">AI 逐个汇总你订阅频道当天(00:00 至今)的动态</p>
+        <p className="mt-1 text-sm text-slate-500">AI 逐个汇总你订阅频道过去 {PERSONAL_DIGEST_WINDOW_HOURS} 小时的动态</p>
       </div>
 
       {listLoading && (
@@ -134,7 +138,7 @@ export default function DigestPage() {
 
       {!listLoading && !listError && subscribedCount !== 0 && total === 0 && (
         <div className="rounded-xl border border-gray-200 bg-white p-6 text-center text-sm text-slate-500">
-          你订阅的频道今天内容较少,暂无简报。
+          你订阅的频道过去 {PERSONAL_DIGEST_WINDOW_HOURS} 小时内容较少,暂无简报。
         </div>
       )}
 
@@ -169,7 +173,7 @@ export default function DigestPage() {
 
           {allDone && !hasContent ? (
             <div className="rounded-xl border border-gray-200 bg-white p-6 text-center text-sm text-slate-500">
-              你订阅的频道今天动态不多,暂无可总结的内容。
+              你订阅的频道过去 {PERSONAL_DIGEST_WINDOW_HOURS} 小时动态不多,暂无可总结的内容。
             </div>
           ) : allDone ? (
             <ShareableCardView

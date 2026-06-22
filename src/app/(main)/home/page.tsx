@@ -14,6 +14,8 @@ export const dynamic = "force-dynamic";
 export default async function DashboardPage() {
   const { user } = await getCurrentMainUser();
   const displayName = user.name ? `@${user.name}` : `用户 ${user.id.slice(-6)}`;
+  const avatarSeed = user.email || user.id;
+  const avatarGenderSeed = user.name || user.email || user.id;
   const activeChannelCount = user.subscriptions.length === 0
     ? await prisma.channel.count({ where: { isActive: true, isListed: true } })
     : 0;
@@ -27,7 +29,7 @@ export default async function DashboardPage() {
 
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <AnimeAvatar seed={user.email || user.id} size="lg" className="rounded-xl" />
+          <AnimeAvatar seed={avatarSeed} genderSeed={avatarGenderSeed} size="lg" className="rounded-xl" />
           <div>
             <h1 className="text-2xl font-semibold text-gray-900">首页</h1>
             <p className="text-sm text-gray-500">{displayName}</p>

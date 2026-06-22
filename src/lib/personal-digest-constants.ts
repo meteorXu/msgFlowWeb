@@ -1,0 +1,1 @@
+export const PERSONAL_DIGEST_WINDOW_HOURS = 15;

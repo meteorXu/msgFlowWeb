@@ -4,7 +4,7 @@ import { getChannelDigest, isSubscribedToChannel } from "@/lib/personal-digest";
 
 export const dynamic = "force-dynamic";
 
-// GET /api/digest/channel/:channelId — 单频道当天摘要(LLM,按频道缓存跨用户共享)。
+// GET /api/digest/channel/:channelId — 单频道近 15 小时摘要(LLM,按频道缓存跨用户共享)。
 // 鉴权:必须是当前用户的有效订阅频道,避免非订阅者借接口总结任意频道。
 export async function GET(
   _req: NextRequest,
