@@ -300,7 +300,6 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
                         alt=""
                         fill
                         sizes="(max-width: 640px) 22vw, (max-width: 768px) 14vw, 76px"
-                        quality={58}
                         draggable={false}
                         className="object-cover object-center transition-transform duration-200 group-hover:scale-105"
                       />

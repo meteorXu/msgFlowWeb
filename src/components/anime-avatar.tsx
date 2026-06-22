@@ -53,7 +53,6 @@ export function AnimeAvatar({
         alt=""
         fill
         sizes={imageSizes[size]}
-        quality={72}
         draggable={false}
         className="scale-[1.03] select-none object-cover object-center"
       />
