@@ -29,7 +29,13 @@ export default async function DashboardPage() {
 
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <AnimeAvatar seed={avatarSeed} genderSeed={avatarGenderSeed} size="lg" className="rounded-xl" />
+          <AnimeAvatar
+            seed={avatarSeed}
+            genderSeed={avatarGenderSeed}
+            lookupKeys={[user.id, user.email, user.name]}
+            size="lg"
+            className="rounded-xl"
+          />
           <div>
             <h1 className="text-2xl font-semibold text-gray-900">首页</h1>
             <p className="text-sm text-gray-500">{displayName}</p>

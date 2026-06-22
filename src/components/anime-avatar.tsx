@@ -6,6 +6,7 @@ type AnimeAvatarSize = "sm" | "md" | "lg";
 interface AnimeAvatarProps {
   seed?: string | null;
   genderSeed?: string | null;
+  lookupKeys?: Array<string | null | undefined>;
   vip?: boolean;
   size?: AnimeAvatarSize;
   className?: string;
@@ -17,8 +18,15 @@ const sizeClass: Record<AnimeAvatarSize, string> = {
   lg: "h-12 w-12",
 };
 
-export function AnimeAvatar({ seed = "msgflow", genderSeed, vip = false, size = "md", className }: AnimeAvatarProps) {
-  const src = getUserAvatarSrc(seed, genderSeed);
+export function AnimeAvatar({
+  seed = "msgflow",
+  genderSeed,
+  lookupKeys = [],
+  vip = false,
+  size = "md",
+  className,
+}: AnimeAvatarProps) {
+  const src = getUserAvatarSrc(seed, genderSeed, lookupKeys);
 
   return (
     <span
