@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { signOut } from "next-auth/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -239,21 +240,22 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
       </div>
 
       {avatarPickerOpen && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center px-4 py-6">
+        <div className="fixed left-0 top-0 z-[999] h-dvh w-screen overflow-y-auto overscroll-contain px-3 py-3 sm:px-6 sm:py-8">
           <button
             type="button"
-            className="absolute inset-0 bg-slate-950/62 backdrop-blur-sm"
+            className="fixed inset-0 bg-slate-950/66 backdrop-blur-sm"
             onClick={() => setAvatarPickerOpen(false)}
             aria-label="关闭头像选择"
           />
+          <div className="relative grid min-h-full place-items-center">
           <div
             role="dialog"
             aria-modal="true"
             aria-label="选择头像"
-            className="relative w-full max-w-2xl overflow-hidden rounded-xl border border-white/15 bg-slate-950 text-white shadow-2xl"
+            className="relative flex h-[calc(100dvh-1.5rem)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-950 text-white shadow-2xl sm:h-auto sm:max-h-[min(760px,calc(100dvh-4rem))]"
           >
-            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-              <div className="flex items-center gap-3">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3">
+              <div className="flex min-w-0 items-center gap-3">
                 <AnimeAvatar
                   seed={avatarSeed}
                   genderSeed={avatarGenderSeed}
@@ -262,9 +264,9 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
                   vip={isVip}
                   size="md"
                 />
-                <div>
+                <div className="min-w-0">
                   <h2 className="text-sm font-semibold">选择头像</h2>
-                  <p className="text-xs text-slate-400">{displayName}</p>
+                  <p className="truncate text-xs text-slate-400">{displayName}</p>
                 </div>
               </div>
               <button
@@ -277,8 +279,8 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
               </button>
             </div>
 
-            <div className="max-h-[62vh] overflow-y-auto p-4">
-              <div className="grid grid-cols-4 gap-3 sm:grid-cols-5 md:grid-cols-8">
+            <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+              <div className="grid grid-cols-4 gap-2.5 sm:grid-cols-6 sm:gap-3 md:grid-cols-8">
                 {USER_AVATAR_ASSETS.map((asset) => {
                   const active = currentAvatarSrc === asset;
                   const saving = savingAvatar === asset;
@@ -293,11 +295,14 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
                       onClick={() => chooseAvatar(asset)}
                       aria-label="选择该头像"
                     >
-                      <img
+                      <Image
                         src={asset}
                         alt=""
+                        fill
+                        sizes="(max-width: 640px) 22vw, (max-width: 768px) 14vw, 76px"
+                        quality={58}
                         draggable={false}
-                        className="h-full w-full object-cover object-center transition-transform duration-200 group-hover:scale-105"
+                        className="object-cover object-center transition-transform duration-200 group-hover:scale-105"
                       />
                       <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_28%_18%,rgba(255,255,255,0.36),transparent_24%)] mix-blend-screen" />
                       {(active || saving) && (
@@ -315,6 +320,7 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
                 </p>
               )}
             </div>
+          </div>
           </div>
         </div>
       )}

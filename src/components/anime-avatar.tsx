@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { getUserAvatarSrc } from "@/lib/avatar-assets";
 import { cn } from "@/lib/utils";
 
@@ -17,6 +18,12 @@ const sizeClass: Record<AnimeAvatarSize, string> = {
   sm: "h-9 w-9",
   md: "h-10 w-10",
   lg: "h-12 w-12",
+};
+
+const imageSizes: Record<AnimeAvatarSize, string> = {
+  sm: "36px",
+  md: "40px",
+  lg: "48px",
 };
 
 export function AnimeAvatar({
@@ -41,11 +48,14 @@ export function AnimeAvatar({
       )}
       aria-hidden="true"
     >
-      <img
+      <Image
         src={src}
         alt=""
+        fill
+        sizes={imageSizes[size]}
+        quality={72}
         draggable={false}
-        className="h-full w-full scale-[1.03] select-none object-cover object-center"
+        className="scale-[1.03] select-none object-cover object-center"
       />
       <span className="pointer-events-none absolute inset-0 rounded-[inherit] bg-[radial-gradient(circle_at_28%_18%,rgba(255,255,255,0.48),transparent_24%),linear-gradient(135deg,rgba(34,211,238,0.18),transparent_42%,rgba(244,114,182,0.16))] mix-blend-screen" />
       {vip && (
