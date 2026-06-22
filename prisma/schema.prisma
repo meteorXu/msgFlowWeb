@@ -12,6 +12,7 @@ model User {
   email                   String          @unique
   passwordHash            String?
   name                    String?
+  avatarPath              String?
   points                  Int             @default(50)
   createdAt               DateTime        @default(now())
   inviteCode              String          @unique

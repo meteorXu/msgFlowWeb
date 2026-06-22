@@ -33,6 +33,7 @@ export default async function DashboardPage() {
             seed={avatarSeed}
             genderSeed={avatarGenderSeed}
             lookupKeys={[user.id, user.email, user.name]}
+            avatarPath={user.avatarPath}
             size="lg"
             className="rounded-xl"
           />

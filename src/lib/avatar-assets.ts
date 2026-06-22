@@ -71,6 +71,10 @@ function normalizeSeed(seed?: string | null): string {
   return (seed || "msgflow").trim().toLowerCase() || "msgflow";
 }
 
+export function isUserAvatarAsset(value: unknown): value is UserAvatarAsset {
+  return typeof value === "string" && USER_AVATAR_ASSETS.includes(value as UserAvatarAsset);
+}
+
 function findAvatarOverride(keys: Array<string | null | undefined>): UserAvatarAsset | null {
   for (const key of keys) {
     const avatar = USER_AVATAR_OVERRIDES[normalizeSeed(key)];
@@ -85,7 +89,12 @@ export function getUserAvatarSrc(
   seed?: string | null,
   genderSeed?: string | null,
   lookupKeys: Array<string | null | undefined> = [],
+  avatarPath?: string | null,
 ): string {
+  if (isUserAvatarAsset(avatarPath)) {
+    return avatarPath;
+  }
+
   const override = findAvatarOverride([...lookupKeys, seed, genderSeed]);
   if (override) {
     return override;

@@ -2,12 +2,13 @@
 
 import { signOut } from "next-auth/react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { LogOut, ChevronDown, Gift, Zap, ShieldCheck, ReceiptText } from "lucide-react";
+import { Check, ChevronDown, Gift, Loader2, LogOut, Palette, ReceiptText, ShieldCheck, X, Zap } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { AnimeAvatar } from "@/components/anime-avatar";
+import { getUserAvatarSrc, USER_AVATAR_ASSETS } from "@/lib/avatar-assets";
 import { cn } from "@/lib/utils";
 
 interface HeaderProps {
@@ -15,18 +16,56 @@ interface HeaderProps {
   userId?: string;
   email?: string;
   name?: string | null;
+  avatarPath?: string | null;
   isVip?: boolean;
 }
 
-export default function Header({ points, userId, email, name, isVip = false }: HeaderProps) {
+export default function Header({ points, userId, email, name, avatarPath, isVip = false }: HeaderProps) {
   const [open, setOpen] = useState(false);
+  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const [selectedAvatar, setSelectedAvatar] = useState<string | null>(avatarPath ?? null);
+  const [savingAvatar, setSavingAvatar] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const pathname = usePathname();
+  const router = useRouter();
 
   // Display name: 昵称 → 邮箱前缀 → "用户"
   const emailPrefix = email ? email.split("@")[0] : "";
   const displayName = (name && name.trim()) || emailPrefix || "用户";
   const avatarSeed = userId || email || emailPrefix || displayName;
   const avatarGenderSeed = name || emailPrefix || displayName;
+  const avatarLookupKeys = [userId, email, name];
+  const currentAvatarSrc = getUserAvatarSrc(avatarSeed, avatarGenderSeed, avatarLookupKeys, selectedAvatar);
+
+  useEffect(() => {
+    setSelectedAvatar(avatarPath ?? null);
+  }, [avatarPath]);
+
+  async function chooseAvatar(nextAvatar: string) {
+    if (savingAvatar) return;
+    setSavingAvatar(nextAvatar);
+    setAvatarError(null);
+
+    try {
+      const response = await fetch("/api/user/avatar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ avatarPath: nextAvatar }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data?.error || "保存失败");
+      }
+
+      setSelectedAvatar(data.avatarPath || nextAvatar);
+      setAvatarPickerOpen(false);
+      router.refresh();
+    } catch (error) {
+      setAvatarError(error instanceof Error ? error.message : "保存失败");
+    } finally {
+      setSavingAvatar(null);
+    }
+  }
 
   // Shared classes for top-level nav buttons. Mobile keeps the
   // compact h-8 / px-2.5 size; PC bumps to h-11 / px-4 + a slightly
@@ -119,13 +158,24 @@ export default function Header({ points, userId, email, name, isVip = false }: H
                     {/* User info */}
                     <div className="px-4 py-3 border-b border-gray-100">
                       <div className="flex items-center gap-2.5">
-                        <AnimeAvatar
-                          seed={avatarSeed}
-                          genderSeed={avatarGenderSeed}
-                          lookupKeys={[userId, email, name]}
-                          vip={isVip}
-                          size="sm"
-                        />
+                        <button
+                          type="button"
+                          className="group relative shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2"
+                          onClick={() => setAvatarPickerOpen(true)}
+                          aria-label="更换头像"
+                        >
+                          <AnimeAvatar
+                            seed={avatarSeed}
+                            genderSeed={avatarGenderSeed}
+                            lookupKeys={avatarLookupKeys}
+                            avatarPath={selectedAvatar}
+                            vip={isVip}
+                            size="sm"
+                          />
+                          <span className="absolute -bottom-0.5 -right-0.5 grid h-4 w-4 place-items-center rounded-full border border-white bg-slate-950 text-cyan-200 shadow-sm transition-transform group-hover:scale-110">
+                            <Palette className="h-2.5 w-2.5" />
+                          </span>
+                        </button>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <p className="text-sm font-medium text-gray-900 truncate">
@@ -187,6 +237,87 @@ export default function Header({ points, userId, email, name, isVip = false }: H
           </nav>
         </div>
       </div>
+
+      {avatarPickerOpen && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center px-4 py-6">
+          <button
+            type="button"
+            className="absolute inset-0 bg-slate-950/62 backdrop-blur-sm"
+            onClick={() => setAvatarPickerOpen(false)}
+            aria-label="关闭头像选择"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="选择头像"
+            className="relative w-full max-w-2xl overflow-hidden rounded-xl border border-white/15 bg-slate-950 text-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+              <div className="flex items-center gap-3">
+                <AnimeAvatar
+                  seed={avatarSeed}
+                  genderSeed={avatarGenderSeed}
+                  lookupKeys={avatarLookupKeys}
+                  avatarPath={selectedAvatar}
+                  vip={isVip}
+                  size="md"
+                />
+                <div>
+                  <h2 className="text-sm font-semibold">选择头像</h2>
+                  <p className="text-xs text-slate-400">{displayName}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="grid h-8 w-8 place-items-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                onClick={() => setAvatarPickerOpen(false)}
+                aria-label="关闭"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="max-h-[62vh] overflow-y-auto p-4">
+              <div className="grid grid-cols-4 gap-3 sm:grid-cols-5 md:grid-cols-8">
+                {USER_AVATAR_ASSETS.map((asset) => {
+                  const active = currentAvatarSrc === asset;
+                  const saving = savingAvatar === asset;
+                  return (
+                    <button
+                      key={asset}
+                      type="button"
+                      className={cn(
+                        "group relative aspect-square overflow-hidden rounded-lg bg-slate-900 ring-1 ring-white/10 transition-all hover:-translate-y-0.5 hover:ring-cyan-300/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300",
+                        active && "ring-2 ring-cyan-300 shadow-[0_0_24px_rgba(34,211,238,0.35)]",
+                      )}
+                      onClick={() => chooseAvatar(asset)}
+                      aria-label="选择该头像"
+                    >
+                      <img
+                        src={asset}
+                        alt=""
+                        draggable={false}
+                        className="h-full w-full object-cover object-center transition-transform duration-200 group-hover:scale-105"
+                      />
+                      <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_28%_18%,rgba(255,255,255,0.36),transparent_24%)] mix-blend-screen" />
+                      {(active || saving) && (
+                        <span className="absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-cyan-300 text-slate-950 shadow-lg">
+                          {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              {avatarError && (
+                <p className="mt-3 rounded-md border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-100">
+                  {avatarError}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

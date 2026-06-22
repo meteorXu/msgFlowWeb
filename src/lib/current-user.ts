@@ -23,6 +23,7 @@ export const getCurrentMainUser = cache(async () => {
       id: true,
       email: true,
       name: true,
+      avatarPath: true,
       points: true,
       isActive: true,
       subscriptions: {

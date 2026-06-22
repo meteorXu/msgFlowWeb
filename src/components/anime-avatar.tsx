@@ -7,6 +7,7 @@ interface AnimeAvatarProps {
   seed?: string | null;
   genderSeed?: string | null;
   lookupKeys?: Array<string | null | undefined>;
+  avatarPath?: string | null;
   vip?: boolean;
   size?: AnimeAvatarSize;
   className?: string;
@@ -22,11 +23,12 @@ export function AnimeAvatar({
   seed = "msgflow",
   genderSeed,
   lookupKeys = [],
+  avatarPath,
   vip = false,
   size = "md",
   className,
 }: AnimeAvatarProps) {
-  const src = getUserAvatarSrc(seed, genderSeed, lookupKeys);
+  const src = getUserAvatarSrc(seed, genderSeed, lookupKeys, avatarPath);
 
   return (
     <span
