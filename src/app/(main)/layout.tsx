@@ -16,6 +16,7 @@ export default async function MainLayout({
       <WatermarkOverlay userLabel={user.name ?? session.user.name ?? session.user.id} userId={session.user.id} />
       <Header
         points={user.points}
+        userId={user.id}
         email={user.email}
         name={user.name ?? null}
         isVip={session.user.isVip === true}

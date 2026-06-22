@@ -12,19 +12,20 @@ import { cn } from "@/lib/utils";
 
 interface HeaderProps {
   points: number;
+  userId?: string;
   email?: string;
   name?: string | null;
   isVip?: boolean;
 }
 
-export default function Header({ points, email, name, isVip = false }: HeaderProps) {
+export default function Header({ points, userId, email, name, isVip = false }: HeaderProps) {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
 
   // Display name: 昵称 → 邮箱前缀 → "用户"
   const emailPrefix = email ? email.split("@")[0] : "";
   const displayName = (name && name.trim()) || emailPrefix || "用户";
-  const avatarSeed = email || emailPrefix || displayName;
+  const avatarSeed = userId || email || emailPrefix || displayName;
   const avatarGenderSeed = name || emailPrefix || displayName;
 
   // Shared classes for top-level nav buttons. Mobile keeps the
