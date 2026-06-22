@@ -12,19 +12,19 @@ interface AnimeAvatarProps {
 }
 
 interface AvatarPalette {
-  bgA: string;
-  bgB: string;
-  halo: string;
+  void: string;
+  nebulaA: string;
+  nebulaB: string;
+  neon: string;
+  neon2: string;
   hairA: string;
   hairB: string;
-  hairGlow: string;
-  eye: string;
-  skin: string;
-  blush: string;
+  hairHot: string;
+  faceA: string;
+  faceB: string;
+  iris: string;
   suitA: string;
   suitB: string;
-  accent: string;
-  accent2: string;
 }
 
 const FEMALE_USERS = new Set(["qzbest", "misan1993", "susan", "js11"]);
@@ -37,112 +37,112 @@ const sizeClass: Record<AnimeAvatarSize, string> = {
 
 const femalePalettes: AvatarPalette[] = [
   {
-    bgA: "#fff1f8",
-    bgB: "#dbeafe",
-    halo: "#f0abfc",
-    hairA: "#1e1b4b",
-    hairB: "#8b5cf6",
-    hairGlow: "#f0abfc",
-    eye: "#06b6d4",
-    skin: "#ffe2cf",
-    blush: "#fb7185",
-    suitA: "#312e81",
-    suitB: "#0f172a",
-    accent: "#22d3ee",
-    accent2: "#f472b6",
+    void: "#090014",
+    nebulaA: "#ff4fd8",
+    nebulaB: "#38bdf8",
+    neon: "#22d3ee",
+    neon2: "#f472b6",
+    hairA: "#f0abfc",
+    hairB: "#7c3aed",
+    hairHot: "#ffffff",
+    faceA: "#ffe3f4",
+    faceB: "#f8b4d9",
+    iris: "#67e8f9",
+    suitA: "#28104d",
+    suitB: "#030712",
   },
   {
-    bgA: "#fdf2f8",
-    bgB: "#cffafe",
-    halo: "#67e8f9",
-    hairA: "#3b0764",
+    void: "#020617",
+    nebulaA: "#a3e635",
+    nebulaB: "#e879f9",
+    neon: "#facc15",
+    neon2: "#2dd4bf",
+    hairA: "#fef08a",
     hairB: "#ec4899",
-    hairGlow: "#f9a8d4",
-    eye: "#a3e635",
-    skin: "#ffdec7",
-    blush: "#f97316",
-    suitA: "#581c87",
+    hairHot: "#cffafe",
+    faceA: "#ffe9d6",
+    faceB: "#f9a8d4",
+    iris: "#a3e635",
+    suitA: "#3b0764",
     suitB: "#111827",
-    accent: "#facc15",
-    accent2: "#38bdf8",
   },
   {
-    bgA: "#ecfeff",
-    bgB: "#f5d0fe",
-    halo: "#60a5fa",
-    hairA: "#083344",
-    hairB: "#0ea5e9",
-    hairGlow: "#7dd3fc",
-    eye: "#c084fc",
-    skin: "#ffe4d6",
-    blush: "#fb7185",
-    suitA: "#164e63",
-    suitB: "#020617",
-    accent: "#e879f9",
-    accent2: "#2dd4bf",
+    void: "#06111f",
+    nebulaA: "#06b6d4",
+    nebulaB: "#c084fc",
+    neon: "#60a5fa",
+    neon2: "#fb7185",
+    hairA: "#7dd3fc",
+    hairB: "#0f172a",
+    hairHot: "#f0abfc",
+    faceA: "#e0f2fe",
+    faceB: "#fbcfe8",
+    iris: "#c084fc",
+    suitA: "#0f172a",
+    suitB: "#164e63",
   },
 ];
 
 const malePalettes: AvatarPalette[] = [
   {
-    bgA: "#e0f2fe",
-    bgB: "#dcfce7",
-    halo: "#22d3ee",
-    hairA: "#020617",
-    hairB: "#0f766e",
-    hairGlow: "#5eead4",
-    eye: "#38bdf8",
-    skin: "#f6d6bd",
-    blush: "#fb923c",
-    suitA: "#0f172a",
+    void: "#020617",
+    nebulaA: "#22d3ee",
+    nebulaB: "#4f46e5",
+    neon: "#38bdf8",
+    neon2: "#22c55e",
+    hairA: "#dbeafe",
+    hairB: "#0f172a",
+    hairHot: "#67e8f9",
+    faceA: "#dbeafe",
+    faceB: "#94a3b8",
+    iris: "#38bdf8",
+    suitA: "#020617",
     suitB: "#0c4a6e",
-    accent: "#22c55e",
-    accent2: "#38bdf8",
   },
   {
-    bgA: "#eef2ff",
-    bgB: "#fef3c7",
-    halo: "#818cf8",
-    hairA: "#111827",
-    hairB: "#4f46e5",
-    hairGlow: "#a5b4fc",
-    eye: "#f59e0b",
-    skin: "#f3c9aa",
-    blush: "#f87171",
-    suitA: "#1e1b4b",
-    suitB: "#111827",
-    accent: "#f97316",
-    accent2: "#60a5fa",
+    void: "#0f0718",
+    nebulaA: "#f97316",
+    nebulaB: "#818cf8",
+    neon: "#f59e0b",
+    neon2: "#60a5fa",
+    hairA: "#fde68a",
+    hairB: "#1f2937",
+    hairHot: "#ffffff",
+    faceA: "#f1d0b7",
+    faceB: "#9ca3af",
+    iris: "#f59e0b",
+    suitA: "#111827",
+    suitB: "#312e81",
   },
   {
-    bgA: "#f0fdf4",
-    bgB: "#cffafe",
-    halo: "#34d399",
-    hairA: "#022c22",
-    hairB: "#15803d",
-    hairGlow: "#86efac",
-    eye: "#0ea5e9",
-    skin: "#f8d7bd",
-    blush: "#fb7185",
-    suitA: "#052e16",
-    suitB: "#082f49",
-    accent: "#14b8a6",
-    accent2: "#a3e635",
+    void: "#001512",
+    nebulaA: "#34d399",
+    nebulaB: "#06b6d4",
+    neon: "#2dd4bf",
+    neon2: "#a3e635",
+    hairA: "#bbf7d0",
+    hairB: "#022c22",
+    hairHot: "#ccfbf1",
+    faceA: "#d1fae5",
+    faceB: "#64748b",
+    iris: "#34d399",
+    suitA: "#031b18",
+    suitB: "#064e3b",
   },
   {
-    bgA: "#f8fafc",
-    bgB: "#dbeafe",
-    halo: "#94a3b8",
-    hairA: "#172554",
-    hairB: "#334155",
-    hairGlow: "#93c5fd",
-    eye: "#2563eb",
-    skin: "#f1c7ac",
-    blush: "#fb923c",
-    suitA: "#0f172a",
-    suitB: "#1e3a8a",
-    accent: "#eab308",
-    accent2: "#22d3ee",
+    void: "#09090b",
+    nebulaA: "#ef4444",
+    nebulaB: "#38bdf8",
+    neon: "#ef4444",
+    neon2: "#22d3ee",
+    hairA: "#cbd5e1",
+    hairB: "#111827",
+    hairHot: "#fca5a5",
+    faceA: "#e5e7eb",
+    faceB: "#94a3b8",
+    iris: "#ef4444",
+    suitA: "#111827",
+    suitB: "#450a0a",
   },
 ];
 
@@ -162,8 +162,7 @@ function normalizeIdentity(seed: string): string {
 }
 
 function genderForSeed(seed: string): AvatarGender {
-  const identity = normalizeIdentity(seed);
-  return FEMALE_USERS.has(identity) ? "female" : "male";
+  return FEMALE_USERS.has(normalizeIdentity(seed)) ? "female" : "male";
 }
 
 function pickPalette(gender: AvatarGender, hash: number): AvatarPalette {
@@ -177,16 +176,16 @@ export function AnimeAvatar({ seed = "msgflow", genderSeed, vip = false, size = 
   const gender = genderForSeed(genderSeed || identity);
   const palette = pickPalette(gender, hash);
   const id = `anime-avatar-${hash.toString(36)}`;
-  const hairFlip = hash % 2 === 0;
-  const visor = hash % 3 === 0;
-  const starSide = hash % 2 === 0 ? 73 : 23;
+  const flip = hash % 2 === 0;
+  const faceTilt = flip ? 1 : -1;
+  const accessory = hash % 3;
 
   return (
     <span
       className={cn(
-        "relative inline-flex shrink-0 overflow-hidden rounded-full bg-slate-950 shadow-[0_8px_24px_rgba(15,23,42,0.20)] ring-1 ring-white/80",
-        "after:absolute after:inset-0 after:rounded-full after:ring-1 after:ring-inset after:ring-black/10",
-        vip && "ring-2 ring-emerald-300 shadow-[0_0_0_1px_rgba(16,185,129,0.45),0_10px_28px_rgba(16,185,129,0.28)]",
+        "relative inline-flex shrink-0 overflow-hidden rounded-full bg-black shadow-[0_10px_28px_rgba(2,6,23,0.32)] ring-1 ring-white/80",
+        "after:absolute after:inset-0 after:rounded-full after:ring-1 after:ring-inset after:ring-cyan-200/35",
+        vip && "ring-2 ring-emerald-300 shadow-[0_0_0_1px_rgba(16,185,129,0.55),0_0_28px_rgba(45,212,191,0.36)]",
         sizeClass[size],
         className,
       )}
@@ -194,26 +193,31 @@ export function AnimeAvatar({ seed = "msgflow", genderSeed, vip = false, size = 
     >
       <svg viewBox="0 0 128 128" className="h-full w-full">
         <defs>
-          <radialGradient id={`${id}-bg`} cx="36" cy="24" r="110" gradientUnits="userSpaceOnUse">
-            <stop stopColor={palette.bgA} />
-            <stop offset="0.48" stopColor={palette.bgB} />
-            <stop offset="1" stopColor="#020617" />
+          <radialGradient id={`${id}-bg`} cx="36" cy="20" r="102" gradientUnits="userSpaceOnUse">
+            <stop stopColor={palette.nebulaA} />
+            <stop offset="0.32" stopColor={palette.nebulaB} />
+            <stop offset="0.72" stopColor={palette.void} />
+            <stop offset="1" stopColor="#000000" />
           </radialGradient>
-          <linearGradient id={`${id}-hair`} x1="26" y1="12" x2="98" y2="90" gradientUnits="userSpaceOnUse">
-            <stop stopColor={palette.hairGlow} />
-            <stop offset="0.26" stopColor={palette.hairB} />
-            <stop offset="1" stopColor={palette.hairA} />
+          <linearGradient id={`${id}-hair`} x1="24" y1="18" x2="100" y2="96" gradientUnits="userSpaceOnUse">
+            <stop stopColor={palette.hairHot} />
+            <stop offset="0.25" stopColor={palette.hairA} />
+            <stop offset="1" stopColor={palette.hairB} />
           </linearGradient>
-          <linearGradient id={`${id}-suit`} x1="34" y1="84" x2="94" y2="124" gradientUnits="userSpaceOnUse">
+          <linearGradient id={`${id}-face`} x1="41" y1="34" x2="84" y2="88" gradientUnits="userSpaceOnUse">
+            <stop stopColor={palette.faceA} />
+            <stop offset="1" stopColor={palette.faceB} />
+          </linearGradient>
+          <linearGradient id={`${id}-suit`} x1="28" y1="83" x2="100" y2="127" gradientUnits="userSpaceOnUse">
             <stop stopColor={palette.suitA} />
             <stop offset="1" stopColor={palette.suitB} />
           </linearGradient>
-          <linearGradient id={`${id}-glass`} x1="30" y1="53" x2="98" y2="63" gradientUnits="userSpaceOnUse">
-            <stop stopColor={palette.accent} stopOpacity="0.92" />
-            <stop offset="1" stopColor={palette.accent2} stopOpacity="0.7" />
+          <linearGradient id={`${id}-neon`} x1="23" y1="37" x2="105" y2="92" gradientUnits="userSpaceOnUse">
+            <stop stopColor={palette.neon} />
+            <stop offset="1" stopColor={palette.neon2} />
           </linearGradient>
-          <filter id={`${id}-glow`} x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="2.2" result="blur" />
+          <filter id={`${id}-glow`} x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="2.8" result="blur" />
             <feMerge>
               <feMergeNode in="blur" />
               <feMergeNode in="SourceGraphic" />
@@ -226,72 +230,89 @@ export function AnimeAvatar({ seed = "msgflow", genderSeed, vip = false, size = 
 
         <g clipPath={`url(#${id}-clip)`}>
           <rect width="128" height="128" fill={`url(#${id}-bg)`} />
-          <circle cx="64" cy="54" r="47" fill="none" stroke={palette.halo} strokeWidth="1.5" opacity="0.52" />
-          <circle cx="64" cy="54" r="37" fill="none" stroke="#ffffff" strokeWidth="0.8" opacity="0.42" />
-          <path d="M7 36h24M97 28h20M13 96h18M96 100h24" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" opacity="0.5" />
-          <path d="M15 55l12-7 8 7-12 7-8-7ZM92 44l9-5 6 5-9 5-6-5Z" fill={palette.accent} opacity="0.2" />
-          <circle cx={starSide} cy="19" r="3.5" fill={palette.accent2} filter={`url(#${id}-glow)`} />
-          <circle cx={starSide + (hairFlip ? 12 : -12)} cy="28" r="1.7" fill="#ffffff" opacity="0.8" />
-
-          <path d="M29 113c4-20 18-31 35-31s31 11 35 31v15H29v-15Z" fill={`url(#${id}-suit)`} />
-          <path d="M43 94l12 19 9-16 9 16 12-19c-13-7-29-7-42 0Z" fill="#ffffff" opacity="0.9" />
-          <path d="M46 100l9 15 9-18 9 18 9-15" fill="none" stroke={palette.accent} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M29 121h70" stroke={palette.accent2} strokeWidth="2" opacity="0.9" />
-
-          <ellipse cx="64" cy="61" rx="31" ry="35" fill={palette.skin} />
-          <path d="M36 61c-5-2-7 3-6 8 1 7 7 9 10 5M92 61c5-2 7 3 6 8-1 7-7 9-10 5" fill={palette.skin} />
+          <path d="M8 36h29M91 25h27M11 96h24M96 102h25" stroke="#fff" strokeWidth="1.4" strokeLinecap="round" opacity="0.34" />
+          <path d="M16 20l22 16-22 16M112 75 92 88l20 13" fill="none" stroke={`url(#${id}-neon)`} strokeWidth="2" opacity="0.34" />
+          <circle cx="64" cy="58" r="47" fill="none" stroke={palette.neon} strokeWidth="1.2" opacity="0.44" />
+          <circle cx="64" cy="58" r="33" fill="none" stroke="#ffffff" strokeWidth="0.8" strokeDasharray="4 7" opacity="0.5" />
+          <path d="M39 17h50l7 9-8 7H40l-8-7 7-9Z" fill="#020617" opacity="0.58" />
+          <path d="M45 25h38" stroke={`url(#${id}-neon)`} strokeWidth="2.4" strokeLinecap="round" filter={`url(#${id}-glow)`} />
 
           {gender === "female" ? (
             <>
-              <path
-                d="M23 59c-1-27 16-47 42-48 24-1 42 15 43 43-6-10-14-17-25-21-13-5-29-4-45 4-6 3-11 10-15 22Z"
-                fill={`url(#${id}-hair)`}
-              />
-              <path
-                d={hairFlip
-                  ? "M27 67c5-21 17-36 39-44 15-5 31-2 40 7-12-2-22 1-32 7-11 7-25 14-47 30Z"
-                  : "M101 67C96 46 84 31 62 23c-15-5-31-2-40 7 12-2 22 1 32 7 11 7 25 14 47 30Z"}
-                fill={`url(#${id}-hair)`}
-              />
-              <path d="M31 66c-2 19 0 34 8 48-17-10-25-31-17-54l9 6ZM97 66c2 19 0 34-8 48 17-10 25-31 17-54l-9 6Z" fill={palette.hairA} />
-              <path d="M39 35c13-11 31-16 50-8" fill="none" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" opacity="0.22" />
+              <path d="M25 53c-13 7-17 25-8 39 9 13 25 11 32-4 4-13-7-31-24-35Z" fill={`url(#${id}-hair)`} opacity="0.92" />
+              <path d="M103 53c13 7 17 25 8 39-9 13-25 11-32-4-4-13 7-31 24-35Z" fill={`url(#${id}-hair)`} opacity="0.92" />
+              <path d="M21 62c-10 21-2 43 15 54-8-17-5-35 9-52l-24-2ZM107 62c10 21 2 43-15 54 8-17 5-35-9-52l24-2Z" fill={palette.hairB} opacity="0.95" />
+              <path d="M31 50c8-26 23-39 45-38 21 1 35 15 38 39-12-10-27-17-44-17-17 0-30 5-39 16Z" fill={`url(#${id}-hair)`} />
+              <path d="M38 53c7-19 22-29 46-28 12 1 22 5 30 12-16-1-30 3-42 11-9 6-20 8-34 5Z" fill={`url(#${id}-hair)`} />
+              <path d="M33 50c-4 2-8 9-10 16 8-4 15-9 20-17l-10 1ZM95 50c4 2 8 9 10 16-8-4-15-9-20-17l10 1Z" fill={palette.hairHot} opacity="0.85" />
+              <circle cx="31" cy="52" r="6" fill={`url(#${id}-neon)`} filter={`url(#${id}-glow)`} />
+              <circle cx="97" cy="52" r="6" fill={`url(#${id}-neon)`} filter={`url(#${id}-glow)`} />
             </>
           ) : (
             <>
+              <path d="M26 56c3-28 20-45 43-45 22 0 36 14 39 40-12-11-26-17-43-17-16 0-29 7-39 22Z" fill={`url(#${id}-hair)`} />
               <path
-                d="M27 55c1-26 17-43 39-43 22 0 36 16 38 43-9-11-20-17-35-18-17-1-30 5-42 18Z"
+                d={flip
+                  ? "M29 59c13-27 31-40 58-38 10 1 18 5 24 12-17-4-30 0-42 10-10 8-23 13-40 16Z"
+                  : "M99 59C86 32 68 19 41 21c-10 1-18 5-24 12 17-4 30 0 42 10 10 8 23 13 40 16Z"}
                 fill={`url(#${id}-hair)`}
               />
-              <path
-                d={hairFlip
-                  ? "M28 57c10-24 27-36 52-35 10 1 18 5 24 12-12-4-24-3-35 2-12 5-24 12-41 21Z"
-                  : "M100 57C90 33 73 21 48 22c-10 1-18 5-24 12 12-4 24-3 35 2 12 5 24 12 41 21Z"}
-                fill={`url(#${id}-hair)`}
-              />
-              <path d="M38 29c12-8 27-10 43-5" fill="none" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" opacity="0.18" />
+              <path d="M35 34c15-12 35-15 57-7" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" opacity="0.2" />
+              <path d="M25 57c-4 10-4 19 1 29 3-10 8-18 16-26l-17-3ZM103 57c4 10 4 19-1 29-3-10-8-18-16-26l17-3Z" fill={palette.hairB} />
             </>
           )}
 
-          <path d="M39 53c5-4 12-4 17-1M72 52c5-3 12-3 17 1" fill="none" stroke={palette.hairA} strokeWidth="3.2" strokeLinecap="round" opacity="0.9" />
-          <ellipse cx="48" cy="62" rx="4.2" ry="6" fill={palette.eye} />
-          <ellipse cx="80" cy="62" rx="4.2" ry="6" fill={palette.eye} />
-          <circle cx="49.5" cy="59.5" r="1.6" fill="#ffffff" />
-          <circle cx="81.5" cy="59.5" r="1.6" fill="#ffffff" />
-          <path d="M60 66c-1 4-2 7-4 9 3 2 7 2 10 0" fill="none" stroke="#d08a73" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" opacity="0.65" />
-          <path d="M53 82c7 5 16 5 23 0" fill="none" stroke="#be5670" strokeWidth="2.6" strokeLinecap="round" />
-          <ellipse cx="39" cy="73" rx="6" ry="3.2" fill={palette.blush} opacity="0.34" />
-          <ellipse cx="89" cy="73" rx="6" ry="3.2" fill={palette.blush} opacity="0.34" />
+          <path
+            d={gender === "female"
+              ? "M37 55c2-18 13-29 27-29s25 11 27 29c1 18-9 36-27 36S36 73 37 55Z"
+              : "M38 55c3-18 13-29 26-29s24 11 27 29c2 16-9 36-27 39-18-3-28-23-26-39Z"}
+            fill={`url(#${id}-face)`}
+            opacity="0.98"
+          />
+          <path d={`M64 28c${faceTilt * 10} 8 ${faceTilt * 20} 14 ${faceTilt * 28} 16-8-15-21-23-28-16Z`} fill="#ffffff" opacity="0.16" />
+          <path d="M40 55c-5-1-8 3-7 9 1 6 5 9 9 6M88 55c5-1 8 3 7 9-1 6-5 9-9 6" fill={`url(#${id}-face)`} opacity="0.9" />
 
-          {visor && (
-            <path
-              d="M34 59c9-8 21-9 30-3 9-6 21-5 30 3-1 4-5 8-12 9-7 1-13-2-18-7-5 5-11 8-18 7-7-1-11-5-12-9Z"
-              fill={`url(#${id}-glass)`}
-              opacity="0.28"
-            />
+          <path d="M28 113c5-23 19-36 36-36s31 13 36 36v16H28v-16Z" fill={`url(#${id}-suit)`} />
+          <path d="M43 91h42l8 20-29 12-29-12 8-20Z" fill="#020617" opacity="0.72" />
+          <path d="M47 94l17 13 17-13M64 107v18" stroke={`url(#${id}-neon)`} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" filter={`url(#${id}-glow)`} />
+          <path d="M33 118h62" stroke={palette.neon2} strokeWidth="2" opacity="0.8" />
+
+          {gender === "female" ? (
+            <>
+              <path d="M43 58c5-5 13-5 18-1M67 57c5-4 13-4 18 1" fill="none" stroke={palette.hairB} strokeWidth="2.5" strokeLinecap="round" />
+              <ellipse cx="52" cy="66" rx="6.4" ry="8.2" fill="#020617" />
+              <ellipse cx="76" cy="66" rx="6.4" ry="8.2" fill="#020617" />
+              <ellipse cx="52" cy="66" rx="4.2" ry="5.8" fill={palette.iris} filter={`url(#${id}-glow)`} />
+              <ellipse cx="76" cy="66" rx="4.2" ry="5.8" fill={palette.iris} filter={`url(#${id}-glow)`} />
+              <circle cx="54" cy="62" r="1.9" fill="#ffffff" />
+              <circle cx="78" cy="62" r="1.9" fill="#ffffff" />
+              <path d="M52 82c7 5 17 5 24 0" fill="none" stroke="#fb7185" strokeWidth="2.6" strokeLinecap="round" />
+              <path d="M39 75h16M73 75h16" stroke={palette.neon2} strokeWidth="1.4" strokeLinecap="round" opacity="0.52" />
+            </>
+          ) : (
+            <>
+              <path d="M42 58c6-5 14-6 20-2M68 56c7-3 15-2 20 3" fill="none" stroke={palette.hairB} strokeWidth="3" strokeLinecap="round" />
+              <path d="M46 66c5-4 11-4 16 0M70 66c5-4 11-4 16 0" fill="none" stroke="#020617" strokeWidth="3.2" strokeLinecap="round" />
+              <circle cx="55" cy="64" r="2.5" fill={palette.iris} filter={`url(#${id}-glow)`} />
+              <circle cx="79" cy="64" r="2.5" fill={palette.iris} filter={`url(#${id}-glow)`} />
+              <path d="M54 82c6 3 14 3 20 0" fill="none" stroke="#7f1d1d" strokeWidth="2.2" strokeLinecap="round" opacity="0.8" />
+              <path d="M40 73h20M68 73h20" stroke={palette.neon} strokeWidth="1.5" strokeLinecap="round" opacity="0.34" />
+            </>
           )}
 
-          <path d="M30 86c9 18 22 27 34 27s25-9 34-27" fill="none" stroke="#ffffff" strokeWidth="1.2" opacity="0.24" />
-          <path d="M21 119c11-10 23-15 36-16M107 119c-11-10-23-15-36-16" stroke={palette.accent} strokeWidth="2" strokeLinecap="round" opacity="0.72" />
+          <path d="M61 69c-1 4-3 8-5 10 4 2 10 2 14 0-2-2-4-6-5-10" fill="none" stroke="#0f172a" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" opacity="0.42" />
+          <path d="M34 43h12l3 6-8 4-9-4 2-6ZM94 43H82l-3 6 8 4 9-4-2-6Z" fill={`url(#${id}-neon)`} opacity="0.72" filter={`url(#${id}-glow)`} />
+          <path d="M24 81c9 8 17 12 27 13M104 81c-9 8-17 12-27 13" stroke="#ffffff" strokeWidth="1" opacity="0.28" />
+
+          {accessory === 0 && (
+            <path d="M31 31h14l7 8-7 8H31l-7-8 7-8ZM83 31h14l7 8-7 8H83l-7-8 7-8Z" fill="none" stroke={palette.neon2} strokeWidth="2" opacity="0.68" />
+          )}
+          {accessory === 1 && (
+            <path d="M23 70c7-7 15-9 24-6M105 70c-7-7-15-9-24-6" stroke={`url(#${id}-neon)`} strokeWidth="3" strokeLinecap="round" filter={`url(#${id}-glow)`} />
+          )}
+          {accessory === 2 && (
+            <path d="M52 23h24l4 7-16 8-16-8 4-7Z" fill="#020617" stroke={palette.neon} strokeWidth="2" filter={`url(#${id}-glow)`} />
+          )}
 
           {vip && (
             <g filter={`url(#${id}-glow)`}>
