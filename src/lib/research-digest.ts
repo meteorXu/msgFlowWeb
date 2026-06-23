@@ -1,7 +1,5 @@
 import { prisma } from "@/lib/db";
 import { withCronConversationFallback } from "@/lib/cron-llm";
-import { callLLM } from "@/lib/llm";
-import { runMapReduceSummary } from "@/lib/map-reduce-summary";
 import { finishReportRun, startReportRun } from "@/lib/report-run";
 import { rollingLast24HoursWindow } from "@/lib/report-window";
 import { buildResearchMessageBlock, countResearchDigestArtifacts } from "@/lib/research-digest-materials";
@@ -11,11 +9,9 @@ import {
   writeResearchDigestToCache,
 } from "@/lib/research-digest-cache";
 import {
-  researchChunkPrompt,
-  researchIncrementalMergePrompt,
-  researchMergePrompt,
-  researchSystemPrompt,
-} from "@/lib/research-digest-prompts";
+  mergeIncrementalResearchDigestBySection,
+  runSectionedResearchDigestSummary,
+} from "@/lib/research-digest-sectioned";
 import { buildResearchDigestSections } from "@/lib/research-digest-structure";
 import type { CachedResearchDigest } from "@/lib/research-digest-types";
 import { listResearchChannels } from "@/lib/research-channels";
@@ -180,16 +176,13 @@ export async function getOrGenerateResearchDigest(
   }
 
   const incremental = Boolean(existing && !opts.force);
-  const llmRes = await runMapReduceSummary({
+  const llmRes = await runSectionedResearchDigestSummary({
     llmOverrides: withCronConversationFallback({}),
     purpose: incremental ? "research_digest_incremental" : "research_digest",
-    systemPrompt: researchSystemPrompt(),
-    chunkPrompt: researchChunkPrompt(window),
-    mergePrompt: researchMergePrompt(window),
+    window,
     blocks,
     chunkMaxChars: 18_000,
     maxChunkTokens: 2600,
-    maxMergeTokens: 5200,
     chunkConcurrency: 4,
     timeoutMs: 100_000,
   });
@@ -205,7 +198,7 @@ export async function getOrGenerateResearchDigest(
       outputTokens: llmRes.outputTokens,
       cost: llmRes.cost,
       errorMessage: error,
-      meta: { linkCount, audioLinkCount, audioSummaryCount },
+      meta: { linkCount, audioLinkCount, audioSummaryCount, sectionMergeCount: llmRes.sectionMergeCount },
     });
     logWarn("research_digest", "generation_failed", {
       key,
@@ -213,6 +206,7 @@ export async function getOrGenerateResearchDigest(
       model: llmRes.model,
       provider: llmRes.provider,
       chunkCount: llmRes.chunkCount,
+      sectionMergeCount: llmRes.sectionMergeCount,
     });
     return {
       ok: false,
@@ -230,29 +224,18 @@ export async function getOrGenerateResearchDigest(
   let cost = llmRes.cost;
   let latencyMs = llmRes.latencyMs;
   let chunkCount = llmRes.chunkCount;
+  let sectionMergeCount = llmRes.sectionMergeCount;
 
   if (incremental && existing) {
-    const mergeRes = await callLLM({
-      ...withCronConversationFallback({}),
-      messages: [
-        { role: "system", content: researchSystemPrompt() },
-        {
-          role: "user",
-          content: [
-            researchIncrementalMergePrompt(window),
-            "# 上一版智库聚合",
-            existing.content,
-            "# 新增消息摘要",
-            llmRes.content.trim(),
-          ].join("\n\n"),
-        },
-      ],
-      temperature: 0.25,
-      maxTokens: 5200,
+    const mergeRes = await mergeIncrementalResearchDigestBySection({
+      llmOverrides: withCronConversationFallback({}),
       timeoutMs: 100_000,
       purpose: "research_digest:incremental_merge",
+      window,
+      existingContent: existing.content,
+      newContent: llmRes.content.trim(),
+      baseUsage: llmRes,
     });
-    latencyMs += mergeRes.latencyMs;
     if (!mergeRes.ok || !mergeRes.content.trim()) {
       const error = mergeRes.ok ? "empty_incremental_merge_content" : mergeRes.error;
       await finishReportRun(runId, {
@@ -260,11 +243,18 @@ export async function getOrGenerateResearchDigest(
         sourceCount: channels.length,
         messageCount: rows.length,
         chunkCount,
-        inputTokens,
-        outputTokens,
-        cost,
+        inputTokens: mergeRes.inputTokens,
+        outputTokens: mergeRes.outputTokens,
+        cost: mergeRes.cost,
         errorMessage: error,
-        meta: { incremental: true, linkCount, audioLinkCount, audioSummaryCount, totalMessageCount },
+        meta: {
+          incremental: true,
+          linkCount,
+          audioLinkCount,
+          audioSummaryCount,
+          totalMessageCount,
+          sectionMergeCount: mergeRes.sectionMergeCount,
+        },
       });
       logWarn("research_digest", "incremental_merge_failed", {
         key,
@@ -276,10 +266,12 @@ export async function getOrGenerateResearchDigest(
     }
     content = mergeRes.content.trim();
     model = mergeRes.model;
-    inputTokens += mergeRes.inputTokens;
-    outputTokens += mergeRes.outputTokens;
-    cost += mergeRes.cost;
-    chunkCount += 1;
+    inputTokens = mergeRes.inputTokens;
+    outputTokens = mergeRes.outputTokens;
+    cost = mergeRes.cost;
+    latencyMs = mergeRes.latencyMs;
+    chunkCount = mergeRes.chunkCount;
+    sectionMergeCount += mergeRes.sectionMergeCount;
   }
 
   const digest: CachedResearchDigest = {
@@ -323,6 +315,7 @@ export async function getOrGenerateResearchDigest(
       totalMessageCount,
       lastMessageAt: digest.lastMessageAt,
       lastMessageId: digest.lastMessageId,
+      sectionMergeCount,
     },
   });
   logInfo("research_digest", "generated", {
@@ -334,6 +327,7 @@ export async function getOrGenerateResearchDigest(
     inputTokens: digest.inputTokens,
     outputTokens: digest.outputTokens,
     latencyMs: digest.latencyMs,
+    sectionMergeCount,
   });
   return { ok: true, key, digest, regenerated: true };
 }

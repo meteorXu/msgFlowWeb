@@ -19,6 +19,10 @@ export interface MapReduceSummaryResult {
   error?: string;
 }
 
+export interface ChunkedSummaryResult extends MapReduceSummaryResult {
+  partials: string[];
+}
+
 export function chunkTextBlocks(blocks: string[], maxChars: number): SummaryChunk[] {
   const chunks: SummaryChunk[] = [];
   let current: string[] = [];
@@ -53,20 +57,18 @@ export function chunkTextBlocks(blocks: string[], maxChars: number): SummaryChun
   return chunks;
 }
 
-export async function runMapReduceSummary(input: {
+export async function runChunkedSummary(input: {
   purpose: string;
   systemPrompt: string;
   chunkPrompt: string;
-  mergePrompt: string;
   blocks: string[];
   llmOverrides?: Partial<CallLLMOptions>;
   chunkMaxChars?: number;
   maxChunkTokens?: number;
-  maxMergeTokens?: number;
   chunkConcurrency?: number;
   temperature?: number;
   timeoutMs?: number;
-}): Promise<MapReduceSummaryResult> {
+}): Promise<ChunkedSummaryResult> {
   const chunks = chunkTextBlocks(input.blocks, input.chunkMaxChars ?? 14_000);
   if (chunks.length === 0) {
     return {
@@ -79,6 +81,7 @@ export async function runMapReduceSummary(input: {
       cost: 0,
       latencyMs: 0,
       chunkCount: 0,
+      partials: [],
       error: "no_input_blocks",
     };
   }
@@ -96,7 +99,7 @@ export async function runMapReduceSummary(input: {
   let totalLatencyMs = 0;
   let lastModel = "";
   let lastProvider = "";
-  let failed: MapReduceSummaryResult | null = null;
+  let failed: ChunkedSummaryResult | null = null;
   let nextIndex = 0;
   const workerCount = Math.min(
     Math.max(1, input.chunkConcurrency ?? 3),
@@ -137,6 +140,7 @@ export async function runMapReduceSummary(input: {
         cost: totalCost,
         latencyMs: totalLatencyMs + result.latencyMs,
         chunkCount: chunks.length,
+        partials: partials.filter(Boolean),
         error: result.error,
       };
       return;
@@ -173,19 +177,37 @@ export async function runMapReduceSummary(input: {
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
   if (failed) return failed;
 
-  if (partials.length === 1) {
-    return {
-      ok: true,
-      content: partials[0],
-      model: lastModel,
-      provider: lastProvider,
-      inputTokens: totalInputTokens,
-      outputTokens: totalOutputTokens,
-      cost: totalCost,
-      latencyMs: totalLatencyMs,
-      chunkCount: chunks.length,
-    };
-  }
+  return {
+    ok: true,
+    content: partials.join("\n\n"),
+    model: lastModel,
+    provider: lastProvider,
+    inputTokens: totalInputTokens,
+    outputTokens: totalOutputTokens,
+    cost: totalCost,
+    latencyMs: totalLatencyMs,
+    chunkCount: chunks.length,
+    partials,
+  };
+}
+
+export async function runMapReduceSummary(input: {
+  purpose: string;
+  systemPrompt: string;
+  chunkPrompt: string;
+  mergePrompt: string;
+  blocks: string[];
+  llmOverrides?: Partial<CallLLMOptions>;
+  chunkMaxChars?: number;
+  maxChunkTokens?: number;
+  maxMergeTokens?: number;
+  chunkConcurrency?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}): Promise<MapReduceSummaryResult> {
+  const chunked = await runChunkedSummary(input);
+  if (!chunked.ok) return chunked;
+  if (chunked.partials.length === 1) return chunked;
 
   const merge = await callLLM({
     ...(input.llmOverrides ?? {}),
@@ -193,7 +215,7 @@ export async function runMapReduceSummary(input: {
       { role: "system", content: input.systemPrompt },
       {
         role: "user",
-        content: `${input.mergePrompt}\n\n${partials
+        content: `${input.mergePrompt}\n\n${chunked.partials
           .map((partial, index) => `# 分块摘要 ${index + 1}\n${partial}`)
           .join("\n\n")}`,
       },
@@ -204,18 +226,18 @@ export async function runMapReduceSummary(input: {
     purpose: `${input.purpose}:merge`,
   });
 
-  totalLatencyMs += merge.latencyMs;
+  const totalLatencyMs = chunked.latencyMs + merge.latencyMs;
   if (!merge.ok) {
     return {
       ok: false,
       content: "",
       model: merge.model,
       provider: merge.provider,
-      inputTokens: totalInputTokens,
-      outputTokens: totalOutputTokens,
-      cost: totalCost,
+      inputTokens: chunked.inputTokens,
+      outputTokens: chunked.outputTokens,
+      cost: chunked.cost,
       latencyMs: totalLatencyMs,
-      chunkCount: chunks.length,
+      chunkCount: chunked.chunkCount,
       error: merge.error,
     };
   }
@@ -225,10 +247,10 @@ export async function runMapReduceSummary(input: {
     content: merge.content.trim(),
     model: merge.model,
     provider: merge.provider,
-    inputTokens: totalInputTokens + merge.inputTokens,
-    outputTokens: totalOutputTokens + merge.outputTokens,
-    cost: totalCost + merge.cost,
+    inputTokens: chunked.inputTokens + merge.inputTokens,
+    outputTokens: chunked.outputTokens + merge.outputTokens,
+    cost: chunked.cost + merge.cost,
     latencyMs: totalLatencyMs,
-    chunkCount: chunks.length,
+    chunkCount: chunked.chunkCount,
   };
 }
