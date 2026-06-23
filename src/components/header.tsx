@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { signOut } from "next-auth/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -9,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Check, ChevronDown, Gift, Loader2, LogOut, Palette, ReceiptText, ShieldCheck, X, Zap } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { AnimeAvatar } from "@/components/anime-avatar";
-import { getUserAvatarSrc, USER_AVATAR_ASSETS } from "@/lib/avatar-assets";
+import { getUserAvatarSrc, getUserAvatarThumbSrc, USER_AVATAR_ASSETS } from "@/lib/avatar-assets";
 import { cn } from "@/lib/utils";
 
 interface HeaderProps {
@@ -295,13 +294,13 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
                       onClick={() => chooseAvatar(asset)}
                       aria-label="选择该头像"
                     >
-                      <Image
-                        src={asset}
+                      <img
+                        src={getUserAvatarThumbSrc(asset)}
                         alt=""
-                        fill
-                        sizes="(max-width: 640px) 22vw, (max-width: 768px) 14vw, 76px"
+                        loading="lazy"
+                        decoding="async"
                         draggable={false}
-                        className="object-cover object-center transition-transform duration-200 group-hover:scale-105"
+                        className="h-full w-full object-cover object-center transition-transform duration-200 group-hover:scale-105"
                       />
                       <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_28%_18%,rgba(255,255,255,0.36),transparent_24%)] mix-blend-screen" />
                       {(active || saving) && (

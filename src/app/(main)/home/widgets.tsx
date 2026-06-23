@@ -1,21 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import useSWR from "swr";
 import { Card } from "@/components/ui/card";
 import { Loader2, TrendingUp, TrendingDown, Minus, Sparkles, Gauge } from "lucide-react";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-} from "recharts";
 import { trackAction } from "@/lib/track";
-import { sleep, jitterMs } from "@/lib/jitterFetch";
+import type { TemperatureChartDatum } from "./temperature-chart";
+
+const TemperatureChart = dynamic(() => import("./temperature-chart"), {
+  ssr: false,
+  loading: () => <div className="h-full rounded-md bg-gray-50" />,
+});
 
 interface StockData {
   temperature: number;
@@ -101,16 +98,11 @@ interface SignalCloudBox {
 }
 
 const swrFetcher = async (url: string) => {
-  await sleep(jitterMs(0, 1000));
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Request failed: ${res.status}`);
   return res.json();
 };
 
-// 财经风格：红涨绿跌（中国A股习惯）
-const UP_COLOR = "#ef4444";
-const DOWN_COLOR = "#22c55e";
-const FLAT_COLOR = "#9ca3af";
 const MAX_SIGNAL_CLOUD_WORDS = 50;
 
 function formatDateTime(iso: string | null | undefined): string {
@@ -119,12 +111,6 @@ function formatDateTime(iso: string | null | undefined): string {
   if (isNaN(d.getTime())) return "";
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-function getBarColor(label: string): string {
-  if (label.startsWith("-") || label === "≤-20%") return DOWN_COLOR;
-  if (label === "0%") return FLAT_COLOR;
-  return UP_COLOR;
 }
 
 function getTemperatureBand(data: StockData): TemperatureBand {
@@ -324,15 +310,14 @@ function buildSignalCloudNodes(words: WordCloudItem[]): SignalCloudNode[] {
 }
 
 export default function DashboardWidgets() {
-  // SWR with 60s polling — matches the server-side wordcloud cache TTL so
-  // each new request has a chance of hitting fresh data, and the stock
-  // temperature chart keeps ticking as the market moves.
+  // Keep the dashboard fresh without creating visible latency or excessive
+  // mobile polling traffic.
   const { data: stockRaw, isLoading: stockLoading } = useSWR<StockData>(
     "/api/stock/temperature",
     swrFetcher,
     {
-      refreshInterval: 60_000,
-      revalidateOnFocus: true,
+      refreshInterval: 90_000,
+      revalidateOnFocus: false,
       dedupingInterval: 5_000,
     }
   );
@@ -341,8 +326,8 @@ export default function DashboardWidgets() {
     "/api/wordcloud",
     swrFetcher,
     {
-      refreshInterval: 60_000,
-      revalidateOnFocus: true,
+      refreshInterval: 90_000,
+      revalidateOnFocus: false,
       dedupingInterval: 5_000,
     }
   );
@@ -368,7 +353,7 @@ export default function DashboardWidgets() {
     : 0;
 
   // Build independent chart data from buckets (X-axis labels hidden — Tooltip shows range+count on hover)
-  const chartData = stockData?.buckets
+  const chartData: TemperatureChartDatum[] = stockData?.buckets
     ? [
         { id: "ge20", range: "20%~∞", count: stockData.buckets.ge20 || 0 },
         { id: "15-20", range: "15%~20%", count: (stockData.buckets.ge15 || 0) - (stockData.buckets.ge20 || 0) },
@@ -391,7 +376,7 @@ export default function DashboardWidgets() {
     if (!hasResearchCloud || marketCloud.length === 0) return;
     const timer = window.setInterval(() => {
       setCloudScope((scope) => scope === "market" ? "research" : "market");
-    }, 5_000);
+    }, 10_000);
     return () => window.clearInterval(timer);
   }, [hasResearchCloud, marketCloud.length]);
 
@@ -548,40 +533,7 @@ export default function DashboardWidgets() {
             </div>
 
             <div className="h-40 min-w-0 flex-1">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 2, right: 2, left: -20, bottom: 0 }}>
-                  <XAxis dataKey="id" hide />
-                  <YAxis
-                    tick={{ fontSize: 10, fill: "#9ca3af" }}
-                    axisLine={false}
-                    tickLine={false}
-                    width={35}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      fontSize: 12,
-                      borderRadius: 6,
-                      border: "1px solid #e5e7eb",
-                      padding: "4px 8px",
-                    }}
-                    labelFormatter={() => ""}
-                    formatter={() => ""}
-                    content={(props) => {
-                      const p = props?.payload?.[0]?.payload;
-                      return props && p ? (
-                        <div style={{ fontSize: 12, background: "white", border: "1px solid #e5e7eb", borderRadius: 6, padding: "4px 8px" }}>
-                          {`${p.range}: ${p.count} 只`}
-                        </div>
-                      ) : null;
-                    }}
-                  />
-                  <Bar dataKey="count" radius={[2, 2, 0, 0]}>
-                    {chartData.map((entry, i) => (
-                      <Cell key={i} fill={getBarColor(entry.range)} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+              <TemperatureChart data={chartData} />
             </div>
           </div>
         ) : (

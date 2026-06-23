@@ -5,7 +5,6 @@ import useSWR from "swr";
 import { Loader2, MessageSquare, ChevronRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
 import { trackAction } from "@/lib/track";
 
 interface RecentMessage {
@@ -19,7 +18,6 @@ interface RecentMessage {
 
 // SWR fetcher with jitter to spread load across concurrent users.
 const swrFetcher = async (url: string) => {
-  await sleep(jitterMs(0, 1500));
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Request failed: ${res.status}`);
   return res.json();
@@ -30,8 +28,8 @@ export default function RecentMessages() {
     "/api/dashboard/recent?limit=5",
     swrFetcher,
     {
-      refreshInterval: 45_000,
-      revalidateOnFocus: true,
+      refreshInterval: 120_000,
+      revalidateOnFocus: false,
       dedupingInterval: 10_000,
     }
   );

@@ -75,6 +75,10 @@ export function isUserAvatarAsset(value: unknown): value is UserAvatarAsset {
   return typeof value === "string" && USER_AVATAR_ASSETS.includes(value as UserAvatarAsset);
 }
 
+export function getUserAvatarThumbSrc(avatarPath: string): string {
+  return avatarPath.replace("/avatars/", "/avatars/thumbs/");
+}
+
 function findAvatarOverride(keys: Array<string | null | undefined>): UserAvatarAsset | null {
   for (const key of keys) {
     const avatar = USER_AVATAR_OVERRIDES[normalizeSeed(key)];
