@@ -188,10 +188,10 @@ export async function getOrGenerateResearchDigest(
     mergePrompt: researchMergePrompt(window),
     blocks,
     chunkMaxChars: 18_000,
-    maxChunkTokens: 1800,
-    maxMergeTokens: 3000,
+    maxChunkTokens: 2600,
+    maxMergeTokens: 5200,
     chunkConcurrency: 4,
-    timeoutMs: 80_000,
+    timeoutMs: 100_000,
   });
 
   if (!llmRes.ok || !llmRes.content.trim()) {
@@ -248,8 +248,8 @@ export async function getOrGenerateResearchDigest(
         },
       ],
       temperature: 0.25,
-      maxTokens: 3000,
-      timeoutMs: 80_000,
+      maxTokens: 5200,
+      timeoutMs: 100_000,
       purpose: "research_digest:incremental_merge",
     });
     latencyMs += mergeRes.latencyMs;

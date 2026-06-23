@@ -8,6 +8,14 @@ const SECTION_DEFS: Omit<ResearchDigestSection, "items" | "body">[] = [
   { id: "watchlist", title: "跟踪清单", eyebrow: "后续跟踪", tone: "emerald" },
 ];
 
+const SECTION_ITEM_LIMIT: Record<ResearchDigestSection["id"], number> = {
+  mainlines: 10,
+  catalysts: 14,
+  risks: 12,
+  channels: 24,
+  watchlist: 16,
+};
+
 const SECTION_ALIASES: Record<ResearchDigestSection["id"], RegExp[]> = {
   mainlines: [/今日主线/, /主线/, /证据链/, /核心脉络/],
   catalysts: [/机会/, /催化/, /重点机会/, /事件驱动/],
@@ -140,7 +148,7 @@ export function buildResearchDigestSections(content: string): ResearchDigestSect
 
   return SECTION_DEFS.map((def) => {
     const lines = rawBuckets.get(def.id) ?? [];
-    const items = parseItems(lines, def.id).slice(0, def.id === "channels" ? 10 : 6);
+    const items = parseItems(lines, def.id).slice(0, SECTION_ITEM_LIMIT[def.id]);
     return {
       ...def,
       body: lines.join("\n").trim(),
