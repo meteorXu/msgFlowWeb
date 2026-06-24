@@ -39,6 +39,7 @@ Keep it updated when moving ownership boundaries or deleting legacy paths.
 - `worker_message_pipeline.py`: pure per-message assembly helpers.
 - `worker_url_seen.py`: persistent URL dedupe file loading, compaction, and stable writes.
 - `worker_cursor.py`: persistent Feishu chat cursor parsing, canonical writes, create-time validation, and resume timestamp calculation.
+- `worker_ocr_outbox.py`: OCR retry outbox entry keys, ordered merge/dedupe, enqueue, and concurrent-new preservation rules.
 - `ingest_contract.py`: canonical producer-side payload format for `/api/ingest`.
 - `ocr_image_pipeline.py`, `ocr_engine.py`, `ocr_cache.py`, `ocr_quality.py`: OCR download/compression, providers, caching, and quality gates.
 - `ocr_orphan_reconcile.py`: repairs DB-pending OCR images back into the worker retry outbox.
