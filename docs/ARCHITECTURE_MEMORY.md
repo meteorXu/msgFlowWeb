@@ -36,7 +36,7 @@ Keep it updated when moving ownership boundaries or deleting legacy paths.
 ## msgflowtrading Boundaries
 
 - `msgflow_worker.py`: orchestration of Feishu fetch, filters, ingest queue, OCR retry, and webhook sends.
-- `worker_message_pipeline.py`: pure per-message assembly helpers, ingest link/image payload shaping, and OCR retry skip heuristics.
+- `worker_message_pipeline.py`: pure per-message assembly helpers, ingest link/image payload shaping, OCR retry skip heuristics, and paragraph time-head detection.
 - `worker_chat_config.py`: worker-compatible chat id normalization for task configs.
 - `worker_url_seen.py`: persistent URL dedupe file loading, compaction, and stable writes.
 - `worker_cursor.py`: persistent Feishu chat cursor parsing, canonical writes, create-time validation, and resume timestamp calculation.
