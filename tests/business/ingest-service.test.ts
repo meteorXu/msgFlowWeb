@@ -30,6 +30,7 @@ test("promotional content matching is stable across repeated global regex tests"
 
 test("cleanPromotionalContent removes known promo fragments and trims content", () => {
   assert.equal(cleanPromotionalContent(" 今日观点 加微信 abc1234 "), "今日观点");
+  assert.equal(cleanPromotionalContent("今日观点 加小植物微信：prp7878"), "今日观点");
 });
 
 test("prepareIngestMessages cleans, filters, and deduplicates by feishuMsgId", () => {

@@ -10,6 +10,7 @@ import {
 import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normalize";
 
 const PROMO_PATTERNS = [
+  /(?:加|添加|联系)\s*(?:小植物)?\s*(?:微信|vx|v信)\s*[：:]?\s*[A-Za-z0-9_-]*/gi,
   /(?:加|添加|联系)\s*(?:微信|vx|v信)\s*[：:]?\s*[A-Za-z0-9_-]{4,}/gi,
   /prp\d*/gi,
   /[小植]{0,2}物微信\s*[：:]?/g,
