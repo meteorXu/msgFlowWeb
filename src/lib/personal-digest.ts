@@ -40,6 +40,7 @@ export interface DigestChannelList {
   windowLabel: string;
   subscribedCount: number;
   channels: DigestChannelRef[];
+  asOf: string;
   disclaimer: string;
 }
 
@@ -103,10 +104,11 @@ export async function isSubscribedToChannel(userId: string, channelId: string): 
 export async function listDigestChannels(userId: string): Promise<DigestChannelList> {
   const now = new Date();
   const date = beijingDate(now);
+  const asOf = now.toISOString();
   const window = digestWindow(now);
   const channelIds = await activeSubscribedChannelIds(userId);
   if (channelIds.length === 0) {
-    return { date, windowLabel: window.label, subscribedCount: 0, channels: [], disclaimer: DIGEST_DISCLAIMER };
+    return { date, windowLabel: window.label, subscribedCount: 0, channels: [], asOf, disclaimer: DIGEST_DISCLAIMER };
   }
 
   const grouped = await prisma.message.groupBy({
@@ -115,7 +117,7 @@ export async function listDigestChannels(userId: string): Promise<DigestChannelL
     _count: { _all: true },
   });
   if (grouped.length === 0) {
-    return { date, windowLabel: window.label, subscribedCount: channelIds.length, channels: [], disclaimer: DIGEST_DISCLAIMER };
+    return { date, windowLabel: window.label, subscribedCount: channelIds.length, channels: [], asOf, disclaimer: DIGEST_DISCLAIMER };
   }
 
   const names = await prisma.channel.findMany({
@@ -135,7 +137,7 @@ export async function listDigestChannels(userId: string): Promise<DigestChannelL
     .map((channel) => ({ ...channel, isStarred: starredIds.has(channel.channelId) }))
     .sort((a, b) => b.count - a.count);
 
-  return { date, windowLabel: window.label, subscribedCount: channelIds.length, channels, disclaimer: DIGEST_DISCLAIMER };
+  return { date, windowLabel: window.label, subscribedCount: channelIds.length, channels, asOf, disclaimer: DIGEST_DISCLAIMER };
 }
 
 async function gatherChannelMaterial(channelId: string, since: Date): Promise<{ name: string; material: string; msgCount: number }> {

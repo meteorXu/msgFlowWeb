@@ -34,6 +34,7 @@ export default function DigestPage() {
   const [subscribedCount, setSubscribedCount] = useState<number | null>(null);
   const [availableChannelCount, setAvailableChannelCount] = useState(0);
   const [starredAvailableCount, setStarredAvailableCount] = useState(0);
+  const [asOf, setAsOf] = useState("");
   const [disclaimer, setDisclaimer] = useState(FALLBACK_DISCLAIMER);
   const [rows, setRows] = useState<Row[]>([]);
   const [listLoading, setListLoading] = useState(true);
@@ -67,6 +68,7 @@ export default function DigestPage() {
         setSubscribedCount(list.subscribedCount);
         setAvailableChannelCount(list.channels.length);
         setStarredAvailableCount(list.channels.filter((c) => c.isStarred).length);
+        setAsOf(list.asOf);
         setDisclaimer(list.disclaimer || FALLBACK_DISCLAIMER);
         setRows(visibleChannels.map((c) => ({ ...c, loading: true })));
         setListLoading(false);
@@ -122,7 +124,7 @@ export default function DigestPage() {
         : `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时你的${scopeLabel}动态不多。`,
     channels: resolved.map((r) => ({ name: r.name, summary: r.summary as string })),
     subscribedCount: subscribedCount ?? 0,
-    asOf: new Date().toISOString(),
+    asOf: asOf || new Date().toISOString(),
     disclaimer,
   };
 
