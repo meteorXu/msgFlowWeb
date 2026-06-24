@@ -32,6 +32,7 @@ export interface DigestChannelRef {
   channelId: string;
   name: string;
   count: number;
+  isStarred: boolean;
 }
 
 export interface DigestChannelList {
@@ -123,8 +124,15 @@ export async function listDigestChannels(userId: string): Promise<DigestChannelL
   });
   const nameById = new Map(names.map((n) => [n.id, n.name]));
 
+  const stars = await prisma.channelStar.findMany({
+    where: { userId, channelId: { in: grouped.map((g) => g.channelId) } },
+    select: { channelId: true },
+  });
+  const starredIds = new Set(stars.map((s) => s.channelId));
+
   const channels: DigestChannelRef[] = grouped
     .map((g) => ({ channelId: g.channelId, name: nameById.get(g.channelId) ?? "频道", count: g._count._all }))
+    .map((channel) => ({ ...channel, isStarred: starredIds.has(channel.channelId) }))
     .sort((a, b) => b.count - a.count);
 
   return { date, windowLabel: window.label, subscribedCount: channelIds.length, channels, disclaimer: DIGEST_DISCLAIMER };
