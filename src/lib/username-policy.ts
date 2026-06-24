@@ -4,7 +4,8 @@ export type UsernamePolicyResult = {
   message?: string;
 };
 
-const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
+const USERNAME_RE = /^[a-z][a-z0-9_]{5,19}$/;
+const USERNAME_POLICY_MESSAGE = "用户名只能包含字母、数字和下划线，必须以字母开头，至少6位";
 
 const RESERVED_USERNAMES = new Set([
   "admin",
@@ -130,7 +131,7 @@ export function validateUsernamePolicy(username: unknown): UsernamePolicyResult 
     return {
       ok: false,
       username: normalized,
-      message: "用户名需为3-20位字母、数字或下划线",
+      message: USERNAME_POLICY_MESSAGE,
     };
   }
 

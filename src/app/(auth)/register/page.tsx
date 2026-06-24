@@ -220,7 +220,7 @@ function RegisterForm() {
               required
               maxLength={20}
               className="h-10"
-              placeholder="3-20位字母、数字或下划线"
+              placeholder="字母开头，至少6位，可含数字和下划线"
               autoComplete="username"
             />
           </div>
