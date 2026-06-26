@@ -212,6 +212,7 @@ export async function gatherBriefData(
     },
     bigVMessages,
     messages,
+    premarketChannelSummaries: [],
     wordCloud: [],
     temperature: { raw: null, summary: null },
     topPaths: [],

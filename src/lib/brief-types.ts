@@ -47,11 +47,19 @@ export interface BriefSourceInfo {
   excludedChannelNames: string[];
 }
 
+export interface PremarketChannelSummary {
+  channelId: string;
+  channelName: string;
+  messageCount: number;
+  summary: string;
+}
+
 export interface BriefData {
   window: BriefWindow;
   source: BriefSourceInfo;
   bigVMessages: BriefMessage[];
   messages: BriefMessage[];
+  premarketChannelSummaries: PremarketChannelSummary[];
   wordCloud: BriefWordCloud[];
   temperature: BriefTemperature;
   topPaths: BriefTopPath[];

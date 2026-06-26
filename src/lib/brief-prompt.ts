@@ -168,6 +168,17 @@ function fmtMessages(d: BriefData): string {
   return blocks.length ? blocks.join("\n\n") : "  (无)";
 }
 
+function fmtPremarketChannelSummaries(d: BriefData): string {
+  if (!d.premarketChannelSummaries.length) return "  (无)";
+  return d.premarketChannelSummaries
+    .map((item) => [
+      `### 频道: ${item.channelName}`,
+      `消息数: ${item.messageCount}`,
+      item.summary.trim(),
+    ].join("\n"))
+    .join("\n\n");
+}
+
 export function buildBriefMaterialBlocks(d: BriefData): string[] {
   const allMessages = [...d.bigVMessages, ...d.messages];
   if (!allMessages.length) return [];
@@ -234,6 +245,9 @@ export function buildBriefMessages(d: BriefData): { role: "system" | "user"; con
 
 ## 信源
 ${fmtSource(d)}
+
+## 大V合集盘前思路预摘要
+${fmtPremarketChannelSummaries(d)}
 
 ## 消息与链接材料
 ${fmtMessages(d)}

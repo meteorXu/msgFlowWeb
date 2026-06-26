@@ -2,7 +2,7 @@ import type { BriefWindow } from "@/lib/brief-types";
 
 const BRIEF_START_HOUR = 18;
 const BRIEF_END_HOUR = 9;
-const BRIEF_END_MINUTE = 0;
+const BRIEF_END_MINUTE = 30;
 
 export function beijingNow(): Date {
   return new Date();

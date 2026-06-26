@@ -26,8 +26,8 @@ import {
 import { callLLM } from "./llm";
 import { finishReportRun, startReportRun } from "./report-run";
 import { logInfo, logWarn } from "./server-log";
-import { buildBigVDocxBriefContent, buildBigVSourceIndex, collectBigVDocxDocuments } from "./brief-bigv-docx";
-import { ensureChannelCoverage } from "./brief-channel-coverage";
+import { buildBigVDocxBriefContent, collectBigVDocxDocuments } from "./brief-bigv-docx";
+import { generatePremarketChannelSummaries } from "./brief-channel-premarket";
 import { buildPremarketValidationChecklist, type PremarketValidationItem } from "./brief-validation";
 
 export { buildPremarketValidationChecklist, type PremarketValidationItem } from "./brief-validation";
@@ -46,7 +46,7 @@ export interface CachedBrief {
   messageCount?: number;
   linkCount?: number;
   promptChars?: number;
-  mode?: "llm" | "bigv_docx";
+  mode?: "llm" | "bigv_docx" | "premarket_only";
   validationChecklist?: PremarketValidationItem[];
 }
 
@@ -92,6 +92,24 @@ export interface GenerateBriefResult {
 
 const BRIEF_SINGLE_CALL_MAX_CHARS = 32_000;
 const BRIEF_CHUNK_MAX_CHARS = 16_000;
+
+/**
+ * 直接从 premarketChannelSummaries 构建内容，只输出"各渠道明日看法"一个 H2。
+ */
+function buildContentFromPremarketSummaries(data: Awaited<ReturnType<typeof gatherBriefData>>): string {
+  const summaries = data.premarketChannelSummaries;
+  if (!summaries.length) {
+    return "## 各渠道明日看法\n\n（暂无有效盘前思路）";
+  }
+
+  const lines: string[] = ["## 各渠道明日看法", ""];
+  for (const item of summaries) {
+    lines.push(`### ${item.channelName}`, "");
+    lines.push(item.summary.trim(), "");
+    lines.push("");
+  }
+  return lines.join("\n");
+}
 
 async function generateBriefContent(
   data: Awaited<ReturnType<typeof gatherBriefData>>,
@@ -153,21 +171,21 @@ export async function generateTodayBrief(
 ): Promise<GenerateBriefResult> {
   const now = opts.now ?? new Date();
   const data = await gatherBriefData(now, { endAt: opts.endAt });
-  const messages = buildBriefMessages(data);
-  const promptChars = messages.reduce((sum, message) => sum + message.content.length, 0);
   const linkCount = [...data.bigVMessages, ...data.messages].reduce((sum, message) => sum + message.links.length, 0);
 
-  logInfo("brief", "input_prepared", {
-    channelCount: data.source.channelCount,
-    messageCount: data.source.messageCount,
-    linkCount,
-    promptChars,
-    windowStart: data.window.startIso,
-    windowEnd: data.window.endIso,
-  });
-
   const bigVDocxDocuments = collectBigVDocxDocuments(data);
+  let promptChars = 0;
   if (bigVDocxDocuments.length > 0) {
+    const messages = buildBriefMessages(data);
+    promptChars = messages.reduce((sum, message) => sum + message.content.length, 0);
+    logInfo("brief", "input_prepared", {
+      channelCount: data.source.channelCount,
+      messageCount: data.source.messageCount,
+      linkCount,
+      promptChars,
+      windowStart: data.window.startIso,
+      windowEnd: data.window.endIso,
+    });
     const content = buildBigVDocxBriefContent(bigVDocxDocuments);
     const result = {
       ok: true,
@@ -199,60 +217,37 @@ export async function generateTodayBrief(
     return result;
   }
 
-  const llmRes = await generateBriefContent(data);
+  const premarketSummaries = await generatePremarketChannelSummaries(data);
+  data.premarketChannelSummaries = premarketSummaries.summaries;
+  logInfo("brief", "input_prepared", {
+    channelCount: data.source.channelCount,
+    messageCount: data.source.messageCount,
+    linkCount,
+    bigVPremarketSummaryCount: premarketSummaries.summaries.length,
+    windowStart: data.window.startIso,
+    windowEnd: data.window.endIso,
+  });
 
-  if (!llmRes.ok) {
-    logWarn("brief", "llm_failed", {
-      error: llmRes.error,
-      provider: llmRes.provider,
-      model: llmRes.model,
-      latencyMs: llmRes.latencyMs,
-      chunkCount: llmRes.chunkCount,
-    });
-    return {
-      ok: false,
-      brief: null,
-      error: llmRes.error,
-      regenerated: false,
-    };
-  }
-
-  if (!llmRes.content.trim()) {
-    logWarn("brief", "empty_content", {
-      provider: llmRes.provider,
-      model: llmRes.model,
-      latencyMs: llmRes.latencyMs,
-    });
-    return {
-      ok: false,
-      brief: null,
-      error: "LLM 返回内容为空",
-      regenerated: false,
-    };
-  }
-
-  const coveredContent = ensureChannelCoverage(llmRes.content.trim(), data);
-  const content = `${coveredContent}${buildBigVSourceIndex(data)}`;
-  const validationChecklist = buildPremarketValidationChecklist(content);
+  // 直接用 premarketChannelSummaries 构建内容，跳过最终 LLM 调用
+  const content = buildContentFromPremarketSummaries(data);
 
   const result = {
     ok: true,
     brief: {
       content,
       generatedAt: new Date().toISOString(),
-      model: llmRes.model,
+      model: premarketSummaries.model || "premarket-channel-summary",
       window: data.window,
-      inputTokens: llmRes.inputTokens,
-      outputTokens: llmRes.outputTokens,
-      cost: llmRes.cost,
-      latencyMs: llmRes.latencyMs,
-      chunkCount: llmRes.chunkCount,
+      inputTokens: premarketSummaries.inputTokens,
+      outputTokens: premarketSummaries.outputTokens,
+      cost: premarketSummaries.cost,
+      latencyMs: premarketSummaries.latencyMs,
+      chunkCount: premarketSummaries.chunkCount,
       sourceCount: data.source.channelCount,
       messageCount: data.source.messageCount,
       linkCount,
-      promptChars,
-      mode: "llm" as const,
-      validationChecklist,
+      promptChars: 0,
+      mode: "premarket_only" as const,
     },
     regenerated: true,
   };
@@ -262,6 +257,7 @@ export async function generateTodayBrief(
     outputTokens: result.brief.outputTokens,
     latencyMs: result.brief.latencyMs,
     chunkCount: result.brief.chunkCount,
+    bigVPremarketSummaryCount: premarketSummaries.summaries.length,
   });
   return result;
 }
