@@ -28,8 +28,8 @@ For higher concurrency, keep Postgres as the write source of truth and add press
 - `CRON_SECRET`: bearer token required by cron endpoints.
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`: email delivery.
 - `LLM_PROVIDER`, `LLM_ENDPOINT`, `LLM_MODEL`, `MINIMAX_API_KEY`: optional primary LLM settings.
-- `LLM_FIRST_FALLBACK_PROVIDER`, `LLM_FIRST_FALLBACK_ENDPOINT`, `LLM_FIRST_FALLBACK_MODEL`, `LLM_FIRST_FALLBACK_API_KEY`: first fallback LLM settings. Defaults to the current-conversation OpenAI-compatible endpoint.
-- `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_ENDPOINT`, `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_API_KEY`: second fallback LLM settings. This must be configured explicitly in the runtime environment.
+- `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_ENDPOINT`, `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_API_KEY`: first fallback, defaulting to anytokens.
+- `LLM_THIRD_FALLBACK_PROVIDER`, `LLM_THIRD_FALLBACK_ENDPOINT`, `LLM_THIRD_FALLBACK_MODEL`, `LLM_THIRD_FALLBACK_API_KEY`: second fallback, defaulting to asiai.cloud.
 
 Do not commit webhook URLs, ingest tokens, Feishu credentials, or user notification IDs.
 

@@ -11,14 +11,14 @@ export interface CallLLMOptions {
   endpoint?: string;
   apiKey?: string;
   provider?: LLMProvider;
-  firstFallbackModel?: string;
-  firstFallbackEndpoint?: string;
-  firstFallbackApiKey?: string;
-  firstFallbackProvider?: LLMProvider;
   fallbackModel?: string;
   fallbackEndpoint?: string;
   fallbackApiKey?: string;
   fallbackProvider?: LLMProvider;
+  thirdFallbackModel?: string;
+  thirdFallbackEndpoint?: string;
+  thirdFallbackApiKey?: string;
+  thirdFallbackProvider?: LLMProvider;
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;

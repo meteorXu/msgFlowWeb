@@ -3,8 +3,8 @@
  *
  * Default provider order:
  *   1. primary: MiniMax ChatCompletion (MiniMax-Text-01)
- *   2. first fallback: current-conversation OpenAI-compatible endpoint
- *   3. second fallback: previously configured OpenAI-compatible endpoint
+ *   2. first fallback: anytokens OpenAI-compatible endpoint
+ *   3. second fallback: asiai OpenAI-compatible endpoint
  *
  * Baidu/Qianfan coding endpoints are explicitly blocked at runtime.
  */
@@ -236,7 +236,7 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
     if (primaryResult.ok) return primaryResult;
   }
 
-  // Try fallbacks in priority order: current conversation LLM, then legacy fallback.
+  // Try fallbacks in priority order.
   let fallbacks: ResolvedProviderConfig[] = [];
   try {
     fallbacks = resolveFallbackConfigs(opts);

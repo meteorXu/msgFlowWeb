@@ -17,6 +17,8 @@ export function shouldFallback(error: string): boolean {
     n.includes("usage limit") ||
     n.includes("weekly usage") ||
     n.includes("business status 2056") ||
+    n.includes("business status 1027") ||
+    n.includes("new_sensitive") ||
     n.includes("empty llm content") ||
     n.includes("余额") ||
     n.includes("超限") ||
