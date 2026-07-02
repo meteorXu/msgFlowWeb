@@ -1,4 +1,5 @@
 import type { MarketSentiment } from "@/lib/market-sentiment";
+import { formatZhCnDateTime } from "@/lib/format-utils";
 
 // 客户端组件只能 import type 服务端 lib(含 prisma),emoji 映射内联在此。
 const MOOD_EMOJI: Record<string, string> = {
@@ -19,7 +20,13 @@ export function MarketSentimentCard({
   cardId?: string;
   desktop?: boolean;
 }) {
-  const asOf = data.asOf.replace("T", " ").slice(5, 16);
+  const asOf = formatZhCnDateTime(data.asOf, {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
   return (
     <div
       id={cardId}

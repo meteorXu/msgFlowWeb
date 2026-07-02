@@ -1,4 +1,5 @@
 import type { HotThemes } from "@/lib/hot-themes";
+import { formatZhCnDateTime } from "@/lib/format-utils";
 
 /**
  * AI 今日题材「一图看懂」卡。user 前台风格。
@@ -19,7 +20,13 @@ export function HotThemesCard({
   cardId?: string;
   desktop?: boolean;
 }) {
-  const asOf = data.asOf.replace("T", " ").slice(5, 16);
+  const asOf = formatZhCnDateTime(data.asOf, {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
   return (
     <div
       id={cardId}

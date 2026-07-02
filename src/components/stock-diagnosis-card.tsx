@@ -1,4 +1,5 @@
 import type { StockDiagnosis } from "@/lib/stock-diagnosis";
+import { formatZhCnDateTime } from "@/lib/format-utils";
 
 /**
  * 个股 AI 观点体检卡(展示组件)。user 前台风格。
@@ -25,7 +26,13 @@ export function StockDiagnosisCard({
   desktop?: boolean;
 }) {
   const t = tempStyle(data.temperature);
-  const asOf = data.asOf.replace("T", " ").slice(5, 16);
+  const asOf = formatZhCnDateTime(data.asOf, {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
 
   return (
     <div

@@ -1,4 +1,5 @@
 import type { MarketRecap } from "@/lib/market-recap";
+import { formatZhCnDateTime } from "@/lib/format-utils";
 
 /**
  * AI 盘后复盘卡(展示组件)。user 前台风格。
@@ -13,7 +14,13 @@ export function MarketRecapCard({
   cardId?: string;
   desktop?: boolean;
 }) {
-  const asOf = data.asOf.replace("T", " ").slice(5, 16);
+  const asOf = formatZhCnDateTime(data.asOf, {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
   return (
     <div
       id={cardId}
