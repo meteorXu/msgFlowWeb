@@ -6,6 +6,7 @@ import Link from "next/link";
 import useSWR from "swr";
 import { Card } from "@/components/ui/card";
 import { Loader2, TrendingUp, TrendingDown, Minus, Sparkles, Gauge } from "lucide-react";
+import { formatZhCnDateTime } from "@/lib/format-utils";
 import { trackAction } from "@/lib/track";
 import type { TemperatureChartDatum } from "./temperature-chart";
 
@@ -109,8 +110,15 @@ function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return formatZhCnDateTime(d, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).replace(/\//g, "-");
 }
 
 function getTemperatureBand(data: StockData): TemperatureBand {

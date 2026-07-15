@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import type { ChannelFeed } from "@/lib/channel-feed-types";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 
 export interface ChannelAccessRow {
@@ -23,6 +24,7 @@ export interface ContentPageParams extends PageParams {
 export interface FeedPageParams extends PageParams {
   beforeDate: Date | null;
   useCursor: boolean;
+  focusMessageId: string | null;
 }
 
 type ContentMessage = {
@@ -57,6 +59,7 @@ export function normalizeFeedPageParams(searchParams: URLSearchParams): FeedPage
     ...normalizeChannelPageParams(searchParams),
     beforeDate: useCursor ? beforeDate : null,
     useCursor,
+    focusMessageId: searchParams.get("messageId"),
   };
 }
 
@@ -139,6 +142,108 @@ export function mapFeedMessage(message: {
   };
 }
 
+async function loadFocusedChannelFeed(
+  channelId: string,
+  access: ChannelAccessRow,
+  focusMessageId: string,
+): Promise<ChannelFeed> {
+  const focus = await prisma.message.findFirst({
+    where: { id: focusMessageId, channelId },
+    select: { id: true, createdAt: true },
+  });
+
+  if (!focus) {
+    return loadChannelFeed(channelId, access, {
+      page: 1,
+      pageSize: 20,
+      includeTotal: false,
+      beforeDate: null,
+      useCursor: false,
+      focusMessageId: null,
+    });
+  }
+
+  const contextSize = 6;
+  const [newer, target, older] = await Promise.all([
+    prisma.message.findMany({
+      where: { channelId, createdAt: { gt: focus.createdAt } },
+      orderBy: { createdAt: "asc" },
+      take: contextSize,
+      select: {
+        id: true,
+        content: true,
+        images: true,
+        createdAt: true,
+        imagesList: {
+          where: { ocrStatus: "success" },
+          select: { ocrText: true },
+        },
+      },
+    }),
+    prisma.message.findFirst({
+      where: { id: focus.id, channelId },
+      select: {
+        id: true,
+        content: true,
+        images: true,
+        createdAt: true,
+        imagesList: {
+          where: { ocrStatus: "success" },
+          select: { ocrText: true },
+        },
+      },
+    }),
+    prisma.message.findMany({
+      where: { channelId, createdAt: { lt: focus.createdAt } },
+      orderBy: { createdAt: "desc" },
+      take: contextSize + 1,
+      select: {
+        id: true,
+        content: true,
+        images: true,
+        createdAt: true,
+        imagesList: {
+          where: { ocrStatus: "success" },
+          select: { ocrText: true },
+        },
+      },
+    }),
+  ]);
+
+  if (!target) {
+    return loadChannelFeed(channelId, access, {
+      page: 1,
+      pageSize: 20,
+      includeTotal: false,
+      beforeDate: null,
+      useCursor: false,
+      focusMessageId: null,
+    });
+  }
+
+  const visibleOlder = older.slice(0, contextSize);
+  const hasMore = older.length > contextSize;
+  const orderedMessages = [...newer.reverse(), target, ...visibleOlder];
+  const nextCursor = hasMore
+    ? visibleOlder.at(-1)?.createdAt.toISOString() ?? null
+    : null;
+
+  return {
+    channel: { name: access.name, icon: access.icon, description: access.description },
+    messages: orderedMessages.map(mapFeedMessage),
+    lastReadAt: access.lastReadAt?.toISOString() ?? null,
+    focusMessageId: focus.id,
+    pagination: {
+      page: 1,
+      pageSize: orderedMessages.length,
+      total: null,
+      totalPages: null,
+      hasMore,
+      nextCursor,
+    },
+  };
+}
+
 export async function loadContentMessages(channelId: string, params: ContentPageParams) {
   const effectivePage = await resolveTargetMessagePage(
     channelId,
@@ -197,7 +302,15 @@ export async function loadContentMessages(channelId: string, params: ContentPage
   };
 }
 
-export async function loadChannelFeed(channelId: string, access: ChannelAccessRow, params: FeedPageParams) {
+export async function loadChannelFeed(
+  channelId: string,
+  access: ChannelAccessRow,
+  params: FeedPageParams,
+): Promise<ChannelFeed> {
+  if (params.focusMessageId) {
+    return loadFocusedChannelFeed(channelId, access, params.focusMessageId);
+  }
+
   const messagesPromise = prisma.message.findMany({
     where: params.useCursor
       ? { channelId, createdAt: { lt: params.beforeDate as Date } }
@@ -234,6 +347,7 @@ export async function loadChannelFeed(channelId: string, access: ChannelAccessRo
     channel: { name: access.name, icon: access.icon, description: access.description },
     messages: pageMessages.map(mapFeedMessage),
     lastReadAt: access.lastReadAt?.toISOString() ?? null,
+    focusMessageId: null,
     pagination: {
       page: params.page,
       pageSize: params.pageSize,

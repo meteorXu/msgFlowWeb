@@ -26,6 +26,7 @@ export interface ChannelFeed {
   channel: ChannelFeedMeta | null;
   messages: ChannelFeedMessage[];
   lastReadAt: string | null;
+  focusMessageId?: string | null;
   pagination: {
     page: number;
     pageSize: number;
@@ -34,4 +35,13 @@ export interface ChannelFeed {
     hasMore: boolean;
     nextCursor: string | null;
   };
+}
+
+export interface ChannelSearchResult {
+  messageId: string;
+  channelId: string;
+  channelName: string;
+  channelIcon: string | null;
+  createdAt: string;
+  snippet: string;
 }

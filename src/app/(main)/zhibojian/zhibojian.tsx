@@ -2,13 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { jitterFetch, sleep, jitterMs } from "@/lib/jitterFetch";
 import { trackAction } from "@/lib/track";
 import { toast } from "sonner";
-import type { ChannelBadgeInfo, ChannelFeed, ChannelFeedMeta } from "@/lib/channel-feed-types";
-import { ChannelFeedView } from "./channel-feed-view";
+import type {
+  ChannelBadgeInfo,
+  ChannelFeed,
+  ChannelFeedMeta,
+  ChannelSearchResult,
+} from "@/lib/channel-feed-types";
+import { ChannelFeedView } from "./channel-feed-view-v2";
 import { ChannelSidebar } from "./channel-sidebar";
 
 
@@ -26,14 +31,21 @@ const swrFetcher = async (url: string) => {
 
 
 export default function ZhijianPage() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const requestedChannelId = searchParams.get("channelId");
+  const requestedMessageId = searchParams.get("messageId");
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [feed, setFeed] = useState<ChannelFeed | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [readSnapshot, setReadSnapshot] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<ChannelSearchResult[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchPendingMessageId, setSearchPendingMessageId] = useState<string | null>(null);
 
   // Keep unread badges fresh without turning every open tab into a DB poller.
   const { data: badgesData, mutate: mutateBadges } = useSWR<{ badges: ChannelBadgeInfo[] }>(
@@ -89,20 +101,37 @@ export default function ZhijianPage() {
     };
   }, [finishChannelSession]);
 
-  const loadFeed = useCallback(async (channelId: string, opts?: { silent?: boolean }) => {
+  const replaceZhibojianUrl = useCallback((channelId: string | null, messageId?: string | null) => {
+    const next = new URLSearchParams(searchParams.toString());
+    if (channelId) next.set("channelId", channelId);
+    else next.delete("channelId");
+    if (messageId) next.set("messageId", messageId);
+    else next.delete("messageId");
+    const query = next.toString();
+    router.replace(query ? `/zhibojian?${query}` : "/zhibojian", { scroll: false });
+  }, [router, searchParams]);
+
+  const loadFeed = useCallback(async (
+    channelId: string,
+    opts?: { silent?: boolean; focusMessageId?: string | null },
+  ) => {
     const silent = opts?.silent === true;
+    const focusMessageId = opts?.focusMessageId?.trim() || null;
     if (!silent) setLoading(true);
     try {
       const res = await jitterFetch(
-        `/api/channels/feed/${channelId}?page=1&pageSize=${PAGE_SIZE}`,
+        `/api/channels/feed/${channelId}?page=1&pageSize=${PAGE_SIZE}${
+          focusMessageId ? `&messageId=${encodeURIComponent(focusMessageId)}` : ""
+        }`,
         undefined,
         { min: 0, max: 500 }
       );
       if (res.ok) {
         const data = (await res.json()) as ChannelFeed;
         setFeed(data);
+        setActiveMessageId(data.focusMessageId ?? focusMessageId);
         // 静默刷新(SSE 推送触发)不强制滚到底,避免打断正在翻看历史的用户。
-        if (!silent) shouldScrollToBottomRef.current = true;
+        if (!silent) shouldScrollToBottomRef.current = !focusMessageId;
       }
     } catch (e) {
       console.error("Feed load failed:", e);
@@ -148,11 +177,12 @@ export default function ZhijianPage() {
       setReadSnapshot(badge?.lastReadAt ?? null);
       setSelectedChannelId(channelId);
       setFeed(null);
-      loadFeed(channelId);
+      setActiveMessageId(requestedMessageId);
+      loadFeed(channelId, { focusMessageId: requestedMessageId });
       markRead(channelId);
       beginChannelSession(channelId, badge?.channelName, "link");
     },
-    [beginChannelSession, loadFeed, markRead],
+    [beginChannelSession, loadFeed, markRead, requestedMessageId],
   );
 
   // If the URL contains ?channelId=... and the badges have loaded,
@@ -160,17 +190,18 @@ export default function ZhijianPage() {
   const autoSelectedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!requestedChannelId) return;
-    if (autoSelectedRef.current === requestedChannelId) return;
+    const autoSelectedKey = `${requestedChannelId}:${requestedMessageId ?? ""}`;
+    if (autoSelectedRef.current === autoSelectedKey) return;
     if (badges.length === 0) return;
     const exists = badges.some((b) => b.channelId === requestedChannelId);
     if (!exists) return;
-    autoSelectedRef.current = requestedChannelId;
+    autoSelectedRef.current = autoSelectedKey;
     const badge = badges.find((b) => b.channelId === requestedChannelId);
     const timer = window.setTimeout(() => {
       selectRequestedChannel(requestedChannelId, badge);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [requestedChannelId, badges, selectRequestedChannel]);
+  }, [requestedChannelId, requestedMessageId, badges, selectRequestedChannel]);
 
   // 服务端推送(SSE):当前频道有新消息时即时(防抖)重取 feed。
   // EventSource 同源自动带 cookie 鉴权;断线由浏览器自动重连,badges 45s 轮询作兜底。
@@ -180,6 +211,7 @@ export default function ZhijianPage() {
     let debounceTimer: ReturnType<typeof setTimeout> | undefined;
     const es = new EventSource(`/api/channels/stream/${channelId}`);
     es.addEventListener("new-message", () => {
+      if (activeMessageId) return;
       // 合并突发:连发多条只触发一次重取。
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
@@ -194,7 +226,7 @@ export default function ZhijianPage() {
       if (debounceTimer) clearTimeout(debounceTimer);
       es.close();
     };
-  }, [selectedChannelId, loadFeed, markRead]);
+  }, [selectedChannelId, activeMessageId, loadFeed, markRead]);
 
   const handleSelectChannel = (channelId: string) => {
     if (channelId === selectedChannelId) return;
@@ -202,11 +234,73 @@ export default function ZhijianPage() {
     setReadSnapshot(badge?.lastReadAt ?? null);
     setSelectedChannelId(channelId);
     setFeed(null);
+    setActiveMessageId(null);
     setSidebarOpen(false);
+    replaceZhibojianUrl(channelId, null);
     loadFeed(channelId);
     markRead(channelId);
     beginChannelSession(channelId, badge?.channelName, "click");
   };
+
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (query.length < 2) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearchLoading(true);
+      try {
+        const res = await fetch(
+          `/api/channels/search?q=${encodeURIComponent(query)}&limit=8`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) throw new Error(`Search failed: ${res.status}`);
+        const data = (await res.json()) as { items: ChannelSearchResult[] };
+        setSearchResults(data.items ?? []);
+      } catch (error) {
+        if ((error as Error).name !== "AbortError") {
+          console.error("Search failed:", error);
+          setSearchResults([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearchLoading(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  const handleSelectSearchResult = useCallback(async (item: ChannelSearchResult) => {
+    const badge = badges.find((row) => row.channelId === item.channelId);
+    setReadSnapshot(badge?.lastReadAt ?? null);
+    setSelectedChannelId(item.channelId);
+    setFeed(null);
+    setSidebarOpen(false);
+    setSearchPendingMessageId(item.messageId);
+    replaceZhibojianUrl(item.channelId, item.messageId);
+    beginChannelSession(item.channelId, item.channelName, "click");
+    trackAction("search_channel_message", {
+      channelId: item.channelId,
+      messageId: item.messageId,
+      queryLength: searchQuery.trim().length,
+    });
+
+    try {
+      await loadFeed(item.channelId, { focusMessageId: item.messageId });
+      await markRead(item.channelId);
+    } finally {
+      setSearchPendingMessageId(null);
+    }
+  }, [badges, beginChannelSession, loadFeed, markRead, replaceZhibojianUrl, searchQuery]);
 
   // Optimistic star toggle. Update SWR cache first so the row moves
   // instantly; revert + toast on failure.
@@ -298,6 +392,7 @@ export default function ZhijianPage() {
           channel: feed.channel ?? data.channel,
           messages: [...feed.messages, ...data.messages],
           lastReadAt: feed.lastReadAt,
+          focusMessageId: feed.focusMessageId,
           pagination: {
             ...data.pagination,
             total: feed.pagination.total,
@@ -325,6 +420,15 @@ export default function ZhijianPage() {
       shouldScrollToBottomRef.current = false;
     }
   }, [feed]);
+
+  useEffect(() => {
+    if (!activeMessageId || loading) return;
+    const el = document.getElementById(`message-${activeMessageId}`);
+    if (!el) return;
+    requestAnimationFrame(() => {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }, [activeMessageId, loading, feed]);
 
   const sortedBadges = useMemo(() => [...badges].sort((a, b) => {
     if (!a.lastMessageAt) return 1;
@@ -393,15 +497,22 @@ export default function ZhijianPage() {
       <ChannelFeedView
         loading={loading}
         loadingMore={loadingMore}
+        searchQuery={searchQuery}
+        searchResults={searchResults}
+        searchLoading={searchLoading}
+        searchPendingMessageId={searchPendingMessageId}
         selectedChannelId={selectedChannelId}
         selectedBadge={selectedBadge}
         selectedMeta={selectedMeta}
         feed={feed}
         displayMessages={displayMessages}
         readSnapshot={readSnapshot}
+        activeMessageId={activeMessageId}
         sortedBadgeCount={sortedBadges.length}
         scrollContainerRef={scrollContainerRef}
         messagesEndRef={messagesEndRef}
+        onSearchQueryChange={setSearchQuery}
+        onSelectSearchResult={handleSelectSearchResult}
         onLoadMore={handleLoadMore}
       />
     </div>
