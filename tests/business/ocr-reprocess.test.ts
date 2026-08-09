@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildOcrFailureEventHash,
+  isTerminalOcrFailureEventStatus,
+  splitFailedImageKey,
+} from "@/lib/admin-ocr-reprocess";
+
+test("splitFailedImageKey keeps parent image and segment suffix", () => {
+  assert.deepEqual(
+    splitFailedImageKey("img_v3_02149_ed649a25-d980-408a-8a19-58d18679683g#seg6"),
+    {
+      rootImageKey: "img_v3_02149_ed649a25-d980-408a-8a19-58d18679683g",
+      failedImageKey: "img_v3_02149_ed649a25-d980-408a-8a19-58d18679683g#seg6",
+      segmentKey: "seg6",
+    },
+  );
+  assert.deepEqual(
+    splitFailedImageKey("img_v3_plain"),
+    { rootImageKey: "img_v3_plain", failedImageKey: "img_v3_plain", segmentKey: null },
+  );
+});
+
+test("buildOcrFailureEventHash is stable for same failure payload", () => {
+  const occurredAt = new Date("2026-08-06T00:22:37+08:00");
+  const hash1 = buildOcrFailureEventHash({
+    occurredAt,
+    failedImageKey: "img#boundary3",
+    stage: "primary",
+    provider: "siliconflow",
+    status: "retry_split",
+    errorCode: null,
+    fallbackReason: "truncated_retry_split",
+    accountName: "sf-1",
+  });
+  const hash2 = buildOcrFailureEventHash({
+    occurredAt,
+    failedImageKey: "img#boundary3",
+    stage: "primary",
+    provider: "siliconflow",
+    status: "retry_split",
+    errorCode: null,
+    fallbackReason: "truncated_retry_split",
+    accountName: "sf-1",
+  });
+
+  assert.equal(hash1, hash2);
+});
+
+test("isTerminalOcrFailureEventStatus only keeps terminal OCR failures", () => {
+  assert.equal(isTerminalOcrFailureEventStatus("error"), true);
+  assert.equal(isTerminalOcrFailureEventStatus("failed"), true);
+  assert.equal(isTerminalOcrFailureEventStatus("retry_split"), false);
+  assert.equal(isTerminalOcrFailureEventStatus("deferred"), false);
+  assert.equal(isTerminalOcrFailureEventStatus("incomplete"), false);
+});

@@ -129,6 +129,68 @@ model MessageImage {
   @@index([messageId, createdAt(sort: Asc)])
 }
 
+model OcrFailureEvent {
+  id               String               @id @default(cuid())
+  eventHash        String               @unique
+  occurredAt       DateTime
+  sourceDate       String?
+  channelId        String?
+  channelName      String
+  feishuMsgId      String?
+  loggedMessageId  String
+  messageCreatedAt DateTime?
+  rootImageKey     String
+  failedImageKey   String
+  segmentKey       String?
+  stage            String
+  provider         String
+  status           String
+  errorCode        String?
+  fallbackReason   String?
+  accountName      String?
+  imageHash        String?
+  dimensions       String?
+  imageSize        Int?
+  attempts         Int?
+  requestStatus    String               @default("open")
+  resolvedAt       DateTime?
+  latestRequestAt  DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  requests         OcrReprocessRequest[]
+
+  @@index([channelId, messageCreatedAt(sort: Desc)])
+  @@index([requestStatus, occurredAt(sort: Desc)])
+  @@index([rootImageKey, occurredAt(sort: Desc)])
+  @@index([failedImageKey, occurredAt(sort: Desc)])
+}
+
+model OcrReprocessRequest {
+  id                 String           @id @default(cuid())
+  failureEventId     String?
+  channelId          String
+  channelName        String
+  feishuMsgId        String?
+  rootImageKey       String
+  failedImageKey     String
+  segmentKey         String?
+  messageCreatedAt   DateTime?
+  status             String           @default("pending")
+  requestedByAdminId String?
+  note               String?
+  lastError          String?
+  claimedAt          DateTime?
+  completedAt        DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  failureEvent       OcrFailureEvent? @relation(fields: [failureEventId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt(sort: Asc)])
+  @@index([channelId, createdAt(sort: Desc)])
+  @@index([rootImageKey, createdAt(sort: Desc)])
+  @@index([failureEventId, createdAt(sort: Desc)])
+}
+
 // 消息文本中包含的 URL 抓取结果(早盘 brief 信源扩展)。
 // 抓取逻辑由外部 ingest worker 完成，Web 侧只负责读取和展示。
 model MessageLink {
