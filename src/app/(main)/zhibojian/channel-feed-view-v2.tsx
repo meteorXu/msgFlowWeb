@@ -11,6 +11,7 @@ import {
   Play,
   Rss,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -31,6 +32,8 @@ interface ChannelFeedViewProps {
   searchQuery: string;
   searchResults: ChannelSearchResult[];
   searchLoading: boolean;
+  searchLoadingMore: boolean;
+  searchHasMore: boolean;
   searchPendingMessageId: string | null;
   selectedChannelId: string | null;
   selectedBadge: ChannelBadgeInfo | null | undefined;
@@ -44,6 +47,7 @@ interface ChannelFeedViewProps {
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
   onSearchQueryChange: (value: string) => void;
   onSelectSearchResult: (item: ChannelSearchResult) => void;
+  onLoadMoreSearch: () => void;
   onLoadMore: () => void;
 }
 
@@ -121,6 +125,8 @@ export function ChannelFeedView({
   searchQuery,
   searchResults,
   searchLoading,
+  searchLoadingMore,
+  searchHasMore,
   searchPendingMessageId,
   selectedChannelId,
   selectedBadge,
@@ -134,10 +140,13 @@ export function ChannelFeedView({
   messagesEndRef,
   onSearchQueryChange,
   onSelectSearchResult,
+  onLoadMoreSearch,
   onLoadMore,
 }: ChannelFeedViewProps) {
   const trimmedSearchQuery = searchQuery.trim();
   const searchLayerRef = useRef<HTMLDivElement | null>(null);
+  const searchResultsRef = useRef<HTMLDivElement | null>(null);
+  const searchLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const [searchPanelOpen, setSearchPanelOpen] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -268,6 +277,28 @@ export function ChannelFeedView({
   }, [searchPanelOpen]);
 
   useEffect(() => {
+    if (!showSearchPanel || !searchHasMore || searchLoading || searchLoadingMore) return;
+    const root = searchResultsRef.current;
+    const target = searchLoadMoreRef.current;
+    if (!root || !target) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          onLoadMoreSearch();
+        }
+      },
+      {
+        root,
+        rootMargin: "0px 0px 160px 0px",
+      },
+    );
+
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [onLoadMoreSearch, searchHasMore, searchLoading, searchLoadingMore, showSearchPanel]);
+
+  useEffect(() => {
     cancelSpeech();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedChannelId]);
@@ -277,7 +308,7 @@ export function ChannelFeedView({
   }, []);
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col">
+    <div className="relative flex min-w-0 flex-1 flex-col">
       {selectedMeta && (
         <div className="border-b border-gray-200 bg-white px-4 py-2 md:hidden">
           <span className="truncate text-sm font-medium text-gray-700">
@@ -323,7 +354,7 @@ export function ChannelFeedView({
                     <span>{"\u6B63\u5728\u641C\u7D22"}</span>
                   </div>
                 ) : searchResults.length > 0 ? (
-                  <div className="max-h-[24rem] overflow-y-auto py-1.5">
+                  <div ref={searchResultsRef} className="max-h-[24rem] overflow-y-auto py-1.5">
                     {searchResults.map((item) => {
                       const isPending = searchPendingMessageId === item.messageId;
                       return (
@@ -362,6 +393,21 @@ export function ChannelFeedView({
                         </button>
                       );
                     })}
+                    {(searchHasMore || searchLoadingMore) && (
+                      <div
+                        ref={searchLoadMoreRef}
+                        className="flex items-center justify-center gap-2 px-4 py-3 text-xs text-slate-500"
+                      >
+                        {searchLoadingMore ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <span>正在加载更多</span>
+                          </>
+                        ) : (
+                          <span>下拉加载更多</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="px-4 py-4 text-sm text-gray-500">
@@ -564,6 +610,26 @@ export function ChannelFeedView({
           </div>
         )}
       </div>
+
+      {selectedChannelId && selectedMeta && (
+        <div className="pointer-events-none absolute bottom-4 right-4 z-20 sm:bottom-5 sm:right-6 lg:right-8">
+          <Link
+            href={`/summary?channelId=${selectedChannelId}&returnTo=${encodeURIComponent(`/zhibojian?channelId=${selectedChannelId}`)}`}
+            aria-label="今日总结"
+            title="今日总结"
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-sky-200/90 bg-white/95 px-2.5 py-2 text-[13px] font-semibold text-sky-800 shadow-[0_12px_28px_-18px_rgba(2,132,199,0.9)] backdrop-blur transition hover:-translate-y-0.5 hover:border-sky-300 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:ring-offset-2"
+          >
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-sky-50 text-sky-700">
+              <Sparkles className="h-3.5 w-3.5" />
+            </span>
+            <span className="whitespace-nowrap">今日总结</span>
+            <span className="hidden flex-col items-start leading-tight">
+              <span>总结今日发言</span>
+              <span className="text-[11px] font-medium text-sky-600">单频道深度版</span>
+            </span>
+          </Link>
+        </div>
+      )}
     </div>
   );
 }

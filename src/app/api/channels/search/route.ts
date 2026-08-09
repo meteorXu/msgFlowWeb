@@ -27,10 +27,11 @@ export async function GET(req: NextRequest) {
       session.user.id,
       query,
       normalizeChannelSearchLimit(req.nextUrl.searchParams.get("limit")),
+      req.nextUrl.searchParams.get("cursor"),
     );
 
     return NextResponse.json(
-      { items },
+      items,
       { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {

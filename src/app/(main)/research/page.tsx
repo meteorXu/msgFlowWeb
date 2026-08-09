@@ -1,6 +1,6 @@
 import { auth } from "@/lib/auth";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   ArrowRight,
   BookMarked,
@@ -12,11 +12,11 @@ import {
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
-import ResearchDigestPanel from "./research-digest-panel";
 import ResearchChannelDigestPanel from "./research-channel-digest-panel";
+import ResearchDigestPanel from "./research-digest-panel";
+import ResearchSourceTimelinePanel from "./research-source-timeline-panel";
 import ResearchStockQuickEntry from "./research-stock-quick-entry";
 import ResearchStockSearch from "./research-stock-search";
-import ResearchSourceTimelinePanel from "./research-source-timeline-panel";
 import { RESEARCH_VIP_ANNUAL_COST } from "@/lib/subscription-display";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +25,7 @@ const RESEARCH_SIGNALS = [
   { label: "24h 滚动智库", icon: Clock },
   { label: "一手卖方研报", icon: FileText },
   { label: "事实验证链", icon: LineChart },
-  { label: "个股事实档案", icon: Sparkles },
+  { label: "个股事实账本", icon: Sparkles },
 ];
 
 export default async function ResearchPage() {
@@ -92,7 +92,7 @@ function VipGate() {
         <CardContent className="space-y-3 pb-6">
           <ul className="space-y-2 text-sm leading-relaxed text-muted-foreground">
             <li>直达卖方研报、私募小圈、产业链调研和事件源等高信号内容。</li>
-            <li>每 3 小时滚动生成智库摘要，提炼主线、分歧、催化和跟踪清单。</li>
+            <li>每 6 小时滚动生成智库摘要，提炼主线、分歧、催化和跟踪清单。</li>
             <li>个股页自动沉淀事实账本，保留原始消息、时间线和研报链接。</li>
             <li>热库优先保证速度，历史归档按需补齐深度。</li>
           </ul>
@@ -163,7 +163,7 @@ function ResearchList() {
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-700">Fact Ledger</p>
               <h2 className="mt-1 text-xl font-semibold tracking-tight text-slate-950">个股搜索会自动沉淀事实账本</h2>
               <p className="mt-2 text-sm leading-7 text-slate-600">
-                打开任一个股档案后，系统会把热库命中的催化、业绩、产业链、机构观点、风险和反证归入事实卡片，并保留原始证据用于盘后验证。
+                打开任意一个个股档案后，系统会把热库命中的催化、业绩、产业链、机构观点、风险和反证归入事实卡片，并保留原始证据用于盘后验证。
               </p>
             </div>
           </div>

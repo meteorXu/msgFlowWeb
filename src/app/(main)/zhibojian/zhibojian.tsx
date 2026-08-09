@@ -11,6 +11,7 @@ import type {
   ChannelBadgeInfo,
   ChannelFeed,
   ChannelFeedMeta,
+  ChannelSearchPage,
   ChannelSearchResult,
 } from "@/lib/channel-feed-types";
 import { ChannelFeedView } from "./channel-feed-view-v2";
@@ -18,6 +19,7 @@ import { ChannelSidebar } from "./channel-sidebar";
 
 
 const PAGE_SIZE = 50;
+const SEARCH_PAGE_SIZE = 12;
 const BADGES_REFRESH_INTERVAL_MS = 45_000;
 const MARK_READ_DEBOUNCE_MS = 30_000;
 
@@ -45,6 +47,9 @@ export default function ZhijianPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<ChannelSearchResult[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
+  const [searchLoadingMore, setSearchLoadingMore] = useState(false);
+  const [searchHasMore, setSearchHasMore] = useState(false);
+  const [searchNextCursor, setSearchNextCursor] = useState<string | null>(null);
   const [searchPendingMessageId, setSearchPendingMessageId] = useState<string | null>(null);
 
   // Keep unread badges fresh without turning every open tab into a DB poller.
@@ -57,6 +62,7 @@ export default function ZhijianPage() {
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const searchRequestSeqRef = useRef(0);
   const shouldScrollToBottomRef = useRef(false);
   const channelSessionRef = useRef<{ channelId: string; channelName: string | null; startedAt: number } | null>(null);
   const lastMarkReadAtRef = useRef<Map<string, number>>(new Map());
@@ -247,24 +253,34 @@ export default function ZhijianPage() {
     if (query.length < 2) {
       setSearchResults([]);
       setSearchLoading(false);
+      setSearchLoadingMore(false);
+      setSearchHasMore(false);
+      setSearchNextCursor(null);
       return;
     }
 
     const controller = new AbortController();
+    const requestSeq = ++searchRequestSeqRef.current;
     const timer = window.setTimeout(async () => {
       setSearchLoading(true);
+      setSearchLoadingMore(false);
       try {
         const res = await fetch(
-          `/api/channels/search?q=${encodeURIComponent(query)}&limit=8`,
+          `/api/channels/search?q=${encodeURIComponent(query)}&limit=${SEARCH_PAGE_SIZE}`,
           { signal: controller.signal }
         );
         if (!res.ok) throw new Error(`Search failed: ${res.status}`);
-        const data = (await res.json()) as { items: ChannelSearchResult[] };
+        const data = (await res.json()) as ChannelSearchPage;
+        if (controller.signal.aborted || requestSeq !== searchRequestSeqRef.current) return;
         setSearchResults(data.items ?? []);
+        setSearchHasMore(Boolean(data.hasMore));
+        setSearchNextCursor(data.nextCursor ?? null);
       } catch (error) {
         if ((error as Error).name !== "AbortError") {
           console.error("Search failed:", error);
           setSearchResults([]);
+          setSearchHasMore(false);
+          setSearchNextCursor(null);
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -278,6 +294,36 @@ export default function ZhijianPage() {
       window.clearTimeout(timer);
     };
   }, [searchQuery]);
+
+  const handleLoadMoreSearch = useCallback(async () => {
+    const query = searchQuery.trim();
+    if (query.length < 2 || searchLoading || searchLoadingMore || !searchHasMore || !searchNextCursor) return;
+
+    setSearchLoadingMore(true);
+    const currentSeq = searchRequestSeqRef.current;
+    try {
+      const res = await fetch(
+        `/api/channels/search?q=${encodeURIComponent(query)}&limit=${SEARCH_PAGE_SIZE}&cursor=${encodeURIComponent(searchNextCursor)}`,
+      );
+      if (!res.ok) throw new Error(`Search failed: ${res.status}`);
+      const data = (await res.json()) as ChannelSearchPage;
+      if (currentSeq !== searchRequestSeqRef.current) return;
+
+      setSearchResults((current) => {
+        const seen = new Set(current.map((item) => item.messageId));
+        const appended = (data.items ?? []).filter((item) => !seen.has(item.messageId));
+        return appended.length > 0 ? [...current, ...appended] : current;
+      });
+      setSearchHasMore(Boolean(data.hasMore));
+      setSearchNextCursor(data.nextCursor ?? null);
+    } catch (error) {
+      console.error("Search load more failed:", error);
+    } finally {
+      if (currentSeq === searchRequestSeqRef.current) {
+        setSearchLoadingMore(false);
+      }
+    }
+  }, [searchHasMore, searchLoading, searchLoadingMore, searchNextCursor, searchQuery]);
 
   const handleSelectSearchResult = useCallback(async (item: ChannelSearchResult) => {
     const badge = badges.find((row) => row.channelId === item.channelId);
@@ -500,6 +546,8 @@ export default function ZhijianPage() {
         searchQuery={searchQuery}
         searchResults={searchResults}
         searchLoading={searchLoading}
+        searchLoadingMore={searchLoadingMore}
+        searchHasMore={searchHasMore}
         searchPendingMessageId={searchPendingMessageId}
         selectedChannelId={selectedChannelId}
         selectedBadge={selectedBadge}
@@ -513,6 +561,7 @@ export default function ZhijianPage() {
         messagesEndRef={messagesEndRef}
         onSearchQueryChange={setSearchQuery}
         onSelectSearchResult={handleSelectSearchResult}
+        onLoadMoreSearch={handleLoadMoreSearch}
         onLoadMore={handleLoadMore}
       />
     </div>

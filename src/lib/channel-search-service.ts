@@ -1,8 +1,10 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normalize";
+import type { ChannelSearchPage } from "@/lib/channel-feed-types";
 
-const DEFAULT_SEARCH_LIMIT = 8;
-const MAX_SEARCH_LIMIT = 12;
+const DEFAULT_SEARCH_LIMIT = 12;
+const MAX_SEARCH_LIMIT = 20;
 
 type ChannelSearchRow = {
   messageId: string;
@@ -13,6 +15,11 @@ type ChannelSearchRow = {
   content: string;
   ocrText: string | null;
   score: number;
+};
+
+type ChannelSearchCursorPayload = {
+  createdAt: string;
+  messageId: string;
 };
 
 export function normalizeChannelSearchQuery(raw: string | null | undefined): string {
@@ -26,6 +33,32 @@ export function normalizeChannelSearchLimit(raw: string | null | undefined): num
   const parsed = Number(raw ?? DEFAULT_SEARCH_LIMIT);
   if (!Number.isFinite(parsed)) return DEFAULT_SEARCH_LIMIT;
   return Math.min(MAX_SEARCH_LIMIT, Math.max(1, Math.floor(parsed)));
+}
+
+function encodeChannelSearchCursor(row: ChannelSearchRow): string {
+  const payload: ChannelSearchCursorPayload = {
+    createdAt: row.createdAt.toISOString(),
+    messageId: row.messageId,
+  };
+  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+}
+
+function decodeChannelSearchCursor(raw: string | null | undefined): ChannelSearchCursorPayload | null {
+  const value = (raw ?? "").trim();
+  if (!value) return null;
+
+  try {
+    const decoded = Buffer.from(value, "base64url").toString("utf8");
+    const parsed = JSON.parse(decoded) as Partial<ChannelSearchCursorPayload>;
+    if (typeof parsed.createdAt !== "string" || typeof parsed.messageId !== "string") return null;
+    if (!parsed.createdAt.trim() || !parsed.messageId.trim()) return null;
+    return {
+      createdAt: parsed.createdAt,
+      messageId: parsed.messageId,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function buildSearchSnippet(
@@ -62,12 +95,24 @@ export async function searchChannelMessages(
   userId: string,
   query: string,
   limit = DEFAULT_SEARCH_LIMIT,
-) {
+  cursor?: string | null,
+): Promise<ChannelSearchPage> {
   const normalizedQuery = normalizeChannelSearchQuery(query);
-  if (normalizedQuery.length < 2) return [];
+  if (normalizedQuery.length < 2) return { items: [], hasMore: false, nextCursor: null };
 
   const normalizedLimit = normalizeChannelSearchLimit(String(limit));
+  const fetchLimit = normalizedLimit + 1;
   const likeQuery = `%${normalizedQuery}%`;
+  const paginationCursor = decodeChannelSearchCursor(cursor);
+  const paginationWhere = paginationCursor
+    ? Prisma.sql`AND (
+        m."createdAt" < ${new Date(paginationCursor.createdAt)}
+        OR (
+          m."createdAt" = ${new Date(paginationCursor.createdAt)}
+          AND m."id" < ${paginationCursor.messageId}
+        )
+      )`
+    : Prisma.empty;
 
   let rows: ChannelSearchRow[];
   try {
@@ -111,6 +156,7 @@ export async function searchChannelMessages(
             AND mix."ocrText" ILIKE ${likeQuery}
         )
       )
+      ${paginationWhere}
       GROUP BY
         m.id,
         m."channelId",
@@ -118,8 +164,8 @@ export async function searchChannelMessages(
         c.icon,
         m."createdAt",
         m.content
-      ORDER BY m."createdAt" DESC
-      LIMIT ${normalizedLimit}
+      ORDER BY m."createdAt" DESC, m."id" DESC
+      LIMIT ${fetchLimit}
     `;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -161,6 +207,7 @@ export async function searchChannelMessages(
             AND mix."ocrText" ILIKE ${likeQuery}
         )
       )
+      ${paginationWhere}
       GROUP BY
         m.id,
         m."channelId",
@@ -168,12 +215,14 @@ export async function searchChannelMessages(
         c.icon,
         m."createdAt",
         m.content
-      ORDER BY m."createdAt" DESC
-      LIMIT ${normalizedLimit}
+      ORDER BY m."createdAt" DESC, m."id" DESC
+      LIMIT ${fetchLimit}
     `;
   }
 
-  return rows.map((row) => {
+  const hasMore = rows.length > normalizedLimit;
+  const pageRows = hasMore ? rows.slice(0, normalizedLimit) : rows;
+  const items = pageRows.map((row) => {
     const mergedContent = appendUniqueOcrText(row.content, [row.ocrText]);
     return {
       messageId: row.messageId,
@@ -184,4 +233,12 @@ export async function searchChannelMessages(
       snippet: buildSearchSnippet(mergedContent, normalizedQuery),
     };
   });
+
+  return {
+    items,
+    hasMore,
+    nextCursor: hasMore && pageRows.length > 0
+      ? encodeChannelSearchCursor(pageRows[pageRows.length - 1])
+      : null,
+  };
 }

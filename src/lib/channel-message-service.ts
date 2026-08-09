@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import type { ChannelFeed } from "@/lib/channel-feed-types";
+import { cleanLinkUrl } from "@/lib/ingest-payload";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 
 export interface ChannelAccessRow {
@@ -32,6 +33,11 @@ type ContentMessage = {
   imagesList?: { imageKey?: string; ocrText: string | null }[];
   links?: { id: string; url: string; urlType: string; fetchStatus: string }[];
 };
+
+function sanitizeMessageLinks<T extends ContentMessage["links"]>(links: T): T {
+  if (!links?.length) return links;
+  return links.map((link) => ({ ...link, url: cleanLinkUrl(link.url) })) as T;
+}
 
 export function normalizeChannelPageParams(searchParams: URLSearchParams): PageParams {
   const parsedPage = parseInt(searchParams.get("page") || "1", 10);
@@ -119,6 +125,7 @@ export function mapContentMessage<T extends ContentMessage>(message: T, includeO
   return {
     ...message,
     content: appendUniqueOcrText(message.content, ocrTexts),
+    links: sanitizeMessageLinks(message.links),
     imagesList: undefined,
   };
 }

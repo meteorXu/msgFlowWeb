@@ -251,12 +251,12 @@ export default function ResearchDigestPanel() {
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
               {digest
                 ? "按过去 24 小时智库信源滚动生成，只固定章节边界，保留研究表达的自然层次，便于扫描、验证和复盘。"
-                : "后台每 3 小时刷新过去 24 小时智库频道内容，生成前先展示最新信源脉络。"}
+                : "后台每 6 小时刷新过去 24 小时智库频道内容，生成前先展示最新信源脉络。"}
             </p>
           </div>
           <div className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border border-primary/25 bg-white/80 px-3.5 text-sm font-medium text-primary shadow-sm">
             <Clock className="h-4 w-4" />
-            每 3 小时滚动刷新
+            每 6 小时滚动刷新
           </div>
         </div>
         {digest && (

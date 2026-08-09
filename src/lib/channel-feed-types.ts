@@ -45,3 +45,9 @@ export interface ChannelSearchResult {
   createdAt: string;
   snippet: string;
 }
+
+export interface ChannelSearchPage {
+  items: ChannelSearchResult[];
+  hasMore: boolean;
+  nextCursor: string | null;
+}

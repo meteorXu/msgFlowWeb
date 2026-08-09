@@ -28,15 +28,18 @@ test("normalizeContentPageParams clamps pagination and reads content flags", () 
 test("normalizeFeedPageParams accepts only valid cursor dates", () => {
   const valid = normalizeFeedPageParams(new URLSearchParams({
     before: "2026-06-20T01:02:03Z",
+    messageId: "m9",
   }));
   assert.equal(valid.useCursor, true);
   assert.equal(valid.beforeDate?.toISOString(), "2026-06-20T01:02:03.000Z");
+  assert.equal(valid.focusMessageId, "m9");
 
   const invalid = normalizeFeedPageParams(new URLSearchParams({
     before: "bad",
   }));
   assert.equal(invalid.useCursor, false);
   assert.equal(invalid.beforeDate, null);
+  assert.equal(invalid.focusMessageId, null);
 });
 
 test("mapContentMessage appends OCR once and hides internal image rows", () => {
@@ -55,6 +58,25 @@ test("mapContentMessage appends OCR once and hides internal image rows", () => {
   assert.match(mapped.content, /ocr text/);
   assert.equal(mapped.imagesList, undefined);
   assert.equal(mapped.links?.length, 1);
+});
+
+test("mapContentMessage sanitizes malformed attachment urls from historical rows", () => {
+  const mapped = mapContentMessage({
+    id: "m2",
+    content: "hello",
+    imagesList: [],
+    links: [{
+      id: "l2",
+      url: "https://pushmedia.oss-cn-beijing.aliyuncs.com/zsxq/20260718/sample.pdf,fileName=sample.pdf",
+      urlType: "other",
+      fetchStatus: "success",
+    }],
+  }, false);
+
+  assert.equal(
+    mapped.links?.[0]?.url,
+    "https://pushmedia.oss-cn-beijing.aliyuncs.com/zsxq/20260718/sample.pdf",
+  );
 });
 
 test("mapFeedMessage returns legacy feed shape with ISO createdAt", () => {

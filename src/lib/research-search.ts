@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { cleanLinkUrl } from "@/lib/ingest-payload";
 import { dedupeResearchItems } from "@/lib/research-dedupe";
 
 const HOT_LOOKBACK_DAYS = 7;
@@ -45,7 +46,7 @@ function parseLinksJson(value: string | null): ResearchSearchItem["links"] {
     return parsed
       .map((item) => ({
         id: String(item.id ?? item.url ?? ""),
-        url: String(item.url ?? ""),
+        url: cleanLinkUrl(String(item.url ?? "")),
         urlType: String(item.urlType ?? "other"),
         fetchStatus: String(item.fetchStatus ?? ""),
       }))

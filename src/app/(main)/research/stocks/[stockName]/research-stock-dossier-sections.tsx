@@ -21,6 +21,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LinkifiedText } from "@/components/linkified-text";
+import { cleanLinkUrl } from "@/lib/ingest-payload";
 import {
   categoryLabel,
   statusLabel,
@@ -129,10 +130,10 @@ function parseLinksJson(value: string | null): { id: string; url: string; urlTyp
     return Array.isArray(parsed)
       ? parsed.map((item) => ({
           id: String(item.id ?? item.url ?? ""),
-          url: String(item.url ?? ""),
+          url: cleanLinkUrl(String(item.url ?? "")),
           urlType: String(item.urlType ?? "other"),
           fetchStatus: String(item.fetchStatus ?? ""),
-        }))
+        })).filter((item) => item.url)
       : [];
   } catch {
     return [];

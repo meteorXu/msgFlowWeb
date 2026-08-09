@@ -39,7 +39,7 @@ export function ChannelSidebar({
         <div className="flex items-center justify-between mb-1">
           <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
             <Rss className="w-4 h-4 text-sky-600" />
-            实时情报流
+            实时文字消息推送
           </h2>
           <button
             type="button"

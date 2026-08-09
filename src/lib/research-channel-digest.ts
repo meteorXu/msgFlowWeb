@@ -3,7 +3,8 @@ import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
 import type { LLMResult, LLMMessage } from "@/lib/llm";
 import { rollingLast24HoursWindow } from "@/lib/report-window";
-import { buildResearchMessageBlock } from "@/lib/research-digest-materials";
+import { buildResearchMessageBlock, type ResearchDigestMessageRow } from "@/lib/research-digest-materials";
+import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
 
 /**
  * 智库「分频道摘要」—— 按频道分批、渐进式编排层(对标 personal-digest)。
@@ -34,10 +35,34 @@ export interface ResearchChannelDigest {
 }
 
 const CACHE_TTL_SECONDS = 60 * 60;
-const PER_CHANNEL_MSGS = 30;
+const LOW_FREQ_DIRECT_LIMIT = 40;
+const HIGH_FREQ_CANDIDATE_LIMIT = 320;
 const MAX_MATERIAL_CHARS = 6_000;
+const HIGH_FREQ_MAX_MATERIAL_CHARS = 8_000;
 const LLM_TIMEOUT_MS = 25_000;
 const DEADLINE_MS = 40_000;
+
+export type ResearchChannelDigestMessageRow = ResearchDigestMessageRow & {
+  channel: { name: string; icon: string | null };
+};
+
+export interface DigestCandidate {
+  row: ResearchChannelDigestMessageRow;
+  block: string;
+  normalized: string;
+  fingerprint: string;
+  score: number;
+}
+
+export interface SamplingPlan {
+  mode: "direct" | "bucketed";
+  candidateLimit: number;
+  bucketCount: number;
+  perBucket: number;
+  recentBucketBonus: number;
+  maxMaterialChars: number;
+  totalTarget: number;
+}
 
 const SYSTEM_PROMPT = `你是"海鲸"智库的研究助手,服务对象是 VIP 用户。
 只根据**这一个研究频道**最近 24 小时的内容(含研报/纪要/链接提取/音频摘要),提炼这个信源近期在讲什么。
@@ -50,7 +75,7 @@ const SYSTEM_PROMPT = `你是"海鲸"智库的研究助手,服务对象是 VIP �
 ## 输出
 只输出 2-4 句中文摘要纯文本(可点出涉及的主线/题材/个股与关键事件),不要 JSON、不要 markdown、不要频道名前缀。`;
 
-function buildMessages(channelName: string, material: string): LLMMessage[] {
+export function buildResearchChannelDigestMessages(channelName: string, material: string): LLMMessage[] {
   return [
     { role: "system", content: SYSTEM_PROMPT },
     {
@@ -58,6 +83,191 @@ function buildMessages(channelName: string, material: string): LLMMessage[] {
       content: `研究频道:${channelName}\n\n以下是该频道最近 24 小时的内容:\n\n${material}\n\n请用 2-4 句总结这个信源近期的重点。只聚合呈现观点,绝不荐股或预测。只输出摘要纯文本。`,
     },
   ];
+}
+
+function normalizeDigestText(value: string): string {
+  return normalizeHtmlWhitespace(value)
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?/g, " ")
+    .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, " ")
+    .replace(/messageid=\w+/gi, " ")
+    .replace(/[【】\[\]（）()<>“”"'`~!@#$%^&*_+=|\\/:;，。！？、；\s-]+/g, "")
+    .toLowerCase();
+}
+
+function countAudioSummaries(row: ResearchChannelDigestMessageRow): number {
+  return row.links.reduce(
+    (sum, link) => sum + link.artifacts.filter((artifact) => artifact.kind === "audio_summary" && artifact.status === "success").length,
+    0,
+  );
+}
+
+function scoreDigestRow(row: ResearchChannelDigestMessageRow, normalized: string): number {
+  const mergedLength = Math.min(normalized.length, 400) * 0.01;
+  const hasOcr = row.imagesList.some((image) => Boolean(image.ocrText?.trim()));
+  const extractedCount = row.links.filter((link) => Boolean(link.extractedText?.trim())).length;
+  const audioSummaryCount = countAudioSummaries(row);
+  const recencyBoost = row.createdAt.getTime() / 1_000_000_000_000;
+  return mergedLength
+    + (hasOcr ? 1.2 : 0)
+    + Math.min(row.links.length, 3) * 0.9
+    + Math.min(extractedCount, 3) * 0.8
+    + Math.min(audioSummaryCount, 2) * 0.7
+    + recencyBoost;
+}
+
+function fingerprintDigestRow(normalized: string): string {
+  if (normalized.length === 0) return "";
+  return normalized.slice(0, 220);
+}
+
+export function buildSamplingPlan(msgCount: number): SamplingPlan {
+  if (msgCount <= LOW_FREQ_DIRECT_LIMIT) {
+    return {
+      mode: "direct",
+      candidateLimit: LOW_FREQ_DIRECT_LIMIT,
+      bucketCount: 1,
+      perBucket: LOW_FREQ_DIRECT_LIMIT,
+      recentBucketBonus: 0,
+      maxMaterialChars: MAX_MATERIAL_CHARS,
+      totalTarget: LOW_FREQ_DIRECT_LIMIT,
+    };
+  }
+
+  if (msgCount <= 120) {
+    return {
+      mode: "bucketed",
+      candidateLimit: 120,
+      bucketCount: 4,
+      perBucket: 3,
+      recentBucketBonus: 2,
+      maxMaterialChars: MAX_MATERIAL_CHARS,
+      totalTarget: 14,
+    };
+  }
+
+  if (msgCount <= 300) {
+    return {
+      mode: "bucketed",
+      candidateLimit: 220,
+      bucketCount: 6,
+      perBucket: 3,
+      recentBucketBonus: 2,
+      maxMaterialChars: HIGH_FREQ_MAX_MATERIAL_CHARS,
+      totalTarget: 20,
+    };
+  }
+
+  return {
+    mode: "bucketed",
+    candidateLimit: HIGH_FREQ_CANDIDATE_LIMIT,
+    bucketCount: 8,
+    perBucket: 3,
+    recentBucketBonus: 3,
+    maxMaterialChars: HIGH_FREQ_MAX_MATERIAL_CHARS,
+    totalTarget: 27,
+  };
+}
+
+function createDigestCandidates(rows: ResearchChannelDigestMessageRow[]): DigestCandidate[] {
+  return rows
+    .map((row) => {
+      const block = buildResearchMessageBlock(row).trim();
+      if (!block) return null;
+      const normalized = normalizeDigestText(block);
+      if (!normalized) return null;
+      return {
+        row,
+        block,
+        normalized,
+        fingerprint: fingerprintDigestRow(normalized),
+        score: scoreDigestRow(row, normalized),
+      } satisfies DigestCandidate;
+    })
+    .filter((candidate): candidate is DigestCandidate => Boolean(candidate));
+}
+
+export function dedupeDigestCandidates(candidates: DigestCandidate[]): DigestCandidate[] {
+  const byFingerprint = new Map<string, DigestCandidate>();
+  for (const candidate of candidates) {
+    const key = candidate.fingerprint || `${candidate.row.id}:${candidate.row.createdAt.toISOString()}`;
+    const existing = byFingerprint.get(key);
+    if (!existing || candidate.score > existing.score) {
+      byFingerprint.set(key, candidate);
+    }
+  }
+  return Array.from(byFingerprint.values()).sort(
+    (a, b) => b.row.createdAt.getTime() - a.row.createdAt.getTime(),
+  );
+}
+
+function bucketIndexFor(createdAt: Date, start: Date, end: Date, bucketCount: number): number {
+  if (bucketCount <= 1) return 0;
+  const span = Math.max(end.getTime() - start.getTime(), 1);
+  const offset = Math.min(Math.max(createdAt.getTime() - start.getTime(), 0), span - 1);
+  return Math.min(bucketCount - 1, Math.floor((offset / span) * bucketCount));
+}
+
+export function sampleResearchDigestCandidates(
+  candidates: DigestCandidate[],
+  plan: SamplingPlan,
+  window: { start: Date; end: Date },
+): DigestCandidate[] {
+  if (plan.mode === "direct") {
+    return candidates
+      .slice()
+      .sort((a, b) => b.row.createdAt.getTime() - a.row.createdAt.getTime())
+      .slice(0, plan.totalTarget);
+  }
+
+  const buckets = Array.from({ length: plan.bucketCount }, () => [] as DigestCandidate[]);
+  for (const candidate of candidates) {
+    buckets[bucketIndexFor(candidate.row.createdAt, window.start, window.end, plan.bucketCount)].push(candidate);
+  }
+
+  const picked = new Map<string, DigestCandidate>();
+  for (let index = 0; index < buckets.length; index++) {
+    const limit = plan.perBucket + (index === buckets.length - 1 ? plan.recentBucketBonus : 0);
+    const chosen = buckets[index]
+      .slice()
+      .sort((a, b) => b.score - a.score || b.row.createdAt.getTime() - a.row.createdAt.getTime())
+      .slice(0, limit);
+    for (const candidate of chosen) picked.set(candidate.row.id, candidate);
+  }
+
+  if (picked.size < plan.totalTarget) {
+    const extras = candidates
+      .slice()
+      .sort((a, b) => b.score - a.score || b.row.createdAt.getTime() - a.row.createdAt.getTime());
+    for (const candidate of extras) {
+      if (picked.has(candidate.row.id)) continue;
+      picked.set(candidate.row.id, candidate);
+      if (picked.size >= plan.totalTarget) break;
+    }
+  }
+
+  return Array.from(picked.values()).sort(
+    (a, b) => a.row.createdAt.getTime() - b.row.createdAt.getTime(),
+  );
+}
+
+function joinBlocksWithinLimit(candidates: DigestCandidate[], maxChars: number): string {
+  const parts: string[] = [];
+  let total = 0;
+  for (const candidate of candidates) {
+    const block = candidate.block.trim();
+    if (!block) continue;
+    const nextLength = total === 0 ? block.length : total + 2 + block.length;
+    if (nextLength > maxChars) {
+      if (parts.length === 0) {
+        return block.slice(0, maxChars);
+      }
+      break;
+    }
+    parts.push(block);
+    total = nextLength;
+  }
+  return parts.join("\n\n");
 }
 
 export async function isResearchChannel(channelId: string): Promise<boolean> {
@@ -94,12 +304,21 @@ export async function listResearchDigestChannels(): Promise<ResearchChannelDiges
   return { windowStartLabel: window.startLabel, windowEndLabel: window.endLabel, channels: refs };
 }
 
-async function gatherChannelMaterial(channelId: string): Promise<{ name: string; icon: string | null; material: string; msgCount: number }> {
+export async function gatherResearchChannelDigestMaterial(
+  channelId: string,
+): Promise<{ name: string; icon: string | null; material: string; msgCount: number }> {
   const window = rollingLast24HoursWindow();
+  const msgCount = await prisma.message.count({
+    where: { channelId, createdAt: { gte: window.start, lte: window.end } },
+  });
+  if (msgCount === 0) {
+    return { name: "研究频道", icon: null, material: "", msgCount: 0 };
+  }
+  const plan = buildSamplingPlan(msgCount);
   const rows = await prisma.message.findMany({
     where: { channelId, createdAt: { gte: window.start, lte: window.end } },
     orderBy: { createdAt: "desc" },
-    take: PER_CHANNEL_MSGS,
+    take: plan.candidateLimit,
     select: {
       id: true,
       content: true,
@@ -125,12 +344,10 @@ async function gatherChannelMaterial(channelId: string): Promise<{ name: string;
   });
   const name = rows[0]?.channel.name ?? "研究频道";
   const icon = rows[0]?.channel.icon ?? null;
-  let material = rows
-    .map((r) => buildResearchMessageBlock(r))
-    .filter((b) => b.trim().length > 0)
-    .join("\n\n");
-  if (material.length > MAX_MATERIAL_CHARS) material = material.slice(0, MAX_MATERIAL_CHARS);
-  return { name, icon, material, msgCount: rows.length };
+  const deduped = dedupeDigestCandidates(createDigestCandidates(rows));
+  const sampled = sampleResearchDigestCandidates(deduped, plan, window);
+  const material = joinBlocksWithinLimit(sampled, plan.maxMaterialChars);
+  return { name, icon, material, msgCount };
 }
 
 class ChannelDigestSoftFail extends Error {
@@ -140,20 +357,20 @@ class ChannelDigestSoftFail extends Error {
 }
 
 async function build(channelId: string): Promise<ResearchChannelDigest> {
-  const { name, icon, material, msgCount } = await gatherChannelMaterial(channelId);
+  const { name, icon, material, msgCount } = await gatherResearchChannelDigestMaterial(channelId);
   if (msgCount === 0 || !material) {
     return { channelId, name, icon, summary: "", found: false };
   }
 
   const deadline = new Promise<LLMResult>((resolve) =>
     setTimeout(
-      () => resolve({ ok: false, error: "research_channel_digest_deadline", model: "", provider: "minimax", latencyMs: DEADLINE_MS }),
+      () => resolve({ ok: false, error: "research_channel_digest_deadline", model: "", provider: "openai", latencyMs: DEADLINE_MS }),
       DEADLINE_MS,
     ),
   );
   const llm = await Promise.race([
     callLLM({
-      messages: buildMessages(name, material),
+      messages: buildResearchChannelDigestMessages(name, material),
       purpose: "research_channel_digest",
       maxTokens: 500,
       temperature: 0.35,

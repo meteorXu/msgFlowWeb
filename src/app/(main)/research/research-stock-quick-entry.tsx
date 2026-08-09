@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Building2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
-export default function ResearchStockQuickEntry() {
+export default function ResearchStockQuickEntry({ className }: { className?: string }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -24,7 +25,7 @@ export default function ResearchStockQuickEntry() {
   return (
     <form
       onSubmit={handleSubmit}
-      className="mt-6 rounded-lg border border-slate-200 bg-white/88 p-3 shadow-sm backdrop-blur"
+      className={cn("rounded-lg border border-slate-200 bg-white/88 p-3 shadow-sm backdrop-blur", className)}
     >
       <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">
         <Building2 className="h-3.5 w-3.5" />
