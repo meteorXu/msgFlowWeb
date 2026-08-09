@@ -52,4 +52,5 @@ export interface ResolvedProviderConfig {
   endpoint: string;
   model: string;
   apiKey: string;
+  modelPool?: string[];
 }

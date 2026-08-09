@@ -2,13 +2,14 @@
  * llm.ts - unified LLM call layer.
  *
  * Default provider order:
- *   1. primary: MiniMax ChatCompletion (MiniMax-Text-01)
- *   2. first fallback: anytokens OpenAI-compatible endpoint
- *   3. second fallback: asiai OpenAI-compatible endpoint
+ *   1. primary: anytokens OpenAI-compatible endpoint
+ *   2. first fallback: asiai OpenAI-compatible endpoint
+ *   3. second fallback: optional extra provider
  *
  * Baidu/Qianfan coding endpoints are explicitly blocked at runtime.
  */
 import { assertAllowedEndpoint, DEFAULT_PRIMARY_MODEL, DEFAULT_PRIMARY_PROVIDER, DEFAULT_TIMEOUT_MS, resolveFallbackConfigs, resolvePrimaryConfig } from "@/lib/llm-config";
+import { getRedisClient } from "@/lib/cache";
 import { shouldFallback } from "@/lib/llm-fallback";
 import { buildAnthropicBody, buildMinimaxBody, buildOpenAIResponsesBody, isResponsesEndpoint, minimaxBusinessError, parseAnthropicResponse, parseMinimaxResponse, parseOpenAIResponse } from "@/lib/llm-protocol";
 import { logError, logInfo, logWarn, requestId } from "@/lib/server-log";
@@ -16,6 +17,146 @@ import { estimateCost, recordUsage } from "@/lib/llm-usage";
 import type { CallLLMOptions, LLMProvider, LLMResult, ResolvedProviderConfig } from "@/lib/llm-types";
 
 export type { CallLLMOptions, LLMError, LLMMessage, LLMProvider, LLMResult, LLMSuccess } from "@/lib/llm-types";
+
+const DEFAULT_NON_RESPONSES_MAX_TOKENS = 2048;
+const DEFAULT_ANTHROPIC_MAX_TOKENS = 4096;
+const MODEL_POOL_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const MODEL_POOL_DISABLE_MS = 365 * 24 * 60 * 60 * 1000;
+const MODEL_POOL_DISABLE_REDIS_PREFIX = "llm:model_disabled:";
+
+const modelCooldownUntil = new Map<string, number>();
+
+function normalizeExplicitMaxTokens(maxTokens: number | undefined): number | null {
+  if (typeof maxTokens !== "number" || !Number.isFinite(maxTokens)) return null;
+  const normalized = Math.floor(maxTokens);
+  return normalized > 0 ? normalized : null;
+}
+
+function resolveRequestMaxTokens(
+  config: ResolvedProviderConfig,
+  explicitMaxTokens: number | null,
+): number | null {
+  if (explicitMaxTokens !== null) return explicitMaxTokens;
+  if (config.provider === "anthropic") return DEFAULT_ANTHROPIC_MAX_TOKENS;
+  if (config.provider === "minimax") return DEFAULT_NON_RESPONSES_MAX_TOKENS;
+  if (isResponsesEndpoint(config.endpoint)) return null;
+  return DEFAULT_NON_RESPONSES_MAX_TOKENS;
+}
+
+function modelCooldownKey(config: ResolvedProviderConfig, model: string): string {
+  return `${config.provider}::${config.endpoint}::${model}`;
+}
+
+function isQuotaExhaustedError(error: string): boolean {
+  const lower = error.toLowerCase();
+  return lower.includes("allocationquota.freetieronly")
+    || lower.includes("free quota has been exhausted")
+    || lower.includes("quota exhausted")
+    || lower.includes("quota exceeded")
+    || (lower.includes("accessdenied") && lower.includes("free tier"))
+    || (lower.includes("accessdenied") && lower.includes("payment information"));
+}
+
+function isModelUnavailableError(error: string): boolean {
+  const lower = error.toLowerCase();
+  return lower.includes("model unavailable")
+    || lower.includes("model is unavailable")
+    || lower.includes("model_not_found")
+    || lower.includes("model not found");
+}
+
+function isProviderAuthError(error: string): boolean {
+  const lower = error.toLowerCase();
+  return lower.includes("invalidapikey")
+    || lower.includes("invalid api key")
+    || lower.includes("incorrect api key")
+    || lower.includes("incorrect apikey")
+    || lower.includes("api key provided")
+    || lower.includes("unauthorized")
+    || (lower.includes("http 401") && lower.includes("api key"));
+}
+
+function persistentDisableKey(config: ResolvedProviderConfig, model: string): string {
+  return `${MODEL_POOL_DISABLE_REDIS_PREFIX}${modelCooldownKey(config, model)}`;
+}
+
+async function disabledModelsForConfig(config: ResolvedProviderConfig, pool: string[]): Promise<Set<string>> {
+  const disabled = new Set<string>();
+  const redis = getRedisClient();
+  if (!redis || pool.length === 0) return disabled;
+
+  try {
+    const keys = pool.map((model) => persistentDisableKey(config, model));
+    const values = await redis.mget(...keys);
+    values.forEach((value, index) => {
+      if (value) disabled.add(pool[index]);
+    });
+  } catch (error) {
+    logWarn("llm", "model_pool_persistent_disable_read_failed", {
+      provider: config.provider,
+      endpoint: config.endpoint,
+      model: config.model,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  return disabled;
+}
+
+async function availableModelsForConfig(config: ResolvedProviderConfig): Promise<string[]> {
+  const pool = Array.isArray(config.modelPool) && config.modelPool.length > 0
+    ? config.modelPool
+    : [config.model];
+  const now = Date.now();
+  const persistentlyDisabled = await disabledModelsForConfig(config, pool);
+  const available = pool.filter((model) => {
+    const until = modelCooldownUntil.get(modelCooldownKey(config, model));
+    return (!until || until <= now) && !persistentlyDisabled.has(model);
+  });
+  return available;
+}
+
+function withModel(config: ResolvedProviderConfig, model: string): ResolvedProviderConfig {
+  return {
+    ...config,
+    model,
+  };
+}
+
+function markModelCooling(config: ResolvedProviderConfig, model: string): void {
+  modelCooldownUntil.set(modelCooldownKey(config, model), Date.now() + MODEL_POOL_COOLDOWN_MS);
+}
+
+function disableModel(config: ResolvedProviderConfig, model: string): void {
+  modelCooldownUntil.set(modelCooldownKey(config, model), Date.now() + MODEL_POOL_DISABLE_MS);
+}
+
+async function persistDisabledModel(config: ResolvedProviderConfig, model: string, reason: string): Promise<void> {
+  disableModel(config, model);
+  const redis = getRedisClient();
+  if (!redis) return;
+
+  try {
+    await redis.set(
+      persistentDisableKey(config, model),
+      JSON.stringify({
+        provider: config.provider,
+        endpoint: config.endpoint,
+        model,
+        reason,
+        disabledAt: new Date().toISOString(),
+      }),
+    );
+  } catch (error) {
+    logWarn("llm", "model_pool_persistent_disable_write_failed", {
+      provider: config.provider,
+      endpoint: config.endpoint,
+      model,
+      reason,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
 
 // ---- single provider call (with 1 retry on 5xx) ----
 
@@ -26,7 +167,8 @@ async function callProvider(
   const reqId = requestId("llm");
   const start = Date.now();
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const maxTokens = opts.maxTokens ?? 2048;
+  const explicitMaxTokens = normalizeExplicitMaxTokens(opts.maxTokens);
+  const maxTokens = resolveRequestMaxTokens(config, explicitMaxTokens);
   const temperature = opts.temperature ?? 0.3;
   let lastErr = "";
 
@@ -42,7 +184,7 @@ async function callProvider(
         endpoint: config.endpoint,
         purpose: opts.purpose ?? "unspecified",
         messageCount: opts.messages.length,
-        maxTokens,
+        maxTokens: maxTokens ?? "provider_default",
         timeoutMs,
       });
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -52,12 +194,12 @@ async function callProvider(
         headers["x-api-key"] = config.apiKey;
         headers["anthropic-version"] = "2023-06-01";
         body = JSON.stringify(
-          buildAnthropicBody(config.model, opts.messages, maxTokens, temperature),
+          buildAnthropicBody(config.model, opts.messages, maxTokens ?? DEFAULT_ANTHROPIC_MAX_TOKENS, temperature),
         );
       } else if (config.provider === "minimax") {
         headers["Authorization"] = `Bearer ${config.apiKey}`;
         body = JSON.stringify(
-          buildMinimaxBody(config.model, opts.messages, maxTokens, temperature),
+          buildMinimaxBody(config.model, opts.messages, maxTokens ?? DEFAULT_NON_RESPONSES_MAX_TOKENS, temperature),
         );
       } else {
         // OpenAI-compatible fallback. Supports both Responses API and Chat Completions.
@@ -68,7 +210,7 @@ async function callProvider(
             : {
                 model: config.model,
                 messages: opts.messages,
-                max_tokens: maxTokens,
+                ...(typeof maxTokens === "number" ? { max_tokens: maxTokens } : {}),
                 temperature,
               },
         );
@@ -207,6 +349,91 @@ async function callProvider(
   };
 }
 
+export async function callSingleProvider(
+  config: ResolvedProviderConfig,
+  opts: CallLLMOptions,
+): Promise<LLMResult> {
+  try {
+    assertAllowedEndpoint(config, "primary");
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+      model: config.model,
+      latencyMs: 0,
+      provider: config.provider,
+    };
+  }
+
+  if (!config.apiKey) {
+    return {
+      ok: false,
+      error: "Provider API key not configured",
+      model: config.model,
+      latencyMs: 0,
+      provider: config.provider,
+    };
+  }
+
+  const models = await availableModelsForConfig(config);
+  let lastResult: LLMResult | null = null;
+
+  for (const model of models) {
+    const attemptConfig = withModel(config, model);
+    const result = await callProvider(attemptConfig, opts);
+    if (result.ok) return result;
+    lastResult = result;
+
+    if (isQuotaExhaustedError(result.error)) {
+      await persistDisabledModel(config, model, result.error);
+      logWarn("llm", "model_pool_model_disabled", {
+        provider: config.provider,
+        endpoint: config.endpoint,
+        model,
+        purpose: opts.purpose ?? "unspecified",
+        reason: "quota_exhausted",
+        disableMs: MODEL_POOL_DISABLE_MS,
+        persistent: true,
+      });
+      continue;
+    }
+
+    if (isProviderAuthError(result.error)) {
+      logWarn("llm", "provider_auth_failed", {
+        provider: config.provider,
+        endpoint: config.endpoint,
+        model,
+        purpose: opts.purpose ?? "unspecified",
+        error: result.error,
+      });
+      return result;
+    }
+
+    if (isModelUnavailableError(result.error)) {
+      markModelCooling(config, model);
+      logWarn("llm", "model_pool_model_cooled", {
+        provider: config.provider,
+        endpoint: config.endpoint,
+        model,
+        purpose: opts.purpose ?? "unspecified",
+        reason: "model_unavailable",
+        cooldownMs: MODEL_POOL_COOLDOWN_MS,
+      });
+      continue;
+    }
+
+    return result;
+  }
+
+  return lastResult ?? {
+    ok: false,
+    error: "No model available in provider pool",
+    model: config.model,
+    latencyMs: 0,
+    provider: config.provider,
+  };
+}
+
 // ---- public API ----
 
 export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
@@ -232,7 +459,7 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
 
   let primaryResult: LLMResult | null = null;
   if (primary) {
-    primaryResult = await callProvider(primary, opts);
+    primaryResult = await callSingleProvider(primary, opts);
     if (primaryResult.ok) return primaryResult;
   }
 
@@ -284,7 +511,7 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
       endpoint: fallback.endpoint,
       primaryError: primaryResult?.ok === false ? primaryResult.error : primaryConfigError,
     });
-    const fallbackResult = await callProvider(fallback, opts);
+    const fallbackResult = await callSingleProvider(fallback, opts);
     if (fallbackResult.ok) return fallbackResult;
 
     failures.push(`fallback${index + 1}(${fallback.provider}:${fallback.model}) failed: ${fallbackResult.error}`);

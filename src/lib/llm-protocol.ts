@@ -42,7 +42,7 @@ export function isResponsesEndpoint(endpoint: string): boolean {
 export function buildOpenAIResponsesBody(
   model: string,
   messages: LLMMessage[],
-  maxTokens: number,
+  maxTokens: number | null,
   temperature: number,
 ) {
   return {
@@ -51,7 +51,7 @@ export function buildOpenAIResponsesBody(
       role: message.role,
       content: message.content,
     })),
-    max_output_tokens: maxTokens,
+    ...(typeof maxTokens === "number" ? { max_output_tokens: maxTokens } : {}),
     temperature,
   };
 }

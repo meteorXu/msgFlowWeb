@@ -30,6 +30,10 @@ function getRedis(): Redis | null {
   return client;
 }
 
+export function getRedisClient(): Redis | null {
+  return getRedis();
+}
+
 function getMemory(key: string): string | null {
   const hit = memoryCache.get(key);
   if (!hit) return null;
