@@ -150,9 +150,14 @@ function normalizeFetchStatus(value: unknown): string {
 }
 
 const TRAILING_URL_PUNCTUATION_RE = /[),.;:!?\u3002\uff0c\uff1b\uff1a\uff01\uff1f\u3001\uff09\u300b\u3011\u201d\u2019]+$/;
+const ATTACHMENT_META_SUFFIX_RE = /[,，](?:fileName|filename|name|objectName|downloadName|attname)\s*=.*$/i;
 
-function cleanLinkUrl(rawUrl: string): string {
-  return rawUrl.trim().replace(TRAILING_URL_PUNCTUATION_RE, "");
+export function cleanLinkUrl(rawUrl: string): string {
+  return rawUrl
+    .trim()
+    .replace(ATTACHMENT_META_SUFFIX_RE, "")
+    .replace(/&amp;/gi, "&")
+    .replace(TRAILING_URL_PUNCTUATION_RE, "");
 }
 
 function appendLink(linkEntries: LinkEntry[], rawUrl: string, input?: Partial<LinkEntry>) {

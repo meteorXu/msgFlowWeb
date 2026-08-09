@@ -22,6 +22,12 @@ COMPOSE_DIR = "/opt/msgflow/msgFlowWeb/deploy/debian"
 ENV_FILE = "/opt/msgflow/msgflowweb.env"
 LOCAL_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def get_pw():
     pw = os.environ.get("MFPW")

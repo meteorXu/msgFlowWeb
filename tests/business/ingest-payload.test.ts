@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  cleanLinkUrl,
   hasIngestMessagePayload,
   parseImageEntries,
   parseIngestRequest,
@@ -72,4 +73,11 @@ test("parseLinkEntries accepts structured arrays and removes trailing punctuatio
       errorMessage: null,
     },
   ]);
+});
+
+test("cleanLinkUrl strips attachment metadata suffix appended to OSS links", () => {
+  assert.equal(
+    cleanLinkUrl("https://pushmedia.oss-cn-beijing.aliyuncs.com/zsxq/20260718/sample.pdf,fileName=sample.pdf"),
+    "https://pushmedia.oss-cn-beijing.aliyuncs.com/zsxq/20260718/sample.pdf",
+  );
 });

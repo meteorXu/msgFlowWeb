@@ -27,9 +27,9 @@ For higher concurrency, keep Postgres as the write source of truth and add press
 - `INGEST_SECRET`: bearer token required by `/api/ingest`.
 - `CRON_SECRET`: bearer token required by cron endpoints.
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`: email delivery.
-- `LLM_PROVIDER`, `LLM_ENDPOINT`, `LLM_MODEL`, `MINIMAX_API_KEY`: optional primary LLM settings.
-- `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_ENDPOINT`, `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_API_KEY`: first fallback, defaulting to anytokens.
-- `LLM_THIRD_FALLBACK_PROVIDER`, `LLM_THIRD_FALLBACK_ENDPOINT`, `LLM_THIRD_FALLBACK_MODEL`, `LLM_THIRD_FALLBACK_API_KEY`: second fallback, defaulting to asiai.cloud.
+- `LLM_PROVIDER`, `LLM_ENDPOINT`, `LLM_MODEL`, `LLM_API_KEY`: optional primary LLM settings. Default primary is the anytokens OpenAI-compatible endpoint.
+- `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_ENDPOINT`, `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_API_KEY`: first fallback, defaulting to asiai.cloud.
+- `LLM_THIRD_FALLBACK_PROVIDER`, `LLM_THIRD_FALLBACK_ENDPOINT`, `LLM_THIRD_FALLBACK_MODEL`, `LLM_THIRD_FALLBACK_API_KEY`: optional second fallback.
 
 Do not commit webhook URLs, ingest tokens, Feishu credentials, or user notification IDs.
 

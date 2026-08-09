@@ -60,3 +60,4 @@ Keep it updated when moving ownership boundaries or deleting legacy paths.
 
 - Before packaging build artifacts or deployment archives, run `git fetch` and `git pull --rebase` in the target repository first.
 - If pull/rebase reports code conflicts, stop immediately and ask the user whether to skip packaging/deployment or how to resolve the conflict. Do not package, deploy, force push, or overwrite remote/user changes while conflicts are unresolved.
+- Production deployment for `msgFlowWeb` is the Debian Docker Compose flow documented in `docs/DEBIAN_DEPLOY.md` and automated by `scripts/deploy.py`; do not substitute any other platform unless the user explicitly requests a platform change.

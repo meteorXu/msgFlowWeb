@@ -96,9 +96,12 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
                 current={pathname?.startsWith("/zhibojian") ?? false}
                 className={navBtn}
               >
+                直播间
+              </NavLink>
+              {/*
                 消息流
               </NavLink>
-              <NavLink
+              */}<NavLink
                 href="/ai"
                 current={["/ai", "/stock", "/recap", "/themes", "/sentiment", "/digest", "/ask"].some(
                   (p) => pathname?.startsWith(p) ?? false,

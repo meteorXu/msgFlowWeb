@@ -5,10 +5,6 @@ import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
-/**
- * 通用"保存为图片"按钮(分享卡片引擎的导出原语)。
- * 把任意 DOM 节点(by id)导出成 PNG 下载,供小红书等分享。
- */
 interface SaveImageButtonProps {
   targetId: string;
   filename: string;
@@ -16,7 +12,51 @@ interface SaveImageButtonProps {
   className?: string;
 }
 
-export default function SaveImageButton({ targetId, filename, label = "保存图片", className }: SaveImageButtonProps) {
+let fontEmbedCssPromise: Promise<string | undefined> | null = null;
+
+function isWechatBrowser() {
+  return /micromessenger/i.test(window.navigator.userAgent || "");
+}
+
+function isMobileBrowser() {
+  return /android|iphone|ipad|ipod|mobile/i.test(window.navigator.userAgent || "");
+}
+
+async function downloadBlob(blob: Blob, filename: string) {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement("a");
+    a.href = objectUrl;
+    a.download = filename;
+    a.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
+}
+
+async function getCachedFontEmbedCSS(
+  getFontEmbedCSS: (node: HTMLElement, options?: { preferredFontFormat?: string }) => Promise<string>,
+  target: HTMLElement,
+) {
+  if (!fontEmbedCssPromise) {
+    fontEmbedCssPromise = getFontEmbedCSS(target, { preferredFontFormat: "woff2" })
+      .then((css) => css || undefined)
+      .catch((error) => {
+        console.error("font embed css build failed:", error);
+        fontEmbedCssPromise = null;
+        return undefined;
+      });
+  }
+
+  return fontEmbedCssPromise;
+}
+
+export default function SaveImageButton({
+  targetId,
+  filename,
+  label = "保存图片",
+  className,
+}: SaveImageButtonProps) {
   const [saving, setSaving] = useState(false);
 
   async function handleSave() {
@@ -26,22 +66,49 @@ export default function SaveImageButton({ targetId, filename, label = "保存图
       toast.error("未找到可保存的内容");
       return;
     }
+
     setSaving(true);
     try {
-      const { toPng } = await import("html-to-image");
-      const dataUrl = await toPng(target, {
+      const { getFontEmbedCSS, toBlob } = await import("html-to-image");
+      const fontEmbedCSS = await getCachedFontEmbedCSS(getFontEmbedCSS, target);
+      const blob = await toBlob(target, {
         cacheBust: true,
         pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
         backgroundColor: "#ffffff",
+        preferredFontFormat: "woff2",
+        fontEmbedCSS,
       });
-      const a = document.createElement("a");
-      a.href = dataUrl;
-      a.download = filename;
-      a.click();
-      toast.success("已生成图片,去分享吧");
+      if (!blob) throw new Error("image_blob_empty");
+
+      const canTryNativeShare =
+        isMobileBrowser() &&
+        !isWechatBrowser() &&
+        typeof navigator !== "undefined" &&
+        typeof navigator.share === "function";
+
+      if (canTryNativeShare) {
+        const file = new File([blob], filename, { type: "image/png" });
+        const canShareFiles =
+          typeof navigator.canShare !== "function" || navigator.canShare({ files: [file] });
+
+        if (canShareFiles) {
+          try {
+            await navigator.share({ files: [file], title: filename });
+            toast.success("已打开系统分享");
+            return;
+          } catch (error) {
+            const shareError = error as Error & { name?: string };
+            if (shareError?.name === "AbortError") return;
+            console.error("native share failed, fallback to download:", error);
+          }
+        }
+      }
+
+      await downloadBlob(blob, filename);
+      toast.success("已生成图片，去分享吧");
     } catch (error) {
       console.error("image export failed:", error);
-      toast.error("生成图片失败,请稍后重试");
+      toast.error("生成图片失败，请稍后重试");
     } finally {
       setSaving(false);
     }

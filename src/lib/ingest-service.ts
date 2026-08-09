@@ -73,6 +73,20 @@ export function getIngestRequestMetrics(messages: IngestMessage[]): IngestReques
   };
 }
 
+export function shouldApplyImageStatusUpdate(
+  currentStatus: string | null | undefined,
+  incomingStatus: ImageEntry["ocrStatus"],
+  incomingText: string | null | undefined,
+): boolean {
+  if (incomingStatus === "success") {
+    return currentStatus !== "success" || !String(incomingText ?? "").trim();
+  }
+  if (incomingStatus === "failed") {
+    return currentStatus !== "success" && currentStatus !== "failed";
+  }
+  return false;
+}
+
 export function isPromotionalContent(content: string): boolean {
   return PROMO_PATTERNS.some((pattern) => {
     pattern.lastIndex = 0;
@@ -232,26 +246,28 @@ async function upsertImageRows(
     skipDuplicates: true,
   });
 
-  const successfulImageRows = imageRows.filter(
-    (row) => row.ocrStatus === "success" && typeof row.ocrText === "string" && row.ocrText.length > 0,
-  );
+  const existingRows = await tx.messageImage.findMany({
+    where: { imageKey: { in: imageRows.map((row) => row.imageKey) } },
+    select: { imageKey: true, ocrStatus: true, ocrText: true },
+  });
+  const existingByImageKey = new Map(existingRows.map((row) => [row.imageKey, row]));
   let updatedImageCount = 0;
   let updatedMessageCount = 0;
 
-  for (const row of successfulImageRows) {
+  const successfulImageRows = imageRows.filter(
+    (row) => row.ocrStatus === "success" && typeof row.ocrText === "string" && row.ocrText.length > 0,
+  );
+  for (const row of imageRows) {
+    const existing = existingByImageKey.get(row.imageKey);
+    if (!existing || !shouldApplyImageStatusUpdate(existing.ocrStatus, row.ocrStatus, existing.ocrText)) {
+      continue;
+    }
+    const data = row.ocrStatus === "success"
+      ? { ocrText: row.ocrText, ocrStatus: "success" }
+      : { ocrStatus: "failed" };
     const updated = await tx.messageImage.updateMany({
-      where: {
-        imageKey: row.imageKey,
-        OR: [
-          { ocrStatus: { not: "success" } },
-          { ocrText: null },
-          { ocrText: "" },
-        ],
-      },
-      data: {
-        ocrText: row.ocrText,
-        ocrStatus: "success",
-      },
+      where: { imageKey: row.imageKey },
+      data,
     });
     updatedImageCount += updated.count;
   }

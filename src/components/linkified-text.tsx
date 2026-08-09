@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cleanLinkUrl } from "@/lib/ingest-payload";
 import { cn } from "@/lib/utils";
 import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
 
@@ -12,7 +13,8 @@ const MARKDOWN_LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|www\.[^\s)]+)\)/gi
 const TRAILING_PUNCTUATION_RE = /[),.;:!?，。！？；、）】]+$/;
 
 function normalizeHref(raw: string): string {
-  return raw.startsWith("http://") || raw.startsWith("https://") ? raw : `https://${raw}`;
+  const cleaned = cleanLinkUrl(raw);
+  return cleaned.startsWith("http://") || cleaned.startsWith("https://") ? cleaned : `https://${cleaned}`;
 }
 
 function splitUrlToken(token: string): { url: string; suffix: string } {
@@ -38,16 +40,17 @@ export function LinkifiedText({ text, className }: LinkifiedTextProps) {
       }
 
       const { url, suffix } = splitUrlToken(raw);
-      if (url) {
+      const cleanedUrl = cleanLinkUrl(url);
+      if (cleanedUrl) {
         nodes.push(
           <a
-            key={`${keyPrefix}-${index}-${url}`}
-            href={normalizeHref(url)}
+            key={`${keyPrefix}-${index}-${cleanedUrl}`}
+            href={normalizeHref(cleanedUrl)}
             target="_blank"
             rel="noopener noreferrer"
             className="font-medium text-sky-700 underline decoration-sky-300 underline-offset-2 break-all hover:text-sky-900"
           >
-            {url}
+            {cleanedUrl}
           </a>,
         );
       }
@@ -71,11 +74,12 @@ export function LinkifiedText({ text, className }: LinkifiedTextProps) {
     }
 
     const { url, suffix } = splitUrlToken(href);
-    if (url && label) {
+    const cleanedUrl = cleanLinkUrl(url);
+    if (cleanedUrl && label) {
       nodes.push(
         <a
-          key={`md-${index}-${url}`}
-          href={normalizeHref(url)}
+          key={`md-${index}-${cleanedUrl}`}
+          href={normalizeHref(cleanedUrl)}
           target="_blank"
           rel="noopener noreferrer"
           className="font-medium text-sky-700 underline decoration-sky-300 underline-offset-2 break-all hover:text-sky-900"

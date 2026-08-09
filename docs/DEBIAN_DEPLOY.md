@@ -15,7 +15,7 @@ Prepare these values before starting:
 - Server public IP.
 - SSH username and password or SSH private key.
 - Domain: `www.msgflow.vip` and optionally `msgflow.vip`.
-- Real production secrets: Feishu, SMTP, MiniMax, NextAuth, cron/internal tokens.
+- Real production secrets: Feishu, SMTP, OpenAI-compatible LLM keys, NextAuth, cron/internal tokens.
 
 ## 1. First login
 

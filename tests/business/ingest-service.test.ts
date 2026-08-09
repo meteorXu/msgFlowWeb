@@ -5,6 +5,7 @@ import {
   getIngestRequestMetrics,
   isPromotionalContent,
   prepareIngestMessages,
+  shouldApplyImageStatusUpdate,
 } from "@/lib/ingest-service";
 
 test("getIngestRequestMetrics counts structured links and images", () => {
@@ -47,4 +48,15 @@ test("prepareIngestMessages cleans, filters, and deduplicates by feishuMsgId", (
   assert.equal(prepared.uniqueMessages[0].content, "重复保留后者");
   assert.equal(prepared.uniqueMessages[1].feishuMsgId, "m2");
   assert.equal(prepared.uniqueMessages[1].imageEntries[0].ocrText, "OCR");
+});
+
+test("shouldApplyImageStatusUpdate only promotes terminal failed when row is still pending", () => {
+  assert.equal(shouldApplyImageStatusUpdate("pending", "failed", ""), true);
+  assert.equal(shouldApplyImageStatusUpdate("failed", "failed", ""), false);
+  assert.equal(shouldApplyImageStatusUpdate("success", "failed", "已有文本"), false);
+});
+
+test("shouldApplyImageStatusUpdate keeps success overwrites when text is still empty", () => {
+  assert.equal(shouldApplyImageStatusUpdate("pending", "success", ""), true);
+  assert.equal(shouldApplyImageStatusUpdate("success", "success", "已有文本"), false);
 });
