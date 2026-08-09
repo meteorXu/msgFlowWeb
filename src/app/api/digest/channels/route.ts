@@ -1,18 +1,20 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { listDigestChannels } from "@/lib/personal-digest";
+import { listDigestChannels, parseDigestWindowScope } from "@/lib/personal-digest";
 import { logAiCall } from "@/lib/ai-usage-log";
 
 export const dynamic = "force-dynamic";
 
-// GET /api/digest/channels — 列出当前用户订阅且近 15 小时有内容的频道(无 LLM,驱动前端渐进加载)。
-export async function GET() {
+export async function GET(req: NextRequest) {
   const session = await auth();
   if (!session?.user?.id) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
-  const list = await listDigestChannels(session.user.id);
+
+  const scope = parseDigestWindowScope(req.nextUrl.searchParams.get("scope"));
+  const list = await listDigestChannels(session.user.id, scope);
   await logAiCall(session.user.id, "personal_digest", {
+    scope,
     subscribed: list.subscribedCount,
     withContent: list.channels.length,
   });

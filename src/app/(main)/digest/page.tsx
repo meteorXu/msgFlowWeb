@@ -2,11 +2,17 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2, Star } from "lucide-react";
+import { Calendar, Loader2, Star } from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
 import { PersonalDigestCard } from "@/components/personal-digest-card";
 import { PERSONAL_DIGEST_WINDOW_HOURS } from "@/lib/personal-digest-constants";
-import type { PersonalDigest, DigestChannelList, ChannelDigest, DigestChannelRef } from "@/lib/personal-digest";
+import type {
+  PersonalDigest,
+  DigestChannelList,
+  ChannelDigest,
+  DigestChannelRef,
+  DigestWindowScope,
+} from "@/lib/personal-digest";
 
 interface Row extends DigestChannelRef {
   summary?: string;
@@ -15,6 +21,7 @@ interface Row extends DigestChannelRef {
 
 const CONCURRENCY = 4;
 const STARRED_ONLY_STORAGE_KEY = "msgflow:digest:starred-only";
+const TODAY_ONLY_STORAGE_KEY = "msgflow:digest:today-only";
 const FALLBACK_DISCLAIMER =
   "本简报仅聚合呈现你订阅频道的公开观点，不构成任何投资建议。市场有风险，决策需独立判断。";
 
@@ -26,6 +33,13 @@ async function runPool<T>(items: T[], limit: number, worker: (item: T) => Promis
     }
   });
   await Promise.all(runners);
+}
+
+function buildScopeQuery(scope: DigestWindowScope) {
+  const params = new URLSearchParams();
+  if (scope === "today") params.set("scope", "today");
+  const query = params.toString();
+  return query ? `?${query}` : "";
 }
 
 export default function DigestPage() {
@@ -40,10 +54,12 @@ export default function DigestPage() {
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [showStarredOnly, setShowStarredOnly] = useState(false);
+  const [showTodayOnly, setShowTodayOnly] = useState(false);
   const [preferenceReady, setPreferenceReady] = useState(false);
 
   useEffect(() => {
     setShowStarredOnly(localStorage.getItem(STARRED_ONLY_STORAGE_KEY) === "1");
+    setShowTodayOnly(localStorage.getItem(TODAY_ONLY_STORAGE_KEY) === "1");
     setPreferenceReady(true);
   }, []);
 
@@ -55,64 +71,78 @@ export default function DigestPage() {
       setListLoading(true);
       setListError(null);
       setRows([]);
+
       try {
-        const res = await fetch("/api/digest/channels");
-        if (!res.ok) throw new Error(res.status === 401 ? "请先登录后查看" : "简报生成失败");
+        const scope: DigestWindowScope = showTodayOnly ? "today" : "recent";
+        const query = buildScopeQuery(scope);
+        const res = await fetch(`/api/digest/channels${query}`);
+        if (!res.ok) {
+          throw new Error(res.status === 401 ? "请先登录后查看" : "简报生成失败");
+        }
+
         const list = (await res.json()) as DigestChannelList;
         if (cancelled) return;
 
-        const visibleChannels = showStarredOnly ? list.channels.filter((c) => c.isStarred) : list.channels;
+        const visibleChannels = showStarredOnly ? list.channels.filter((channel) => channel.isStarred) : list.channels;
 
         setDate(list.date);
         setWindowLabel(list.windowLabel || `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时`);
         setSubscribedCount(list.subscribedCount);
         setAvailableChannelCount(list.channels.length);
-        setStarredAvailableCount(list.channels.filter((c) => c.isStarred).length);
+        setStarredAvailableCount(list.channels.filter((channel) => channel.isStarred).length);
         setAsOf(list.asOf);
         setDisclaimer(list.disclaimer || FALLBACK_DISCLAIMER);
-        setRows(visibleChannels.map((c) => ({ ...c, loading: true })));
+        setRows(visibleChannels.map((channel) => ({ ...channel, loading: true })));
         setListLoading(false);
 
-        await runPool(visibleChannels, CONCURRENCY, async (ch) => {
+        await runPool(visibleChannels, CONCURRENCY, async (channel) => {
           let summary: string | undefined;
           try {
-            const r = await fetch(`/api/digest/channel/${ch.channelId}`);
-            if (r.ok) {
-              const d = (await r.json()) as ChannelDigest;
-              if (d.found && d.summary) summary = d.summary;
+            const digestRes = await fetch(`/api/digest/channel/${channel.channelId}${query}`);
+            if (digestRes.ok) {
+              const digest = (await digestRes.json()) as ChannelDigest;
+              if (digest.found && digest.summary) summary = digest.summary;
             }
           } catch {
-            // 单频道失败不影响整体简报；卡片中略过该频道即可。
+            // Ignore single-channel failures so the rest of the digest can render.
           }
+
           if (cancelled) return;
           setRows((prev) =>
-            prev.map((row) => (row.channelId === ch.channelId ? { ...row, loading: false, summary } : row)),
+            prev.map((row) => (row.channelId === channel.channelId ? { ...row, loading: false, summary } : row)),
           );
         });
-      } catch (e) {
+      } catch (error) {
         if (!cancelled) {
-          setListError(e instanceof Error ? e.message : "简报生成失败");
+          setListError(error instanceof Error ? error.message : "简报生成失败");
           setListLoading(false);
         }
       }
     };
+
     void load();
     return () => {
       cancelled = true;
     };
-  }, [preferenceReady, showStarredOnly]);
+  }, [preferenceReady, showStarredOnly, showTodayOnly]);
 
   const handleStarredOnlyChange = (next: boolean) => {
     setShowStarredOnly(next);
     localStorage.setItem(STARRED_ONLY_STORAGE_KEY, next ? "1" : "0");
   };
 
+  const handleTodayOnlyChange = (next: boolean) => {
+    setShowTodayOnly(next);
+    localStorage.setItem(TODAY_ONLY_STORAGE_KEY, next ? "1" : "0");
+  };
+
   const total = rows.length;
-  const done = rows.filter((r) => !r.loading).length;
+  const done = rows.filter((row) => !row.loading).length;
   const allDone = total > 0 && done === total;
-  const resolved = rows.filter((r) => r.summary);
+  const resolved = rows.filter((row) => row.summary);
   const hasContent = resolved.length > 0;
   const scopeLabel = showStarredOnly ? "星标频道" : "订阅频道";
+  const timeScopeLabel = showTodayOnly ? "今天" : `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时`;
 
   const cardData: PersonalDigest = {
     date,
@@ -120,9 +150,9 @@ export default function DigestPage() {
     found: hasContent,
     overall:
       total > 0
-        ? `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时你的${scopeLabel}里有 ${total} 个频道有新动态，重点见下。`
-        : `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时你的${scopeLabel}动态不多。`,
-    channels: resolved.map((r) => ({ name: r.name, summary: r.summary as string })),
+        ? `${timeScopeLabel}你的${scopeLabel}里有 ${total} 个频道有新动态，重点见下。`
+        : `${timeScopeLabel}你的${scopeLabel}动态不多。`,
+    channels: resolved.map((row) => ({ name: row.name, summary: row.summary as string })),
     subscribedCount: subscribedCount ?? 0,
     asOf: asOf || new Date().toISOString(),
     disclaimer,
@@ -133,26 +163,39 @@ export default function DigestPage() {
       <div className="mb-4 text-center">
         <h1 className="text-xl font-bold text-slate-900">我的贴身简报</h1>
         <p className="mt-1 text-sm text-slate-500">
-          AI 逐个汇总你{showStarredOnly ? "星标" : "订阅"}频道过去 {PERSONAL_DIGEST_WINDOW_HOURS} 小时的动态
+          AI 逐个汇总你{showStarredOnly ? "星标" : "订阅"}频道{showTodayOnly ? "今天" : `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时`}的动态
         </p>
-        <label className="mt-4 inline-flex cursor-pointer select-none items-center gap-2 rounded-full border border-amber-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-sm transition hover:border-amber-300 hover:bg-amber-50/50">
-          <input
-            type="checkbox"
-            checked={showStarredOnly}
-            onChange={(event) => handleStarredOnlyChange(event.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 text-amber-500 focus:ring-amber-400"
-          />
-          <Star
-            className={`h-4 w-4 ${showStarredOnly ? "text-amber-500" : "text-slate-300"}`}
-            fill={showStarredOnly ? "currentColor" : "none"}
-          />
-          <span className="font-medium">只看星标频道</span>
-          {!listLoading && (
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs tabular-nums text-slate-500">
-              {starredAvailableCount}/{availableChannelCount}
-            </span>
-          )}
-        </label>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+          <label className="inline-flex cursor-pointer select-none items-center gap-2 rounded-full border border-amber-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-sm transition hover:border-amber-300 hover:bg-amber-50/50">
+            <input
+              type="checkbox"
+              checked={showStarredOnly}
+              onChange={(event) => handleStarredOnlyChange(event.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-amber-500 focus:ring-amber-400"
+            />
+            <Star
+              className={`h-4 w-4 ${showStarredOnly ? "text-amber-500" : "text-slate-300"}`}
+              fill={showStarredOnly ? "currentColor" : "none"}
+            />
+            <span className="font-medium">只看星标频道</span>
+            {!listLoading && (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs tabular-nums text-slate-500">
+                {starredAvailableCount}/{availableChannelCount}
+              </span>
+            )}
+          </label>
+
+          <label className="inline-flex cursor-pointer select-none items-center gap-2 rounded-full border border-sky-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-sm transition hover:border-sky-300 hover:bg-sky-50/50">
+            <input
+              type="checkbox"
+              checked={showTodayOnly}
+              onChange={(event) => handleTodayOnlyChange(event.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-sky-500 focus:ring-sky-400"
+            />
+            <Calendar className={`h-4 w-4 ${showTodayOnly ? "text-sky-600" : "text-slate-300"}`} />
+            <span className="font-medium">只看今天</span>
+          </label>
+        </div>
       </div>
 
       {listLoading && (
@@ -180,13 +223,13 @@ export default function DigestPage() {
 
       {!listLoading && !listError && subscribedCount !== 0 && showStarredOnly && starredAvailableCount === 0 && (
         <div className="rounded-xl border border-amber-100 bg-amber-50 p-6 text-center text-sm text-amber-700">
-          当前没有星标频道在过去 {PERSONAL_DIGEST_WINDOW_HOURS} 小时内产生内容。可以取消筛选查看全部订阅频道。
+          当前没有星标频道在这个时间窗口内产生内容。可以取消筛选查看全部订阅频道。
         </div>
       )}
 
       {!listLoading && !listError && subscribedCount !== 0 && total === 0 && (!showStarredOnly || starredAvailableCount > 0) && (
         <div className="rounded-xl border border-gray-200 bg-white p-6 text-center text-sm text-slate-500">
-          你的{scopeLabel}过去 {PERSONAL_DIGEST_WINDOW_HOURS} 小时内容较少，暂无简报。
+          你的{scopeLabel}{showTodayOnly ? "今天" : `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时`}内容较少，暂无简报。
         </div>
       )}
 
@@ -199,19 +242,19 @@ export default function DigestPage() {
                 正在逐个总结频道 {done}/{total}
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {rows.map((r) => (
+                {rows.map((row) => (
                   <span
-                    key={r.channelId}
+                    key={row.channelId}
                     className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${
-                      r.loading
+                      row.loading
                         ? "bg-white text-slate-400"
-                        : r.summary
+                        : row.summary
                           ? "bg-emerald-50 text-emerald-600"
                           : "bg-slate-100 text-slate-400"
                     }`}
                   >
-                    {r.loading && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
-                    {r.name}
+                    {row.loading && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                    {row.name}
                   </span>
                 ))}
               </div>
@@ -220,7 +263,7 @@ export default function DigestPage() {
 
           {allDone && !hasContent ? (
             <div className="rounded-xl border border-gray-200 bg-white p-6 text-center text-sm text-slate-500">
-              你的{scopeLabel}过去 {PERSONAL_DIGEST_WINDOW_HOURS} 小时动态不多，暂无可总结的内容。
+              你的{scopeLabel}{showTodayOnly ? "今天" : `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时`}动态不多，暂无可总结的内容。
             </div>
           ) : allDone ? (
             <ShareableCardView
