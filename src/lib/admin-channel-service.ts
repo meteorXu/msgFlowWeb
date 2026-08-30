@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { parseChatIds } from "@/lib/admin-channel-form";
+import { compensateChannelUnlisting } from "@/lib/subscription-compensation";
 
 export class AdminChannelError extends Error {
   constructor(
@@ -152,13 +153,33 @@ export async function createAdminChannel(input: ChannelInput) {
   return prisma.channel.create({ data });
 }
 
-export async function updateAdminChannel(id: string, input: ChannelInput) {
+export async function updateAdminChannel(id: string, input: ChannelInput, adminId?: string) {
+  // 检查是否从上架→下架
+  const existingChannel = await prisma.channel.findUnique({
+    where: { id },
+    select: { isListed: true },
+  });
+
   const data = normalizeAdminChannelInput(input, "update");
   await assertUniqueChatIds(data.feishuChatIds, id);
-  return prisma.channel.update({
+
+  const updated = await prisma.channel.update({
     where: { id },
     data,
   });
+
+  // 如果是下架操作，触发补偿逻辑
+  if (existingChannel?.isListed && !data.isListed && adminId) {
+    try {
+      const result = await compensateChannelUnlisting(id, adminId);
+      console.log(`[Channel Unlisting] Channel ${id} unlisted. Compensated ${result.affectedUsers} users: refund=${result.totalRefund}, compensation=${result.totalCompensation}`);
+    } catch (error) {
+      console.error(`[Channel Unlisting] Failed to compensate channel ${id}:`, error);
+      // 不阻塞更新操作，仅记录错误
+    }
+  }
+
+  return updated;
 }
 
 export async function deleteAdminChannel(id: string) {

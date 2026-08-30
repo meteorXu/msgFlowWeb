@@ -21,7 +21,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 
   try {
     const { id } = await params;
-    return Response.json(await updateAdminChannel(id, await req.json()));
+    return Response.json(await updateAdminChannel(id, await req.json(), adminId));
   } catch (error) {
     const response = adminChannelErrorResponse(error);
     if (response) return response;
