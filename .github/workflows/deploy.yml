@@ -72,6 +72,13 @@ jobs:
             set -e
 
             echo "=== Deploying msgflowtrading ==="
+
+            # 检查目录是否存在
+            if [ ! -d "/opt/msgflow/msgflowtrading" ]; then
+              echo "⚠️ msgflowtrading directory not found, skipping..."
+              exit 0
+            fi
+
             cd /opt/msgflow/msgflowtrading
 
             # 确保 GitHub 在 known_hosts 中
