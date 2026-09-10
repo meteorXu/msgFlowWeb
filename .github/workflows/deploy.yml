@@ -29,6 +29,10 @@ jobs:
             echo "=== Deploying msgFlowWeb ==="
             cd /opt/msgflow/msgFlowWeb
 
+            # 确保 GitHub 在 known_hosts 中
+            mkdir -p ~/.ssh
+            ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
+
             # 确保使用 SSH 方式拉取（避免 HTTPS 认证问题）
             CURRENT_URL=$(git remote get-url origin)
             if [[ "$CURRENT_URL" == https://* ]]; then
@@ -67,6 +71,10 @@ jobs:
 
             echo "=== Deploying msgflowtrading ==="
             cd /opt/msgflow/msgflowtrading
+
+            # 确保 GitHub 在 known_hosts 中
+            mkdir -p ~/.ssh
+            ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
 
             # 确保使用 SSH 方式拉取（避免 HTTPS 认证问题）
             CURRENT_URL=$(git remote get-url origin)
