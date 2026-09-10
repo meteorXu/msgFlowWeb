@@ -17,15 +17,22 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Install sshpass
+        run: sudo apt-get update && sudo apt-get install -y sshpass rsync
+
       - name: Sync code to server
-        uses: burnett01/rsync-deployments@6.0.0
-        with:
-          switches: -avzr --delete --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='dev.db'
-          path: ./
-          remote_path: /opt/msgflow/msgFlowWeb/
-          remote_host: ${{ secrets.SSH_HOST }}
-          remote_user: ${{ secrets.SSH_USER }}
-          remote_password: ${{ secrets.SSH_PASSWORD }}
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          sshpass -p "$SSH_PASSWORD" rsync -avzr --delete \
+            --exclude='.git' \
+            --exclude='node_modules' \
+            --exclude='.next' \
+            --exclude='dev.db' \
+            -e "ssh -o StrictHostKeyChecking=no" \
+            ./ $SSH_USER@$SSH_HOST:/opt/msgflow/msgFlowWeb/
 
       - name: Deploy msgFlowWeb
         uses: appleboy/ssh-action@v1.0.3
