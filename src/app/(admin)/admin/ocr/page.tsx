@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Loader2, RefreshCcw, RotateCw, Search } from "lucide-react";
+import { AlertTriangle, Loader2, RefreshCcw, RotateCw, Search, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -153,6 +153,11 @@ export default function AdminOcrPage() {
   const [bulkReprocessing, setBulkReprocessing] = useState(false);
   const selectAllRef = useRef<HTMLInputElement | null>(null);
 
+  // Upload state - for specific failure item
+  const [uploadingItemId, setUploadingItemId] = useState<string | null>(null);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const allSelected = rows.length > 0 && selectedIds.length === rows.length;
   const someSelected = selectedIds.length > 0 && !allSelected;
 
@@ -253,6 +258,47 @@ export default function AdminOcrPage() {
       toast.error("批量标记失败");
     } finally {
       setBulkReprocessing(false);
+    }
+  }
+
+  async function handleUploadForItem(item: OcrFailureItem) {
+    if (!uploadFile) {
+      toast.error("请先选择图片文件");
+      return;
+    }
+
+    setUploadingItemId(item.id);
+    try {
+      const formData = new FormData();
+      formData.append("file", uploadFile);
+      formData.append("failureEventId", item.id);
+      formData.append("channelId", item.channelId || "");
+      formData.append("channelName", item.channelName);
+      formData.append("rootImageKey", item.rootImageKey);
+      formData.append("feishuMsgId", item.feishuMsgId || "");
+
+      const res = await fetch("/api/admin/ocr-upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast.error(data?.error || "上传 OCR 处理失败");
+        return;
+      }
+
+      toast.success(`OCR 处理成功！识别文本长度: ${data.ocrText?.length || 0} 字符`);
+      setUploadFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      fetchRows(true);
+    } catch (error) {
+      console.error("upload ocr failed", error);
+      toast.error("上传 OCR 处理失败");
+    } finally {
+      setUploadingItemId(null);
     }
   }
 
@@ -509,18 +555,43 @@ export default function AdminOcrPage() {
                           )}
                         </div>
 
-                        <Button
-                          onClick={() => handleReprocess(item)}
-                          disabled={disabled || reprocessingId === item.id}
-                          className="h-11 rounded-none bg-ink px-4 font-mono text-xs uppercase tracking-widest text-paper hover:bg-ink-soft disabled:cursor-not-allowed disabled:bg-ink/40"
-                        >
-                          {reprocessingId === item.id ? (
-                            <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <RotateCw className="mr-2 h-3.5 w-3.5" />
-                          )}
-                          {disabled ? "已在重跑队列" : "标记重新 OCR"}
-                        </Button>
+                        <div className="space-y-3">
+                          <Button
+                            onClick={() => handleReprocess(item)}
+                            disabled={disabled || reprocessingId === item.id}
+                            className="w-full h-11 rounded-none bg-ink px-4 font-mono text-xs uppercase tracking-widest text-paper hover:bg-ink-soft disabled:cursor-not-allowed disabled:bg-ink/40"
+                          >
+                            {reprocessingId === item.id ? (
+                              <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <RotateCw className="mr-2 h-3.5 w-3.5" />
+                            )}
+                            {disabled ? "已在重跑队列" : "标记重新 OCR"}
+                          </Button>
+
+                          <div className="border-t border-ink/10 pt-3">
+                            <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.25em] text-ink-pale">手动上传图片</p>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                              className="mb-2 w-full rounded-none border border-ink/20 bg-paper px-2 py-1.5 text-xs outline-none focus:border-ink file:mr-2 file:rounded-none file:border-0 file:bg-ink file:px-2 file:py-1 file:font-mono file:text-[10px] file:uppercase file:tracking-widest file:text-paper"
+                              disabled={uploadingItemId === item.id}
+                            />
+                            <Button
+                              onClick={() => handleUploadForItem(item)}
+                              disabled={!uploadFile || uploadingItemId === item.id}
+                              className="w-full h-9 rounded-none bg-ft-red px-3 font-mono text-[10px] uppercase tracking-widest text-paper hover:bg-ft-red/90 disabled:cursor-not-allowed disabled:bg-ink/40"
+                            >
+                              {uploadingItemId === item.id ? (
+                                <Loader2 className="mr-2 h-3 w-3 animate-spin" />
+                              ) : (
+                                <Upload className="mr-2 h-3 w-3" />
+                              )}
+                              {uploadingItemId === item.id ? "处理中..." : "上传并 OCR"}
+                            </Button>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
