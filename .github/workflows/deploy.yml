@@ -17,23 +17,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup SSH
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-        run: |
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_rsa
-          chmod 600 ~/.ssh/id_rsa
-          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts
-
       - name: Deploy msgFlowWeb
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-        run: |
-          ssh $SSH_USER@$SSH_HOST << 'ENDSSH'
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          password: ${{ secrets.SSH_PASSWORD }}
+          script: |
             set -e
 
             echo "=== Deploying msgFlowWeb ==="
@@ -58,14 +48,14 @@ jobs:
             docker compose ps
 
             echo "✅ msgFlowWeb deployed successfully"
-          ENDSSH
 
       - name: Deploy msgflowtrading
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-        run: |
-          ssh $SSH_USER@$SSH_HOST << 'ENDSSH'
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          password: ${{ secrets.SSH_PASSWORD }}
+          script: |
             set -e
 
             echo "=== Deploying msgflowtrading ==="
@@ -76,14 +66,14 @@ jobs:
             git reset --hard origin/master
 
             echo "✅ msgflowtrading deployed successfully"
-          ENDSSH
 
       - name: Verify deployment
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-        run: |
-          ssh $SSH_USER@$SSH_HOST << 'ENDSSH'
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          password: ${{ secrets.SSH_PASSWORD }}
+          script: |
             echo "=== Verifying deployment ==="
 
             # 检查容器健康状态
@@ -99,7 +89,6 @@ jobs:
               echo "❌ Service check failed (HTTP $HTTP_CODE)"
               exit 1
             fi
-          ENDSSH
 
       - name: Notify deployment status
         if: always()
