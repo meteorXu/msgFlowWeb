@@ -17,6 +17,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Sync code to server
+        uses: burnett01/rsync-deployments@6.0.0
+        with:
+          switches: -avzr --delete --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='dev.db'
+          path: ./
+          remote_path: /opt/msgflow/msgFlowWeb/
+          remote_host: ${{ secrets.SSH_HOST }}
+          remote_user: ${{ secrets.SSH_USER }}
+          remote_password: ${{ secrets.SSH_PASSWORD }}
+
       - name: Deploy msgFlowWeb
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -28,21 +38,6 @@ jobs:
 
             echo "=== Deploying msgFlowWeb ==="
             cd /opt/msgflow/msgFlowWeb
-
-            # 确保 GitHub 在 known_hosts 中
-            mkdir -p ~/.ssh
-            ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
-
-            # 确保使用 SSH 方式拉取（避免 HTTPS 认证问题）
-            CURRENT_URL=$(git remote get-url origin)
-            if [[ "$CURRENT_URL" == https://* ]]; then
-              echo "Converting git remote from HTTPS to SSH..."
-              git remote set-url origin git@github.com:meteorXu/msgFlowWeb.git
-            fi
-
-            # 拉取最新代码
-            git fetch origin
-            git reset --hard origin/master
 
             # 设置环境变量（避免停服）
             export POSTGRES_PASSWORD="$(grep '^POSTGRES_PASSWORD=' /opt/msgflow/msgflowweb.env | cut -d= -f2-)"
