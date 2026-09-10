@@ -29,6 +29,13 @@ jobs:
             echo "=== Deploying msgFlowWeb ==="
             cd /opt/msgflow/msgFlowWeb
 
+            # 确保使用 SSH 方式拉取（避免 HTTPS 认证问题）
+            CURRENT_URL=$(git remote get-url origin)
+            if [[ "$CURRENT_URL" == https://* ]]; then
+              echo "Converting git remote from HTTPS to SSH..."
+              git remote set-url origin git@github.com:meteorXu/msgFlowWeb.git
+            fi
+
             # 拉取最新代码
             git fetch origin
             git reset --hard origin/master
@@ -60,6 +67,13 @@ jobs:
 
             echo "=== Deploying msgflowtrading ==="
             cd /opt/msgflow/msgflowtrading
+
+            # 确保使用 SSH 方式拉取（避免 HTTPS 认证问题）
+            CURRENT_URL=$(git remote get-url origin)
+            if [[ "$CURRENT_URL" == https://* ]]; then
+              echo "Converting git remote from HTTPS to SSH..."
+              git remote set-url origin git@github.com:meteorXu/msgFlowTrading.git
+            fi
 
             # 拉取最新代码
             git fetch origin
