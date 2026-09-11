@@ -35,7 +35,7 @@ async function testFallbackGeneration(data: Awaited<ReturnType<typeof gatherBrie
     return {
       ok: llmRes.ok,
       content: llmRes.ok ? llmRes.content : "",
-      error: llmRes.error,
+      error: llmRes.ok ? undefined : (llmRes as any).error,
       model: llmRes.model,
       provider: llmRes.provider,
       promptChars,
