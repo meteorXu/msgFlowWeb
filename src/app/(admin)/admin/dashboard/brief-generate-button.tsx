@@ -26,7 +26,7 @@ export function BriefGenerateButton() {
 
     try {
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 240_000);
+      const timeout = window.setTimeout(() => controller.abort(), 300_000); // 增加到 5 分钟
       const res = await fetch("/api/brief/today/generate", {
         method: "POST",
         signal: controller.signal,
