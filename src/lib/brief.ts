@@ -218,6 +218,50 @@ export async function generateTodayBrief(
   }
 
   const premarketSummaries = await generatePremarketChannelSummaries(data);
+  if (!premarketSummaries.summaries.length) {
+    const fallback = await generateBriefContent(data);
+    if (!fallback.ok || !fallback.content.trim()) {
+      return {
+        ok: false,
+        brief: null,
+        error: fallback.error ?? "brief_content_empty",
+        regenerated: false,
+      };
+    }
+
+    const fallbackContent = fallback.content.trim();
+    const result = {
+      ok: true,
+      brief: {
+        content: fallbackContent,
+        generatedAt: new Date().toISOString(),
+        model: fallback.model,
+        window: data.window,
+        inputTokens: fallback.inputTokens,
+        outputTokens: fallback.outputTokens,
+        cost: fallback.cost,
+        latencyMs: fallback.latencyMs,
+        chunkCount: fallback.chunkCount,
+        sourceCount: data.source.channelCount,
+        messageCount: data.source.messageCount,
+        linkCount,
+        promptChars,
+        mode: "llm" as const,
+        validationChecklist: buildPremarketValidationChecklist(fallbackContent),
+      },
+      regenerated: true,
+    };
+    logInfo("brief", "premarket_empty_fallback", {
+      model: result.brief.model,
+      sourceCount: result.brief.sourceCount,
+      messageCount: result.brief.messageCount,
+      linkCount,
+      windowStart: data.window.startIso,
+      windowEnd: data.window.endIso,
+    });
+    return result;
+  }
+
   data.premarketChannelSummaries = premarketSummaries.summaries;
   logInfo("brief", "input_prepared", {
     channelCount: data.source.channelCount,
@@ -230,6 +274,57 @@ export async function generateTodayBrief(
 
   // 直接用 premarketChannelSummaries 构建内容，跳过最终 LLM 调用
   const content = buildContentFromPremarketSummaries(data);
+
+  // 如果构建的内容是"暂无有效盘前思路"，说明没有有效摘要，走 fallback
+  if (content.includes("（暂无有效盘前思路）")) {
+    logInfo("brief", "premarket_empty_fallback_trigger", {
+      channelCount: data.source.channelCount,
+      messageCount: data.source.messageCount,
+      windowStart: data.window.startIso,
+      windowEnd: data.window.endIso,
+    });
+    const fallback = await generateBriefContent(data);
+    if (!fallback.ok || !fallback.content.trim()) {
+      return {
+        ok: false,
+        brief: null,
+        error: fallback.error ?? "brief_content_empty",
+        regenerated: false,
+      };
+    }
+
+    const fallbackContent = fallback.content.trim();
+    const result = {
+      ok: true,
+      brief: {
+        content: fallbackContent,
+        generatedAt: new Date().toISOString(),
+        model: fallback.model,
+        window: data.window,
+        inputTokens: fallback.inputTokens,
+        outputTokens: fallback.outputTokens,
+        cost: fallback.cost,
+        latencyMs: fallback.latencyMs,
+        chunkCount: fallback.chunkCount,
+        sourceCount: data.source.channelCount,
+        messageCount: data.source.messageCount,
+        linkCount,
+        promptChars,
+        mode: "llm" as const,
+        validationChecklist: buildPremarketValidationChecklist(fallbackContent),
+      },
+      regenerated: true,
+    };
+    logInfo("brief", "premarket_empty_fallback_success", {
+      model: result.brief.model,
+      sourceCount: result.brief.sourceCount,
+      messageCount: result.brief.messageCount,
+      linkCount,
+      windowStart: data.window.startIso,
+      windowEnd: data.window.endIso,
+    });
+    return result;
+  }
 
   const result = {
     ok: true,
