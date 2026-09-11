@@ -5,7 +5,7 @@ import { deleteCache } from "@/lib/cache";
 import { logInfo, requestId } from "@/lib/server-log";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 180;
+export const maxDuration = 300; // 增加到 5 分钟
 
 export async function POST() {
   const reqId = requestId("brief_generate");
