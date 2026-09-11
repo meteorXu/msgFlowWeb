@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
 
     if (result.ok && result.brief) {
       const key = briefKeyForDate();
-      await saveBriefToCache(key, result.brief);
+      await writeBriefToCache(key, result.brief);
 
       return NextResponse.json({
         success: true,
