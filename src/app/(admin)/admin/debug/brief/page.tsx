@@ -6,6 +6,50 @@ import { readBriefFromCache, briefKeyForDate } from "@/lib/brief";
 
 export const dynamic = "force-dynamic";
 
+async function testFallbackGeneration(data: Awaited<ReturnType<typeof gatherBriefData>>) {
+  try {
+    // 测试 fallback 生成（复制 brief.ts 中的逻辑）
+    const { callLLM } = await import("@/lib/llm");
+    const { buildBriefMessages } = await import("@/lib/brief-prompt");
+
+    const messages = buildBriefMessages(data);
+    const promptChars = messages.reduce((sum, message) => sum + message.content.length, 0);
+
+    if (messages.length === 0) {
+      return {
+        ok: false,
+        error: "No messages to build prompt",
+        promptChars: 0,
+      };
+    }
+
+    // 尝试调用 LLM
+    const llmRes = await callLLM({
+      messages,
+      temperature: 0.3,
+      maxTokens: 4096,
+      timeoutMs: 90_000,
+      purpose: "brief_today",
+    });
+
+    return {
+      ok: llmRes.ok,
+      content: llmRes.ok ? llmRes.content : "",
+      error: llmRes.error,
+      model: llmRes.model,
+      provider: llmRes.provider,
+      promptChars,
+      messagesCount: messages.length,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
+    };
+  }
+}
+
 export default async function BriefDebugPage() {
   const session = await auth();
   if (!session?.user) {
@@ -26,6 +70,12 @@ export default async function BriefDebugPage() {
     const bigVGrouped = new Map<string, number>();
     for (const msg of data.bigVMessages) {
       bigVGrouped.set(msg.channelName, (bigVGrouped.get(msg.channelName) || 0) + 1);
+    }
+
+    // 测试 fallback 生成
+    let fallbackTest = null;
+    if (premarketSummaries.summaries.length === 0) {
+      fallbackTest = await testFallbackGeneration(data);
     }
 
     return (
@@ -133,6 +183,60 @@ export default async function BriefDebugPage() {
             )}
           </div>
         </section>
+
+        {/* Fallback 测试 */}
+        {fallbackTest && (
+          <section className="rounded-lg border border-blue-200 bg-blue-50 p-4">
+            <h2 className="mb-3 text-lg font-semibold">🔧 Fallback LLM 测试</h2>
+            <div className="space-y-3 text-sm">
+              <div>
+                <span className="font-medium">状态:</span>{" "}
+                {fallbackTest.ok ? (
+                  <span className="text-green-600">✅ 成功</span>
+                ) : (
+                  <span className="text-red-600">❌ 失败</span>
+                )}
+              </div>
+              {fallbackTest.error && (
+                <div>
+                  <span className="font-medium">错误:</span>{" "}
+                  <span className="text-red-600">{fallbackTest.error}</span>
+                </div>
+              )}
+              {fallbackTest.promptChars !== undefined && (
+                <div>
+                  <span className="font-medium">Prompt 字符数:</span> {fallbackTest.promptChars}
+                </div>
+              )}
+              {fallbackTest.messagesCount !== undefined && (
+                <div>
+                  <span className="font-medium">消息数:</span> {fallbackTest.messagesCount}
+                </div>
+              )}
+              {fallbackTest.model && (
+                <div>
+                  <span className="font-medium">模型:</span> {fallbackTest.model} ({fallbackTest.provider})
+                </div>
+              )}
+              {fallbackTest.content && (
+                <div className="mt-2">
+                  <span className="font-medium">生成内容预览:</span>
+                  <pre className="mt-1 max-h-40 overflow-auto rounded bg-white p-2 text-xs">
+                    {fallbackTest.content.substring(0, 500)}
+                  </pre>
+                </div>
+              )}
+              {fallbackTest.stack && (
+                <div className="mt-2">
+                  <span className="font-medium">堆栈跟踪:</span>
+                  <pre className="mt-1 max-h-40 overflow-auto rounded bg-white p-2 text-xs">
+                    {fallbackTest.stack}
+                  </pre>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
       </div>
     );
   } catch (error) {
