@@ -7,7 +7,12 @@ import {
   type IngestMessage,
   type LinkEntry,
 } from "@/lib/ingest-payload";
-import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normalize";
+import {
+  appendUniqueOcrText,
+  normalizeHtmlWhitespace,
+  stripHtmlMarkup,
+  stripImagePlaceholderHtml,
+} from "@/lib/text-normalize";
 
 const PROMO_PATTERNS = [
   /(?:加|添加|联系)\s*(?:小植物)?\s*(?:微信|vx|v信)\s*[：:]?\s*[A-Za-z0-9_-]*/gi,
@@ -95,7 +100,9 @@ export function isPromotionalContent(content: string): boolean {
 }
 
 export function cleanPromotionalContent(content: string): string {
-  const normalized = normalizeHtmlWhitespace(content);
+  const normalized = stripHtmlMarkup(
+    normalizeHtmlWhitespace(stripImagePlaceholderHtml(content)),
+  );
   return PROMO_PATTERNS.reduce((text, pattern) => {
     pattern.lastIndex = 0;
     return text.replace(pattern, "");

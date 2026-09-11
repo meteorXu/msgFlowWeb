@@ -566,7 +566,7 @@ export function ChannelFeedView({
                           {msg.content && (
                             <LinkifiedText
                               text={msg.content}
-                              className="block font-serif-cn text-[15.5px] leading-8 text-slate-900"
+                              className="block font-serif-cn text-[16px] leading-[1.85] text-slate-900"
                             />
                           )}
                         </div>

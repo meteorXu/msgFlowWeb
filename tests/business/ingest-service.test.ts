@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+
 import {
   cleanPromotionalContent,
   getIngestRequestMetrics,
@@ -7,6 +8,7 @@ import {
   prepareIngestMessages,
   shouldApplyImageStatusUpdate,
 } from "@/lib/ingest-service";
+import { stripHtmlMarkup } from "@/lib/text-normalize";
 
 test("getIngestRequestMetrics counts structured links and images", () => {
   const metrics = getIngestRequestMetrics([
@@ -23,40 +25,79 @@ test("getIngestRequestMetrics counts structured links and images", () => {
 });
 
 test("promotional content matching is stable across repeated global regex tests", () => {
-  const content = "加微信 abc1234 查看更多";
+  const content = "prp7878";
 
   assert.equal(isPromotionalContent(content), true);
   assert.equal(isPromotionalContent(content), true);
 });
 
-test("cleanPromotionalContent removes known promo fragments and trims content", () => {
-  assert.equal(cleanPromotionalContent(" 今日观点 加微信 abc1234 "), "今日观点");
-  assert.equal(cleanPromotionalContent("今日观点 加小植物微信：prp7878"), "今日观点");
+test("cleanPromotionalContent removes html image placeholders and promo fragments", () => {
+  const content =
+    '<div style="text-align: center;"><img src="imgs/img_in_chart_box_306_1_1440_533.jpg" alt="Image" width="64%" /></div> 正文内容\n收起 | 旋转 | 查看大图';
+
+  assert.equal(cleanPromotionalContent(content), "正文内容");
+});
+
+test("stripHtmlMarkup keeps readable text and removes presentation markup", () => {
+  const content =
+    '<div style="text-align: center;"><span class="authorname ">作者</span><br><strong>标题</strong></div>';
+
+  assert.equal(stripHtmlMarkup(content), "作者\n标题");
+});
+
+test("stripHtmlMarkup drops non-content nodes and preserves anchor urls", () => {
+  const content =
+    '<style>.authorname { font-size: 12px; }</style><p>正文&nbsp;&amp;&nbsp;说明</p>' +
+    '<a class="link" href="https://example.com/a">打开</a><img src="imgs/a.jpg" alt="Image">';
+
+  assert.equal(stripHtmlMarkup(content), "正文 & 说明\nhttps://example.com/a 打开");
+});
+
+test("stripHtmlMarkup preserves semantic text from Feishu self-closing tags", () => {
+  const content =
+    '<e type="text_bold" title="%E5%8D%8A%E5%B9%B4%E6%8A%A5%E5%91%8A" />' +
+    '<e type="hashtag" title="%23%E6%B6%B2%E5%86%B7%23" />' +
+    '<e type="web" href="https%3A%2F%2Fexample.com%2Fa" title="%E6%96%87%E7%AB%A0" />';
+
+  assert.equal(stripHtmlMarkup(content), "半年报告 #液冷# 文章");
+});
+
+test("cleanPromotionalContent strips encoded and nested html markup", () => {
+  assert.equal(
+    cleanPromotionalContent("&lt;div&gt;&lt;span class=\"authorname\"&gt;正文&lt;/span&gt;&lt;/div&gt;"),
+    "正文",
+  );
 });
 
 test("prepareIngestMessages cleans, filters, and deduplicates by feishuMsgId", () => {
   const prepared = prepareIngestMessages([
-    { feishuMsgId: "m1", content: "正文 加微信 abc1234", createdAt: "2026-06-20T09:30:00.000Z" },
-    { feishuMsgId: "m1", content: "重复保留后者" },
-    { feishuMsgId: "m2", content: "", images: [{ imageKey: "img-1", ocrText: "OCR 微信:abc", ocrStatus: "success" }] },
-    { feishuMsgId: "m3", content: "" },
+    { feishuMsgId: "m1", content: "hello prp7878", createdAt: "2026-06-20T09:30:00.000Z" },
+    { feishuMsgId: "m1", content: "duplicate keep", createdAt: "2026-06-20T09:31:00.000Z" },
+    { feishuMsgId: "m2", content: "", images: [{ imageKey: "img-1", ocrText: "OCR prp1234", ocrStatus: "success" }] },
+    {
+      feishuMsgId: "m3",
+      content:
+        '<div style="text-align: center;"><img src="imgs/img_in_image_box_1_2_3_4.jpg" alt="Image" width="64%" /></div>正文',
+    },
   ]);
 
   assert.equal(prepared.cleanedCount, 2);
-  assert.equal(prepared.uniqueMessages.length, 2);
+  assert.equal(prepared.uniqueMessages.length, 3);
   assert.equal(prepared.uniqueMessages[0].feishuMsgId, "m1");
-  assert.equal(prepared.uniqueMessages[0].content, "重复保留后者");
+  assert.equal(prepared.uniqueMessages[0].content, "duplicate keep");
   assert.equal(prepared.uniqueMessages[1].feishuMsgId, "m2");
   assert.equal(prepared.uniqueMessages[1].imageEntries[0].ocrText, "OCR");
+  assert.equal(prepared.uniqueMessages[2].feishuMsgId, "m3");
+  assert.equal(prepared.uniqueMessages[2].content, "正文");
 });
 
 test("shouldApplyImageStatusUpdate only promotes terminal failed when row is still pending", () => {
   assert.equal(shouldApplyImageStatusUpdate("pending", "failed", ""), true);
   assert.equal(shouldApplyImageStatusUpdate("failed", "failed", ""), false);
-  assert.equal(shouldApplyImageStatusUpdate("success", "failed", "已有文本"), false);
+  assert.equal(shouldApplyImageStatusUpdate("success", "failed", "宸叉湁鏂囨湰"), false);
 });
 
 test("shouldApplyImageStatusUpdate keeps success overwrites when text is still empty", () => {
   assert.equal(shouldApplyImageStatusUpdate("pending", "success", ""), true);
-  assert.equal(shouldApplyImageStatusUpdate("success", "success", "已有文本"), false);
+  assert.equal(shouldApplyImageStatusUpdate("success", "success", "宸叉湁鏂囨湰"), false);
 });
