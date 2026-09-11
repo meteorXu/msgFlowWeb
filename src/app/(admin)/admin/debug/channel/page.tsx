@@ -1,7 +1,6 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { beijingNow, computeBriefWindow } from "@/lib/brief-data";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +11,38 @@ export default async function ChannelDebugPage() {
   }
 
   try {
+    // 计算时间窗口（与 brief-data.ts 中的逻辑相同）
+    const now = new Date();
+    const bj = new Date(now.getTime() + 8 * 3600000);
+    const h = bj.getUTCHours();
+    const m = bj.getUTCMinutes();
+
+    let startDate: Date;
+    let endDate: Date;
+
+    if (h < 1 || (h === 1 && m < 30)) {
+      // 00:00 - 01:29 → 前天 18:00 ~ 今天 00:00
+      startDate = new Date(bj);
+      startDate.setUTCDate(startDate.getUTCDate() - 2);
+      startDate.setUTCHours(10, 0, 0, 0);
+      endDate = new Date(bj);
+      endDate.setUTCHours(-8, 0, 0, 0);
+    } else {
+      // 01:30 及之后 → 昨天 18:00 ~ 今天 09:30
+      startDate = new Date(bj);
+      startDate.setUTCDate(startDate.getUTCDate() - 1);
+      startDate.setUTCHours(10, 0, 0, 0);
+      endDate = new Date(bj);
+      endDate.setUTCHours(1, 30, 0, 0);
+    }
+
+    const window = {
+      startIso: startDate.toISOString(),
+      endIso: endDate.toISOString(),
+      startLabel: startDate.toISOString().slice(0, 16).replace('T', ' '),
+      endLabel: endDate.toISOString().slice(0, 16).replace('T', ' '),
+    };
+
     // 检查大V合集频道
     const bigVChannels = await prisma.channel.findMany({
       where: {
@@ -31,10 +62,6 @@ export default async function ChannelDebugPage() {
         },
       },
     });
-
-    // 计算时间窗口
-    const now = beijingNow();
-    const window = computeBriefWindow(now);
 
     // 检查每个大V频道在时间窗口内的消息
     const channelDetails = await Promise.all(
