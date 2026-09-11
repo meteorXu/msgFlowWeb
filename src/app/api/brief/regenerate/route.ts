@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAnyBearerSecret } from "@/lib/bearer-auth";
-import { generateTodayBrief } from "@/lib/brief";
-import { saveBriefToCache, briefKeyForDate } from "@/lib/brief";
+import { generateTodayBrief, writeBriefToCache, briefKeyForDate } from "@/lib/brief";
 
 export const dynamic = "force-dynamic";
 
