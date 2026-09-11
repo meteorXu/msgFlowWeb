@@ -114,7 +114,7 @@ jobs:
             # 验证 Web 服务
             HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" https://www.msgflow.vip/admin/ocr || echo "000")
 
-            if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "302" ]; then
+            if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "302" ] || [ "$HTTP_CODE" = "307" ]; then
               echo "✅ Service is healthy (HTTP $HTTP_CODE)"
             else
               echo "❌ Service check failed (HTTP $HTTP_CODE)"
