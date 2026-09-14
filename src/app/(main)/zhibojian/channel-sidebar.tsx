@@ -31,7 +31,7 @@ export function ChannelSidebar({
 
   return (
     <aside
-      className={`fixed inset-y-16 left-0 z-30 w-72 bg-white border-r border-gray-200 overflow-y-auto transform transition-transform duration-200 md:static md:translate-x-0 md:inset-y-auto md:flex md:flex-col ${
+      className={`fixed inset-y-16 left-0 z-30 w-80 bg-white border-r border-gray-200 overflow-y-auto transform transition-transform duration-200 md:static md:translate-x-0 md:inset-y-auto md:flex md:flex-col ${
         isOpen ? "translate-x-0" : "-translate-x-full"
       }`}
     >
@@ -207,13 +207,20 @@ function SidebarRow({
             )}
           </div>
           <div className="flex-1 min-w-0">
-            <span
-              className={`block truncate text-sm ${
-                isActive ? "font-semibold" : "font-medium"
-              }`}
-            >
-              {badge.channelName}
-            </span>
+            <div className="flex items-center gap-2">
+              <span
+                className={`block truncate text-sm ${
+                  isActive ? "font-semibold" : "font-medium"
+                }`}
+              >
+                {badge.channelName}
+              </span>
+              {badge.investmentStyle && (
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-50 text-sky-700 border border-sky-200 flex-shrink-0">
+                  {badge.investmentStyle}
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-1 mt-0.5 text-[11px] text-gray-400 tabular-nums">
               {badge.lastMessageAt ? (
                 <>

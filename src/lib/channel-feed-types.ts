@@ -2,6 +2,7 @@ export interface ChannelBadgeInfo {
   channelId: string;
   channelName: string;
   channelIcon: string | null;
+  investmentStyle: string | null;
   hasUnread: boolean;
   isStarred: boolean;
   lastReadAt: string | null;

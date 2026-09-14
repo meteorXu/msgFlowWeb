@@ -22,6 +22,7 @@ export interface ChannelBadgeRow {
   channelId: string;
   channelName: string;
   channelIcon: string | null;
+  investmentStyle: string | null;
   lastReadAt: Date | null;
   latestMessageAt: Date | null;
   isStarred: boolean;
@@ -59,6 +60,7 @@ export function mapChannelBadge(row: ChannelBadgeRow) {
     channelId: row.channelId,
     channelName: row.channelName,
     channelIcon: row.channelIcon,
+    investmentStyle: row.investmentStyle,
     hasUnread,
     isStarred: row.isStarred,
     lastMessageAt: row.latestMessageAt?.toISOString() ?? null,
@@ -112,6 +114,7 @@ export async function loadChannelBadges(userId: string) {
         s."channelId",
         c.name AS "channelName",
         c.icon AS "channelIcon",
+        c."investmentStyle",
         s."lastReadAt",
         latest."createdAt" AS "latestMessageAt",
         (cs."userId" IS NOT NULL) AS "isStarred"
