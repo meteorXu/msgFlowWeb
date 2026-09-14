@@ -20,6 +20,7 @@ interface Channel {
   monthlyCost: number;
   isActive: boolean;
   latestMessageAt?: string | null;
+  investmentStyle?: string | null;
 }
 
 interface Subscription {
@@ -387,6 +388,11 @@ export default function ChannelsPage() {
                             {membershipLabel}
                           </Badge>
                         )}
+                        {channel.investmentStyle && (
+                          <Badge variant="outline" className="bg-background/80 backdrop-blur-sm">
+                            {channel.investmentStyle}
+                          </Badge>
+                        )}
                         {!channel.isActive && (
                           <Badge variant="secondary">暂停</Badge>
                         )}
@@ -493,6 +499,11 @@ function FeaturedCard({
                 <Badge className="gap-1">
                   <Check className="w-3 h-3" />
                   {membershipLabel}
+                </Badge>
+              )}
+              {channel.investmentStyle && (
+                <Badge variant="outline" className="bg-background/80 backdrop-blur-sm">
+                  {channel.investmentStyle}
                 </Badge>
               )}
               {!channel.isActive && <Badge variant="secondary">暂停</Badge>}

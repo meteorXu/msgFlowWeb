@@ -16,6 +16,7 @@ export interface ChannelListRow {
   isActive: boolean;
   isListed: boolean;
   latestMessageAt: Date | null;
+  investmentStyle: string | null;
 }
 
 export interface ChannelBadgeRow {
@@ -49,6 +50,7 @@ export function mapPublicChannel(row: ChannelListRow) {
     isActive: row.isActive,
     isListed: row.isListed,
     latestMessageAt: row.latestMessageAt?.toISOString() ?? null,
+    investmentStyle: row.investmentStyle,
   };
 }
 
@@ -89,6 +91,7 @@ export async function loadPublicChannels() {
         c.weight,
         c."isActive",
         c."isListed",
+        c."investmentStyle",
         latest."latestMessageAt"
       FROM "Channel" c
       LEFT JOIN LATERAL (
