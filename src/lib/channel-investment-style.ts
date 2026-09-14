@@ -26,7 +26,7 @@ export async function analyzeChannelInvestmentStyle(channelId: string): Promise<
       const messages = await prisma.message.findMany({
         where: {
           channelId,
-          content: { not: null },
+          content: { not: null as unknown as string },
         },
         orderBy: { createdAt: "desc" },
         take: 50,
@@ -49,8 +49,8 @@ export async function analyzeChannelInvestmentStyle(channelId: string): Promise<
       const llmResult = await callLLM({
         messages: [{ role: "user", content: prompt }],
         model: "gpt-4o-mini",
-        max_tokens: 50,
-        timeout: 15000,
+        maxTokens: 50,
+        timeoutMs: 15000,
       });
 
       if (!llmResult.ok) {
