@@ -501,7 +501,7 @@ export default function ZhijianPage() {
     : null);
 
   return (
-    <div className="relative flex h-[calc(100vh-4rem)] bg-gray-50">
+    <div className="relative flex h-[calc(100vh-4rem)] overflow-hidden bg-gray-50">
       {/* Mobile overlay (md and up: hidden) */}
       {sidebarOpen && (
         <div

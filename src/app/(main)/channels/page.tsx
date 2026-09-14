@@ -20,6 +20,7 @@ interface Channel {
   monthlyCost: number;
   isActive: boolean;
   latestMessageAt?: string | null;
+  investmentStyle?: string | null;
 }
 
 interface Subscription {
@@ -393,9 +394,16 @@ export default function ChannelsPage() {
                       </div>
                     </div>
                     <CardHeader className="pb-2">
-                      <h3 className="text-lg font-semibold leading-tight">
-                        {channel.name}
-                      </h3>
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-lg font-semibold leading-tight flex-1">
+                          {channel.name}
+                        </h3>
+                        {channel.investmentStyle && (
+                          <span className="inline-flex items-center rounded-md bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700 ring-1 ring-inset ring-sky-700/10">
+                            {channel.investmentStyle}
+                          </span>
+                        )}
+                      </div>
                     </CardHeader>
                     <CardContent className="space-y-3 pb-4">
                       <p className="text-sm text-muted-foreground line-clamp-2 min-h-[2.5rem]">
@@ -489,6 +497,11 @@ function FeaturedCard({
               <h2 className="text-2xl md:text-3xl font-bold tracking-tight">
                 {channel.name}
               </h2>
+              {channel.investmentStyle && (
+                <span className="inline-flex items-center rounded-md bg-white/90 px-2.5 py-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-700/10 shadow-sm">
+                  {channel.investmentStyle}
+                </span>
+              )}
               {subscribed && (
                 <Badge className="gap-1">
                   <Check className="w-3 h-3" />

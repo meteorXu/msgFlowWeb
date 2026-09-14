@@ -144,6 +144,7 @@ function statusTone(item: OcrFailureItem) {
 
 export default function AdminOcrPage() {
   const [query, setQuery] = useState<QueryState>(() => getDefaultQuery());
+  const [debouncedQuery, setDebouncedQuery] = useState<QueryState>(() => getDefaultQuery());
   const [rows, setRows] = useState<OcrFailureItem[]>([]);
   const [availableErrorTypes, setAvailableErrorTypes] = useState<string[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -161,18 +162,26 @@ export default function AdminOcrPage() {
   const allSelected = rows.length > 0 && selectedIds.length === rows.length;
   const someSelected = selectedIds.length > 0 && !allSelected;
 
+  // Debounce query changes (500ms)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [query]);
+
   const fetchUrl = useMemo(() => {
     const params = new URLSearchParams();
-    if (query.q.trim()) params.set("q", query.q.trim());
-    if (query.channelName.trim()) params.set("channelName", query.channelName.trim());
-    if (query.errorType && query.errorType !== "all") params.set("errorType", query.errorType);
-    if (query.from) params.set("from", query.from);
-    if (query.to) params.set("to", query.to);
-    if (query.requestStatus && query.requestStatus !== "all") params.set("requestStatus", query.requestStatus);
-    if (!query.onlyActionable) params.set("onlyActionable", "false");
+    if (debouncedQuery.q.trim()) params.set("q", debouncedQuery.q.trim());
+    if (debouncedQuery.channelName.trim()) params.set("channelName", debouncedQuery.channelName.trim());
+    if (debouncedQuery.errorType && debouncedQuery.errorType !== "all") params.set("errorType", debouncedQuery.errorType);
+    if (debouncedQuery.from) params.set("from", debouncedQuery.from);
+    if (debouncedQuery.to) params.set("to", debouncedQuery.to);
+    if (debouncedQuery.requestStatus && debouncedQuery.requestStatus !== "all") params.set("requestStatus", debouncedQuery.requestStatus);
+    if (!debouncedQuery.onlyActionable) params.set("onlyActionable", "false");
     params.set("limit", "200");
     return `/api/admin/ocr-failures?${params.toString()}`;
-  }, [query]);
+  }, [debouncedQuery]);
 
   useEffect(() => {
     if (selectAllRef.current) {
