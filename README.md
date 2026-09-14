@@ -44,6 +44,28 @@ npm run build
 npm run start
 ```
 
+## Database Schema Changes
+
+**IMPORTANT**: Production does NOT have Prisma installed. When adding/modifying database fields:
+
+1. **Add field to `prisma/schema.prisma`** with clear comment
+2. **Create SQL migration file** in `prisma/migrations/` OR document the raw SQL in this README
+3. **Execute SQL directly on production server**:
+   ```bash
+   ssh root@43.133.197.160
+   export POSTGRES_PASSWORD=$(grep '^POSTGRES_PASSWORD=' /opt/msgflow/msgflowweb.env | cut -d= -f2-)
+   psql -h localhost -U msgflow -d msgflow -c 'YOUR_SQL_HERE'
+   ```
+4. **Verify field exists** before deploying code that references it
+5. **Deploy code** that uses the new field
+
+Example - adding `investmentStyle` to Channel:
+```sql
+ALTER TABLE "Channel" ADD COLUMN "investmentStyle" TEXT;
+```
+
+Never deploy code that queries a field before the production database has that column - it will break all APIs using that table.
+
 ## Deployment
 
 Production runs on the Tencent Cloud Debian server with Docker Compose:
