@@ -49,6 +49,9 @@ services:
       PORT: 3000
       HOSTNAME: 0.0.0.0
       TZ: Asia/Shanghai
+    volumes:
+      - /opt/msgflow/msgflowtrading:/opt/msgflow/msgflowtrading:ro
+      - /opt/msgflow/shared_tmp:/opt/msgflow/shared_tmp
     ports:
       - "127.0.0.1:3000:3000"
     healthcheck:

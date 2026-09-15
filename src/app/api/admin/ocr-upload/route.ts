@@ -38,17 +38,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Failure event not found" }, { status: 404 });
     }
 
-    // Save uploaded file temporarily
+    // Save uploaded file temporarily in shared directory
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
     const tempFileName = `upload_${randomBytes(16).toString("hex")}.${file.name.split(".").pop()}`;
-    const tempFilePath = join(process.cwd(), "..", "msgflowtrading", "tmp_state", tempFileName);
+
+    // Use shared_tmp directory that is mounted in docker-compose
+    const sharedTmpDir = process.env.SHARED_TMP_DIR || "/opt/msgflow/shared_tmp";
+    const tempFilePath = join(sharedTmpDir, tempFileName);
 
     await writeFile(tempFilePath, buffer);
 
     try {
       // Call Python OCR script with failure event context
-      const pythonScript = join(process.cwd(), "..", "msgflowtrading", "ocr_admin_upload.py");
+      const pythonScript = process.env.MSGFLOWTRADING_DIR
+        ? join(process.env.MSGFLOWTRADING_DIR, "ocr_admin_upload.py")
+        : "/opt/msgflow/msgflowtrading/ocr_admin_upload.py";
       const { stdout, stderr } = await execAsync(
         `python "${pythonScript}" "${tempFilePath}" "${failureEvent.channelId || channelId}" "${failureEvent.channelName || channelName}" "${failureEvent.rootImageKey || rootImageKey}" "${failureEvent.feishuMsgId || feishuMsgId}"`,
         {

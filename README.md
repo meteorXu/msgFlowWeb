@@ -68,11 +68,27 @@ Never deploy code that queries a field before the production database has that c
 
 ## Deployment
 
-Production runs on the Tencent Cloud Debian server with Docker Compose:
+**Current method: Automated CI/CD**
 
-- PostgreSQL runs in the `msgflow-postgres` container.
-- The Next.js app runs in the `msgflow-web` container.
-- Nginx terminates HTTPS and proxies to `127.0.0.1:3000`.
-- Linux cron calls the scheduled API endpoints with `CRON_SECRET`.
+The project uses automated CI/CD. To deploy to production:
 
-See `docs/DEBIAN_DEPLOY.md` for the full server setup and update flow.
+```bash
+git add .
+git commit -m "Your commit message"
+git push origin main
+```
+
+The CI/CD pipeline will automatically:
+- Build the Docker image
+- Deploy to production server
+- Run database migrations
+- Restart services
+
+**Production environment:**
+- Tencent Cloud Debian server (43.133.197.160)
+- PostgreSQL runs in the `msgflow-postgres` container
+- Next.js app runs in the `msgflow-web` container
+- Nginx terminates HTTPS and proxies to `127.0.0.1:3000`
+- Linux cron calls scheduled API endpoints with `CRON_SECRET`
+
+For manual deployment or initial server setup, see `docs/DEBIAN_DEPLOY.md`.

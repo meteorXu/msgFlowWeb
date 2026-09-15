@@ -67,10 +67,12 @@ docker compose version
 
 ## 3. Upload project files
 
-Create target directory on server:
+Create target directories on server:
 
 ```bash
 mkdir -p /opt/msgflow
+mkdir -p /opt/msgflow/shared_tmp
+chmod 777 /opt/msgflow/shared_tmp
 ```
 
 Recommended: upload from local Windows with `rsync` if available:
@@ -284,7 +286,22 @@ curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/c
 
 ## 8. Deploy updates later
 
-If using rsync/upload:
+**Current deployment method: CI/CD via Git push**
+
+The project uses automated CI/CD. To deploy updates:
+
+```bash
+git push origin main
+```
+
+The CI/CD pipeline will automatically build and deploy to production.
+
+---
+
+**Legacy manual deployment methods (for reference only):**
+
+<details>
+<summary>If using rsync/upload</summary>
 
 ```powershell
 rsync -av --delete `
@@ -300,8 +317,10 @@ docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgfl
 docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env up -d app
 docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env exec app npx prisma migrate deploy
 ```
+</details>
 
-If using Git:
+<details>
+<summary>If using Git pull manually</summary>
 
 ```bash
 cd /opt/msgflow/msgFlowWeb
@@ -310,6 +329,7 @@ docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgfl
 docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env up -d app
 docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env exec app npx prisma migrate deploy
 ```
+</details>
 
 ## 9. Backups
 
