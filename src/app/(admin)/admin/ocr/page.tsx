@@ -281,10 +281,6 @@ export default function AdminOcrPage() {
       const formData = new FormData();
       formData.append("file", uploadFile);
       formData.append("failureEventId", item.id);
-      formData.append("channelId", item.channelId || "");
-      formData.append("channelName", item.channelName);
-      formData.append("rootImageKey", item.rootImageKey);
-      formData.append("feishuMsgId", item.feishuMsgId || "");
 
       const res = await fetch("/api/admin/ocr-upload", {
         method: "POST",
@@ -292,12 +288,22 @@ export default function AdminOcrPage() {
       });
 
       const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        toast.error(data?.error || "上传 OCR 处理失败");
+
+      if (!data?.success) {
+        const errorMsg = data?.errors
+          ? `OCR 失败: ${data.errors.map((e: {provider: string; error: string}) => `${e.provider}: ${e.error}`).join("; ")}`
+          : data?.error || "上传 OCR 处理失败";
+        toast.error(errorMsg);
         return;
       }
 
-      toast.success(`OCR 处理成功！识别文本长度: ${data.ocrText?.length || 0} 字符`);
+      toast.success(
+        `OCR 处理成功！\n` +
+        `提供商: ${data.provider || "unknown"}\n` +
+        `模型: ${data.model || "unknown"}\n` +
+        `延迟: ${data.latency || 0}ms\n` +
+        `文本长度: ${data.ocrText?.length || 0} 字符`
+      );
       setUploadFile(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
