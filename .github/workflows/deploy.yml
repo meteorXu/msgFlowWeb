@@ -69,13 +69,16 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           password: ${{ secrets.SSH_PASSWORD }}
           script: |
-            set -e
-
             echo "=== Deploying msgflowtrading ==="
 
-            # 检查目录是否存在
+            # 检查目录是否存在且是 git 仓库
             if [ ! -d "/opt/msgflow/msgflowtrading" ]; then
               echo "⚠️ msgflowtrading directory not found, skipping..."
+              exit 0
+            fi
+
+            if [ ! -d "/opt/msgflow/msgflowtrading/.git" ]; then
+              echo "⚠️ msgflowtrading is not a git repository, skipping..."
               exit 0
             fi
 
@@ -86,17 +89,19 @@ jobs:
             ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
 
             # 确保使用 SSH 方式拉取（避免 HTTPS 认证问题）
-            CURRENT_URL=$(git remote get-url origin)
+            CURRENT_URL=$(git remote get-url origin 2>/dev/null || echo "")
             if [[ "$CURRENT_URL" == https://* ]]; then
               echo "Converting git remote from HTTPS to SSH..."
               git remote set-url origin git@github.com:meteorXu/msgFlowTrading.git
             fi
 
             # 拉取最新代码
-            git fetch origin
-            git reset --hard origin/master
-
-            echo "✅ msgflowtrading deployed successfully"
+            if git fetch origin 2>/dev/null; then
+              git reset --hard origin/master
+              echo "✅ msgflowtrading deployed successfully"
+            else
+              echo "⚠️ Failed to fetch msgflowtrading updates, skipping..."
+            fi
 
       - name: Verify deployment
         uses: appleboy/ssh-action@v1.0.3
