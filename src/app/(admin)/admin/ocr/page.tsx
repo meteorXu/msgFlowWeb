@@ -209,9 +209,37 @@ export default function AdminOcrPage() {
     }
   }
 
-  function handleSearch() {
+  async function handleSearch() {
     setSearching(true);
     setSearchQuery(query);
+    // 触发立即搜索
+    try {
+      const params = new URLSearchParams();
+      if (query.q.trim()) params.set("q", query.q.trim());
+      if (query.channelName.trim()) params.set("channelName", query.channelName.trim());
+      if (query.errorType && query.errorType !== "all") params.set("errorType", query.errorType);
+      if (query.from) params.set("from", query.from);
+      if (query.to) params.set("to", query.to);
+      if (query.requestStatus && query.requestStatus !== "all") params.set("requestStatus", query.requestStatus);
+      if (!query.onlyActionable) params.set("onlyActionable", "false");
+      params.set("limit", "200");
+
+      const res = await fetch(`/api/admin/ocr-failures?${params.toString()}`);
+      if (res.status === 401) {
+        toast.error("请先登录管理员");
+        window.location.href = "/admin/login";
+        return;
+      }
+      const data = (await res.json()) as ApiResponse;
+      setRows(Array.isArray(data.items) ? data.items : []);
+      setAvailableErrorTypes(Array.isArray(data.availableErrorTypes) ? data.availableErrorTypes : []);
+      setSelectedIds([]);
+    } catch (error) {
+      console.error("fetch ocr failures failed", error);
+      toast.error("获取 OCR 失败记录失败");
+    } finally {
+      setSearching(false);
+    }
   }
 
   useEffect(() => {
@@ -432,7 +460,7 @@ export default function AdminOcrPage() {
             type="button"
             onClick={handleSearch}
             disabled={searching || loading}
-            className="h-10 rounded-none bg-ft-red px-6 font-mono text-xs uppercase tracking-widest text-paper hover:bg-ft-red/90 disabled:cursor-not-allowed disabled:bg-ink/40"
+            className="h-10 rounded-none bg-ink px-6 font-mono text-xs uppercase tracking-widest text-paper hover:bg-ink-soft disabled:cursor-not-allowed disabled:bg-ink/40"
           >
             {searching ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Search className="mr-2 h-3.5 w-3.5" />}
             搜索
