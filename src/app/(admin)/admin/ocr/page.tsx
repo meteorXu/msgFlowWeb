@@ -189,13 +189,16 @@ export default function AdminOcrPage() {
       } else {
         setLoading(true);
       }
-      const res = await fetch(fetchUrl);
+      const res = await fetch(fetchUrl, {
+        credentials: 'include',
+      });
       if (res.status === 401) {
         toast.error("请先登录管理员");
         window.location.href = "/admin/login";
         return;
       }
       const data = (await res.json()) as ApiResponse;
+      console.log('[OCR Debug] fetchRows Response:', data);
       setRows(Array.isArray(data.items) ? data.items : []);
       setAvailableErrorTypes(Array.isArray(data.availableErrorTypes) ? data.availableErrorTypes : []);
       setSelectedIds([]);
@@ -224,13 +227,16 @@ export default function AdminOcrPage() {
       if (!query.onlyActionable) params.set("onlyActionable", "false");
       params.set("limit", "200");
 
-      const res = await fetch(`/api/admin/ocr-failures?${params.toString()}`);
+      const res = await fetch(`/api/admin/ocr-failures?${params.toString()}`, {
+        credentials: 'include',
+      });
       if (res.status === 401) {
         toast.error("请先登录管理员");
         window.location.href = "/admin/login";
         return;
       }
       const data = (await res.json()) as ApiResponse;
+      console.log('[OCR Debug] API Response:', data);
       setRows(Array.isArray(data.items) ? data.items : []);
       setAvailableErrorTypes(Array.isArray(data.availableErrorTypes) ? data.availableErrorTypes : []);
       setSelectedIds([]);

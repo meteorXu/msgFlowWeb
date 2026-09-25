@@ -288,7 +288,7 @@ export async function listAdminOcrFailures(filters: AdminOcrFailureFilters) {
       ...(channelName ? [{ channelName: { contains: channelName, mode: "insensitive" as const } }] : []),
       ...(from || to
         ? [{
-            messageCreatedAt: {
+            occurredAt: {
               ...(from ? { gte: from } : {}),
               ...(to ? { lte: to } : {}),
             },
