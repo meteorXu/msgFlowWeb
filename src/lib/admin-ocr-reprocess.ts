@@ -378,13 +378,11 @@ export async function listAdminOcrFailures(filters: AdminOcrFailureFilters) {
     };
   });
 
-  const unresolvedItems = items.filter(
-    (item) => item.currentOcrStatus !== "success" || item.latestRequest?.status === "pending" || item.latestRequest?.status === "running",
-  );
-  const availableErrorTypes = Array.from(new Set(unresolvedItems.map((item) => item.errorType))).sort();
+  // 不再二次筛选 currentOcrStatus，直接使用从数据库查询出来的失败事件
+  const availableErrorTypes = Array.from(new Set(items.map((item) => item.errorType))).sort();
   const errorFiltered = errorType && errorType !== "all"
-    ? unresolvedItems.filter((item) => item.errorType === errorType)
-    : unresolvedItems;
+    ? items.filter((item) => item.errorType === errorType)
+    : items;
   const filtered = filters.onlyActionable === false ? errorFiltered : errorFiltered.filter((item) => item.actionable);
   return {
     items: filtered,
