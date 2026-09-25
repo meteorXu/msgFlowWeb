@@ -144,12 +144,13 @@ function statusTone(item: OcrFailureItem) {
 
 export default function AdminOcrPage() {
   const [query, setQuery] = useState<QueryState>(() => getDefaultQuery());
-  const [debouncedQuery, setDebouncedQuery] = useState<QueryState>(() => getDefaultQuery());
+  const [searchQuery, setSearchQuery] = useState<QueryState>(() => getDefaultQuery());
   const [rows, setRows] = useState<OcrFailureItem[]>([]);
   const [availableErrorTypes, setAvailableErrorTypes] = useState<string[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [reprocessingId, setReprocessingId] = useState<string | null>(null);
   const [bulkReprocessing, setBulkReprocessing] = useState(false);
   const selectAllRef = useRef<HTMLInputElement | null>(null);
@@ -162,26 +163,18 @@ export default function AdminOcrPage() {
   const allSelected = rows.length > 0 && selectedIds.length === rows.length;
   const someSelected = selectedIds.length > 0 && !allSelected;
 
-  // Debounce query changes (500ms)
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedQuery(query);
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [query]);
-
   const fetchUrl = useMemo(() => {
     const params = new URLSearchParams();
-    if (debouncedQuery.q.trim()) params.set("q", debouncedQuery.q.trim());
-    if (debouncedQuery.channelName.trim()) params.set("channelName", debouncedQuery.channelName.trim());
-    if (debouncedQuery.errorType && debouncedQuery.errorType !== "all") params.set("errorType", debouncedQuery.errorType);
-    if (debouncedQuery.from) params.set("from", debouncedQuery.from);
-    if (debouncedQuery.to) params.set("to", debouncedQuery.to);
-    if (debouncedQuery.requestStatus && debouncedQuery.requestStatus !== "all") params.set("requestStatus", debouncedQuery.requestStatus);
-    if (!debouncedQuery.onlyActionable) params.set("onlyActionable", "false");
+    if (searchQuery.q.trim()) params.set("q", searchQuery.q.trim());
+    if (searchQuery.channelName.trim()) params.set("channelName", searchQuery.channelName.trim());
+    if (searchQuery.errorType && searchQuery.errorType !== "all") params.set("errorType", searchQuery.errorType);
+    if (searchQuery.from) params.set("from", searchQuery.from);
+    if (searchQuery.to) params.set("to", searchQuery.to);
+    if (searchQuery.requestStatus && searchQuery.requestStatus !== "all") params.set("requestStatus", searchQuery.requestStatus);
+    if (!searchQuery.onlyActionable) params.set("onlyActionable", "false");
     params.set("limit", "200");
     return `/api/admin/ocr-failures?${params.toString()}`;
-  }, [debouncedQuery]);
+  }, [searchQuery]);
 
   useEffect(() => {
     if (selectAllRef.current) {
@@ -212,11 +205,19 @@ export default function AdminOcrPage() {
     } finally {
       setLoading(false);
       setRefreshing(false);
+      setSearching(false);
     }
   }
 
+  function handleSearch() {
+    setSearching(true);
+    setSearchQuery(query);
+  }
+
   useEffect(() => {
-    fetchRows();
+    if (searchQuery !== getDefaultQuery()) {
+      fetchRows();
+    }
   }, [fetchUrl]);
 
   async function handleReprocess(item: OcrFailureItem) {
@@ -427,6 +428,15 @@ export default function AdminOcrPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3 border-t border-ink/10 px-4 py-3">
+          <Button
+            type="button"
+            onClick={handleSearch}
+            disabled={searching || loading}
+            className="h-10 rounded-none bg-ft-red px-6 font-mono text-xs uppercase tracking-widest text-paper hover:bg-ft-red/90 disabled:cursor-not-allowed disabled:bg-ink/40"
+          >
+            {searching ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Search className="mr-2 h-3.5 w-3.5" />}
+            搜索
+          </Button>
           <label className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-widest text-ink-mute">
             <input
               type="checkbox"
