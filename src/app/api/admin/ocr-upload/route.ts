@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
     if (!ocrResult.success) {
       // Update MessageImage with failure
       await prisma.messageImage.updateMany({
-        where: { imageKey: failureEvent.failedImageKey },
+        where: { imageKey: failureEvent.rootImageKey },
         data: {
           ocrStatus: "failed",
           ocrText: `Admin re-OCR failed: ${ocrResult.errors.map(e => `${e.provider}: ${e.error}`).join("; ")}`,
@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
 
     // Update MessageImage with success
     await prisma.messageImage.updateMany({
-      where: { imageKey: failureEvent.failedImageKey },
+      where: { imageKey: failureEvent.rootImageKey },
       data: {
         ocrStatus: "success",
         ocrText: ocrResult.text,
