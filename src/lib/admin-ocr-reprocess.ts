@@ -314,7 +314,6 @@ export async function listAdminOcrFailures(filters: AdminOcrFailureFilters) {
       { messageCreatedAt: "desc" },
       { occurredAt: "desc" },
     ],
-    take: limit,
     include: {
       requests: {
         orderBy: { createdAt: "desc" },
@@ -323,7 +322,17 @@ export async function listAdminOcrFailures(filters: AdminOcrFailureFilters) {
     },
   });
 
-  const rootKeys = Array.from(new Set(events.map((event) => event.rootImageKey)));
+  // 按 rootImageKey 分组聚合
+  const groupedByImage = new Map<string, typeof events>();
+  for (const event of events) {
+    const key = event.rootImageKey;
+    if (!groupedByImage.has(key)) {
+      groupedByImage.set(key, []);
+    }
+    groupedByImage.get(key)!.push(event);
+  }
+
+  const rootKeys = Array.from(groupedByImage.keys());
   const imageRows = rootKeys.length
     ? await prisma.messageImage.findMany({
         where: { imageKey: { in: rootKeys } },
@@ -332,36 +341,58 @@ export async function listAdminOcrFailures(filters: AdminOcrFailureFilters) {
     : [];
   const imageByKey = new Map(imageRows.map((row) => [row.imageKey, row]));
 
-  const items = events.map((event) => {
-    const latestRequest = event.requests[0] ?? null;
-    const currentImage = imageByKey.get(event.rootImageKey) ?? null;
+  // 为每张图片创建一个聚合记录
+  const items = Array.from(groupedByImage.entries()).map(([rootImageKey, imageEvents]) => {
+    // 使用最新的事件作为主记录
+    const latestEvent = imageEvents[0];
+    const allEventIds = imageEvents.map(e => e.id);
+    const failureCount = imageEvents.length;
+
+    // 收集所有错误类型
+    const errorTypes = imageEvents.map(e => deriveOcrErrorType({
+      stage: e.stage,
+      status: e.status,
+      errorCode: e.errorCode,
+      fallbackReason: e.fallbackReason,
+    }));
+    const uniqueErrorTypes = Array.from(new Set(errorTypes));
+
+    // 收集所有失败的 provider
+    const providers = Array.from(new Set(imageEvents.map(e => e.provider)));
+
+    // 获取最新的重试请求
+    const allRequests = imageEvents.flatMap(e => e.requests);
+    const latestRequest = allRequests.sort((a, b) =>
+      b.createdAt.getTime() - a.createdAt.getTime()
+    )[0] ?? null;
+
+    const currentImage = imageByKey.get(rootImageKey) ?? null;
     const currentOcrStatus = currentImage?.ocrStatus ?? "missing";
-    const derivedErrorType = deriveOcrErrorType({
-      stage: event.stage,
-      status: event.status,
-      errorCode: event.errorCode,
-      fallbackReason: event.fallbackReason,
-    });
     const hasActiveRequest = latestRequest?.status === "pending" || latestRequest?.status === "running";
     const actionable = hasActiveRequest || currentOcrStatus !== "success";
+
     return {
-      id: event.id,
-      channelId: event.channelId,
-      channelName: event.channelName,
-      feishuMsgId: event.feishuMsgId,
-      messageCreatedAt: event.messageCreatedAt?.toISOString() ?? null,
-      occurredAt: event.occurredAt.toISOString(),
-      rootImageKey: event.rootImageKey,
-      failedImageKey: event.failedImageKey,
-      segmentKey: event.segmentKey,
-      stage: event.stage,
-      provider: event.provider,
-      status: event.status,
-      errorType: derivedErrorType,
-      errorCode: event.errorCode,
-      fallbackReason: event.fallbackReason,
-      accountName: event.accountName,
-      requestStatus: event.requestStatus,
+      id: latestEvent.id, // 用于单个操作的主 ID
+      allEventIds, // 所有关联的失败事件 ID
+      failureCount, // 失败次数
+      channelId: latestEvent.channelId,
+      channelName: latestEvent.channelName,
+      feishuMsgId: latestEvent.feishuMsgId,
+      messageCreatedAt: latestEvent.messageCreatedAt?.toISOString() ?? null,
+      occurredAt: latestEvent.occurredAt.toISOString(),
+      firstOccurredAt: imageEvents[imageEvents.length - 1].occurredAt.toISOString(),
+      rootImageKey,
+      failedImageKey: latestEvent.failedImageKey,
+      segmentKey: latestEvent.segmentKey,
+      stage: latestEvent.stage,
+      provider: providers.join(", "),
+      status: latestEvent.status,
+      errorType: uniqueErrorTypes[0], // 用于筛选的主错误类型
+      allErrorTypes: uniqueErrorTypes, // 所有错误类型
+      errorCode: latestEvent.errorCode,
+      fallbackReason: latestEvent.fallbackReason,
+      accountName: latestEvent.accountName,
+      requestStatus: latestEvent.requestStatus,
       currentOcrStatus,
       currentOcrTextLength: currentImage?.ocrText?.length ?? 0,
       latestRequest: latestRequest
@@ -378,12 +409,18 @@ export async function listAdminOcrFailures(filters: AdminOcrFailureFilters) {
     };
   });
 
-  // 不再二次筛选 currentOcrStatus，直接使用从数据库查询出来的失败事件
-  const availableErrorTypes = Array.from(new Set(items.map((item) => item.errorType))).sort();
+  // 按最新失败时间排序
+  items.sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
+
+  // 应用 limit
+  const limitedItems = items.slice(0, limit);
+
+  const availableErrorTypes = Array.from(new Set(limitedItems.flatMap((item) => item.allErrorTypes))).sort();
   const errorFiltered = errorType && errorType !== "all"
-    ? items.filter((item) => item.errorType === errorType)
-    : items;
+    ? limitedItems.filter((item) => item.allErrorTypes.includes(errorType))
+    : limitedItems;
   const filtered = filters.onlyActionable === false ? errorFiltered : errorFiltered.filter((item) => item.actionable);
+
   return {
     items: filtered,
     total: filtered.length,

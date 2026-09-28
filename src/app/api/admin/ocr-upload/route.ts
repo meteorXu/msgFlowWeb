@@ -69,9 +69,9 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // Mark the failure event as resolved
-    await prisma.ocrFailureEvent.update({
-      where: { id: failureEventId },
+    // Mark ALL failure events for this rootImageKey as resolved
+    await prisma.ocrFailureEvent.updateMany({
+      where: { rootImageKey: failureEvent.rootImageKey },
       data: {
         requestStatus: "resolved",
         resolvedAt: new Date(),

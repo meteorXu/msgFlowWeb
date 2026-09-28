@@ -9,11 +9,14 @@ import { toast } from "sonner";
 
 type OcrFailureItem = {
   id: string;
+  allEventIds: string[];
+  failureCount: number;
   channelId: string | null;
   channelName: string;
   feishuMsgId: string | null;
   messageCreatedAt: string | null;
   occurredAt: string;
+  firstOccurredAt: string;
   rootImageKey: string;
   failedImageKey: string;
   segmentKey: string | null;
@@ -21,6 +24,7 @@ type OcrFailureItem = {
   provider: string;
   status: string;
   errorType: string;
+  allErrorTypes: string[];
   errorCode: string | null;
   fallbackReason: string | null;
   accountName: string | null;
@@ -542,6 +546,11 @@ export default function AdminOcrPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-start gap-2">
                       <h3 className="font-serif-cn text-lg font-bold leading-tight text-ink">{item.channelName}</h3>
+                      {item.failureCount > 1 && (
+                        <span className="border border-amber-500 bg-amber-50 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.2em] text-amber-900">
+                          失败 {item.failureCount} 次
+                        </span>
+                      )}
                       <span className={`border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.2em] ${statusTone(item)}`}>
                         {latest?.status === "running" ? "执行中" : latest?.status === "pending" ? "已排队" : "待处理"}
                       </span>
@@ -566,7 +575,7 @@ export default function AdminOcrPage() {
                             <div className="mt-1 text-ink">{formatTime(item.messageCreatedAt, true)}</div>
                           </div>
                           <div className="border border-ink/10 bg-paper px-2 py-2">
-                            <div className="uppercase tracking-[0.2em] text-ink-pale">失败时间</div>
+                            <div className="uppercase tracking-[0.2em] text-ink-pale">最新失败</div>
                             <div className="mt-1 text-ink">{formatTime(item.occurredAt, true)}</div>
                           </div>
                           <div className="border border-ink/10 bg-paper px-2 py-2">
@@ -583,11 +592,13 @@ export default function AdminOcrPage() {
 
                         <div className="space-y-1.5">
                           <p className="font-mono text-[10px] uppercase tracking-[0.25em] text-ink-pale">Image</p>
-                          <p className="break-all font-mono text-xs text-ink">{item.failedImageKey}</p>
-                          {item.failedImageKey !== item.rootImageKey && (
-                            <p className="break-all font-mono text-[11px] text-ink-mute">parent: {item.rootImageKey}</p>
-                          )}
+                          <p className="break-all font-mono text-xs text-ink">{item.rootImageKey}</p>
                           {item.feishuMsgId && <p className="break-all font-mono text-[11px] text-ink-mute">msg: {item.feishuMsgId}</p>}
+                          {item.failureCount > 1 && (
+                            <p className="font-mono text-[11px] text-amber-700">
+                              该图片在 {formatTime(item.firstOccurredAt, true)} 至 {formatTime(item.occurredAt, true)} 期间失败 {item.failureCount} 次
+                            </p>
+                          )}
                         </div>
 
                         <div className="space-y-1.5">
