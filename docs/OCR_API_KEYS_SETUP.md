@@ -1,5 +1,8 @@
 # OCR API Keys 生产环境配置指南
 
+> ⚠️ **警告：** 在执行任何生产环境操作前，请先阅读 [PRODUCTION_INCIDENT_2026-09-30.md](PRODUCTION_INCIDENT_2026-09-30.md)  
+> 了解 2026-09-30 的严重事故及操作规范。
+
 ## 问题说明
 
 生产环境的 OCR 手动上传功能缺少必要的 API keys 配置：
