@@ -2,6 +2,7 @@ import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
 import { searchStockMentions } from "@/lib/stock-mentions";
 import { buildDiagnosisMessages } from "@/lib/stock-diagnosis-prompt";
+import { quickDeAI } from "@/lib/xiaohongshu-formatter";
 
 /**
  * 个股 AI 诊断卡 —— 编排层。
@@ -122,15 +123,26 @@ async function buildDiagnosis(stockName: string): Promise<StockDiagnosis> {
   const parsed = parseDiagnosisJson(llm.content);
   if (!parsed) return { ...emptyDiagnosis(stockName), mentionCount: mentions.count, channels: mentions.channels };
 
+  // 去AI化处理
+  const deAISummary = await quickDeAI(parsed.summary || `各群最近讨论了「${stockName}」,观点见下。`, true);
+  const deAIBullPoints = await Promise.all(parsed.bullPoints.map((p) => quickDeAI(p, true)));
+  const deAIBearPoints = await Promise.all(parsed.bearPoints.map((p) => quickDeAI(p, true)));
+  const deAIKolViews = await Promise.all(
+    parsed.kolViews.map(async (kv) => ({
+      who: kv.who,
+      view: await quickDeAI(kv.view, true),
+    }))
+  );
+
   return {
     stockName,
     found: true,
-    summary: parsed.summary || `各群最近讨论了「${stockName}」,观点见下。`,
+    summary: deAISummary,
     temperature: parsed.temperature || "中性",
     temperatureScore: parsed.temperatureScore,
-    bullPoints: parsed.bullPoints,
-    bearPoints: parsed.bearPoints,
-    kolViews: parsed.kolViews,
+    bullPoints: deAIBullPoints,
+    bearPoints: deAIBearPoints,
+    kolViews: deAIKolViews,
     mentionCount: mentions.count,
     channels: mentions.channels,
     asOf: new Date().toISOString(),

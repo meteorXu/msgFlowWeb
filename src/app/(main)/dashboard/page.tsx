@@ -3,7 +3,7 @@ import { getCurrentMainUser } from "@/lib/current-user";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
-import { ArrowRight, ChevronRight, Radio, Sparkles, Sunrise } from "lucide-react";
+import { ArrowRight, ChevronRight, Radio, Sparkles, Sunrise, Users } from "lucide-react";
 import { AnimeAvatar } from "@/components/anime-avatar";
 import DashboardWidgets from "./widgets";
 import RecentMessages from "./recent-messages";
@@ -109,6 +109,35 @@ export default async function DashboardPage() {
           </div>
         </Link>
       </div>
+
+      {/* KOL观点对比入口 */}
+      {user.subscriptions.length > 0 && (
+        <Link
+          href="/kol-compare"
+          className="group relative min-h-36 overflow-hidden rounded-lg border border-purple-200 bg-[linear-gradient(135deg,#faf5ff_0%,#fff_58%,#f0f9ff_100%)] p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-purple-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
+        >
+          <div className="flex h-full flex-col justify-between gap-5">
+            <div className="flex items-start justify-between">
+              <div className="flex h-11 w-11 items-center justify-center rounded-md bg-white/70 text-purple-600">
+                <Users className="h-5 w-5" />
+              </div>
+              <span className="rounded-full border border-purple-200 bg-white px-2.5 py-1 text-xs font-medium text-purple-700">
+                NEW
+              </span>
+            </div>
+            <div>
+              <div className="mb-2 h-1 w-16 rounded-full bg-purple-300" />
+              <div className="flex items-end justify-between gap-4">
+                <div>
+                  <h2 className="text-xl font-semibold">大V观点对比</h2>
+                  <p className="mt-1 text-sm text-purple-700/80">一键看懂 {user.subscriptions.length} 位KOL今日观点碰撞</p>
+                </div>
+                <ArrowRight className="h-5 w-5 shrink-0 text-purple-600 transition-transform group-hover:translate-x-1" />
+              </div>
+            </div>
+          </div>
+        </Link>
+      )}
 
       {user.subscriptions.length > 0 && (
         <Card className="p-6">

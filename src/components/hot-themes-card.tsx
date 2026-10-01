@@ -68,7 +68,17 @@ export function HotThemesCard({
       <div className="border-t border-gray-100 bg-slate-50 px-5 py-3">
         {data.messageCount > 0 && <p className="text-[11px] text-slate-500">综合今日 {data.messageCount} 条讨论 · 截至 {asOf}</p>}
         <p className="mt-1.5 text-[10px] leading-4 text-slate-400">{data.disclaimer}</p>
-        <p className="mt-1.5 text-[11px] font-semibold text-slate-500">海鲸 · msgflow.vip</p>
+
+        {/* 小红书分享提示 */}
+        <div className="mt-3 rounded-md bg-gradient-to-r from-pink-50 to-purple-50 px-3 py-2 border border-pink-100">
+          <p className="text-[11px] text-slate-600">
+            💡 分享到小红书时记得加话题：
+            <span className="font-mono text-pink-600"> #A股 #今日热点 #题材分析</span>
+          </p>
+          <p className="mt-1 text-[10px] text-slate-500">
+            更多题材深度解读 & 大V实时观点 👉 海鲸智库 · msgflow.vip
+          </p>
+        </div>
       </div>
     </div>
   );

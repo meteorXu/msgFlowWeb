@@ -2,6 +2,7 @@ import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
 import { gatherTodayMaterial, tradingDayStartUtc } from "@/lib/today-material";
 import { buildThemesMessages } from "@/lib/hot-themes-prompt";
+import { quickDeAI } from "@/lib/xiaohongshu-formatter";
 
 /**
  * AI 题材「一图看懂」编排层。今日材料 → LLM 聚类 → 容错解析 → 按小时缓存(失败不缓存)。
@@ -82,10 +83,18 @@ async function build(date: string): Promise<HotThemes> {
     .filter((t) => t.name && t.explain)
     .slice(0, 5);
 
+  // 去AI化处理 explain 字段
+  const deAIThemes = await Promise.all(
+    themes.map(async (t) => ({
+      ...t,
+      explain: await quickDeAI(t.explain, true),
+    }))
+  );
+
   return {
     date,
-    found: themes.length > 0,
-    themes,
+    found: deAIThemes.length > 0,
+    themes: deAIThemes,
     messageCount: count,
     asOf: new Date().toISOString(),
     disclaimer: THEMES_DISCLAIMER,

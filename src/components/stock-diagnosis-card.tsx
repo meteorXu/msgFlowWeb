@@ -111,7 +111,17 @@ export function StockDiagnosisCard({
           </p>
         )}
         <p className="mt-1.5 text-[10px] leading-4 text-slate-400">{data.disclaimer}</p>
-        <p className="mt-1.5 text-[11px] font-semibold text-slate-500">海鲸 · msgflow.vip</p>
+
+        {/* 小红书分享提示 */}
+        <div className="mt-3 rounded-md bg-gradient-to-r from-pink-50 to-purple-50 px-3 py-2 border border-pink-100">
+          <p className="text-[11px] text-slate-600">
+            💡 分享到小红书时记得加话题：
+            <span className="font-mono text-pink-600"> #A股 #{data.stockName} #个股分析</span>
+          </p>
+          <p className="mt-1 text-[10px] text-slate-500">
+            想看更多专业大V实时观点？👉 海鲸智库 · msgflow.vip
+          </p>
+        </div>
       </div>
     </div>
   );

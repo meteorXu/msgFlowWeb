@@ -80,7 +80,17 @@ export function MarketRecapCard({
       <div className="mt-2 border-t border-gray-100 bg-slate-50 px-5 py-3">
         {data.messageCount > 0 && <p className="text-[11px] text-slate-500">综合今日 {data.messageCount} 条盘面讨论 · 截至 {asOf}</p>}
         <p className="mt-1.5 text-[10px] leading-4 text-slate-400">{data.disclaimer}</p>
-        <p className="mt-1.5 text-[11px] font-semibold text-slate-500">海鲸 · msgflow.vip</p>
+
+        {/* 小红书分享提示 */}
+        <div className="mt-3 rounded-md bg-gradient-to-r from-pink-50 to-purple-50 px-3 py-2 border border-pink-100">
+          <p className="text-[11px] text-slate-600">
+            💡 分享到小红书时记得加话题：
+            <span className="font-mono text-pink-600"> #A股 #投资笔记 #盘后复盘</span>
+          </p>
+          <p className="mt-1 text-[10px] text-slate-500">
+            完整复盘 & 12位大V明日策略 👉 海鲸智库 · msgflow.vip
+          </p>
+        </div>
       </div>
     </div>
   );

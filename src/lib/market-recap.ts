@@ -2,6 +2,7 @@ import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
 import { buildRecapMessages } from "@/lib/market-recap-prompt";
 import { gatherTodayMaterial, tradingDayStartUtc } from "@/lib/today-material";
+import { quickDeAI } from "@/lib/xiaohongshu-formatter";
 
 /**
  * AI 盘后复盘卡 —— 编排层。
@@ -88,13 +89,34 @@ async function buildRecap(date: string): Promise<MarketRecap> {
     .filter((x) => x.name && x.why)
     .slice(0, 5);
 
+  // 去AI化处理：overview, sectors.why, tomorrow, risks
+  const overview = String(obj.overview ?? "").replace(/\s+/g, " ").trim() || "今天各群盘面复盘见下。";
+  const deAIOverview = await quickDeAI(overview, true);
+
+  const deAISectors = await Promise.all(
+    sectors.map(async (s) => ({
+      name: s.name,
+      why: await quickDeAI(s.why, true),
+    }))
+  );
+
+  const tomorrowRaw = strArray(obj.tomorrow, 4);
+  const deAITomorrow = await Promise.all(
+    tomorrowRaw.map((t) => quickDeAI(t, true))
+  );
+
+  const risksRaw = strArray(obj.risks, 4);
+  const deAIRisks = await Promise.all(
+    risksRaw.map((r) => quickDeAI(r, true))
+  );
+
   return {
     date,
     found: true,
-    overview: String(obj.overview ?? "").replace(/\s+/g, " ").trim() || "今天各群盘面复盘见下。",
-    sectors,
-    tomorrow: strArray(obj.tomorrow, 4),
-    risks: strArray(obj.risks, 4),
+    overview: deAIOverview,
+    sectors: deAISectors,
+    tomorrow: deAITomorrow,
+    risks: deAIRisks,
     messageCount: count,
     asOf: new Date().toISOString(),
     disclaimer: RECAP_DISCLAIMER,

@@ -3,6 +3,7 @@ import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
 import { gatherTodayMaterial } from "@/lib/today-material";
 import { buildSentimentMessages } from "@/lib/market-sentiment-prompt";
+import { quickDeAI } from "@/lib/xiaohongshu-formatter";
 
 /**
  * AI 情绪温度计人话版编排层。涨跌停温度 + 今日材料 → LLM → 容错解析 → 按小时缓存(失败不缓存)。
@@ -92,14 +93,20 @@ async function build(date: string): Promise<MarketSentiment> {
   } catch {
     return empty(date, temp.up, temp.down);
   }
+
+  // 去AI化处理
+  const deAISummary = await quickDeAI(String(obj.summary ?? "").replace(/\s+/g, " ").trim() || "今日市场情绪见下。", true);
+  const tipsRaw = Array.isArray(obj.tips)
+    ? obj.tips.map((x) => String(x ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 3)
+    : [];
+  const deAITips = await Promise.all(tipsRaw.map((t) => quickDeAI(t, true)));
+
   return {
     date,
     found: true,
     mood: String(obj.mood ?? "中性").replace(/\s+/g, " ").trim() || "中性",
-    summary: String(obj.summary ?? "").replace(/\s+/g, " ").trim() || "今日市场情绪见下。",
-    tips: Array.isArray(obj.tips)
-      ? obj.tips.map((x) => String(x ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 3)
-      : [],
+    summary: deAISummary,
+    tips: deAITips,
     up: temp.up,
     down: temp.down,
     asOf: new Date().toISOString(),
