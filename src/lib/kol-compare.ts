@@ -31,7 +31,7 @@ export interface KolCompareResult {
 }
 
 const CACHE_TTL_SECONDS = 2 * 60 * 60;
-const MAX_CHANNELS = 12;
+const MAX_CHANNELS = 50; // 支持最多50个频道对比（避免LLM上下文溢出）
 const PER_CHANNEL_MSGS = 30;
 const MAX_MATERIAL_PER_CHANNEL = 1500;
 
@@ -39,13 +39,10 @@ function beijingDate(d: Date): string {
   return new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
-function todayStartUtc(): Date {
-  const now = new Date();
+/** 北京时间今天 00:00 对应的 UTC 时刻（用于获取全天数据，不只是盘中） */
+function beijingMidnightUtc(now: Date = new Date()): Date {
   const bj = new Date(now.getTime() + 8 * 3600_000);
-  const year = bj.getUTCFullYear();
-  const month = bj.getUTCMonth();
-  const day = bj.getUTCDate();
-  return new Date(Date.UTC(year, month, day, 1, 0, 0));
+  return new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate()) - 8 * 3600_000);
 }
 
 async function gatherChannelTodayMaterial(channelId: string, since: Date) {
@@ -126,8 +123,8 @@ async function buildKolCompare(userId: string, date: string): Promise<KolCompare
     };
   }
 
-  // 2. 收集今日各频道材料
-  const since = todayStartUtc();
+  // 2. 收集今日各频道材料（从北京时间00:00开始，获取全天数据）
+  const since = beijingMidnightUtc();
   const channelMaterials = await Promise.all(
     subs.map((s) => gatherChannelTodayMaterial(s.channelId, since))
   );
