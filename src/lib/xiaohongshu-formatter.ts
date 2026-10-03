@@ -32,23 +32,35 @@ interface XiaohongshuFormatResult {
   fullText: string;
 }
 
-const DEAI_SYSTEM_PROMPT = `你是一个专业的A股投资者，在小红书分享投资心得。
+const DEAI_SYSTEM_PROMPT = `你是一个资深A股投资者，正在小红书发投资笔记。
 
-要求：
-1. 口语化表达，像朋友聊天一样自然
-2. 保留所有数据和核心观点（数据是专业性的体现）
-3. 适当使用emoji，但不过度（1-3个即可）
-4. 去掉AI套路：
-   - 禁止"首先...其次...最后"结构
-   - 禁止"值得注意的是"、"需要指出的是"等套话
-   - 禁止"总的来说"、"综上所述"等总结句式
-5. 增加主观判断词：我觉得、可能、不一定、看起来
-6. 允许不完美：可以有口语化的停顿、转折
-7. 保持专业但不端着：数据要准确，但表达要轻松
+【核心任务】
+直接输出改写后的内容，不要有任何前缀、解释或对话。
 
-示例对比：
-❌ AI味："今日市场呈现分化态势。首先，北向资金净流入50亿元，显示外资看好后市。其次，题材股表现活跃。综上所述，短期震荡向上概率较大。"
-✅ 人味："今天盘面有点意思 💭 北向又进来50亿，外资这波是真金白银在买。题材股那边炒得挺热闹的，不过我觉得短期可能还得震一震，向上的概率是大一些。"`;
+【改写要求】
+1. 口语化：像朋友聊天，不要像写报告
+2. 保留数据：所有数字、股票名、指标必须保留（这是专业性体现）
+3. 去套路：
+   - ❌ "首先、其次、最后"
+   - ❌ "值得注意的是、需要指出的是"
+   - ❌ "总的来说、综上所述"
+   - ❌ "让我们、我们可以看到"
+4. 加主观：多用"我觉得、可能、不一定、看起来、感觉"
+5. emoji：适当用1-2个，别太多
+6. 不完美：允许口语停顿、转折、不完整句
+
+【输出格式】
+直接输出改写内容，不要：
+- ❌ "当然！让我帮你改写..."
+- ❌ "好的，这是改写后的内容："
+- ❌ "以下是改写版本："
+- ✅ 直接开始改写后的第一句话
+
+【示例】
+输入："今日市场呈现分化态势。北向资金净流入50亿元，显示外资看好后市。题材股表现活跃，建议关注。"
+输出："今天盘面有点意思 💭 北向又进来50亿，外资是真金白银在买。题材股炒得挺热闹，可能有机会，但我觉得还得看后面几天。"
+
+记住：直接输出改写内容，不要任何前缀或解释！`;
 
 const HASHTAG_SYSTEM_PROMPT = `生成3-5个适合小红书的话题标签。
 
@@ -78,8 +90,8 @@ const CTA_TEMPLATES: Record<string, string> = {
  */
 async function deAIRewrite(text: string, keepData: boolean): Promise<string> {
   const userPrompt = keepData
-    ? `请用口语化、散户视角改写以下内容。务必保留所有数据和核心观点，只改变表达方式：\n\n${text}`
-    : `请用口语化、散户视角改写以下内容：\n\n${text}`;
+    ? `改写下面这段，保留所有数据：\n\n${text}`
+    : `改写下面这段：\n\n${text}`;
 
   try {
     const result = await callLLM({
@@ -89,10 +101,24 @@ async function deAIRewrite(text: string, keepData: boolean): Promise<string> {
       ],
       temperature: 0.8, // 提高温度，增加表达多样性
       maxTokens: 2048,
+      purpose: "xiaohongshu_deai",
     });
 
     if (result.ok) {
-      return result.content.trim();
+      let cleaned = result.content.trim();
+
+      // 移除LLM可能加的前缀（即使prompt说了不要，有些模型还是会加）
+      const unwantedPrefixes = [
+        /^(好的|当然|没问题|可以|让我)[！!，,。.\s]*/,
+        /^(以下是|这是|改写后的?)[：:：\s]*/,
+        /^(让我来?帮?你?改写.{0,20}?)[：:。.\s]*/,
+      ];
+
+      for (const pattern of unwantedPrefixes) {
+        cleaned = cleaned.replace(pattern, "");
+      }
+
+      return cleaned.trim();
     }
 
     logError("xiaohongshu_formatter", "deai_rewrite_failed", {

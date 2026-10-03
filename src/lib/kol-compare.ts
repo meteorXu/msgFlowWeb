@@ -105,12 +105,16 @@ class KolCompareSoftFail extends Error {
 }
 
 async function buildKolCompare(userId: string, date: string): Promise<KolCompareResult> {
-  // 1. 获取用户订阅的频道
+  // 1. 获取用户订阅的频道（与Dashboard保持一致的过滤条件）
   const now = new Date();
   const subs = await prisma.subscription.findMany({
     where: {
       userId,
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      channel: {
+        isActive: true,
+        isListed: true, // 只统计上架的频道，与Dashboard一致
+      },
     },
     select: { channelId: true },
     take: MAX_CHANNELS,
@@ -138,46 +142,61 @@ async function buildKolCompare(userId: string, date: string): Promise<KolCompare
     };
   }
 
-  // 3. 构建prompt
+  // 3. 构建prompt - 使用更专业的总结能力
   const materialByChannel = validChannels
     .map((c) => `## ${c.channelName}\n${c.material}`)
     .join("\n\n");
 
-  const prompt = `你是专业的A股分析师。现在有 ${validChannels.length} 个专业KOL/机构频道的今日观点，请对比分析并提取核心信息。
+  const prompt = `你是资深A股投资者，要把今天各路大V的观点浓缩成一份简报。
 
-今日日期：${date}
+【今日日期】${date}
 
-各频道观点（按消息倒序）：
+【各频道观点】（最新消息在前）
 ${materialByChannel}
 
-请严格按JSON格式输出：
+【任务】
+对比分析这 ${validChannels.length} 个KOL的观点，提取：
+1. 总体概况（市场今天整体啥情况？大家在关注啥？）
+2. 共识点（大家都在说的，最核心的2-3个）
+3. 分歧点（观点明显相反的，最有价值的1-2个）
+4. 各KOL核心观点（每个频道最重要的一句话）
+
+【输出JSON】
 {
-  "summary": "今天这些大V观点的总体概况（60字内，口语化）",
-  "consensus": ["共识点1", "共识点2", "共识点3"],
-  "divergence": ["分歧点1", "分歧点2"],
+  "summary": "50字内总结今天大V观点，要具体不要虚，比如'今天大家都在关注XX板块，但对明天走势分歧挺大，多空双方在XX点位僵持'",
+  "consensus": [
+    "具体的共识点，要有实质内容，比如'北向资金连续3天流入，外资在抄底'而不是'市场情绪谨慎'",
+    "最多3条"
+  ],
+  "divergence": [
+    "具体的分歧，要明确对立面，比如'XX机构看好反弹vs YY大V认为还要调整'",
+    "最多2条，没有明显分歧就留空"
+  ],
   "kolViews": [
     {
-      "channelName": "频道名",
-      "coreView": "核心观点（30字内，口语化）",
+      "channelName": "频道名（原样复制）",
+      "coreView": "这个频道今天最核心的观点，25字内，必须有实质内容",
       "attitude": "乐观|谨慎|中性|看空"
     }
   ]
 }
 
-要求：
-1. summary要通俗易懂，避免套话
-2. consensus抓最核心的共同点，3条以内
-3. divergence突出最显著的观点差异，2条以内
-4. kolViews至少包含3个有价值观点的频道
-5. attitude要准确反映态度
-6. 所有文本口语化、去AI味`;
+【关键要求】
+- summary要有料：说出具体板块、具体分歧点，别泛泛而谈
+- consensus要硬核：必须是多个频道都提到的硬信息（如具体数据、具体事件）
+- divergence要对立：真的是相反观点，不是"有人看多有人看空"这种废话
+- kolViews要精华：每个频道最有价值的一句话，不是泛泛总结
+- attitude要准确：根据实际观点判断，不瞎猜
+- 禁止套话："首先其次"、"值得关注"、"需要注意"统统不要
 
-  // 4. 调用LLM
+只输出JSON，不要任何解释！`;
+
+  // 4. 调用LLM - 提高temperature和maxTokens，增强总结能力
   const llm = await callLLM({
     messages: [{ role: "user", content: prompt }],
     purpose: "kol_compare",
-    maxTokens: 1800,
-    temperature: 0.4,
+    maxTokens: 2500,
+    temperature: 0.7, // 提高温度，增加表达多样性
   });
 
   if (!llm.ok) {
@@ -269,7 +288,7 @@ export async function getKolCompare(userId: string): Promise<KolCompareResult> {
 
   try {
     return await cachedJson(
-      `ai:kol-compare:v1:${userId}:${date}:${hourBucket}`,
+      `ai:kol-compare:v2:${userId}:${date}:${hourBucket}`, // v1→v2 清除旧缓存
       CACHE_TTL_SECONDS,
       async () => {
         const r = await buildKolCompare(userId, date);
