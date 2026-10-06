@@ -1,13 +1,12 @@
-"use client";
-
 import Link from "next/link";
-import { useEffect } from "react";
+import { redirect } from "next/navigation";
 import { ArrowRight, ClipboardList, Flame, MessageCircleQuestion, Radio, Stethoscope } from "lucide-react";
+import { auth } from "@/lib/auth";
 import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { LandingAnimations } from "@/components/landing-animations";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/site-metadata";
-import { gsap, ScrollTrigger } from "@/lib/gsap-ssr";
 
 const homeJsonLd = {
   "@context": "https://schema.org",
@@ -53,44 +52,13 @@ const AI_FEATURES = [
   { icon: MessageCircleQuestion, name: "问海鲸", desc: "盘面问题随便问,AI 基于一线情报,用大白话回答并注明来源。" },
 ];
 
-export default function LandingPage() {
-  useEffect(() => {
-    // Hero 视差效果
-    gsap.to(".hero-content", {
-      y: -50,
-      opacity: 0.8,
-      scrollTrigger: {
-        trigger: ".hero-section",
-        start: "top top",
-        end: "bottom top",
-        scrub: 1.5,
-      },
-    });
-
-    // AI 功能卡片依次揭示
-    gsap.fromTo(
-      ".feature-card",
-      { opacity: 0, y: 40 },
-      {
-        opacity: 1,
-        y: 0,
-        duration: 0.6,
-        stagger: 0.15,
-        ease: "power2.out",
-        scrollTrigger: {
-          trigger: ".features-grid",
-          start: "top 80%",
-        },
-      }
-    );
-
-    return () => {
-      ScrollTrigger.getAll().forEach(t => t.kill());
-    };
-  }, []);
+export default async function LandingPage() {
+  const session = await auth();
+  if (session?.user) redirect("/home"); // 已登录直接进工作台
 
   return (
     <div className="min-h-screen bg-[linear-gradient(135deg,#0f172a_0%,#1e3a5f_100%)]">
+      <LandingAnimations />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd) }} />
 
       {/* 顶栏 */}
