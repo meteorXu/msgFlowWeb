@@ -55,6 +55,9 @@ export default async function DashboardPage() {
         <Link
           href="/brief/today"
           className="group relative min-h-36 overflow-hidden rounded-lg border border-amber-200 bg-[linear-gradient(135deg,#fff8e6_0%,#fff_58%,#f7fbff_100%)] p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          style={{ transform: "perspective(1000px) rotateY(-2deg)", transition: "transform 300ms ease" }}
+          onMouseEnter={(e) => e.currentTarget.style.transform = "perspective(1000px) rotateY(0deg)"}
+          onMouseLeave={(e) => e.currentTarget.style.transform = "perspective(1000px) rotateY(-2deg)"}
         >
           <div className="flex h-full flex-col justify-between gap-5">
             <div className="flex items-start justify-between gap-4">
@@ -114,6 +117,9 @@ export default async function DashboardPage() {
           <Link
             href="/kol-compare"
             className="group relative min-h-36 overflow-hidden rounded-lg border border-purple-200 bg-[linear-gradient(135deg,#faf5ff_0%,#fff_58%,#f0f9ff_100%)] p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-purple-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
+            style={{ transform: "perspective(1000px) rotateY(2deg)", transition: "transform 300ms ease" }}
+            onMouseEnter={(e) => e.currentTarget.style.transform = "perspective(1000px) rotateY(0deg)"}
+            onMouseLeave={(e) => e.currentTarget.style.transform = "perspective(1000px) rotateY(2deg)"}
           >
             <div className="flex h-full flex-col justify-between gap-5">
               <div className="flex items-start justify-between">

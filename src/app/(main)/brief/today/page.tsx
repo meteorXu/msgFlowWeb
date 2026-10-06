@@ -73,7 +73,7 @@ export default async function BriefTodayPage() {
     <div className="mx-auto w-full max-w-6xl space-y-6">
       <section className="overflow-hidden rounded-lg border border-gray-200 bg-[linear-gradient(135deg,#0f172a_0%,#16415d_48%,#f7f0db_49%,#ffffff_100%)] shadow-sm">
         <div className="grid gap-6 p-5 md:grid-cols-[minmax(0,1fr)_360px] md:p-6">
-          <div className="min-h-56 p-3 text-white md:p-5">
+          <div className="min-h-56 p-3 text-white md:p-5" style={{ textShadow: "0 2px 8px oklch(0 0 0 / 0.3)" }}>
             <div className="mb-5 inline-flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.22em] text-sky-100">
               <BarChart3 className="h-3.5 w-3.5" />
               MSGFLOW MORNING NOTE
@@ -88,7 +88,7 @@ export default async function BriefTodayPage() {
             </div>
           </div>
 
-          <div className="grid gap-3 rounded-lg border border-white/70 bg-white/88 p-4 shadow-sm backdrop-blur">
+          <div className="grid gap-3 rounded-lg border border-white/70 bg-white/88 p-4 shadow-custom-md backdrop-blur">
             <MetricTile icon={Clock} label="数据窗口" value={`${brief.window.startLabel} - ${brief.window.endLabel}`} />
             <MetricTile icon={Activity} label="生成时间" value={generatedAt} />
             <MetricTile icon={FileText} label="简报编号" value={key.replace("brief_", "")} />
