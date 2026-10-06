@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { ArrowRight, ClipboardList, Flame, MessageCircleQuestion, Radio, Stethoscope } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/site-metadata";
 import { gsap, ScrollTrigger } from "@/lib/gsap-ssr";
 import { auth } from "@/lib/auth";
@@ -106,6 +107,7 @@ function LandingPageClient() {
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Brand href="/" size="md" className="drop-shadow-[0_0_24px_rgba(8,145,178,0.5)]" />
           <div className="flex items-center gap-2">
+            <ThemeToggle />
             <Link href="/login">
               <Button variant="ghost" className="h-9 text-white hover:bg-white/10">登录</Button>
             </Link>
