@@ -27,7 +27,7 @@ export default async function DashboardPage() {
         <HeroBanner channelCount={activeChannelCount} />
       )}
 
-      <div className="flex items-center justify-between">
+      <div className="glass-panel flex items-center justify-between rounded-2xl p-6 shadow-custom-md">
         <div className="flex items-center gap-4">
           <AnimeAvatar
             seed={avatarSeed}
@@ -35,14 +35,14 @@ export default async function DashboardPage() {
             lookupKeys={[user.id, user.email, user.name]}
             avatarPath={user.avatarPath}
             size="lg"
-            className="rounded-xl"
+            className="rounded-xl ring-2 ring-white/20"
           />
           <div>
-            <h1 className="text-2xl font-semibold text-gray-900">首页</h1>
-            <p className="text-sm text-gray-500">{displayName}</p>
+            <h1 className="text-display-sm text-gray-950 dark:text-white">首页</h1>
+            <p className="text-sm text-gray-500 dark:text-gray-400">{displayName}</p>
           </div>
         </div>
-        <Badge variant="secondary" className="px-4 py-2 text-sm font-normal">
+        <Badge variant="secondary" className="px-4 py-2 text-sm font-medium shadow-sm">
           {user.points} 积分
         </Badge>
       </div>
@@ -54,17 +54,17 @@ export default async function DashboardPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Link
           href="/brief/today"
-          className="group relative min-h-36 overflow-hidden rounded-lg border border-amber-200 bg-[linear-gradient(135deg,#fff8e6_0%,#fff_58%,#f7fbff_100%)] p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          className="glass-panel group relative min-h-36 overflow-hidden rounded-2xl border border-amber-200/50 bg-gradient-to-br from-amber-50/80 via-white/80 to-sky-50/80 p-5 shadow-custom-md transition-all hover:-translate-y-1 hover:shadow-custom-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           style={{ transform: "perspective(1000px) rotateY(-2deg)", transition: "transform 300ms ease" }}
-          onMouseEnter={(e) => e.currentTarget.style.transform = "perspective(1000px) rotateY(0deg)"}
+          onMouseEnter={(e) => e.currentTarget.style.transform = "perspective(1000px) rotateY(0deg) translateY(-4px)"}
           onMouseLeave={(e) => e.currentTarget.style.transform = "perspective(1000px) rotateY(-2deg)"}
         >
           <div className="flex h-full flex-col justify-between gap-5">
             <div className="flex items-start justify-between gap-4">
-              <div className="flex h-11 w-11 items-center justify-center rounded-md bg-amber-500 text-white shadow-sm">
+              <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-amber-500 text-white shadow-md ring-2 ring-amber-200/50">
                 <Sunrise className="h-5 w-5" />
               </div>
-              <span className="rounded-full border border-amber-200 bg-white/80 px-2.5 py-1 text-xs font-medium text-amber-800">
+              <span className="rounded-full border border-amber-300/50 bg-white/90 px-2.5 py-1 text-xs font-medium text-amber-800 shadow-sm backdrop-blur-sm">
                 08:00-09:30
               </span>
             </div>
@@ -88,19 +88,20 @@ export default async function DashboardPage() {
 
         <Link
           href="/zhibojian"
-          className="group relative min-h-36 overflow-hidden rounded-lg border border-sky-800 bg-[radial-gradient(circle_at_18%_20%,rgba(56,189,248,0.26),transparent_28%),linear-gradient(135deg,#082f49_0%,#0f172a_74%)] p-5 text-white shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-500 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          className="glass-panel group relative min-h-36 overflow-hidden rounded-2xl border border-sky-800/50 bg-gradient-to-br from-slate-900/90 via-slate-800/90 to-sky-900/90 p-5 text-white shadow-custom-md transition-all hover:-translate-y-1 hover:shadow-custom-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
         >
-          <div className="flex h-full flex-col justify-between gap-5">
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_18%_20%,rgba(56,189,248,0.3),transparent_28%)]" />
+          <div className="relative flex h-full flex-col justify-between gap-5">
             <div className="flex items-start justify-between gap-4">
-              <div className="flex h-11 w-11 items-center justify-center rounded-md bg-white/10 text-sky-100 ring-1 ring-white/15">
+              <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-white/15 text-sky-100 ring-1 ring-white/20 backdrop-blur-sm">
                 <Radio className="h-5 w-5" />
               </div>
-              <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-xs font-medium text-sky-100">
+              <span className="rounded-full border border-white/20 bg-white/15 px-2.5 py-1 text-xs font-medium text-sky-100 backdrop-blur-sm">
                 Live
               </span>
             </div>
             <div>
-              <div className="mb-2 h-1 w-16 rounded-full bg-sky-300" />
+              <div className="mb-2 h-1 w-16 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.6)]" />
               <div className="flex items-end justify-between gap-4">
                 <div>
                   <h2 className="text-xl font-semibold">实时消息流</h2>
@@ -116,25 +117,25 @@ export default async function DashboardPage() {
         {user.subscriptions.length > 0 && (
           <Link
             href="/kol-compare"
-            className="group relative min-h-36 overflow-hidden rounded-lg border border-purple-200 bg-[linear-gradient(135deg,#faf5ff_0%,#fff_58%,#f0f9ff_100%)] p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-purple-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
+            className="glass-panel group relative min-h-36 overflow-hidden rounded-2xl border border-purple-200/50 bg-gradient-to-br from-purple-50/80 via-white/80 to-sky-50/80 p-5 shadow-custom-md transition-all hover:-translate-y-1 hover:shadow-custom-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
             style={{ transform: "perspective(1000px) rotateY(2deg)", transition: "transform 300ms ease" }}
-            onMouseEnter={(e) => e.currentTarget.style.transform = "perspective(1000px) rotateY(0deg)"}
+            onMouseEnter={(e) => e.currentTarget.style.transform = "perspective(1000px) rotateY(0deg) translateY(-4px)"}
             onMouseLeave={(e) => e.currentTarget.style.transform = "perspective(1000px) rotateY(2deg)"}
           >
             <div className="flex h-full flex-col justify-between gap-5">
               <div className="flex items-start justify-between">
-                <div className="flex h-11 w-11 items-center justify-center rounded-md bg-white/70 text-purple-600">
+                <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-purple-500 text-white shadow-md ring-2 ring-purple-200/50">
                   <Users className="h-5 w-5" />
                 </div>
-                <span className="rounded-full border border-purple-200 bg-white px-2.5 py-1 text-xs font-medium text-purple-700">
+                <span className="rounded-full border border-purple-300/50 bg-white/90 px-2.5 py-1 text-xs font-medium text-purple-700 shadow-sm backdrop-blur-sm">
                   NEW
                 </span>
               </div>
               <div>
-                <div className="mb-2 h-1 w-16 rounded-full bg-purple-300" />
+                <div className="mb-2 h-1 w-16 rounded-full bg-purple-400" />
                 <div className="flex items-end justify-between gap-4">
                   <div>
-                    <h2 className="text-xl font-semibold">大V观点对比</h2>
+                    <h2 className="text-xl font-semibold text-gray-950">大V观点对比</h2>
                     <p className="mt-1 text-sm text-purple-700/80">一键看懂 {user.subscriptions.length} 位KOL今日观点碰撞</p>
                   </div>
                   <ArrowRight className="h-5 w-5 shrink-0 text-purple-600 transition-transform group-hover:translate-x-1" />
@@ -146,10 +147,10 @@ export default async function DashboardPage() {
       </div>
 
       {user.subscriptions.length > 0 && (
-        <Card className="p-6">
+        <div className="glass-panel rounded-2xl p-6 shadow-custom-md">
           <div className="flex items-center justify-between mb-5">
-            <h2 className="text-lg font-semibold text-gray-900">我的策略信源</h2>
-            <Link href="/zhibojian" className="text-sm text-sky-600 hover:text-sky-700">
+            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">我的策略信源</h2>
+            <Link href="/zhibojian" className="text-sm text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300">
               查看全部
             </Link>
           </div>
@@ -159,22 +160,22 @@ export default async function DashboardPage() {
               <Link
                 key={sub.channel.id}
                 href={`/zhibojian?channelId=${sub.channel.id}`}
-                className="flex items-center gap-3 p-3 rounded-lg border border-gray-200 hover:border-gray-300 hover:bg-gray-50 transition-colors"
+                className="flex items-center gap-3 p-3 rounded-xl border border-gray-200/50 bg-white/50 hover:border-sky-300 hover:bg-sky-50/50 transition-all hover:shadow-sm backdrop-blur-sm dark:border-white/10 dark:bg-white/5 dark:hover:border-sky-500/50 dark:hover:bg-sky-900/20"
               >
-                <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-lg flex-shrink-0">
+                <div className="w-10 h-10 bg-gray-100 dark:bg-white/10 rounded-lg flex items-center justify-center text-lg flex-shrink-0">
                   {sub.channel.icon || "📰"}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="font-medium text-gray-900 truncate">{sub.channel.name}</p>
-                  <p className="text-xs text-gray-500 truncate">
+                  <p className="font-medium text-gray-900 dark:text-white truncate">{sub.channel.name}</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
                     {sub.channel.description || "暂无描述"}
                   </p>
                 </div>
-                <ChevronRight className="w-4 h-4 text-gray-400" />
+                <ChevronRight className="w-4 h-4 text-gray-400 dark:text-gray-500" />
               </Link>
             ))}
           </div>
-        </Card>
+        </div>
       )}
 
       <RecentMessages />
