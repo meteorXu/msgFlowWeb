@@ -8,8 +8,6 @@ import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/site-metadata";
 import { gsap, ScrollTrigger } from "@/lib/gsap-ssr";
-import { auth } from "@/lib/auth";
-import { redirect } from "next/navigation";
 
 const homeJsonLd = {
   "@context": "https://schema.org",
@@ -55,14 +53,7 @@ const AI_FEATURES = [
   { icon: MessageCircleQuestion, name: "问海鲸", desc: "盘面问题随便问,AI 基于一线情报,用大白话回答并注明来源。" },
 ];
 
-export default async function LandingPage() {
-  const session = await auth();
-  if (session?.user) redirect("/home"); // 已登录直接进工作台
-
-  return <LandingPageClient />;
-}
-
-function LandingPageClient() {
+export default function LandingPage() {
   useEffect(() => {
     // Hero 视差效果
     gsap.to(".hero-content", {
