@@ -320,23 +320,6 @@ html, body {
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
-
-  /* Phase 3: 3D 卡片倾斜效果（纯 CSS 实现） */
-  .card-tilt-left {
-    transform: perspective(1000px) rotateY(-2deg);
-    transition: transform 300ms ease;
-  }
-  .card-tilt-left:hover {
-    transform: perspective(1000px) rotateY(0deg) translateY(-4px);
-  }
-
-  .card-tilt-right {
-    transform: perspective(1000px) rotateY(2deg);
-    transition: transform 300ms ease;
-  }
-  .card-tilt-right:hover {
-    transform: perspective(1000px) rotateY(0deg) translateY(-4px);
-  }
 }
 
 /* 无障碍性：尊重用户的减少动画偏好 */
