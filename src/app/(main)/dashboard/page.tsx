@@ -55,8 +55,6 @@ export default async function DashboardPage() {
       {/* 功能卡片 - 客户端组件（支持鼠标跟随 3D 旋转） */}
       <FeatureCards subscriptionCount={user.subscriptions.length} />
 
-      </div>
-
       {user.subscriptions.length > 0 && (
         <Card className="p-6">
           <div className="flex items-center justify-between mb-5">
