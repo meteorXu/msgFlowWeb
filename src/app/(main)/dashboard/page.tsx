@@ -52,9 +52,10 @@ export default async function DashboardPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* 盘前早知道 - 向左倾斜 2 度 */}
         <Link
           href="/brief/today"
-          className="group relative min-h-36 overflow-hidden rounded-lg border border-amber-200 bg-[linear-gradient(135deg,#fff8e6_0%,#fff_58%,#f7fbff_100%)] p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          className="card-tilt-left group relative min-h-36 overflow-hidden rounded-lg border border-amber-200 bg-[linear-gradient(135deg,#fff8e6_0%,#fff_58%,#f7fbff_100%)] p-5 shadow-sm hover:border-amber-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
         >
           <div className="flex h-full flex-col justify-between gap-5">
             <div className="flex items-start justify-between gap-4">
@@ -83,9 +84,10 @@ export default async function DashboardPage() {
           </div>
         </Link>
 
+        {/* 实时消息流 - 向右倾斜 2 度 */}
         <Link
           href="/zhibojian"
-          className="group relative min-h-36 overflow-hidden rounded-lg border border-sky-800 bg-[radial-gradient(circle_at_18%_20%,rgba(56,189,248,0.26),transparent_28%),linear-gradient(135deg,#082f49_0%,#0f172a_74%)] p-5 text-white shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-500 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          className="card-tilt-right group relative min-h-36 overflow-hidden rounded-lg border border-sky-800 bg-[radial-gradient(circle_at_18%_20%,rgba(56,189,248,0.26),transparent_28%),linear-gradient(135deg,#082f49_0%,#0f172a_74%)] p-5 text-white shadow-sm hover:border-sky-500 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
         >
           <div className="flex h-full flex-col justify-between gap-5">
             <div className="flex items-start justify-between gap-4">
@@ -109,11 +111,11 @@ export default async function DashboardPage() {
           </div>
         </Link>
 
-        {/* KOL观点对比入口 - 放在grid中，与其他卡片对齐 */}
+        {/* KOL观点对比 - 向左倾斜 2 度（与盘前早知道对称） */}
         {user.subscriptions.length > 0 && (
           <Link
             href="/kol-compare"
-            className="group relative min-h-36 overflow-hidden rounded-lg border border-purple-200 bg-[linear-gradient(135deg,#faf5ff_0%,#fff_58%,#f0f9ff_100%)] p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-purple-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
+            className="card-tilt-left group relative min-h-36 overflow-hidden rounded-lg border border-purple-200 bg-[linear-gradient(135deg,#faf5ff_0%,#fff_58%,#f0f9ff_100%)] p-5 shadow-sm hover:border-purple-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
           >
             <div className="flex h-full flex-col justify-between gap-5">
               <div className="flex items-start justify-between">
