@@ -1,10 +1,14 @@
+"use client";
+
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { useEffect } from "react";
 import { ArrowRight, ClipboardList, Flame, MessageCircleQuestion, Radio, Stethoscope } from "lucide-react";
-import { auth } from "@/lib/auth";
 import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/site-metadata";
+import { gsap, ScrollTrigger } from "@/lib/gsap-ssr";
+import { auth } from "@/lib/auth";
+import { redirect } from "next/navigation";
 
 const homeJsonLd = {
   "@context": "https://schema.org",
@@ -54,6 +58,45 @@ export default async function LandingPage() {
   const session = await auth();
   if (session?.user) redirect("/home"); // 已登录直接进工作台
 
+  return <LandingPageClient />;
+}
+
+function LandingPageClient() {
+  useEffect(() => {
+    // Hero 视差效果
+    gsap.to(".hero-content", {
+      y: -50,
+      opacity: 0.8,
+      scrollTrigger: {
+        trigger: ".hero-section",
+        start: "top top",
+        end: "bottom top",
+        scrub: 1.5,
+      },
+    });
+
+    // AI 功能卡片依次揭示
+    gsap.fromTo(
+      ".feature-card",
+      { opacity: 0, y: 40 },
+      {
+        opacity: 1,
+        y: 0,
+        duration: 0.6,
+        stagger: 0.15,
+        ease: "power2.out",
+        scrollTrigger: {
+          trigger: ".features-grid",
+          start: "top 80%",
+        },
+      }
+    );
+
+    return () => {
+      ScrollTrigger.getAll().forEach(t => t.kill());
+    };
+  }, []);
+
   return (
     <div className="min-h-screen bg-[linear-gradient(135deg,#0f172a_0%,#1e3a5f_100%)]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd) }} />
@@ -75,8 +118,8 @@ export default async function LandingPage() {
 
       <main className="mx-auto max-w-6xl px-4 sm:px-6">
         {/* Hero */}
-        <section className="flex min-h-[calc(100vh-4rem)] items-center justify-center py-16 text-center md:py-24">
-          <div className="glass-panel mx-auto w-full max-w-4xl rounded-2xl p-8 shadow-custom-lg md:p-12">
+        <section className="hero-section flex min-h-[calc(100vh-4rem)] items-center justify-center py-16 text-center md:py-24">
+          <div className="hero-content glass-panel mx-auto w-full max-w-4xl rounded-2xl p-8 shadow-custom-lg md:p-12">
             <Brand size="xl" showSlogan className="mb-6 items-center drop-shadow-[0_0_24px_rgba(8,145,178,0.5)]" />
             <h1 className="mx-auto max-w-3xl font-serif-cn text-display-md font-bold tracking-display leading-display text-slate-900">
               一线大佬、机构的盘面情报,AI 帮你看懂
@@ -103,12 +146,12 @@ export default async function LandingPage() {
         <section className="pb-4">
           <h2 className="mb-1 text-center text-xl font-bold text-white md:text-2xl">AI 能帮你做什么</h2>
           <p className="mb-8 text-center text-sm text-slate-300">把碎片化的盘面噪音,变成看得懂、能行动、能分享的内容</p>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="features-grid grid grid-cols-1 gap-4 sm:grid-cols-2">
             {AI_FEATURES.map((f) => (
               <Link
                 key={f.name}
                 href="/register"
-                className="group flex items-start gap-4 rounded-xl border border-white/10 bg-white/5 p-5 shadow-custom-sm backdrop-blur transition-all hover:border-sky-400/50 hover:bg-white/10"
+                className="feature-card group flex items-start gap-4 rounded-xl border border-white/10 bg-white/5 p-5 shadow-custom-sm backdrop-blur transition-all hover:border-sky-400/50 hover:bg-white/10"
               >
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-sky-500/20 text-sky-400">
                   <f.icon className="h-6 w-6" />
