@@ -39,10 +39,42 @@ function beijingDate(d: Date): string {
   return new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
-/** 北京时间今天 00:00 对应的 UTC 时刻（用于获取全天数据，不只是盘中） */
-function beijingMidnightUtc(now: Date = new Date()): Date {
+/**
+ * 获取上一个交易日 18:00 的 UTC 时刻（股市收盘后到现在）
+ * - 工作日 18:00 之前 → 前一天 18:00
+ * - 工作日 18:00 之后 → 当天 18:00
+ * - 周六 → 周五 18:00
+ * - 周日 → 周五 18:00
+ */
+function getLastTradingDayCloseUtc(now: Date = new Date()): Date {
   const bj = new Date(now.getTime() + 8 * 3600_000);
-  return new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate()) - 8 * 3600_000);
+  const bjHour = bj.getUTCHours();
+  const bjDay = bj.getUTCDay(); // 0=周日, 6=周六
+
+  let targetDate = new Date(bj);
+
+  // 如果当前是周六，回退到周五 18:00
+  if (bjDay === 6) {
+    targetDate.setUTCDate(bj.getUTCDate() - 1);
+  }
+  // 如果当前是周日，回退到周五 18:00
+  else if (bjDay === 0) {
+    targetDate.setUTCDate(bj.getUTCDate() - 2);
+  }
+  // 工作日 18:00 之前，回退到前一天 18:00
+  else if (bjHour < 18) {
+    targetDate.setUTCDate(bj.getUTCDate() - 1);
+    // 如果前一天是周日，再往前到周五
+    if (targetDate.getUTCDay() === 0) {
+      targetDate.setUTCDate(targetDate.getUTCDate() - 2);
+    }
+  }
+
+  // 设置为 18:00（北京时间）
+  targetDate.setUTCHours(18, 0, 0, 0);
+
+  // 转换为 UTC（北京时间 18:00 = UTC 10:00）
+  return new Date(targetDate.getTime() - 8 * 3600_000);
 }
 
 async function gatherChannelTodayMaterial(channelId: string, since: Date) {
@@ -127,8 +159,8 @@ async function buildKolCompare(userId: string, date: string): Promise<KolCompare
     };
   }
 
-  // 2. 收集今日各频道材料（从北京时间00:00开始，获取全天数据）
-  const since = beijingMidnightUtc();
+  // 2. 收集今日各频道材料（从上一个交易日 18:00 开始，股市收盘后到现在）
+  const since = getLastTradingDayCloseUtc();
   const channelMaterials = await Promise.all(
     subs.map((s) => gatherChannelTodayMaterial(s.channelId, since))
   );
