@@ -145,7 +145,6 @@ async function buildKolCompare(userId: string, date: string): Promise<KolCompare
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       channel: {
         isActive: true,
-        isListed: true, // 只统计上架的频道，与Dashboard一致
       },
     },
     select: { channelId: true },
