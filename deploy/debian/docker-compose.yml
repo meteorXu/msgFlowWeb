@@ -30,7 +30,7 @@ services:
 
   app:
     build:
-      context: /opt/msgflow/msgFlowWeb
+      context: /app/msgFlowWeb
       dockerfile: Dockerfile
     image: msgflowweb:latest
     container_name: msgflow-web
@@ -41,7 +41,7 @@ services:
       redis:
         condition: service_healthy
     env_file:
-      - /opt/msgflow/msgflowweb.env
+      - /app/msgflowweb.env
     environment:
       DATABASE_URL: "postgresql://msgflow:${POSTGRES_PASSWORD}@postgres:5432/msgflow?schema=public&connection_limit=10&pool_timeout=20"
       REDIS_URL: redis://redis:6379
@@ -50,8 +50,8 @@ services:
       HOSTNAME: 0.0.0.0
       TZ: Asia/Shanghai
     volumes:
-      - /opt/msgflow/msgflowtrading:/opt/msgflow/msgflowtrading:ro
-      - /opt/msgflow/shared_tmp:/opt/msgflow/shared_tmp
+      - /app/msgflowtrading:/app/msgflowtrading:ro
+      - /app/shared_tmp:/app/shared_tmp
     ports:
       - "127.0.0.1:3000:3000"
     healthcheck:

@@ -15,7 +15,7 @@ echo ""
 
 # 配置变量
 REPO_URL="https://github.com/meteorXu/msgFlowWeb.git"
-PROJECT_DIR="/opt/msgflow/msgFlowWeb"
+PROJECT_DIR="/app/msgFlowWeb"
 DEPLOY_BRANCH="master"
 WEBHOOK_PORT="9000"
 DEPLOY_USER="root"
@@ -60,8 +60,8 @@ cat > /usr/local/bin/msgflow-deploy << 'DEPLOY_SCRIPT'
 # msgFlowWeb 自动部署脚本
 set -e
 
-PROJECT_DIR="/opt/msgflow/msgFlowWeb"
-ENV_FILE="/opt/msgflow/msgflowweb.env"
+PROJECT_DIR="/app/msgFlowWeb"
+ENV_FILE="/app/msgflowweb.env"
 LOG_FILE="/var/log/msgflow-deploy.log"
 DEPLOY_BRANCH="master"
 
@@ -171,7 +171,7 @@ cat > /etc/webhook/hooks.json << 'WEBHOOK_CONFIG'
   {
     "id": "msgflow-deploy",
     "execute-command": "/usr/local/bin/msgflow-deploy",
-    "command-working-directory": "/opt/msgflow/msgFlowWeb",
+    "command-working-directory": "/app/msgFlowWeb",
     "response-message": "Deployment triggered",
     "trigger-rule": {
       "and": [

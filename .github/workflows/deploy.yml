@@ -32,7 +32,7 @@ jobs:
             --exclude='.next' \
             --exclude='dev.db' \
             -e "ssh -o StrictHostKeyChecking=no" \
-            ./ $SSH_USER@$SSH_HOST:/opt/msgflow/msgFlowWeb/
+            ./ $SSH_USER@$SSH_HOST:/app/msgFlowWeb/
 
       - name: Deploy msgFlowWeb
         uses: appleboy/ssh-action@v1.0.3
@@ -44,13 +44,13 @@ jobs:
             set -e
 
             echo "=== Deploying msgFlowWeb ==="
-            cd /opt/msgflow/msgFlowWeb
+            cd /app/msgFlowWeb
 
             # 设置环境变量（避免停服）
-            export POSTGRES_PASSWORD="$(grep '^POSTGRES_PASSWORD=' /opt/msgflow/msgflowweb.env | cut -d= -f2-)"
+            export POSTGRES_PASSWORD="$(grep '^POSTGRES_PASSWORD=' /app/msgflowweb.env | cut -d= -f2-)"
 
             # 重新构建并启动
-            cd /opt/msgflow/msgFlowWeb/deploy/debian
+            cd /app/msgFlowWeb/deploy/debian
             docker compose build app
             docker compose up -d app
 
@@ -72,17 +72,17 @@ jobs:
             echo "=== Deploying msgflowtrading ==="
 
             # 检查目录是否存在且是 git 仓库
-            if [ ! -d "/opt/msgflow/msgflowtrading" ]; then
+            if [ ! -d "/app/msgflowtrading" ]; then
               echo "⚠️ msgflowtrading directory not found, skipping..."
               exit 0
             fi
 
-            if [ ! -d "/opt/msgflow/msgflowtrading/.git" ]; then
+            if [ ! -d "/app/msgflowtrading/.git" ]; then
               echo "⚠️ msgflowtrading is not a git repository, skipping..."
               exit 0
             fi
 
-            cd /opt/msgflow/msgflowtrading
+            cd /app/msgflowtrading
 
             # 确保 GitHub 在 known_hosts 中
             mkdir -p ~/.ssh
@@ -113,7 +113,7 @@ jobs:
             echo "=== Verifying deployment ==="
 
             # 检查容器健康状态
-            cd /opt/msgflow/msgFlowWeb/deploy/debian
+            cd /app/msgFlowWeb/deploy/debian
             docker compose ps
 
             # 验证 Web 服务

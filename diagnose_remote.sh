@@ -5,7 +5,7 @@ echo "=== msgflow.vip 部署诊断 ==="
 echo ""
 
 echo "1. 检查容器状态"
-cd /opt/msgflow/msgFlowWeb/deploy/debian
+cd /app/msgFlowWeb/deploy/debian
 docker compose ps
 
 echo ""

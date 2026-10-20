@@ -12,8 +12,8 @@ import subprocess
 # 服务器配置
 SERVER_HOST = "43.133.197.160"
 SERVER_USER = "root"
-SERVER_MSGFLOW_WEB_PATH = "/opt/msgflow/msgFlowWeb"
-SERVER_MSGFLOW_TRADING_PATH = "/opt/msgflow/msgflowtrading"
+SERVER_MSGFLOW_WEB_PATH = "/app/msgFlowWeb"
+SERVER_MSGFLOW_TRADING_PATH = "/app/msgflowtrading"
 
 # 本地路径
 LOCAL_MSGFLOW_WEB = Path(__file__).parent / "msgFlowWeb"
@@ -87,7 +87,7 @@ git pull origin master
 
 echo ""
 echo "=== 设置环境变量 ==="
-export POSTGRES_PASSWORD="$(grep '^POSTGRES_PASSWORD=' /opt/msgflow/msgflowweb.env | cut -d= -f2-)"
+export POSTGRES_PASSWORD="$(grep '^POSTGRES_PASSWORD=' /app/msgflowweb.env | cut -d= -f2-)"
 
 echo ""
 echo "=== 重新构建 Docker 镜像 ==="

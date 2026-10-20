@@ -17,9 +17,9 @@ import paramiko
 
 HOST, USER = "43.133.197.160", "22"
 SSH_USER = "root"
-REMOTE_ROOT = "/opt/msgflow/msgFlowWeb"
-COMPOSE_DIR = "/opt/msgflow/msgFlowWeb/deploy/debian"
-ENV_FILE = "/opt/msgflow/msgflowweb.env"
+REMOTE_ROOT = "/app/msgFlowWeb"
+COMPOSE_DIR = "/app/msgFlowWeb/deploy/debian"
+ENV_FILE = "/app/msgflowweb.env"
 LOCAL_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 if hasattr(sys.stdout, "reconfigure"):
