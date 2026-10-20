@@ -10,3 +10,10 @@ This version has breaking changes — APIs, conventions, and file structure may 
 - Before any production deployment work, read `README.md`, `docs/DEBIAN_DEPLOY.md`, and `scripts/deploy.py`.
 - The canonical production target is the Tencent Cloud Debian host at `/opt/msgflow/msgFlowWeb`, deployed with Docker Compose and nginx.
 - If the user says "deploy to production" without naming a platform, default to the Debian Docker Compose flow above and verify it from repo docs before running any deployment command.
+## Production Deployment Memory
+
+The canonical server layout is `/app/msgFlowWeb`, `/app/msgflowtrading`, `/app/msgflowweb.env`, `/app/shared_tmp`, and `/app/backups`. Do not reintroduce `/root/msgflowtrading` or `/opt/msgflow/msgflowtrading` as active runtime directories.
+
+Before changing CI/CD, verify the same target path in Git, Docker Compose, systemd, webhook scripts, and running process command lines. The Trading deployment must back up runtime state, stop services and child processes, update the checkout, restore `.env`/`sync_config.json`/`tmp_state`, restart the complete process tree, and verify settings, message ingest, and OCR independently.
+
+On Windows, PowerShell does not support Bash heredocs or Bash redirection. After any command failure, inspect the exact error and current state before retrying. For database repair, back up first, count and sample records second, and use an explicit predicate before cleanup or re-ingest.
