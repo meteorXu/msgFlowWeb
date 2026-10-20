@@ -121,13 +121,15 @@ model Message {
 model MessageImage {
   id        String   @id @default(cuid())
   messageId String
-  imageKey  String   @unique // Feishu image key like "img_v3_02125_xxx"
+  imageKey  String   // Feishu image key like "img_v3_02125_xxx"
   ocrText   String? // OCR识别后的文字
   ocrStatus String   @default("pending") // pending/success/failed
   createdAt DateTime @default(now())
   message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
 
+  @@unique([messageId, imageKey])
   @@index([messageId, createdAt(sort: Asc)])
+  @@index([imageKey])
 }
 
 model OcrFailureEvent {

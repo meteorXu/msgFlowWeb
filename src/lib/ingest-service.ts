@@ -271,9 +271,11 @@ async function upsertImageRows(
 
   const existingRows = await tx.messageImage.findMany({
     where: { imageKey: { in: imageRows.map((row) => row.imageKey) } },
-    select: { imageKey: true, ocrStatus: true, ocrText: true },
+    select: { messageId: true, imageKey: true, ocrStatus: true, ocrText: true },
   });
-  const existingByImageKey = new Map(existingRows.map((row) => [row.imageKey, row]));
+  const existingByMessageImage = new Map(
+    existingRows.map((row) => [`${row.messageId}:${row.imageKey}`, row]),
+  );
   let updatedImageCount = 0;
   let updatedMessageCount = 0;
 
@@ -281,7 +283,7 @@ async function upsertImageRows(
     (row) => row.ocrStatus === "success" && typeof row.ocrText === "string" && row.ocrText.length > 0,
   );
   for (const row of imageRows) {
-    const existing = existingByImageKey.get(row.imageKey);
+    const existing = existingByMessageImage.get(`${row.messageId}:${row.imageKey}`);
     if (!existing || !shouldApplyImageStatusUpdate(existing.ocrStatus, row.ocrStatus, existing.ocrText)) {
       continue;
     }
@@ -289,7 +291,7 @@ async function upsertImageRows(
       ? { ocrText: row.ocrText, ocrStatus: "success" }
       : { ocrStatus: "failed" };
     const updated = await tx.messageImage.updateMany({
-      where: { imageKey: row.imageKey },
+      where: { messageId_imageKey: { messageId: row.messageId, imageKey: row.imageKey } },
       data,
     });
     updatedImageCount += updated.count;
