@@ -1,136 +1,52 @@
-name: Deploy to Production
-
+name: Deploy Web
 on:
   push:
-    branches:
-      - master
-  workflow_dispatch:  # 允许手动触发
-
+    branches: [master]
+  workflow_dispatch:
 jobs:
   deploy:
-    name: Deploy to Server
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install sshpass
+      - name: Install transfer tools
         run: sudo apt-get update && sudo apt-get install -y sshpass rsync
-
-      - name: Sync code to server
+      - name: Stage checked-out source on server
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
         run: |
-          sshpass -p "$SSH_PASSWORD" rsync -avzr --delete \
-            --exclude='.git' \
-            --exclude='node_modules' \
-            --exclude='.next' \
-            --exclude='dev.db' \
-            -e "ssh -o StrictHostKeyChecking=no" \
-            ./ $SSH_USER@$SSH_HOST:/app/msgFlowWeb/
-
-      - name: Deploy msgFlowWeb
+          sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=no "$SSH_USER@$SSH_HOST" "rm -rf /app/.deploy-staging/web-${GITHUB_SHA} && mkdir -p /app/.deploy-staging/web-${GITHUB_SHA}"
+          sshpass -p "$SSH_PASSWORD" rsync -az --delete --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='dev.db' --exclude='.env.local' --exclude='.env.production' -e "ssh -o StrictHostKeyChecking=no" ./ "$SSH_USER@$SSH_HOST:/app/.deploy-staging/web-${GITHUB_SHA}/"
+      - name: Deploy Web from staged checkout
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           password: ${{ secrets.SSH_PASSWORD }}
+          command_timeout: 20m
           script: |
             set -e
-
-            echo "=== Deploying msgFlowWeb ==="
-            cd /app/msgFlowWeb
-
-            # 设置环境变量（避免停服）
-            export POSTGRES_PASSWORD="$(grep '^POSTGRES_PASSWORD=' /app/msgflowweb.env | cut -d= -f2-)"
-
-            # 重新构建并启动
+            STAGE=/app/.deploy-staging/web-${{ github.sha }}
+            test -f "$STAGE/deploy/debian/docker-compose.yml"
+            rsync -a --exclude='.env.local' --exclude='.env.production' --exclude='deploy/debian/docker-compose.yml' --exclude='deploy/debian/msgflowweb.env' "$STAGE/" /app/msgFlowWeb/
             cd /app/msgFlowWeb/deploy/debian
+            export POSTGRES_PASSWORD="$(grep '^POSTGRES_PASSWORD=' /app/msgflowweb.env | cut -d= -f2-)"
             docker compose build app
             docker compose up -d app
-
-            # 等待服务启动
-            sleep 10
-
-            # 检查容器状态
-            docker compose ps
-
-            echo "✅ msgFlowWeb deployed successfully"
-
-      - name: Deploy msgflowtrading
+            echo "${{ github.sha }}" > /app/msgFlowWeb/.deployed_commit
+            sleep 15
+            docker compose ps app
+      - name: Verify Web
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           password: ${{ secrets.SSH_PASSWORD }}
+          command_timeout: 2m
           script: |
-            echo "=== Deploying msgflowtrading ==="
-
-            # 检查目录是否存在且是 git 仓库
-            if [ ! -d "/app/msgflowtrading" ]; then
-              echo "⚠️ msgflowtrading directory not found, skipping..."
-              exit 0
-            fi
-
-            if [ ! -d "/app/msgflowtrading/.git" ]; then
-              echo "⚠️ msgflowtrading is not a git repository, skipping..."
-              exit 0
-            fi
-
-            cd /app/msgflowtrading
-
-            # 确保 GitHub 在 known_hosts 中
-            mkdir -p ~/.ssh
-            ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
-
-            # 确保使用 SSH 方式拉取（避免 HTTPS 认证问题）
-            CURRENT_URL=$(git remote get-url origin 2>/dev/null || echo "")
-            if [[ "$CURRENT_URL" == https://* ]]; then
-              echo "Converting git remote from HTTPS to SSH..."
-              git remote set-url origin git@github.com:meteorXu/msgFlowTrading.git
-            fi
-
-            # 拉取最新代码
-            if git fetch origin 2>/dev/null; then
-              git reset --hard origin/master
-              echo "✅ msgflowtrading deployed successfully"
-            else
-              echo "⚠️ Failed to fetch msgflowtrading updates, skipping..."
-            fi
-
-      - name: Verify deployment
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          password: ${{ secrets.SSH_PASSWORD }}
-          script: |
-            echo "=== Verifying deployment ==="
-
-            # 检查容器健康状态
-            cd /app/msgFlowWeb/deploy/debian
-            docker compose ps
-
-            # 验证 Web 服务
-            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" https://www.msgflow.vip/admin/ocr || echo "000")
-
-            if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "302" ] || [ "$HTTP_CODE" = "307" ]; then
-              echo "✅ Service is healthy (HTTP $HTTP_CODE)"
-            else
-              echo "❌ Service check failed (HTTP $HTTP_CODE)"
-              exit 1
-            fi
-
-      - name: Notify deployment status
-        if: always()
-        run: |
-          if [ "${{ job.status }}" == "success" ]; then
-            echo "🎉 Deployment completed successfully!"
-          else
-            echo "❌ Deployment failed!"
-          fi
+            set -e
+            test "$(cat /app/msgFlowWeb/.deployed_commit)" = "${{ github.sha }}"
+            docker ps --format '{{.Names}} {{.Status}}' | grep '^msgflow-web .*healthy'
+            test "$(curl -ksS -o /dev/null -w '%{http_code}' https://www.msgflow.vip/)" = "200"
