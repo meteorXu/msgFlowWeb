@@ -291,7 +291,7 @@ async function upsertImageRows(
       ? { ocrText: row.ocrText, ocrStatus: "success" }
       : { ocrStatus: "failed" };
     const updated = await tx.messageImage.updateMany({
-      where: { messageId_imageKey: { messageId: row.messageId, imageKey: row.imageKey } },
+      where: { messageId: row.messageId, imageKey: row.imageKey },
       data,
     });
     updatedImageCount += updated.count;
