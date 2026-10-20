@@ -44,6 +44,8 @@ export async function POST(req: NextRequest) {
       linkCandidates,
       linksCreated,
       linksExisting,
+      createdMessageIds,
+      skippedMessageIds,
     } = ingestResult;
 
     if (cleanedCount > 0) {
@@ -98,6 +100,8 @@ export async function POST(req: NextRequest) {
       updatedMessageCount,
       cleanedCount,
       total,
+      createdMessageIds,
+      skippedMessageIds,
     });
 
     return NextResponse.json({
@@ -107,6 +111,8 @@ export async function POST(req: NextRequest) {
       updatedImageCount,
       updatedMessageCount,
       total,
+      createdMessageIds,
+      skippedMessageIds,
     });
   } catch (error) {
     logError("ingest", "request_failed", error, { reqId });

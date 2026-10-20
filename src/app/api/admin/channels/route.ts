@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyAdminToken } from "@/lib/admin-auth";
+import { notifyTradingChannelSync } from "@/lib/trading-channel-sync";
 import {
   AdminChannelError,
   createAdminChannel,
@@ -35,7 +36,9 @@ export async function POST(req: Request) {
   }
 
   try {
-    return NextResponse.json(await createAdminChannel(await req.json()));
+    const result = await createAdminChannel(await req.json());
+    await notifyTradingChannelSync("channel-created");
+    return NextResponse.json(result);
   } catch (error) {
     const response = adminChannelErrorResponse(error);
     if (response) return response;

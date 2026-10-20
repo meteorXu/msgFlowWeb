@@ -41,6 +41,8 @@ export interface IngestProcessResult {
   linkCandidates: number;
   linksCreated: number;
   linksExisting: number;
+  createdMessageIds: string[];
+  skippedMessageIds: string[];
 }
 
 interface ParsedIngestMessage {
@@ -157,11 +159,21 @@ export async function ingestChannelMessages(
     linkCandidates: 0,
     linksCreated: 0,
     linksExisting: 0,
+    createdMessageIds: [],
+    skippedMessageIds: uniqueMessages.map((msg) => msg.feishuMsgId),
   };
 
   const ingestResult = uniqueMessages.length === 0
     ? emptyResult
     : await prisma.$transaction(async (tx) => {
+        const existingBefore = await tx.message.findMany({
+          where: { feishuMsgId: { in: uniqueMessages.map((msg) => msg.feishuMsgId) } },
+          select: { feishuMsgId: true },
+        });
+        const existingIds = new Set(existingBefore.map((row) => row.feishuMsgId));
+        const createdMessageIds = uniqueMessages
+          .map((msg) => msg.feishuMsgId)
+          .filter((id) => !existingIds.has(id));
         const created = await tx.message.createMany({
           data: uniqueMessages.map((msg) => ({
             channelId,
@@ -196,6 +208,10 @@ export async function ingestChannelMessages(
           linkCandidates: linkCandidates.length,
           linksCreated: linkResult.linksCreated,
           linksExisting: linkResult.linksExisting,
+          createdMessageIds,
+          skippedMessageIds: uniqueMessages
+            .map((msg) => msg.feishuMsgId)
+            .filter((id) => existingIds.has(id)),
         };
       });
 

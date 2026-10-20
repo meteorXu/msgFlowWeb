@@ -1,4 +1,5 @@
 import { verifyAdminToken } from "@/lib/admin-auth";
+import { notifyTradingChannelSync } from "@/lib/trading-channel-sync";
 import {
   AdminChannelError,
   deleteAdminChannel,
@@ -21,7 +22,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 
   try {
     const { id } = await params;
-    return Response.json(await updateAdminChannel(id, await req.json(), adminId));
+    const result = await updateAdminChannel(id, await req.json(), adminId);
+    await notifyTradingChannelSync(`channel-updated:${id}`);
+    return Response.json(result);
   } catch (error) {
     const response = adminChannelErrorResponse(error);
     if (response) return response;
@@ -40,6 +43,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   try {
     const { id } = await params;
     await deleteAdminChannel(id);
+    await notifyTradingChannelSync(`channel-deleted:${id}`);
     return Response.json({ success: true });
   } catch (error) {
     console.error("Failed to delete channel:", error);
