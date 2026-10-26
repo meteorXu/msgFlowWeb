@@ -8,7 +8,7 @@ import {
   prepareIngestMessages,
   shouldApplyImageStatusUpdate,
 } from "@/lib/ingest-service";
-import { stripHtmlMarkup } from "@/lib/text-normalize";
+import { appendUniqueOcrText, stripHtmlMarkup } from "@/lib/text-normalize";
 
 test("getIngestRequestMetrics counts structured links and images", () => {
   const metrics = getIngestRequestMetrics([
@@ -60,6 +60,17 @@ test("stripHtmlMarkup preserves semantic text from Feishu self-closing tags", ()
     '<e type="web" href="https%3A%2F%2Fexample.com%2Fa" title="%E6%96%87%E7%AB%A0" />';
 
   assert.equal(stripHtmlMarkup(content), "半年报告 #液冷# 文章");
+});
+
+test("appendUniqueOcrText removes Feishu placeholder before adding OCR text", () => {
+  assert.equal(
+    appendUniqueOcrText("请升级至最新版本客户端，以查看内容", ["图片里的真实正文"]),
+    "图片里的真实正文",
+  );
+  assert.equal(
+    appendUniqueOcrText("来源\n请升级至最新版本客户端，以查看内容\n", []),
+    "来源",
+  );
 });
 
 test("cleanPromotionalContent strips encoded and nested html markup", () => {
