@@ -10,6 +10,7 @@ import {
 import {
   appendUniqueOcrText,
   normalizeHtmlWhitespace,
+  stripFeishuPlaceholder,
   stripHtmlMarkup,
   stripImagePlaceholderHtml,
 } from "@/lib/text-normalize";
@@ -91,6 +92,11 @@ export function shouldApplyImageStatusUpdate(
   if (incomingStatus === "failed") {
     return currentStatus !== "success" && currentStatus !== "failed";
   }
+  if (incomingStatus === "resource_deleted" || incomingStatus === "resource_permission_failed") {
+    return currentStatus !== "success"
+      && currentStatus !== "resource_deleted"
+      && currentStatus !== "resource_permission_failed";
+  }
   return false;
 }
 
@@ -102,13 +108,22 @@ export function isPromotionalContent(content: string): boolean {
 }
 
 export function cleanPromotionalContent(content: string): string {
-  const normalized = stripHtmlMarkup(
+  const normalized = stripFeishuPlaceholder(stripHtmlMarkup(
     normalizeHtmlWhitespace(stripImagePlaceholderHtml(content)),
-  );
+  ));
   return PROMO_PATTERNS.reduce((text, pattern) => {
     pattern.lastIndex = 0;
     return text.replace(pattern, "");
   }, normalized).trim();
+}
+
+export function terminalFailureContentUpdate(
+  currentContent: string,
+  hasFailedImage: boolean,
+): string | null {
+  if (!hasFailedImage) return null;
+  const nextContent = stripFeishuPlaceholder(currentContent);
+  return nextContent === currentContent ? null : nextContent;
 }
 
 export function prepareIngestMessages(messages: IngestMessage[]): {
@@ -194,6 +209,24 @@ export async function ingestChannelMessages(
         const imageRows = buildImageRows(uniqueMessages, idByFeishuMsgId);
         const linkCandidates = buildLinkCandidates(uniqueMessages, idByFeishuMsgId);
 
+        let terminalContentUpdates = 0;
+        for (const msg of uniqueMessages) {
+          if (!msg.imageEntries.some((image) => image.ocrStatus !== "pending" && image.ocrStatus !== "success")) continue;
+          const messageId = idByFeishuMsgId.get(msg.feishuMsgId);
+          const message = messageId ? messageById.get(messageId) : undefined;
+          if (!messageId || !message) continue;
+          const nextContent = terminalFailureContentUpdate(message.content, true);
+          if (nextContent === null) continue;
+          const updated = await tx.message.updateMany({
+            where: { id: messageId, content: message.content },
+            data: { content: nextContent },
+          });
+          if (updated.count > 0) {
+            message.content = nextContent;
+            terminalContentUpdates += updated.count;
+          }
+        }
+
         const imageResult = imageRows.length > 0
           ? await upsertImageRows(tx, imageRows, messageById)
           : { updatedImageCount: 0, updatedMessageCount: 0 };
@@ -204,7 +237,7 @@ export async function ingestChannelMessages(
         return {
           newCount: created.count,
           updatedImageCount: imageResult.updatedImageCount,
-          updatedMessageCount: imageResult.updatedMessageCount,
+          updatedMessageCount: imageResult.updatedMessageCount + terminalContentUpdates,
           linkCandidates: linkCandidates.length,
           linksCreated: linkResult.linksCreated,
           linksExisting: linkResult.linksExisting,
@@ -265,7 +298,12 @@ async function upsertImageRows(
   messageById: Map<string, { id: string; content: string }>,
 ): Promise<{ updatedImageCount: number; updatedMessageCount: number }> {
   await tx.messageImage.createMany({
-    data: imageRows.map(({ feishuMsgId: _feishuMsgId, ...row }) => row),
+    data: imageRows.map((row) => ({
+      messageId: row.messageId,
+      imageKey: row.imageKey,
+      ocrText: row.ocrText,
+      ocrStatus: row.ocrStatus,
+    })),
     skipDuplicates: true,
   });
 
@@ -289,7 +327,7 @@ async function upsertImageRows(
     }
     const data = row.ocrStatus === "success"
       ? { ocrText: row.ocrText, ocrStatus: "success" }
-      : { ocrStatus: "failed" };
+      : { ocrStatus: row.ocrStatus };
     const updated = await tx.messageImage.updateMany({
       where: { messageId: row.messageId, imageKey: row.imageKey },
       data,

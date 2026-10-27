@@ -1,8 +1,12 @@
-import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyAdminToken } from "@/lib/admin-auth";
 
 export async function GET() {
+  const adminId = await verifyAdminToken();
+  if (!adminId) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+
   try {
     const settings = await prisma.systemSettings.findMany();
     const settingsMap = settings.reduce((acc, s) => {

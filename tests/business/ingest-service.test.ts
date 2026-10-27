@@ -7,6 +7,7 @@ import {
   isPromotionalContent,
   prepareIngestMessages,
   shouldApplyImageStatusUpdate,
+  terminalFailureContentUpdate,
 } from "@/lib/ingest-service";
 import { appendUniqueOcrText, stripHtmlMarkup } from "@/lib/text-normalize";
 
@@ -70,6 +71,33 @@ test("appendUniqueOcrText removes Feishu placeholder before adding OCR text", ()
   assert.equal(
     appendUniqueOcrText("来源\n请升级至最新版本客户端，以查看内容\n", []),
     "来源",
+  );
+});
+
+test("ingest cleaning removes Feishu placeholder while preserving real text", () => {
+  assert.equal(
+    cleanPromotionalContent("请升级至最新版本客户端，以查看内容"),
+    "",
+  );
+  assert.equal(
+    cleanPromotionalContent("来源\n请升级至最新版本客户端，以查看内容\n真实正文"),
+    "来源\n真实正文",
+  );
+});
+
+test("terminal image failure clears only Feishu placeholder lines from stored content", () => {
+  assert.equal(
+    terminalFailureContentUpdate("来源\n请升级至最新版本客户端，以查看内容", true),
+    "来源",
+  );
+  assert.equal(
+    terminalFailureContentUpdate("请升级至最新版本客户端，以查看内容", true),
+    "",
+  );
+  assert.equal(terminalFailureContentUpdate("真实正文", true), null);
+  assert.equal(
+    terminalFailureContentUpdate("请升级至最新版本客户端，以查看内容", false),
+    null,
   );
 });
 

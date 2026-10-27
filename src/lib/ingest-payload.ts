@@ -1,7 +1,7 @@
 export type ImageEntry = {
   imageKey: string;
   ocrText: string;
-  ocrStatus: "success" | "failed" | "pending";
+  ocrStatus: "success" | "failed" | "pending" | "resource_deleted" | "resource_permission_failed";
 };
 
 export type LinkEntry = {
@@ -101,7 +101,7 @@ export function parseImageEntries(images: IngestMessage["images"]): ImageEntry[]
             imageEntries.push({
               imageKey: item.imageKey,
               ocrText: item.ocrText || "",
-              ocrStatus: status === "success" || status === "failed" ? status : "pending",
+              ocrStatus: status === "success" || status === "failed" || status === "resource_deleted" || status === "resource_permission_failed" ? status : "pending",
             });
           }
         }
@@ -118,7 +118,7 @@ export function parseImageEntries(images: IngestMessage["images"]): ImageEntry[]
         imageEntries.push({
           imageKey: item.imageKey,
           ocrText: item.ocrText || "",
-          ocrStatus: status === "success" || status === "failed" ? status : "pending",
+          ocrStatus: status === "success" || status === "failed" || status === "resource_deleted" || status === "resource_permission_failed" ? status : "pending",
         });
       }
     }

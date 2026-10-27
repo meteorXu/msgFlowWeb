@@ -47,10 +47,22 @@ export interface ChannelDigest {
 export type DigestWindowScope = "recent" | "today";
 
 const CHANNEL_CACHE_TTL_SECONDS = 60 * 60;
-const PER_CHANNEL_MSGS = 40;
-const MAX_MATERIAL_CHARS = 4_000;
+const DEFAULT_PER_CHANNEL_MSGS = 500;
+const DEFAULT_MAX_MATERIAL_CHARS = 120_000;
 const LLM_TIMEOUT_MS = 25_000;
 const CHANNEL_DEADLINE_MS = 40_000;
+
+function positiveEnvInt(name: string, fallback: number): number {
+  const value = Number.parseInt(process.env[name] ?? "", 10);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function channelMaterialLimits() {
+  return {
+    messages: positiveEnvInt("DIGEST_MAX_CHANNEL_MESSAGES", DEFAULT_PER_CHANNEL_MSGS),
+    chars: positiveEnvInt("DIGEST_MAX_CHANNEL_CHARS", DEFAULT_MAX_MATERIAL_CHARS),
+  };
+}
 
 function beijingDate(d: Date): string {
   return new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -196,11 +208,14 @@ async function gatherChannelMaterial(
   channelId: string,
   since: Date,
 ): Promise<{ name: string; material: string; msgCount: number }> {
+  const limits = channelMaterialLimits();
   const rows = await prisma.message.findMany({
     where: { channelId, createdAt: { gte: since }, channel: { isActive: true } },
     orderBy: { createdAt: "desc" },
-    take: PER_CHANNEL_MSGS,
+    take: limits.messages,
     select: {
+      feishuMsgId: true,
+      createdAt: true,
       content: true,
       channel: { select: { name: true } },
       imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
@@ -209,19 +224,38 @@ async function gatherChannelMaterial(
 
   const name = rows[0]?.channel.name ?? "频道";
   const texts = rows
-    .map((row) =>
-      appendUniqueOcrText(
+    .map((row) => {
+      const text = appendUniqueOcrText(
         row.content,
         row.imagesList.map((item) => item.ocrText).filter((text): text is string => Boolean(text)),
       )
-        .replace(/\s+/g, " ")
-        .trim(),
-    )
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+      if (!text) return "";
+      return `[${row.createdAt.toISOString()}] [message_id=${row.feishuMsgId}]\n${text}`;
+    })
     .filter(Boolean)
-    .map((text) => `- ${text.slice(0, 200)}`);
+    .map((text) => `- ${text}`);
 
-  let material = texts.join("\n");
-  if (material.length > MAX_MATERIAL_CHARS) material = material.slice(0, MAX_MATERIAL_CHARS);
+  const selected: string[] = [];
+  let materialLength = 0;
+  for (const text of texts) {
+    const separatorLength = selected.length > 0 ? 1 : 0;
+    if (materialLength + separatorLength + text.length <= limits.chars) {
+      selected.push(text);
+      materialLength += separatorLength + text.length;
+      continue;
+    }
+
+    const remaining = limits.chars - materialLength - separatorLength;
+    if (remaining > 80) {
+      selected.push(`${text.slice(0, remaining)}\n[本频道材料达到输入预算，后续消息未展开]`);
+    }
+    break;
+  }
+
+  const material = selected.join("\n");
   return { name, material, msgCount: rows.length };
 }
 

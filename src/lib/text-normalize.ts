@@ -81,13 +81,17 @@ const IMAGE_PLACEHOLDER_BLOCK_RE =
   /<div\b[^>]*>\s*<img\b[^>]*src=["']imgs\/[^"']+["'][^>]*>\s*<\/div>/gi;
 const IMAGE_TOOLBAR_RE = /(?:^|\n)\s*(?:回)?收起\s*\|\s*旋转\s*\|\s*查看大图\s*(?=\n|$)/g;
 
-const FEISHU_PLACEHOLDER = "请升级至最新版本客户端，以查看内容";
+const FEISHU_PLACEHOLDERS = new Set([
+  "请升级至最新版本客户端，以查看内容",
+  "图片",
+]);
 
-function stripFeishuPlaceholder(text: string): string {
-  return text
+export function stripFeishuPlaceholder(text: string): string {
+  return String(text ?? "")
     .split(/\r?\n/)
-    .filter((line) => line.trim() !== FEISHU_PLACEHOLDER)
-    .join("\n");
+    .filter((line) => !FEISHU_PLACEHOLDERS.has(line.trim()))
+    .join("\n")
+    .trim();
 }
 
 export function stripImagePlaceholderHtml(text: string): string {

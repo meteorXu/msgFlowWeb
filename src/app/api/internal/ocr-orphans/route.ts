@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBearerSecret } from "@/lib/bearer-auth";
 import { prisma } from "@/lib/db";
+import { stripFeishuPlaceholder } from "@/lib/text-normalize";
+
+const TERMINAL_STATUSES = new Set([
+  "failed",
+  "resource_deleted",
+  "resource_permission_failed",
+]);
 
 /**
  * 孤儿 OCR 图对账接口(供 worker 日切子任务调用)。
@@ -55,23 +62,110 @@ export async function POST(req: NextRequest) {
   const authError = requireBearerSecret(req, "INGEST_SECRET");
   if (authError) return authError;
 
-  const body = (await req.json().catch(() => null)) as { imageKeys?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as {
+    imageKeys?: unknown;
+    status?: unknown;
+    entries?: unknown;
+  } | null;
+  const defaultStatus = typeof body?.status === "string" && TERMINAL_STATUSES.has(body.status)
+    ? body.status
+    : "failed";
   const imageKeys = Array.isArray(body?.imageKeys)
-    ? body.imageKeys.filter((k): k is string => typeof k === "string" && k.length > 0)
+    ? [...new Set(body.imageKeys.filter((k): k is string => typeof k === "string").map((k) => k.trim()).filter(Boolean))]
     : [];
+  const entriesByPair = new Map<string, { feishuMsgId: string; imageKey: string; status: string }>();
+  if (Array.isArray(body?.entries)) {
+    for (const candidate of body.entries) {
+      if (!candidate || typeof candidate !== "object") continue;
+      const entry = candidate as Record<string, unknown>;
+      const feishuMsgId = typeof entry.feishuMsgId === "string" ? entry.feishuMsgId.trim() : "";
+      const imageKey = typeof entry.imageKey === "string" ? entry.imageKey.trim() : "";
+      const requestedStatus = typeof entry.status === "string" ? entry.status : defaultStatus;
+      if (!feishuMsgId || !imageKey || !TERMINAL_STATUSES.has(requestedStatus)) continue;
+      entriesByPair.set(`${feishuMsgId}\n${imageKey}`, { feishuMsgId, imageKey, status: requestedStatus });
+    }
+  }
 
-  if (!imageKeys.length) {
+  if (!imageKeys.length && !entriesByPair.size) {
     return NextResponse.json({ updated: 0 });
   }
 
-  // 仅对仍 pending+空 的图收口为 failed,绝不覆盖已 success 的结果。
-  const updated = await prisma.$executeRaw`
-    UPDATE "MessageImage"
-    SET "ocrStatus" = 'failed'
-    WHERE "imageKey" = ANY(${imageKeys})
-      AND "ocrStatus" = 'pending'
-      AND COALESCE("ocrText", '') = ''
-  `;
+  // Only close pending images with no OCR text; successful OCR is never downgraded.
+  const updated = await prisma.$transaction(async (tx) => {
+    const messageIds = new Set<string>();
+    let updatedCount = 0;
+
+    if (imageKeys.length) {
+      const where = { imageKey: { in: imageKeys } };
+      const rows = await tx.messageImage.findMany({
+        where,
+        select: { messageId: true, ocrStatus: true, ocrText: true },
+      });
+      for (const row of rows) {
+        if (row.ocrStatus !== "success" && !String(row.ocrText ?? "").trim()) messageIds.add(row.messageId);
+      }
+      const images = await tx.messageImage.updateMany({
+        where: {
+          ...where,
+          ocrStatus: "pending",
+          OR: [{ ocrText: null }, { ocrText: "" }],
+        },
+        data: { ocrStatus: defaultStatus },
+      });
+      updatedCount += images.count;
+    }
+
+    const entries = [...entriesByPair.values()];
+    if (entries.length) {
+      const pairs = entries.map((entry) => ({
+        imageKey: entry.imageKey,
+        message: { is: { feishuMsgId: entry.feishuMsgId } },
+      }));
+      const rows = await tx.messageImage.findMany({
+        where: { OR: pairs },
+        select: { messageId: true, ocrStatus: true, ocrText: true },
+      });
+      for (const row of rows) {
+        if (row.ocrStatus !== "success" && !String(row.ocrText ?? "").trim()) messageIds.add(row.messageId);
+      }
+
+      for (const status of new Set(entries.map((entry) => entry.status))) {
+        const statusPairs = entries
+          .filter((entry) => entry.status === status)
+          .map((entry) => ({
+            imageKey: entry.imageKey,
+            message: { is: { feishuMsgId: entry.feishuMsgId } },
+          }));
+        const images = await tx.messageImage.updateMany({
+          where: {
+            AND: [
+              { OR: statusPairs },
+              { ocrStatus: "pending" },
+              { OR: [{ ocrText: null }, { ocrText: "" }] },
+            ],
+          },
+          data: { ocrStatus: status },
+        });
+        updatedCount += images.count;
+      }
+    }
+
+    for (const messageId of messageIds) {
+      const message = await tx.message.findUnique({
+        where: { id: messageId },
+        select: { content: true },
+      });
+      if (!message) continue;
+      const content = stripFeishuPlaceholder(message.content);
+      if (content !== message.content) {
+        await tx.message.updateMany({
+          where: { id: messageId, content: message.content },
+          data: { content },
+        });
+      }
+    }
+    return updatedCount;
+  });
 
   return NextResponse.json({ updated });
 }
