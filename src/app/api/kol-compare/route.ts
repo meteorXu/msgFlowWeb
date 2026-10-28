@@ -13,7 +13,7 @@ export async function GET() {
   }
 
   try {
-    const list = await listKolCompareChannels(session.user.id);
+    const list = await listKolCompareChannels();
     return NextResponse.json(list, {
       headers: { "Cache-Control": "private, no-store" },
     });

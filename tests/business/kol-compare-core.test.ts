@@ -4,6 +4,7 @@ import {
   appendKolSourceMessage,
   buildKolChannelMessages,
   buildKolComparisonMessages,
+  kolComparableMessageWhere,
   parseKolChannelOutput,
   parseKolComparisonOutput,
   type KolEvidenceSource,
@@ -15,6 +16,22 @@ const source: KolEvidenceSource = {
   createdAt: "2026-10-28T02:00:00.000Z",
   content: "指数回到关键支撑位，若成交量放大则关注证券板块。",
 };
+
+test("eligible KOL channels are public, active, non-research channels with messages in-window", () => {
+  const since = new Date("2026-10-27T10:00:00.000Z");
+  assert.deepEqual(kolComparableMessageWhere(since), {
+    createdAt: { gte: since },
+    channel: {
+      isActive: true,
+      isListed: true,
+      OR: [{ category: null }, { category: { not: "research" } }],
+    },
+  });
+  assert.deepEqual(kolComparableMessageWhere(since, ["c1", "c2"]).channelId, {
+    in: ["c1", "c2"],
+  });
+  assert.equal(kolComparableMessageWhere(since, "c1").channelId, "c1");
+});
 
 test("channel material keeps exact timestamp and message id while respecting the character budget", () => {
   const empty: KolMaterialSelection = {

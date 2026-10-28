@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { getKolChannelView, isSubscribedKolChannel } from "@/lib/kol-compare";
+import { getKolChannelView, isAvailableKolChannel } from "@/lib/kol-compare";
 import { logAiCall } from "@/lib/ai-usage-log";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +17,7 @@ export async function GET(
 
   const { channelId } = await params;
   try {
-    if (!await isSubscribedKolChannel(session.user.id, channelId)) {
+    if (!await isAvailableKolChannel(channelId)) {
       return NextResponse.json({ error: "channel_not_available" }, { status: 404 });
     }
 

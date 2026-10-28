@@ -7,6 +7,7 @@ import {
   appendKolSourceMessage,
   buildKolChannelMessages,
   buildKolComparisonMessages,
+  kolComparableMessageWhere,
   parseKolChannelOutput,
   parseKolComparisonOutput,
   type KolAttitude,
@@ -41,7 +42,7 @@ export interface KolChannelRef {
 export interface KolChannelList {
   date: string;
   windowStart: string;
-  subscribedCount: number;
+  availableCount: number;
   channels: KolChannelRef[];
   asOf: string;
 }
@@ -132,38 +133,20 @@ function windowLabel(start: Date, end: Date): string {
   return format(start) + " 至 " + format(end);
 }
 
-export async function listKolCompareChannels(userId: string): Promise<KolChannelList> {
+export async function listKolCompareChannels(): Promise<KolChannelList> {
   const now = new Date();
   const since = getLastTradingDayCloseUtc(now);
-  const subscriptions = await prisma.subscription.findMany({
-    where: {
-      userId,
-      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-      channel: { isActive: true, isListed: true },
-    },
-    select: { channelId: true, channel: { select: { name: true } } },
-  });
-  const nameById = new Map(subscriptions.map((item) => [item.channelId, item.channel.name]));
-  const channelIds = [...nameById.keys()];
-  if (channelIds.length === 0) {
-    return {
-      date: beijingDate(now),
-      windowStart: since.toISOString(),
-      subscribedCount: 0,
-      channels: [],
-      asOf: now.toISOString(),
-    };
-  }
-
   const grouped = await prisma.message.groupBy({
     by: ["channelId"],
-    where: {
-      channelId: { in: channelIds },
-      createdAt: { gte: since },
-      channel: { isActive: true },
-    },
+    where: kolComparableMessageWhere(since),
     _count: { _all: true },
   });
+  const channelIds = grouped.map((group) => group.channelId);
+  const channelRows = await prisma.channel.findMany({
+    where: { id: { in: channelIds } },
+    select: { id: true, name: true },
+  });
+  const nameById = new Map(channelRows.map((item) => [item.id, item.name]));
   const channels = grouped
     .map((group) => ({
       channelId: group.channelId,
@@ -175,7 +158,7 @@ export async function listKolCompareChannels(userId: string): Promise<KolChannel
   return {
     date: beijingDate(now),
     windowStart: since.toISOString(),
-    subscribedCount: channelIds.length,
+    availableCount: channels.length,
     channels,
     asOf: now.toISOString(),
   };
@@ -198,9 +181,7 @@ async function gatherChannelMaterial(
   while (!selection.reachedBudget) {
     const page: KolMessageRow[] = await prisma.message.findMany({
       where: {
-        channelId,
-        createdAt: { gte: since },
-        channel: { isActive: true },
+        ...kolComparableMessageWhere(since, channelId),
         ...(cursor
           ? {
               OR: [
@@ -346,16 +327,12 @@ export async function getKolCompare(
   const requested = [...new Set(requestedChannelIds.filter(Boolean))].slice(0, 1000);
   if (requested.length === 0) return emptyResult(date, 0);
 
-  const subscriptions = await prisma.subscription.findMany({
-    where: {
-      userId,
-      channelId: { in: requested },
-      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-      channel: { isActive: true, isListed: true },
-    },
-    select: { channelId: true },
+  const eligible = await prisma.message.groupBy({
+    by: ["channelId"],
+    where: kolComparableMessageWhere(getLastTradingDayCloseUtc(now), requested),
+    _count: { _all: true },
   });
-  const channelIds = [...new Set(subscriptions.map((item) => item.channelId))];
+  const channelIds = eligible.map((item) => item.channelId);
   if (channelIds.length === 0) return emptyResult(date, 0);
 
   const hourBucket = now.toISOString().slice(0, 13);
@@ -403,16 +380,11 @@ export async function getKolCompare(
   });
 }
 
-export async function isSubscribedKolChannel(userId: string, channelId: string): Promise<boolean> {
+export async function isAvailableKolChannel(channelId: string): Promise<boolean> {
   const now = new Date();
-  const subscription = await prisma.subscription.findFirst({
-    where: {
-      userId,
-      channelId,
-      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-      channel: { isActive: true, isListed: true },
-    },
+  const message = await prisma.message.findFirst({
+    where: kolComparableMessageWhere(getLastTradingDayCloseUtc(now), channelId),
     select: { id: true },
   });
-  return Boolean(subscription);
+  return Boolean(message);
 }

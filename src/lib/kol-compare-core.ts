@@ -34,6 +34,20 @@ export interface KolMaterialSelection {
   reachedBudget: boolean;
 }
 
+export function kolComparableMessageWhere(since: Date, channelIds?: string | string[]) {
+  return {
+    ...(channelIds
+      ? { channelId: Array.isArray(channelIds) ? { in: channelIds } : channelIds }
+      : {}),
+    createdAt: { gte: since },
+    channel: {
+      isActive: true,
+      isListed: true,
+      OR: [{ category: null }, { category: { not: "research" } }],
+    },
+  };
+}
+
 export function appendKolSourceMessage(
   selection: KolMaterialSelection,
   source: KolEvidenceSource,
