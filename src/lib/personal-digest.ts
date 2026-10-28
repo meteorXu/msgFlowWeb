@@ -3,7 +3,13 @@ import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
 import type { LLMResult } from "@/lib/llm";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
-import { buildChannelDigestMessages } from "@/lib/personal-digest-prompt";
+import {
+  buildChannelDigestMessages,
+  parseChannelDigestOutput,
+  type DigestAttitude,
+  type DigestEvidence,
+  type DigestEvidenceSource,
+} from "@/lib/personal-digest-prompt";
 import { PERSONAL_DIGEST_WINDOW_HOURS } from "@/lib/personal-digest-constants";
 
 export const DIGEST_DISCLAIMER =
@@ -14,10 +20,20 @@ export interface PersonalDigest {
   windowLabel: string;
   found: boolean;
   overall: string;
-  channels: { name: string; summary: string }[];
+  channels: PersonalDigestChannelView[];
   subscribedCount: number;
   asOf: string;
   disclaimer: string;
+}
+
+export interface PersonalDigestChannelView {
+  channelId: string;
+  name: string;
+  coreView: string;
+  attitude: DigestAttitude;
+  evidence: DigestEvidence[];
+  sourceMessageCount: number;
+  inputTokens: number;
 }
 
 export interface DigestChannelRef {
@@ -40,7 +56,11 @@ export interface ChannelDigest {
   channelId: string;
   name: string;
   windowLabel: string;
-  summary: string;
+  coreView: string;
+  attitude: DigestAttitude;
+  evidence: DigestEvidence[];
+  sourceMessageCount: number;
+  inputTokens: number;
   found: boolean;
 }
 
@@ -207,7 +227,7 @@ export async function listDigestChannels(
 async function gatherChannelMaterial(
   channelId: string,
   since: Date,
-): Promise<{ name: string; material: string; msgCount: number }> {
+): Promise<{ name: string; material: string; sources: DigestEvidenceSource[]; msgCount: number }> {
   const limits = channelMaterialLimits();
   const rows = await prisma.message.findMany({
     where: { channelId, createdAt: { gte: since }, channel: { isActive: true } },
@@ -223,8 +243,7 @@ async function gatherChannelMaterial(
   });
 
   const name = rows[0]?.channel.name ?? "频道";
-  const texts = rows
-    .map((row) => {
+  const entries = rows.flatMap((row) => {
       const text = appendUniqueOcrText(
         row.content,
         row.imagesList.map((item) => item.ocrText).filter((text): text is string => Boolean(text)),
@@ -232,31 +251,39 @@ async function gatherChannelMaterial(
         .replace(/[ \t]+/g, " ")
         .replace(/\n{3,}/g, "\n\n")
         .trim();
-      if (!text) return "";
-      return `[${row.createdAt.toISOString()}] [message_id=${row.feishuMsgId}]\n${text}`;
-    })
-    .filter(Boolean)
-    .map((text) => `- ${text}`);
+      if (!text) return [];
+      const createdAt = row.createdAt.toISOString();
+      return [{
+        text: `- [${createdAt}] [message_id=${row.feishuMsgId}]\n${text}`,
+        source: { messageId: row.feishuMsgId, createdAt, content: text },
+      }];
+    });
 
   const selected: string[] = [];
+  const sources: DigestEvidenceSource[] = [];
   let materialLength = 0;
-  for (const text of texts) {
+  for (const entry of entries) {
+    const text = entry.text;
     const separatorLength = selected.length > 0 ? 1 : 0;
     if (materialLength + separatorLength + text.length <= limits.chars) {
       selected.push(text);
       materialLength += separatorLength + text.length;
+      sources.push(entry.source);
       continue;
     }
 
     const remaining = limits.chars - materialLength - separatorLength;
     if (remaining > 80) {
+      const headerLength = `- [${entry.source.createdAt}] [message_id=${entry.source.messageId}]\n`.length;
+      const visibleContent = text.slice(0, remaining).slice(headerLength);
+      if (visibleContent) sources.push({ ...entry.source, content: visibleContent });
       selected.push(`${text.slice(0, remaining)}\n[本频道材料达到输入预算，后续消息未展开]`);
     }
     break;
   }
 
   const material = selected.join("\n");
-  return { name, material, msgCount: rows.length };
+  return { name, material, sources, msgCount: rows.length };
 }
 
 class ChannelDigestSoftFail extends Error {
@@ -269,9 +296,19 @@ async function buildChannelDigest(
   channelId: string,
   window: ReturnType<typeof digestWindow>,
 ): Promise<ChannelDigest> {
-  const { name, material, msgCount } = await gatherChannelMaterial(channelId, window.start);
-  if (msgCount === 0 || !material) {
-    return { channelId, name, windowLabel: window.label, summary: "", found: false };
+  const { name, material, sources, msgCount } = await gatherChannelMaterial(channelId, window.start);
+  if (msgCount === 0 || !material || sources.length === 0) {
+    return {
+      channelId,
+      name,
+      windowLabel: window.label,
+      coreView: "",
+      attitude: "中性",
+      evidence: [],
+      sourceMessageCount: 0,
+      inputTokens: 0,
+      found: false,
+    };
   }
 
   const deadline = new Promise<LLMResult>((resolve) =>
@@ -292,7 +329,7 @@ async function buildChannelDigest(
     callLLM({
       messages: buildChannelDigestMessages(window.label, name, material),
       purpose: "personal_digest_channel",
-      maxTokens: 360,
+      maxTokens: 900,
       temperature: 0.4,
       timeoutMs: LLM_TIMEOUT_MS,
     }),
@@ -300,11 +337,43 @@ async function buildChannelDigest(
   ]);
 
   if (!llm.ok) {
-    return { channelId, name, windowLabel: window.label, summary: "", found: false };
+    return {
+      channelId,
+      name,
+      windowLabel: window.label,
+      coreView: "",
+      attitude: "中性",
+      evidence: [],
+      sourceMessageCount: sources.length,
+      inputTokens: 0,
+      found: false,
+    };
   }
 
-  const summary = llm.content.replace(/\s+/g, " ").trim().slice(0, 300);
-  return { channelId, name, windowLabel: window.label, summary, found: Boolean(summary) };
+  const analysis = parseChannelDigestOutput(llm.content, sources);
+  if (!analysis) {
+    return {
+      channelId,
+      name,
+      windowLabel: window.label,
+      coreView: "",
+      attitude: "中性",
+      evidence: [],
+      sourceMessageCount: sources.length,
+      inputTokens: llm.inputTokens,
+      found: false,
+    };
+  }
+
+  return {
+    channelId,
+    name,
+    windowLabel: window.label,
+    ...analysis,
+    sourceMessageCount: sources.length,
+    inputTokens: llm.inputTokens,
+    found: true,
+  };
 }
 
 export async function getChannelDigest(
@@ -318,7 +387,7 @@ export async function getChannelDigest(
     scope === "today" ? `today:${beijingDate(now)}` : `${PERSONAL_DIGEST_WINDOW_HOURS}h:${hourBucket}`;
 
   try {
-    return await cachedJson(`ai:digest-channel:v2:${scopeCacheKey}:${channelId}`, CHANNEL_CACHE_TTL_SECONDS, async () => {
+    return await cachedJson(`ai:digest-channel:v3:${scopeCacheKey}:${channelId}`, CHANNEL_CACHE_TTL_SECONDS, async () => {
       const result = await buildChannelDigest(channelId, window);
       if (!result.found) throw new ChannelDigestSoftFail(result);
       return result;

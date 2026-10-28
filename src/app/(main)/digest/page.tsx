@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Calendar, Loader2, Star } from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
@@ -15,7 +15,11 @@ import type {
 } from "@/lib/personal-digest";
 
 interface Row extends DigestChannelRef {
-  summary?: string;
+  coreView?: string;
+  attitude?: ChannelDigest["attitude"];
+  evidence?: ChannelDigest["evidence"];
+  sourceMessageCount?: number;
+  inputTokens?: number;
   loading: boolean;
 }
 
@@ -42,6 +46,21 @@ function buildScopeQuery(scope: DigestWindowScope) {
   return query ? `?${query}` : "";
 }
 
+const DIGEST_PREFERENCE_EVENT = "msgflow-digest-preference";
+
+function subscribeToDigestPreferences(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(DIGEST_PREFERENCE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(DIGEST_PREFERENCE_EVENT, onChange);
+  };
+}
+
+function readDigestPreference(key: string): boolean {
+  return window.localStorage.getItem(key) === "1";
+}
+
 export default function DigestPage() {
   const [date, setDate] = useState("");
   const [windowLabel, setWindowLabel] = useState(`过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时`);
@@ -53,19 +72,18 @@ export default function DigestPage() {
   const [rows, setRows] = useState<Row[]>([]);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
-  const [showStarredOnly, setShowStarredOnly] = useState(false);
-  const [showTodayOnly, setShowTodayOnly] = useState(false);
-  const [preferenceReady, setPreferenceReady] = useState(false);
+  const showStarredOnly = useSyncExternalStore(
+    subscribeToDigestPreferences,
+    () => readDigestPreference(STARRED_ONLY_STORAGE_KEY),
+    () => false,
+  );
+  const showTodayOnly = useSyncExternalStore(
+    subscribeToDigestPreferences,
+    () => readDigestPreference(TODAY_ONLY_STORAGE_KEY),
+    () => false,
+  );
 
   useEffect(() => {
-    setShowStarredOnly(localStorage.getItem(STARRED_ONLY_STORAGE_KEY) === "1");
-    setShowTodayOnly(localStorage.getItem(TODAY_ONLY_STORAGE_KEY) === "1");
-    setPreferenceReady(true);
-  }, []);
-
-  useEffect(() => {
-    if (!preferenceReady) return;
-
     let cancelled = false;
     const load = async () => {
       setListLoading(true);
@@ -96,12 +114,20 @@ export default function DigestPage() {
         setListLoading(false);
 
         await runPool(visibleChannels, CONCURRENCY, async (channel) => {
-          let summary: string | undefined;
+          let analysis: Pick<ChannelDigest, "coreView" | "attitude" | "evidence" | "sourceMessageCount" | "inputTokens"> | undefined;
           try {
             const digestRes = await fetch(`/api/digest/channel/${channel.channelId}${query}`);
             if (digestRes.ok) {
               const digest = (await digestRes.json()) as ChannelDigest;
-              if (digest.found && digest.summary) summary = digest.summary;
+              if (digest.found && digest.coreView) {
+                analysis = {
+                  coreView: digest.coreView,
+                  attitude: digest.attitude,
+                  evidence: digest.evidence,
+                  sourceMessageCount: digest.sourceMessageCount,
+                  inputTokens: digest.inputTokens,
+                };
+              }
             }
           } catch {
             // Ignore single-channel failures so the rest of the digest can render.
@@ -109,7 +135,7 @@ export default function DigestPage() {
 
           if (cancelled) return;
           setRows((prev) =>
-            prev.map((row) => (row.channelId === channel.channelId ? { ...row, loading: false, summary } : row)),
+            prev.map((row) => (row.channelId === channel.channelId ? { ...row, loading: false, ...analysis } : row)),
           );
         });
       } catch (error) {
@@ -124,22 +150,22 @@ export default function DigestPage() {
     return () => {
       cancelled = true;
     };
-  }, [preferenceReady, showStarredOnly, showTodayOnly]);
+  }, [showStarredOnly, showTodayOnly]);
 
   const handleStarredOnlyChange = (next: boolean) => {
-    setShowStarredOnly(next);
     localStorage.setItem(STARRED_ONLY_STORAGE_KEY, next ? "1" : "0");
+    window.dispatchEvent(new Event(DIGEST_PREFERENCE_EVENT));
   };
 
   const handleTodayOnlyChange = (next: boolean) => {
-    setShowTodayOnly(next);
     localStorage.setItem(TODAY_ONLY_STORAGE_KEY, next ? "1" : "0");
+    window.dispatchEvent(new Event(DIGEST_PREFERENCE_EVENT));
   };
 
   const total = rows.length;
   const done = rows.filter((row) => !row.loading).length;
   const allDone = total > 0 && done === total;
-  const resolved = rows.filter((row) => row.summary);
+  const resolved = rows.filter((row) => row.coreView);
   const hasContent = resolved.length > 0;
   const scopeLabel = showStarredOnly ? "星标频道" : "订阅频道";
   const timeScopeLabel = showTodayOnly ? "今天" : `过去 ${PERSONAL_DIGEST_WINDOW_HOURS} 小时`;
@@ -152,7 +178,15 @@ export default function DigestPage() {
       total > 0
         ? `${timeScopeLabel}你的${scopeLabel}里有 ${total} 个频道有新动态，重点见下。`
         : `${timeScopeLabel}你的${scopeLabel}动态不多。`,
-    channels: resolved.map((row) => ({ name: row.name, summary: row.summary as string })),
+    channels: resolved.map((row) => ({
+      channelId: row.channelId,
+      name: row.name,
+      coreView: row.coreView as string,
+      attitude: row.attitude ?? "中性",
+      evidence: row.evidence ?? [],
+      sourceMessageCount: row.sourceMessageCount ?? 0,
+      inputTokens: row.inputTokens ?? 0,
+    })),
     subscribedCount: subscribedCount ?? 0,
     asOf: asOf || new Date().toISOString(),
     disclaimer,
@@ -248,7 +282,7 @@ export default function DigestPage() {
                     className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${
                       row.loading
                         ? "bg-white text-slate-400"
-                        : row.summary
+                        : row.coreView
                           ? "bg-emerald-50 text-emerald-600"
                           : "bg-slate-100 text-slate-400"
                     }`}

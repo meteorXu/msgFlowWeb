@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { getKolCompare } from "@/lib/kol-compare";
+import { getKolCompare, listKolCompareChannels } from "@/lib/kol-compare";
 import { logAiCall } from "@/lib/ai-usage-log";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 120;
 
-/**
- * GET /api/kol-compare — KOL观点对比（登录可用，非VIP）
- */
 export async function GET() {
   const session = await auth();
   if (!session?.user?.id) {
@@ -15,16 +13,39 @@ export async function GET() {
   }
 
   try {
-    const result = await getKolCompare(session.user.id);
-    await logAiCall(session.user.id, "kol_compare", { found: result.found });
-    return NextResponse.json(result, {
-      headers: { "Cache-Control": "private, max-age=120" },
+    const list = await listKolCompareChannels(session.user.id);
+    return NextResponse.json(list, {
+      headers: { "Cache-Control": "private, no-store" },
     });
   } catch (error) {
-    console.error("kol-compare error:", error);
-    return NextResponse.json(
-      { error: "kol_compare_failed" },
-      { status: 500 }
-    );
+    console.error("kol-compare channel list error:", error);
+    return NextResponse.json({ error: "kol_compare_failed" }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  const session = await auth();
+  if (!session?.user?.id) {
+    return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json() as { channelIds?: unknown };
+    if (!Array.isArray(body.channelIds) || body.channelIds.some((id) => typeof id !== "string")) {
+      return NextResponse.json({ error: "invalid_channel_ids" }, { status: 400 });
+    }
+
+    const result = await getKolCompare(session.user.id, body.channelIds as string[]);
+    await logAiCall(session.user.id, "kol_compare", {
+      found: result.found,
+      channels: result.completedChannelCount,
+      comparisonReady: result.comparisonReady,
+    });
+    return NextResponse.json(result, {
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  } catch (error) {
+    console.error("kol-compare aggregation error:", error);
+    return NextResponse.json({ error: "kol_compare_failed" }, { status: 500 });
   }
 }

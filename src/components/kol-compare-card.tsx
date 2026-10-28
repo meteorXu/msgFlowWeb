@@ -106,6 +106,33 @@ export function KolCompareCard({
                     </span>
                   </div>
                   <p className="text-sm leading-6 text-slate-700">{kv.coreView}</p>
+                  <p className="mt-1 text-[10px] text-slate-400">
+                    {kv.sourceMessageCount} 条消息 · {kv.inputTokens.toLocaleString()} tokens
+                  </p>
+                  {kv.evidence.length > 0 && (
+                    <details className="mt-2 border-t border-slate-200 pt-2">
+                      <summary className="cursor-pointer text-xs font-medium text-slate-500">
+                        原始消息依据（{kv.evidence.length}）
+                      </summary>
+                      <ul className="mt-2 space-y-2">
+                        {kv.evidence.map((item) => (
+                          <li key={item.messageId} className="text-xs leading-5 text-slate-600">
+                            <p className="break-all text-[10px] text-slate-400">
+                              {formatZhCnDateTime(item.createdAt, {
+                                month: "2-digit",
+                                day: "2-digit",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                                hour12: false,
+                              })}{" "}
+                              · {item.messageId}
+                            </p>
+                            <p>{item.quote}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                 </div>
               ))}
             </div>

@@ -21,6 +21,7 @@ test("mapPublicChannel converts latest message timestamp to ISO", () => {
     weight: 5,
     isActive: true,
     isListed: true,
+    investmentStyle: null,
     latestMessageAt: new Date("2026-06-20T01:02:03Z"),
   }), {
     id: "c1",
@@ -32,6 +33,7 @@ test("mapPublicChannel converts latest message timestamp to ISO", () => {
     isActive: true,
     isListed: true,
     latestMessageAt: "2026-06-20T01:02:03.000Z",
+    investmentStyle: null,
   });
 });
 
@@ -40,6 +42,7 @@ test("mapChannelBadge marks unread only when latest message is newer than last r
     channelId: "c1",
     channelName: "Channel",
     channelIcon: null,
+    investmentStyle: null,
     isStarred: true,
   };
   assert.equal(mapChannelBadge({
