@@ -50,13 +50,16 @@ describe("subscription compensation", () => {
       data: {
         userId: user2.id,
         channelId: channel.id,
-        subscribedAt: addDays(now, -5), // 5天前订阅
+        // 订阅周期固定 30 天（与生产一致：expiresAt = addMonths(subscribedAt, n)）。
+        // 原先写的是"5天前订阅、还剩5天"的 10 天跨度，按月价 30 折算成 3 分/天，
+        // 与测试期望的 5 分对不上 —— 那是 fixture 不真实，不是代码算错。
+        subscribedAt: addDays(now, -25), // 25天前订阅
         expiresAt: addDays(now, 5), // 还剩5天
       },
     });
 
     // 执行补偿
-    const result = await compensateChannelUnlisting(channel.id, "admin_test");
+    const result = await compensateChannelUnlisting(channel.id, "admin_test", { now });
 
     assert.equal(result.affectedUsers, 2);
     // user1: 20天退款 + 1天补偿 = 21积分
@@ -100,7 +103,7 @@ describe("subscription compensation", () => {
       },
     });
 
-    const result = await compensateChannelUnlisting(channel.id, "admin_test");
+    const result = await compensateChannelUnlisting(channel.id, "admin_test", { now });
     assert.equal(result.affectedUsers, 0);
     assert.equal(result.totalRefund, 0);
     assert.equal(result.totalCompensation, 0);
@@ -135,7 +138,7 @@ describe("subscription compensation", () => {
       },
     });
 
-    const result = await compensateChannelUnlisting(channel.id, "admin_test");
+    const result = await compensateChannelUnlisting(channel.id, "admin_test", { now });
     assert.equal(result.affectedUsers, 0);
 
     const updatedUser = await prisma.user.findUnique({ where: { id: user.id } });

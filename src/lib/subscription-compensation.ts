@@ -9,11 +9,13 @@ import { calculateSubscriptionRefund } from "./subscription-service";
  *
  * @param channelId 被下架的频道ID
  * @param adminId 执行下架的管理员ID
+ * @param opts.now 覆盖"当前时间"，供测试使用；生产默认取系统时间
  * @returns 补偿的用户数量
  */
 export async function compensateChannelUnlisting(
   channelId: string,
-  adminId: string
+  adminId: string,
+  opts: { now?: Date } = {},
 ): Promise<{ affectedUsers: number; totalRefund: number; totalCompensation: number }> {
   const channel = await prisma.channel.findUnique({
     where: { id: channelId },
@@ -29,7 +31,7 @@ export async function compensateChannelUnlisting(
     return { affectedUsers: 0, totalRefund: 0, totalCompensation: 0 };
   }
 
-  const now = new Date();
+  const now = opts.now ?? new Date();
   const dailyCost = Math.ceil(channel.monthlyCost / 30); // 每日成本
 
   // 查找所有活跃订阅
