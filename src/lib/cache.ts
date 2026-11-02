@@ -6,6 +6,7 @@ type CacheEntry = {
 };
 
 const memoryCache = new Map<string, CacheEntry>();
+const inFlightLoads = new Map<string, Promise<unknown>>();
 
 const globalForCache = globalThis as unknown as {
   msgflowRedis: Redis | null | undefined;
@@ -65,32 +66,44 @@ export async function cachedJson<T>(
   const memoryHit = getMemory(key);
   if (memoryHit) return JSON.parse(memoryHit) as T;
 
-  const redis = getRedis();
-  if (redis) {
-    try {
-      const redisHit = await redis.get(key);
-      if (redisHit) {
-        setMemory(key, redisHit, Math.min(ttlSeconds, 5));
-        return JSON.parse(redisHit) as T;
+  const pending = inFlightLoads.get(key);
+  if (pending) return pending as Promise<T>;
+
+  const load = (async (): Promise<T> => {
+    const redis = getRedis();
+    if (redis) {
+      try {
+        const redisHit = await redis.get(key);
+        if (redisHit) {
+          setMemory(key, redisHit, Math.min(ttlSeconds, 5));
+          return JSON.parse(redisHit) as T;
+        }
+      } catch {
+        // Fall through to DB and memory cache.
       }
-    } catch {
-      // Fall through to DB and memory cache.
     }
-  }
 
-  const value = await loader();
-  const serialized = JSON.stringify(value);
-  setMemory(key, serialized, ttlSeconds);
+    const value = await loader();
+    const serialized = JSON.stringify(value);
+    setMemory(key, serialized, ttlSeconds);
 
-  if (redis) {
-    try {
-      await redis.set(key, serialized, "EX", ttlSeconds);
-    } catch {
-      // Best-effort cache write.
+    if (redis) {
+      try {
+        await redis.set(key, serialized, "EX", ttlSeconds);
+      } catch {
+        // Best-effort cache write.
+      }
     }
-  }
 
-  return value;
+    return value;
+  })();
+
+  inFlightLoads.set(key, load);
+  try {
+    return await load;
+  } finally {
+    if (inFlightLoads.get(key) === load) inFlightLoads.delete(key);
+  }
 }
 
 export async function deleteCache(keys: string[]): Promise<void> {
