@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getKolCompare, listKolCompareChannels } from "@/lib/kol-compare";
 import { logAiCall } from "@/lib/ai-usage-log";
+import {
+  aiRateLimitHeaders,
+  consumeAiRateLimit,
+  KOL_COMPARE_RATE_LIMIT,
+} from "@/lib/ai-rate-limit";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -10,6 +15,14 @@ export async function GET() {
   const session = await auth();
   if (!session?.user?.id) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+  }
+
+  const limit = await consumeAiRateLimit(session.user.id, KOL_COMPARE_RATE_LIMIT);
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "rate_limited", retryAfterSec: limit.retryAfterSec },
+      { status: 429, headers: aiRateLimitHeaders(limit) },
+    );
   }
 
   try {
