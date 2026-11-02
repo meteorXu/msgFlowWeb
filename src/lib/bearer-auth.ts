@@ -1,4 +1,20 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+
+function readBearerToken(req: NextRequest): string | null {
+  const authHeader = req.headers.get("authorization");
+  if (!authHeader?.startsWith("Bearer ")) return null;
+  const token = authHeader.slice("Bearer ".length);
+  return token || null;
+}
+
+export function bearerTokensEqual(expected: string, received: string | null): boolean {
+  if (!received) return false;
+  const expectedBuffer = Buffer.from(expected);
+  const receivedBuffer = Buffer.from(received);
+  return expectedBuffer.length === receivedBuffer.length
+    && timingSafeEqual(expectedBuffer, receivedBuffer);
+}
 
 export function requireBearerSecret(req: NextRequest, envName: string): NextResponse | null {
   const expected = process.env[envName];
@@ -9,8 +25,7 @@ export function requireBearerSecret(req: NextRequest, envName: string): NextResp
     );
   }
 
-  const authHeader = req.headers.get("authorization");
-  if (authHeader !== `Bearer ${expected}`) {
+  if (!bearerTokensEqual(expected, readBearerToken(req))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -28,8 +43,8 @@ export function requireAnyBearerSecret(req: NextRequest, envNames: string[]): Ne
     );
   }
 
-  const authHeader = req.headers.get("authorization");
-  if (!configured.some((item) => authHeader === `Bearer ${item.value}`)) {
+  const received = readBearerToken(req);
+  if (!configured.some((item) => bearerTokensEqual(item.value, received))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

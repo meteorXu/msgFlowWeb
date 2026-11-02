@@ -1,25 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAnyBearerSecret } from "@/lib/bearer-auth";
+import { logError, logWarn } from "@/lib/server-log";
 import {
   buildPushedStockTemperatureSnapshot,
   persistStockTemperatureSnapshot,
 } from "@/lib/stock-temperature-service";
 
-const CRAWLER_TOKEN = "f3639f58cf3abb68b5fd963f898fefcefa12c6bb8ebfb92d7ae4b298d2bcd199";
-
 export async function POST(req: NextRequest) {
+  const authError = requireAnyBearerSecret(req, [
+    "STOCK_TEMPERATURE_PUSH_SECRET",
+    "INGEST_SECRET",
+  ]);
+  if (authError) {
+    logWarn("stock_temperature_push", "denied", {
+      dedicatedSecretConfigured: Boolean(process.env.STOCK_TEMPERATURE_PUSH_SECRET),
+    });
+    return authError;
+  }
+
   try {
-    const authHeader = req.headers.get("authorization");
-    const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-
-    if (token !== CRAWLER_TOKEN) {
-      console.log("Auth failed:", {
-        received: token,
-        expected: CRAWLER_TOKEN,
-        envSecret: process.env.NEXTAUTH_SECRET ? "set" : "not set",
-      });
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
     const data = await req.json();
     const snapshot = buildPushedStockTemperatureSnapshot(data);
     if (!snapshot) {
@@ -30,7 +29,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("Stock temperature push error:", error);
+    logError("stock_temperature_push", "failed", error);
     return NextResponse.json({ error: "Internal error" }, { status: 500 });
   }
 }
