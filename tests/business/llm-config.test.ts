@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveFallbackConfigs, resolvePrimaryConfig } from "@/lib/llm-config";
+import { assertAllowedEndpoint, resolveFallbackConfigs, resolvePrimaryConfig } from "@/lib/llm-config";
 
 const ENV_KEYS = [
   "LLM_PROVIDER",
@@ -43,15 +43,25 @@ function withCleanEnv(fn: () => void) {
   }
 }
 
-test("resolvePrimaryConfig defaults to the MiniMax proxy over the Anthropic protocol", () => {
+test("resolvePrimaryConfig has no hard-coded endpoint fallback", () => {
   withCleanEnv(() => {
     const primary = resolvePrimaryConfig({ messages: [] });
 
     assert.equal(primary.provider, "anthropic");
-    assert.equal(primary.endpoint, "http://39.99.128.225:19652/v1/messages");
+    assert.equal(primary.endpoint, "");
     assert.equal(primary.model, "MiniMax-Text-01");
     assert.equal(primary.apiKey, "");
+    assert.throws(() => assertAllowedEndpoint(primary, "primary"), /endpoint is not configured/);
   });
+});
+
+test("assertAllowedEndpoint rejects malformed endpoint configuration", () => {
+  assert.throws(() => assertAllowedEndpoint({
+    provider: "anthropic",
+    endpoint: "not a URL",
+    model: "test",
+    apiKey: "test-key",
+  }, "primary"), /endpoint is invalid/);
 });
 
 test("resolvePrimaryConfig reads explicit openai env config", () => {

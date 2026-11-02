@@ -7,7 +7,6 @@ import type { CallLLMOptions, LLMProvider, ResolvedProviderConfig } from "@/lib/
 // 注意这**不是** MiniMax 官方地址 api.minimaxi.com —— 官方要长 JWT 凭证,
 // 该代理接受 sk- 形式的 key。实测 2026-07-26 可用,延迟 0.7~1.2s。
 export const DEFAULT_PRIMARY_PROVIDER = "anthropic" as const;
-const DEFAULT_PRIMARY_ENDPOINT = "http://39.99.128.225:19652/v1/messages";
 export const DEFAULT_PRIMARY_MODEL = "MiniMax-Text-01";
 
 // 备用:原主路的 gpt-5.4,主路失败时接管
@@ -48,6 +47,17 @@ function isForbiddenEndpoint(endpoint: string): boolean {
 }
 
 export function assertAllowedEndpoint(config: ResolvedProviderConfig, role: "primary" | "fallback"): void {
+  if (!config.endpoint) {
+    throw new Error(`${role} endpoint is not configured`);
+  }
+  try {
+    const parsed = new URL(config.endpoint);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("unsupported protocol");
+    }
+  } catch {
+    throw new Error(`${role} endpoint is invalid`);
+  }
   if (isForbiddenEndpoint(config.endpoint)) {
     throw new Error(`${role} endpoint is disabled: baidu coding endpoint is not allowed`);
   }
@@ -89,7 +99,7 @@ export function resolvePrimaryConfig(opts: CallLLMOptions): ResolvedProviderConf
     return {
       provider,
       endpoint: normalizeProviderEndpoint(provider,
-        opts.endpoint ?? envStr("LLM_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
+        opts.endpoint ?? envStr("LLM_ENDPOINT") ?? "",
       ),
       model: opts.model ?? envStr("LLM_MODEL") ?? DEFAULT_PRIMARY_MODEL,
       apiKey: opts.apiKey ?? envStr("LLM_API_KEY") ?? "",
@@ -101,7 +111,7 @@ export function resolvePrimaryConfig(opts: CallLLMOptions): ResolvedProviderConf
     return {
       provider,
       endpoint: normalizeProviderEndpoint(provider,
-        opts.endpoint ?? envStr("LLM_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
+        opts.endpoint ?? envStr("LLM_ENDPOINT") ?? "",
       ),
       model: opts.model ?? envStr("LLM_MODEL") ?? DEFAULT_PRIMARY_MODEL,
       apiKey: opts.apiKey ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY"]) ?? "",
@@ -112,7 +122,7 @@ export function resolvePrimaryConfig(opts: CallLLMOptions): ResolvedProviderConf
   return {
     provider: "openai",
     endpoint: normalizeProviderEndpoint("openai",
-      opts.endpoint ?? envStr("LLM_ENDPOINT") ?? DEFAULT_PRIMARY_ENDPOINT,
+      opts.endpoint ?? envStr("LLM_ENDPOINT") ?? "",
     ),
     model: opts.model ?? envStr("LLM_MODEL") ?? DEFAULT_PRIMARY_MODEL,
     apiKey: opts.apiKey ?? envStr("LLM_API_KEY") ?? envStr("OPENAI_API_KEY") ?? "",
