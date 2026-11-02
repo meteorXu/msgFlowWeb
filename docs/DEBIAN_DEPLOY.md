@@ -336,14 +336,14 @@ docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgfl
 Create a backup directory:
 
 ```bash
-mkdir -p /opt/msgflow/backups
-chmod 700 /opt/msgflow/backups
+mkdir -p /app/backups
+chmod 700 /app/backups
 ```
 
 Manual backup:
 
 ```bash
-docker exec msgflow-postgres pg_dump -U msgflow -d msgflow -Fc > /opt/msgflow/backups/msgflow-$(date +%F-%H%M).dump
+docker exec msgflow-postgres pg_dump -U msgflow -d msgflow -Fc > /app/backups/msgflow-$(date +%F-%H%M).dump
 ```
 
 Add daily backup:
@@ -352,8 +352,8 @@ Add daily backup:
 cat >/etc/cron.d/msgflow-backup <<'EOF'
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-30 3 * * * root docker exec msgflow-postgres pg_dump -U msgflow -d msgflow -Fc > /opt/msgflow/backups/msgflow-$(date +\%F-\%H\%M).dump
-45 3 * * * root find /opt/msgflow/backups -type f -name 'msgflow-*.dump' -mtime +14 -delete
+30 3 * * * root docker exec msgflow-postgres pg_dump -U msgflow -d msgflow -Fc > /app/backups/msgflow-$(date +\%F-\%H\%M).dump
+45 3 * * * root find /app/backups -type f -name 'msgflow-*.dump' -mtime +14 -delete
 EOF
 chmod 644 /etc/cron.d/msgflow-backup
 systemctl restart cron

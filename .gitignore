@@ -56,3 +56,9 @@ prisma/*.db-journal
 
 .env*
 !.env.example
+
+# 本地一次性运维/排查脚本（勿提交）
+.tmp_*.py
+tmp_*.py
+tmp_*.js
+tmp_inspect_*.js

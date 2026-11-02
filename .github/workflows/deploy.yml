@@ -3,8 +3,60 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
+
+# 同一分支的部署串行执行：两次推送不再互相覆盖 staging 目录 / 容器。
+concurrency:
+  group: deploy-web-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  # ------------------------------------------------------------------
+  # 门禁：类型 + lint + 业务测试。任何一项红，部署都不会发生。
+  # 之前这套门禁完全缺失，导致"测试红了但照样上线"。
+  # ------------------------------------------------------------------
+  gate:
+    name: Gate · typecheck / lint / test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: msgflow
+          POSTGRES_PASSWORD: msgflow
+          POSTGRES_DB: msgflow
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U msgflow -d msgflow"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://msgflow:msgflow@localhost:5432/msgflow?schema=public
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Generate Prisma client
+        run: npx prisma generate
+      - name: Apply migrations to the test database
+        run: npx prisma migrate deploy
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npm run lint
+      - name: Business tests
+        run: npm run test:business
+
   deploy:
+    name: Deploy
+    needs: gate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -30,13 +82,29 @@ jobs:
             set -e
             STAGE=/app/.deploy-staging/web-${{ github.sha }}
             test -f "$STAGE/deploy/debian/docker-compose.yml"
+
+            # compose 与 env 文件在服务器侧维护（env 含密码，不能进 git），
+            # 部署前先备份，失败时可回滚。
+            BAK=/app/backups/deploy-$(date +%Y%m%d_%H%M%S)
+            mkdir -p "$BAK"
+            for f in deploy/debian/docker-compose.yml deploy/debian/msgflowweb.env; do
+              if [ -f "/app/msgFlowWeb/$f" ]; then
+                mkdir -p "$BAK/$(dirname $f)"
+                cp -a "/app/msgFlowWeb/$f" "$BAK/$f"
+              fi
+            done
+
             rsync -a --exclude='.env.local' --exclude='.env.production' --exclude='deploy/debian/docker-compose.yml' --exclude='deploy/debian/msgflowweb.env' "$STAGE/" /app/msgFlowWeb/
             cd /app/msgFlowWeb/deploy/debian
             export POSTGRES_PASSWORD="$(grep '^POSTGRES_PASSWORD=' /app/msgflowweb.env | cut -d= -f2-)"
+
             docker compose build app
+            # 先迁移：migrate deploy 应用待执行迁移，随后 status 必须显示已是最新。
+            # 若生产库与 schema.prisma 漂移，status 会失败并中止部署（不会带着漂移上线）。
             docker compose run --rm --no-deps app ./node_modules/.bin/prisma migrate deploy
+            docker compose run --rm --no-deps app ./node_modules/.bin/prisma migrate status
+
             docker compose up -d app
-            echo "${{ github.sha }}" > /app/msgFlowWeb/.deployed_commit
             sleep 15
             docker compose ps app
       - name: Verify Web
@@ -45,9 +113,14 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           password: ${{ secrets.SSH_PASSWORD }}
-          command_timeout: 2m
+          command_timeout: 3m
           script: |
             set -e
-            test "$(cat /app/msgFlowWeb/.deployed_commit)" = "${{ github.sha }}"
+            # 健康检查探 DB（/api/health），不要只看容器"活着"。
+            curl -fsS http://127.0.0.1:3000/api/health | grep -q '"db":"up"'
             docker ps --format '{{.Names}} {{.Status}}' | grep '^msgflow-web .*healthy'
             test "$(curl -ksS -o /dev/null -w '%{http_code}' https://www.msgflow.vip/)" = "200"
+            # 标记写在全部校验通过之后 —— 之前标记先写、校验后做，
+            # 部署失败时 .deployed_commit 会指向一个根本没上线的版本。
+            echo "${{ github.sha }}" > /app/msgFlowWeb/.deployed_commit
+            test "$(cat /app/msgFlowWeb/.deployed_commit)" = "${{ github.sha }}"

@@ -3,7 +3,9 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 CRON_SECRET=replace-with-your-cron-secret
 
 # Use Asia/Shanghai business schedule even if the server is in Tokyo.
-TZ=Asia/Shanghai
+# 必须是 CRON_TZ：TZ= 只影响命令执行的环境变量，不影响 cron 的触发时刻。
+# 之前用 TZ= 时，如果宿主机不在 Asia/Shanghai，brief 会在北京时间下午才生成。
+CRON_TZ=Asia/Shanghai
 
 # Media summaries: 07:40 Tue-Sat Shanghai time, same as old UTC 23:40 Sun-Thu.
 40 7 * * 2-6 root curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/media-summaries" >> /var/log/msgflow-cron.log 2>&1
@@ -16,6 +18,10 @@ TZ=Asia/Shanghai
 
 # Research hot-table archive: keep recent research messages fast, move older rows to MessageHistory.
 20 3 * * * root curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/archive-messages?retentionDays=7&batchSize=1000" >> /var/log/msgflow-cron.log 2>&1
+
+# Daily recap: 15:30 after close, Mon-Fri. Without this the /recap page and
+# the workspace both stay empty until a user opens them (lazy generation).
+50 15 * * 1-5 root curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap" >> /var/log/msgflow-cron.log 2>&1
 
 # Word cloud: every 5 minutes.
 */5 * * * * root curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud" >> /var/log/msgflow-cron.log 2>&1
