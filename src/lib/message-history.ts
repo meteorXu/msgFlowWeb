@@ -22,6 +22,14 @@ function serialize(value: unknown): string | null {
   return JSON.stringify(value);
 }
 
+export function selectArchivedMessageIdsForDeletion(
+  selectedMessageIds: readonly string[],
+  archivedOriginalMessageIds: readonly string[],
+): string[] {
+  const archivedIds = new Set(archivedOriginalMessageIds);
+  return selectedMessageIds.filter((id) => archivedIds.has(id));
+}
+
 export async function archiveResearchMessages(options: ArchiveResearchMessagesOptions = {}) {
   const retentionDays = clampInt(options.retentionDays, DEFAULT_RETENTION_DAYS, 1, 365);
   const batchSize = clampInt(options.batchSize, DEFAULT_BATCH_SIZE, 1, MAX_BATCH_SIZE);
@@ -132,16 +140,25 @@ export async function archiveResearchMessages(options: ArchiveResearchMessagesOp
       data: archiveRows,
       skipDuplicates: true,
     });
-    const deleted = await tx.message.deleteMany({
-      where: { id: { in: ids } },
+    const archivedRows = await tx.messageHistory.findMany({
+      where: { originalMessageId: { in: ids } },
+      select: { originalMessageId: true },
     });
-    return { created: created.count, deleted: deleted.count };
+    const deletableIds = selectArchivedMessageIdsForDeletion(
+      ids,
+      archivedRows.map((row) => row.originalMessageId),
+    );
+    const deleted = await tx.message.deleteMany({
+      where: { id: { in: deletableIds } },
+    });
+    return { created: created.count, deleted: deleted.count, deletableCount: deletableIds.length };
   });
 
   if (result.created !== rows.length) {
     logWarn("message_history", "archive_duplicate_or_partial", {
       selected: rows.length,
       created: result.created,
+      deletable: result.deletableCount,
       deleted: result.deleted,
     });
   }
@@ -152,6 +169,7 @@ export async function archiveResearchMessages(options: ArchiveResearchMessagesOp
     cutoff: cutoff.toISOString(),
     selected: rows.length,
     archived: result.created,
+    deletable: result.deletableCount,
     deleted: result.deleted,
   });
 
