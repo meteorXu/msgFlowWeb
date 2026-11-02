@@ -332,6 +332,17 @@ model SystemSettings {
   updatedAt   DateTime @updatedAt
 }
 
+model RegistrationCode {
+  email     String   @id
+  codeHash  String
+  expiresAt DateTime
+  sentAt    DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([expiresAt])
+}
+
 model LLMUsage {
   id           String   @id @default(cuid())
   channelId    String?

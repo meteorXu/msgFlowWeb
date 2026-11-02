@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAnyBearerSecret } from "@/lib/bearer-auth";
 import { archiveResearchMessages } from "@/lib/message-history";
+import { cleanupExpiredRegistrationCodes } from "@/lib/registration";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -13,9 +14,11 @@ async function handle(req: NextRequest) {
   const batchSize = Number(req.nextUrl.searchParams.get("batchSize") ?? 500);
   const dryRun = req.nextUrl.searchParams.get("dryRun") === "1";
   const result = await archiveResearchMessages({ retentionDays, batchSize, dryRun });
+  const expiredRegistrationCodeCount = dryRun ? 0 : await cleanupExpiredRegistrationCodes();
 
   return NextResponse.json({
     ...result,
+    expiredRegistrationCodeCount,
     startedAt: new Date().toISOString(),
   });
 }

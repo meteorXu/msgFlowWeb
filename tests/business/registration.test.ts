@@ -2,34 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   generateInviteCode,
-  parseRegisterCode,
-  registerCodeKey,
+  hashRegistrationCode,
+  registrationCodeMatches,
 } from "@/lib/registration";
 import { validateUsernamePolicy } from "@/lib/username-policy";
 
-test("registerCodeKey hashes email into a stable non-PII key", () => {
-  const key = registerCodeKey("User@Example.com");
+test("registration codes are stored as bcrypt hashes", async () => {
+  const code = "123456";
+  const hash = await hashRegistrationCode(code);
 
-  assert.equal(key, registerCodeKey("User@Example.com"));
-  assert.match(key, /^register_code:[a-f0-9]{24}$/);
-  assert.equal(key.includes("User@Example.com"), false);
-});
-
-test("parseRegisterCode accepts only complete registration code payloads", () => {
-  assert.deepEqual(parseRegisterCode(JSON.stringify({
-    code: "123456",
-    email: "user@example.com",
-    expiresAt: 123,
-    sentAt: 100,
-  })), {
-    code: "123456",
-    email: "user@example.com",
-    expiresAt: 123,
-    sentAt: 100,
-  });
-
-  assert.equal(parseRegisterCode("{bad json"), null);
-  assert.equal(parseRegisterCode(JSON.stringify({ code: "123456", email: "user@example.com" })), null);
+  assert.notEqual(hash, code);
+  assert.match(hash, /^\$2[aby]\$/);
+  assert.equal(await registrationCodeMatches(code, hash), true);
+  assert.equal(await registrationCodeMatches("654321", hash), false);
 });
 
 test("generateInviteCode preserves the existing six-character uppercase format", () => {

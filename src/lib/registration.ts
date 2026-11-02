@@ -1,5 +1,4 @@
 import bcrypt from "bcryptjs";
-import { createHash } from "crypto";
 import { prisma } from "@/lib/db";
 import { generateVerificationCode, sendVerificationEmail } from "@/lib/email";
 import { isDisposableEmail } from "@/lib/disposableEmails";
@@ -15,41 +14,27 @@ export type RegistrationResult =
   | { ok: true; status?: number; body: Record<string, unknown> }
   | { ok: false; status: number; body: { message: string } };
 
-interface RegisterCodePayload {
-  code: string;
-  email: string;
-  expiresAt: number;
-  sentAt?: number;
-}
-
 export function generateInviteCode(): string {
   return Math.random().toString(36).substring(2, 8).toUpperCase();
 }
 
-export function registerCodeKey(email: string): string {
-  const hash = createHash("sha256").update(email).digest("hex").slice(0, 24);
-  return `register_code:${hash}`;
+export async function hashRegistrationCode(code: string): Promise<string> {
+  return bcrypt.hash(code, 12);
 }
 
-export function parseRegisterCode(value: string): RegisterCodePayload | null {
+export async function registrationCodeMatches(code: string, codeHash: string): Promise<boolean> {
   try {
-    const parsed = JSON.parse(value) as Partial<RegisterCodePayload>;
-    if (
-      typeof parsed.code !== "string" ||
-      typeof parsed.email !== "string" ||
-      typeof parsed.expiresAt !== "number"
-    ) {
-      return null;
-    }
-    return {
-      code: parsed.code,
-      email: parsed.email,
-      expiresAt: parsed.expiresAt,
-      sentAt: typeof parsed.sentAt === "number" ? parsed.sentAt : undefined,
-    };
+    return await bcrypt.compare(code, codeHash);
   } catch {
-    return null;
+    return false;
   }
+}
+
+export async function cleanupExpiredRegistrationCodes(now = new Date()): Promise<number> {
+  const result = await prisma.registrationCode.deleteMany({
+    where: { expiresAt: { lt: now } },
+  });
+  return result.count;
 }
 
 export async function verifyTurnstileToken(token: string, remoteIp: string | null): Promise<boolean> {
@@ -142,17 +127,18 @@ export async function handleRegistration(input: unknown, remoteIp: string | null
     return failure("请输入6位邮箱验证码", 400);
   }
 
-  const codeRow = await prisma.systemSettings.findUnique({
-    where: { key: registerCodeKey(normalizedEmail) },
-    select: { value: true },
+  const codeRow = await prisma.registrationCode.findUnique({
+    where: { email: normalizedEmail },
+    select: { codeHash: true, expiresAt: true },
   });
-  const codePayload = parseRegisterCode(codeRow?.value ?? "");
   if (
-    !codePayload ||
-    codePayload.email !== normalizedEmail ||
-    codePayload.code !== normalizedCode ||
-    codePayload.expiresAt < Date.now()
+    !codeRow ||
+    codeRow.expiresAt.getTime() < Date.now() ||
+    !(await registrationCodeMatches(normalizedCode, codeRow.codeHash))
   ) {
+    if (codeRow && codeRow.expiresAt.getTime() < Date.now()) {
+      await prisma.registrationCode.deleteMany({ where: { email: normalizedEmail } });
+    }
     return failure("验证码无效或已过期", 400);
   }
 
@@ -204,9 +190,7 @@ export async function handleRegistration(input: unknown, remoteIp: string | null
     });
   }
 
-  await prisma.systemSettings.deleteMany({
-    where: { key: registerCodeKey(normalizedEmail) },
-  });
+  await prisma.registrationCode.deleteMany({ where: { email: normalizedEmail } });
 
   return {
     ok: true,
@@ -234,34 +218,33 @@ async function sendRegistrationCode(
     return failure("人机验证失败，请重新验证后再试", 400);
   }
 
-  const key = registerCodeKey(normalizedEmail);
-  const existingCodeRow = await prisma.systemSettings.findUnique({
-    where: { key },
-    select: { value: true },
+  const now = new Date();
+  await cleanupExpiredRegistrationCodes(now);
+
+  const existingCodeRow = await prisma.registrationCode.findUnique({
+    where: { email: normalizedEmail },
+    select: { sentAt: true },
   });
-  const existingCode = parseRegisterCode(existingCodeRow?.value ?? "");
-  if (existingCode?.sentAt && Date.now() - existingCode.sentAt < RESEND_COOLDOWN_MS) {
+  if (existingCodeRow && now.getTime() - existingCodeRow.sentAt.getTime() < RESEND_COOLDOWN_MS) {
     return failure("验证码发送过于频繁，请稍后再试", 429);
   }
 
   const verificationCode = generateVerificationCode();
-  const verificationPayload = {
-    code: verificationCode,
-    email: normalizedEmail,
-    expiresAt: Date.now() + VERIFICATION_CODE_TTL_MS,
-    sentAt: Date.now(),
-  } satisfies RegisterCodePayload;
+  const codeHash = await hashRegistrationCode(verificationCode);
+  const expiresAt = new Date(now.getTime() + VERIFICATION_CODE_TTL_MS);
 
-  await prisma.systemSettings.upsert({
-    where: { key },
+  await prisma.registrationCode.upsert({
+    where: { email: normalizedEmail },
     update: {
-      value: JSON.stringify(verificationPayload),
-      description: "Pending registration verification code",
+      codeHash,
+      expiresAt,
+      sentAt: now,
     },
     create: {
-      key,
-      value: JSON.stringify(verificationPayload),
-      description: "Pending registration verification code",
+      email: normalizedEmail,
+      codeHash,
+      expiresAt,
+      sentAt: now,
     },
   });
 
@@ -269,8 +252,8 @@ async function sendRegistrationCode(
     await sendVerificationEmail(normalizedEmail, verificationCode);
   } catch (error) {
     console.error("Failed to send verification email:", error);
-    await prisma.systemSettings.deleteMany({
-      where: { key },
+    await prisma.registrationCode.deleteMany({
+      where: { email: normalizedEmail, sentAt: now },
     });
     return failure("验证码发送失败，请稍后重试", 500);
   }
