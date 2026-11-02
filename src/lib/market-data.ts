@@ -1,0 +1,395 @@
+import { loadStockTemperature } from "@/lib/stock-temperature-service";
+
+/**
+ * 盘后复盘 · 行情数据层
+ *
+ * 数据源(按生产服务器实测可达性选择):
+ *   - 腾讯行情 qt.gtimg.cn        → 指数收盘/涨跌/成交额(沪深两市成交额 = 上证 + 深证)
+ *   - 东方财富 push2ex            → 涨停池 / 炸板池 / 跌停池(含连板数 lbc、行业 hybk)
+ *   - 东方财富 datacenter-web     → 个股主力净流入榜 / 成交额榜
+ *   - 新浪(复用 stock_temperature)→ 涨跌家数 / 涨停跌停家数 / 封板率 / 市场温度
+ *
+ * 说明:
+ *   - push2.eastmoney.com 在生产服务器上不可达(502),因此走 push2ex + datacenter-web。
+ *   - 每个源独立降级:任一源失败只影响对应板块,整体仍可出报告(报告标记 degraded)。
+ */
+
+const TENCENT_QUOTE_URL = "https://qt.gtimg.cn/q=";
+const EM_POOL_URL = "https://push2ex.eastmoney.com";
+const EM_POOL_UT = "7eea3edcaed734bea9cbfc24409ed989";
+const EM_DATACENTER_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get";
+
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+
+// ---------------------------------------------------------------- 类型
+
+export interface IndexQuote {
+  code: string;
+  name: string;
+  close: number;
+  change: number;
+  changePct: number;
+  /** 成交额(元) */
+  amount: number;
+}
+
+export interface StockRankRow {
+  rank: number;
+  name: string;
+  code: string;
+  close: number | null;
+  changePct: number | null;
+  /** 主力净流入(元) */
+  mainNetInflow: number | null;
+  /** 成交额(元) */
+  turnover: number | null;
+}
+
+export interface LimitUpStock {
+  code: string;
+  name: string;
+  /** 连板高度,1 = 首板 */
+  height: number;
+  industry: string | null;
+  changePct: number | null;
+}
+
+export interface MarketSnapshot {
+  /** 北京日期 YYYY-MM-DD */
+  tradingDay: string;
+  capturedAt: string;
+  indices: IndexQuote[];
+  /** 沪深两市成交额(元) */
+  marketTurnover: number | null;
+  breadth: {
+    up: number | null;
+    down: number | null;
+    flat: number | null;
+    total: number | null;
+    limitUp: number | null;
+    limitDown: number | null;
+    brokenLimitUp: number | null;
+    /** 封板率 0-1 */
+    sealRate: number | null;
+    /** 市场温度 0-100 */
+    temperature: number | null;
+    advanceRatio: number | null;
+  };
+  /** 涨停梯队,按连板高度倒序 */
+  limitUpGroups: { height: number; count: number; stocks: LimitUpStock[] }[];
+  maxLimitHeight: number;
+  /** 活跃方向(按涨停家数) */
+  activeSectors: { name: string; count: number }[];
+  /** 承压方向(按跌停家数) */
+  weakSectors: { name: string; count: number }[];
+  mainInflowTop: StockRankRow[];
+  turnoverTop: StockRankRow[];
+  /** 实际成功的数据源 */
+  sources: string[];
+  /** 是否存在降级(某个源失败) */
+  degraded: boolean;
+}
+
+// ---------------------------------------------------------------- 工具
+
+function beijingDayLabel(d: Date = new Date()): string {
+  return new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
+}
+
+async function fetchText(url: string, referer?: string, timeoutMs = 15_000): Promise<string> {
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": UA,
+      ...(referer ? { Referer: referer } : {}),
+    },
+    cache: "no-store",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.text();
+}
+
+function num(v: unknown): number | null {
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+// ---------------------------------------------------------------- 指数(腾讯)
+
+const INDEX_SPECS = [
+  { code: "sh000001", key: "000001" },
+  { code: "sz399001", key: "399001" },
+  { code: "sz399006", key: "399006" },
+  { code: "sh000016", key: "000016" },
+  { code: "sh000688", key: "000688" },
+  { code: "sh000300", key: "000300" },
+];
+
+/**
+ * 腾讯行情返回形如:
+ *   v_sh000001="1~上证指数~000001~3681.47~3648.30~3676.92~433622829~...~20261028161400~33.17~0.91~3684.49~3652.37~..."
+ * 下标:1=名称 3=最新价 4=昨收 31=涨跌额 32=涨跌幅% 37=成交额(万元)
+ */
+async function fetchIndexQuotes(): Promise<IndexQuote[]> {
+  const text = await fetchText(`${TENCENT_QUOTE_URL}${INDEX_SPECS.map((s) => s.code).join(",")}`, "https://gu.qq.com/");
+  const out: IndexQuote[] = [];
+  for (const spec of INDEX_SPECS) {
+    const m = text.match(new RegExp(`v_${spec.code}="([^"]*)"`));
+    if (!m) continue;
+    const f = m[1].split("~");
+    if (f.length < 38) continue;
+    const close = num(f[3]);
+    const changePct = num(f[32]);
+    if (close === null || changePct === null) continue;
+    out.push({
+      code: spec.key,
+      name: f[1] || spec.key,
+      close,
+      change: num(f[31]) ?? 0,
+      changePct,
+      amount: (num(f[37]) ?? 0) * 10_000, // 万元 → 元
+    });
+  }
+  if (out.length === 0) throw new Error("tencent_index_empty");
+  return out;
+}
+
+// ---------------------------------------------------------------- 涨停/炸板/跌停池
+
+interface EmPoolRow {
+  c?: string;
+  n?: string;
+  zdp?: number;
+  amount?: number;
+  lbc?: number;
+  fbt?: number;
+  zbc?: number;
+  hybk?: string;
+}
+
+async function fetchPool(kind: "ZT" | "ZB" | "DT", tradingDay: string): Promise<EmPoolRow[]> {
+  const url = `${EM_POOL_URL}/getTopic${kind}Pool?ut=${EM_POOL_UT}&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=fbt%3Aasc&date=${tradingDay}`;
+  const text = await fetchText(url, "https://quote.eastmoney.com/");
+  const parsed = JSON.parse(text) as { data?: { pool?: EmPoolRow[] } | null };
+  const pool = parsed.data?.pool;
+  return Array.isArray(pool) ? pool : [];
+}
+
+async function fetchLimitPools(tradingDay: string) {
+  const [zt, zb, dt] = await Promise.allSettled([
+    fetchPool("ZT", tradingDay),
+    fetchPool("ZB", tradingDay),
+    fetchPool("DT", tradingDay),
+  ]);
+  const limitUp = zt.status === "fulfilled" ? zt.value : [];
+  const broken = zb.status === "fulfilled" ? zb.value : [];
+  const limitDown = dt.status === "fulfilled" ? dt.value : [];
+  if (zt.status === "rejected" && zb.status === "rejected" && dt.status === "rejected") {
+    throw new Error("em_pools_unavailable");
+  }
+  return { limitUp, broken, limitDown };
+}
+
+// ---------------------------------------------------------------- 资金流 / 成交额榜(datacenter-web)
+
+interface EmRankRow {
+  SECURITY_CODE?: string;
+  SECURITY_NAME_ABBR?: string;
+  TRADE_DATE?: string;
+  NEW_PRICE?: number;
+  CHANGE_RATE?: number;
+  AMOUNT?: number;
+  MAIN_NET_INFLOW?: number;
+  SUPERDEAL_INFLOW?: number;
+  BIGDEAL_INFLOW?: number;
+}
+
+async function fetchEmRankings(
+  reportName: string,
+  sortColumn: string,
+): Promise<EmRankRow[]> {
+  const url = `${EM_DATACENTER_URL}?reportName=${reportName}&columns=ALL&pageSize=20&pageNumber=1&sortColumns=${sortColumn}&sortTypes=-1&source=WEB&client=WEB`;
+  const text = await fetchText(url, "https://data.eastmoney.com/");
+  const parsed = JSON.parse(text) as { result?: { data?: EmRankRow[] } | null };
+  const rows = parsed.result?.data;
+  return Array.isArray(rows) ? rows : [];
+}
+
+// ---------------------------------------------------------------- 宽度(复用已持久化的市场温度快照)
+
+async function fetchBreadthFromTemperature() {
+  const loaded = await loadStockTemperature();
+  if (loaded.kind !== "cached") return null;
+  const s = loaded.stored as Record<string, unknown>;
+  const up = num(s.upCount);
+  const down = num(s.downCount);
+  const flat = num(s.flatCount);
+  const limitUp = num(s.limitUp);
+  const limitDown = num(s.limitDown);
+  const broken = num(s.failedLimitUp);
+  const temperature = num(s.temperature);
+  const total = up !== null && down !== null && flat !== null ? up + down + flat : null;
+  return {
+    up,
+    down,
+    flat,
+    total,
+    limitUp,
+    limitDown,
+    brokenLimitUp: broken,
+    sealRate: num(s.sealRate),
+    temperature,
+    advanceRatio: total && total > 0 && up !== null ? up / total : null,
+  };
+}
+
+// ---------------------------------------------------------------- 聚合
+
+export async function fetchMarketSnapshot(
+  tradingDay: string = beijingDayLabel(),
+): Promise<MarketSnapshot> {
+  const sources: string[] = [];
+  const degradedFlags: string[] = [];
+
+  const indices = await fetchIndexQuotes()
+    .then((v) => {
+      sources.push("tencent:index");
+      return v;
+    })
+    .catch(() => {
+      degradedFlags.push("index");
+      return [] as IndexQuote[];
+    });
+
+  const pools = await fetchLimitPools(tradingDay)
+    .then((v) => {
+      sources.push("eastmoney:pools");
+      return v;
+    })
+    .catch(() => {
+      degradedFlags.push("pools");
+      return { limitUp: [], broken: [], limitDown: [] } as {
+        limitUp: EmPoolRow[];
+        broken: EmPoolRow[];
+        limitDown: EmPoolRow[];
+      };
+    });
+
+  const rankings = await fetchEmRankings("RPT_DMSK_TS_STOCKNEW", "MAIN_NET_INFLOW")
+    .then((v) => {
+      sources.push("eastmoney:capitalflow");
+      return v;
+    })
+    .catch(() => {
+      degradedFlags.push("capitalflow");
+      return [] as EmRankRow[];
+    });
+
+  const breadth = await fetchBreadthFromTemperature().catch(() => null);
+  if (breadth) sources.push("stock_temperature");
+
+  // 涨停梯队
+  const byHeight = new Map<number, LimitUpStock[]>();
+  for (const row of pools.limitUp) {
+    const code = String(row.c ?? "").trim();
+    const name = String(row.n ?? "").trim();
+    if (!code) continue;
+    const height = Math.max(1, Math.round(num(row.lbc) ?? 1));
+    const list = byHeight.get(height) ?? [];
+    list.push({
+      code,
+      name,
+      height,
+      industry: row.hybk ? String(row.hybk) : null,
+      changePct: num(row.zdp),
+    });
+    byHeight.set(height, list);
+  }
+  const limitUpGroups = [...byHeight.entries()]
+    .map(([height, stocks]) => ({
+      height,
+      count: stocks.length,
+      stocks: stocks.sort((a, b) => (b.changePct ?? 0) - (a.changePct ?? 0)),
+    }))
+    .sort((a, b) => b.height - a.height);
+
+  // 活跃 / 承压方向(按涨停、跌停家数聚合行业)
+  const activeMap = new Map<string, number>();
+  for (const row of pools.limitUp) {
+    const hy = row.hybk ? String(row.hybk).trim() : "";
+    if (!hy) continue;
+    activeMap.set(hy, (activeMap.get(hy) ?? 0) + 1);
+  }
+  const weakMap = new Map<string, number>();
+  for (const row of pools.limitDown) {
+    const hy = row.hybk ? String(row.hybk).trim() : "";
+    if (!hy) continue;
+    weakMap.set(hy, (weakMap.get(hy) ?? 0) + 1);
+  }
+  const toSectorList = (m: Map<string, number>) =>
+    [...m.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+  // 资金流榜 / 成交额榜
+  const mainInflowTop: StockRankRow[] = rankings
+    .filter((r) => r.SECURITY_CODE)
+    .slice(0, 10)
+    .map((r, i) => ({
+      rank: i + 1,
+      name: String(r.SECURITY_NAME_ABBR ?? "").trim(),
+      code: String(r.SECURITY_CODE ?? "").trim(),
+      close: num(r.NEW_PRICE),
+      changePct: num(r.CHANGE_RATE),
+      mainNetInflow: num(r.MAIN_NET_INFLOW),
+      turnover: num(r.AMOUNT),
+    }));
+
+  const turnoverTop: StockRankRow[] = [...rankings]
+    .filter((r) => r.SECURITY_CODE)
+    .sort((a, b) => (num(b.AMOUNT) ?? 0) - (num(a.AMOUNT) ?? 0))
+    .slice(0, 10)
+    .map((r, i) => ({
+      rank: i + 1,
+      name: String(r.SECURITY_NAME_ABBR ?? "").trim(),
+      code: String(r.SECURITY_CODE ?? "").trim(),
+      close: num(r.NEW_PRICE),
+      changePct: num(r.CHANGE_RATE),
+      mainNetInflow: num(r.MAIN_NET_INFLOW),
+      turnover: num(r.AMOUNT),
+    }));
+
+  // 沪深两市成交额 = 上证 + 深证
+  const marketTurnover =
+    indices
+      .filter((i) => i.code === "000001" || i.code === "399001")
+      .reduce((sum, i) => sum + (i.amount || 0), 0) || null;
+
+  return {
+    tradingDay,
+    capturedAt: new Date().toISOString(),
+    indices,
+    marketTurnover,
+    breadth: {
+      up: breadth?.up ?? null,
+      down: breadth?.down ?? null,
+      flat: breadth?.flat ?? null,
+      total: breadth?.total ?? null,
+      limitUp: breadth?.limitUp ?? (pools.limitUp.length > 0 ? pools.limitUp.length : null),
+      limitDown: breadth?.limitDown ?? (pools.limitDown.length > 0 ? pools.limitDown.length : null),
+      brokenLimitUp:
+        breadth?.brokenLimitUp ?? (pools.broken.length > 0 ? pools.broken.length : null),
+      sealRate: breadth?.sealRate ?? null,
+      temperature: breadth?.temperature ?? null,
+      advanceRatio: breadth?.advanceRatio ?? null,
+    },
+    limitUpGroups,
+    maxLimitHeight: limitUpGroups.length > 0 ? limitUpGroups[0].height : 0,
+    activeSectors: toSectorList(activeMap).slice(0, 8),
+    weakSectors: toSectorList(weakMap).slice(0, 8),
+    mainInflowTop,
+    turnoverTop,
+    sources,
+    degraded: degradedFlags.length > 0,
+  };
+}

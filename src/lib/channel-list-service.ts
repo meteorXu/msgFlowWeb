@@ -102,7 +102,7 @@ export async function loadPublicChannels() {
         LIMIT 1
       ) latest ON true
       WHERE c."isActive" = true AND c."isListed" = true
-        AND c.category IS DISTINCT FROM 'research'
+        AND c.category IS NULL
       ORDER BY c.weight DESC, c."createdAt" ASC
     `;
 
@@ -136,7 +136,7 @@ export async function loadChannelBadges(userId: string) {
         AND (s."expiresAt" IS NULL OR s."expiresAt" > NOW())
         AND c."isActive" = true
         AND c."isListed" = true
-        AND c.category IS DISTINCT FROM 'research'
+        AND c.category IS NULL
     `;
 
     return rows.map(mapChannelBadge);
@@ -154,7 +154,7 @@ export async function loadSubscribedChannels(userId: string) {
       channel: {
         isActive: true,
         isListed: true,
-        OR: [{ category: null }, { category: { not: "research" } }],
+        category: null,
       },
     },
     select: { channelId: true, subscribedAt: true, expiresAt: true },

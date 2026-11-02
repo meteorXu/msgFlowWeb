@@ -16,6 +16,7 @@ export interface ChannelFormData {
   isListed: boolean;
   ocrEnabled: boolean;
   isResearch: boolean;
+  isNews: boolean;
   initTime: string;
 }
 
@@ -32,6 +33,7 @@ export const DEFAULT_CHANNEL_FORM_DATA: ChannelFormData = {
   isListed: true,
   ocrEnabled: true,
   isResearch: false,
+  isNews: false,
   initTime: "",
 };
 
@@ -106,6 +108,17 @@ export const CHANNEL_ICON_OPTIONS = [
   "🧙", "🧑‍💻", "👨‍💼", "🕵️", "🎩", "👑", "🏆", "🥇", "🏅", "🔱",
   "🗝️", "🧩", "🎲", "🃏", "♟️", "🧨", "✨", "🌟", "💫", "🧯",
   "🛡️", "⚜️", "🔰",
+  // 100 additional market, industry, finance, nature, and animal icons
+  "📍", "🗺️", "🧷", "🧿", "🔖", "📝", "📋", "📒", "📓", "📔",
+  "📕", "📗", "📘", "📙", "📖", "📜", "🗞️", "💼", "🗃️", "🗄️",
+  "🗓️", "⏱️", "⏳", "⌛", "⏰", "📣", "📯", "🎛️", "🎚️", "📶",
+  "📲", "☎️", "📞", "💸", "💎", "💍", "🏷️", "🎁", "🎟️", "🪪",
+  "🛒", "🛍️", "🏪", "🏬", "🏢", "🏠", "🏘️", "🏙️", "🌆", "🌇",
+  "📥", "📤", "🖨️", "🖱️", "🧬", "🦾", "🦿", "🤝", "🧑‍🔬", "🧑‍🚀",
+  "👨‍🚒", "👩‍⚕️", "🧑‍⚖️", "👨‍🏫", "👩‍💼", "🧑‍🌾", "👷", "🛩️", "🚁", "🚂",
+  "🚆", "🚇", "🚉", "🚛", "🚚", "🚌", "🏎️", "🚲", "🛵", "🔩",
+  "⚒️", "🪚", "🪵", "🪨", "🌞", "🌤️", "💨", "🌬️", "🌧️", "🌩️",
+  "🐲", "🐍", "🐎", "🐏", "🐐", "🐖", "🐓", "🦃", "🦜", "🦢",
 ] as const;
 
 export function parseChatIds(chatIdsStr: string): ParsedChatId[] {
@@ -144,7 +157,7 @@ export function buildChannelPayload(formData: ChannelFormData) {
   return {
     ...formData,
     isListed: formData.isResearch ? false : formData.isListed,
-    category: formData.isResearch ? "research" : null,
+    category: formData.isResearch ? "research" : formData.isNews ? "news" : null,
     feishuChatIds: buildFeishuChatIds(formData.chatId, formData.chatGroupName, formData.name),
   };
 }

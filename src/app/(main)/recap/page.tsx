@@ -3,23 +3,30 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
-import { MarketRecapCard } from "@/components/market-recap-card";
-import type { MarketRecap } from "@/lib/market-recap";
+import { DailyRecapReportView } from "@/components/daily-recap-report";
+import type { DailyRecapReport } from "@/lib/daily-recap-types";
 
 export default function RecapPage() {
-  const [data, setData] = useState<MarketRecap | null>(null);
+  const [data, setData] = useState<DailyRecapReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notReady, setNotReady] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
       setLoading(true);
       setError(null);
+      setNotReady(false);
       try {
-        const res = await fetch("/api/recap/today");
-        if (!res.ok) throw new Error(res.status === 401 ? "请先登录后查看" : "复盘生成失败");
-        const d = (await res.json()) as MarketRecap;
+        const res = await fetch("/api/recap/daily", { cache: "no-store" });
+        if (res.status === 401) throw new Error("请先登录后查看");
+        if (res.status === 404) {
+          if (!cancelled) setNotReady(true);
+          return;
+        }
+        if (!res.ok) throw new Error("复盘生成失败");
+        const d = (await res.json()) as DailyRecapReport;
         if (!cancelled) setData(d);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "复盘生成失败");
@@ -34,26 +41,37 @@ export default function RecapPage() {
   }, []);
 
   return (
-    <div className="mx-auto w-full max-w-md px-4 py-6 md:max-w-3xl">
-      <div className="mb-4 text-center">
-        <h1 className="text-xl font-bold text-slate-900">盘后复盘</h1>
-        <p className="mt-1 text-sm text-slate-500">AI 把今天各群盘面,复盘成一张人话卡片</p>
+    <div className="mx-auto w-full max-w-5xl px-1 py-2 sm:px-2 sm:py-4">
+      <div className="mb-5 text-center">
+        <h1 className="text-xl font-bold text-ink">盘后复盘</h1>
+        <p className="mt-1 text-sm text-ink-mute">
+          公开行情事实 + 各群 KOL 讨论，整理成一份每日复盘
+        </p>
       </div>
 
       {loading && (
-        <div className="flex flex-col items-center justify-center py-20 text-slate-400">
+        <div className="flex flex-col items-center justify-center py-20 text-ink-mute">
           <Loader2 className="h-8 w-8 animate-spin" />
-          <p className="mt-3 text-sm">AI 正在复盘今天的盘面…</p>
+          <p className="mt-3 text-sm">正在整理今天的复盘…</p>
         </div>
       )}
 
       {!loading && error && (
-        <div className="rounded-xl border border-rose-100 bg-rose-50 p-5 text-center text-sm text-rose-600">{error}</div>
+        <div className="rounded-xl border border-rose-100 bg-rose-50 p-5 text-center text-sm text-rose-600">
+          {error}
+        </div>
+      )}
+
+      {!loading && !error && notReady && (
+        <div className="rounded-xl border border-ink/10 bg-paper p-8 text-center text-sm text-ink-mute">
+          今日盘后复盘尚未生成（收盘 15:00 后开放）。
+          <p className="mt-2 text-xs text-ink-pale">每天 15:30 由定时任务自动生成。</p>
+        </div>
       )}
 
       {!loading && !error && data && (
         <ShareableCardView
-          renderCard={({ cardId, desktop }) => <MarketRecapCard data={data} cardId={cardId} desktop={desktop} />}
+          renderCard={({ cardId }) => <DailyRecapReportView data={data} cardId={cardId} />}
           shareFilename={`${data.date}-盘后复盘.png`}
         />
       )}

@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Plus, Edit2, Trash2, MessageSquare, X, Check, SendHorizontal } from "lucide-react";
+import { ChannelNameSearch } from "@/components/channel-name-search";
+import { createChannelNameMatcher } from "@/lib/channel-name-filter";
 import {
   CHANNEL_ICON_OPTIONS,
   DEFAULT_CHANNEL_FORM_DATA,
@@ -43,6 +45,18 @@ export default function AdminChannelsPage() {
   const [postingMessage, setPostingMessage] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [formData, setFormData] = useState<ChannelFormData>(DEFAULT_CHANNEL_FORM_DATA);
+
+  // 频道搜索：纯客户端过滤。管理员按频道名或分类（news / research）查找。
+  const [channelQuery, setChannelQuery] = useState("");
+  const matchChannelName = useMemo(
+    () => createChannelNameMatcher(channelQuery),
+    [channelQuery],
+  );
+  const visibleChannels = useMemo(
+    () => channels.filter((c) => matchChannelName(c.name, c.category)),
+    [channels, matchChannelName],
+  );
+  const isFilteringChannels = channelQuery.trim().length > 0;
   const formRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -169,6 +183,7 @@ export default function AdminChannelsPage() {
       isListed: channel.isListed,
       ocrEnabled: channel.ocrEnabled ?? true,
       isResearch: channel.category === "research",
+      isNews: channel.category === "news",
       initTime: channel.initTime || "",
     });
     setShowForm(true);
@@ -207,7 +222,10 @@ export default function AdminChannelsPage() {
             </h1>
           </div>
           <p className="font-serif-cn text-sm text-ink-mute mt-2">
-            共 {channels.length} 个频道 · {channels.filter(c => c.isListed).length} 上架 · {channels.filter(c => c.isActive).length} 启用
+            共{" "}
+            {isFilteringChannels ? `${visibleChannels.length}/${channels.length}` : channels.length}{" "}
+            个频道 · {visibleChannels.filter((c) => c.isListed).length} 上架 ·{" "}
+            {visibleChannels.filter((c) => c.isActive).length} 启用
           </p>
         </div>
         <Button
@@ -219,6 +237,26 @@ export default function AdminChannelsPage() {
           Add Channel
         </Button>
       </header>
+
+      {/* Channel search — matches channel name or category (news / research) */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <ChannelNameSearch
+          value={channelQuery}
+          onChange={setChannelQuery}
+          placeholder="搜索频道名称或分类"
+          variant="editorial"
+          className="w-full sm:w-96"
+        />
+        {isFilteringChannels && (
+          <button
+            type="button"
+            onClick={() => setChannelQuery("")}
+            className="font-mono text-[11px] uppercase tracking-widest text-ink-mute hover:text-ink underline"
+          >
+            清空搜索
+          </button>
+        )}
+      </div>
 
       {/* Form (collapses to a newspaper-style boxed section) */}
       {showForm && (
@@ -269,22 +307,24 @@ export default function AdminChannelsPage() {
                     className="h-11 rounded-none border-ink/20 md:text-sm sm:h-8 focus-visible:border-ink"
                   />
                 </div>
-                <div className="grid grid-cols-8 gap-1 sm:grid-cols-12">
-                  {CHANNEL_ICON_OPTIONS.map((icon) => (
-                    <button
-                      key={icon}
-                      type="button"
-                      onClick={() => setFormData({ ...formData, icon })}
-                      aria-label={`选择图标 ${icon}`}
-                      className={`flex h-9 items-center justify-center border text-lg transition-colors hover:border-ink hover:bg-paper-tint ${
-                        formData.icon === icon
-                          ? "border-ink bg-ink text-paper"
-                          : "border-ink/15 bg-paper text-ink"
-                      }`}
-                    >
-                      {icon}
-                    </button>
-                  ))}
+                <div className="h-48 overflow-y-auto border border-ink/10 bg-paper-tint p-1 pr-0">
+                  <div className="grid grid-cols-8 gap-1 pr-1 sm:grid-cols-12">
+                    {CHANNEL_ICON_OPTIONS.map((icon) => (
+                      <button
+                        key={icon}
+                        type="button"
+                        onClick={() => setFormData({ ...formData, icon })}
+                        aria-label={`选择图标 ${icon}`}
+                        className={`flex h-9 items-center justify-center border text-lg transition-colors hover:border-ink hover:bg-paper-tint ${
+                          formData.icon === icon
+                            ? "border-ink bg-ink text-paper"
+                            : "border-ink/15 bg-paper text-ink"
+                        }`}
+                      >
+                        {icon}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -399,6 +439,32 @@ export default function AdminChannelsPage() {
                   </span>
                   <span className="mt-1 block text-sm text-sky-900">
                     勾选后进入智库频道，普通上架自动关闭
+                  </span>
+                </span>
+              </label>
+              <label
+                className={`flex items-start gap-3 border border-ink/15 bg-paper-tint px-4 py-3 ${
+                  formData.isResearch ? "cursor-not-allowed opacity-55" : "cursor-pointer"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={formData.isNews}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      isNews: e.target.checked,
+                      isResearch: e.target.checked ? false : formData.isResearch,
+                    })
+                  }
+                  className="mt-1 h-4 w-4 accent-ink"
+                />
+                <span>
+                  <span className="block font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                    新闻频道 · News
+                  </span>
+                  <span className="mt-1 block text-sm text-ink-soft">
+                    7×24 快讯独立入口展示，不进入直播间与 KOL 统计口径
                   </span>
                 </span>
               </label>
@@ -551,8 +617,22 @@ export default function AdminChannelsPage() {
             <p className="font-display italic text-3xl text-ink-mute mb-2">No Channels</p>
             <p className="font-serif-cn text-sm text-ink-mute">点击「Add Channel」开始创建</p>
           </div>
+        ) : visibleChannels.length === 0 ? (
+          <div className="border-b border-ink/15 py-16 text-center">
+            <p className="font-display italic text-3xl text-ink-mute mb-2">No Match</p>
+            <p className="font-serif-cn text-sm text-ink-mute">
+              没有找到包含「{channelQuery.trim()}」的频道
+            </p>
+            <button
+              type="button"
+              onClick={() => setChannelQuery("")}
+              className="mt-3 font-mono text-[11px] uppercase tracking-widest text-ink underline"
+            >
+              清空搜索
+            </button>
+          </div>
         ) : (
-          channels.map((channel, idx) => {
+          visibleChannels.map((channel, idx) => {
             const num = String(idx + 1).padStart(2, "0");
             const chatIds = parseChatIds(channel.feishuChatIds);
             return (

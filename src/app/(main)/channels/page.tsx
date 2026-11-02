@@ -9,8 +9,10 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Check, ArrowRight, Sparkles, Activity, Flame, BadgePercent } from "lucide-react";
+import { Check, ArrowRight, Sparkles, Activity, Flame, BadgePercent, Search } from "lucide-react";
 import { trackAction } from "@/lib/track";
+import { ChannelNameSearch } from "@/components/channel-name-search";
+import { createChannelNameMatcher } from "@/lib/channel-name-filter";
 
 interface Channel {
   id: string;
@@ -209,6 +211,22 @@ export default function ChannelsPage() {
     return channels.find((c) => isSubscribed(c.id)) || channels[0];
   }, [channels, subscriptions]);
 
+  // 频道名搜索：纯客户端过滤（频道列表已在内存中），输入即出结果。
+  const [channelQuery, setChannelQuery] = useState("");
+  const matchChannelName = useMemo(
+    () => createChannelNameMatcher(channelQuery),
+    [channelQuery],
+  );
+  const restChannels = useMemo(
+    () => channels.filter((c) => c.id !== featured?.id),
+    [channels, featured?.id],
+  );
+  const visibleChannels = useMemo(
+    () => restChannels.filter((c) => matchChannelName(c.name, c.investmentStyle)),
+    [restChannels, matchChannelName],
+  );
+  const isFilteringChannels = channelQuery.trim().length > 0;
+
   // Hero carousel: cross-fades through 3 value-prop slides. Pauses on
   // hover/focus so the user can read. Respects prefers-reduced-motion
   // (no auto-advance in that case; user can still click the dots).
@@ -350,13 +368,24 @@ export default function ChannelsPage() {
       {/* ============ REST ============ */}
       {channels.length > 1 && (
         <div className="mt-6">
-          <p className="text-xs uppercase tracking-widest text-muted-foreground mb-3 px-1">
-            更多策略信源
-          </p>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-1">
+            <p className="text-xs uppercase tracking-widest text-muted-foreground">
+              更多策略信源
+              {isFilteringChannels && (
+                <span className="ml-2 normal-case tracking-normal tabular-nums">
+                  {visibleChannels.length}/{restChannels.length}
+                </span>
+              )}
+            </p>
+            <ChannelNameSearch
+              value={channelQuery}
+              onChange={setChannelQuery}
+              placeholder="搜索频道"
+              className="w-full sm:w-64"
+            />
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {channels
-              .filter((c) => c.id !== featured?.id)
-              .map((channel) => {
+            {visibleChannels.map((channel) => {
                 const subscribed = isSubscribed(channel.id);
                 const membershipLabel = getMembershipLabel(channel.id);
                 const loadingThis = subscribing === channel.id;
@@ -437,6 +466,21 @@ export default function ChannelsPage() {
                 );
               })}
           </div>
+          {visibleChannels.length === 0 && (
+            <div className="rounded-2xl border border-border bg-muted/30 px-6 py-12 text-center">
+              <Search className="mx-auto mb-3 h-6 w-6 text-muted-foreground" />
+              <p className="text-sm text-foreground">
+                没有找到包含「{channelQuery.trim()}」的频道
+              </p>
+              <button
+                type="button"
+                onClick={() => setChannelQuery("")}
+                className="mt-2 text-sm text-primary hover:underline"
+              >
+                清空搜索
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

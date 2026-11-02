@@ -20,6 +20,7 @@ import { prisma } from "@/lib/db";
 import { hydrateLinks } from "@/lib/brief-link-hydration";
 import { isNoiseMessage } from "@/lib/brief-noise";
 import { beijingNow, computeBriefWindow, toBeijingWallClock } from "@/lib/brief-window";
+import { excludeNewsWhere } from "@/lib/channel-category";
 import type {
   BriefData,
   BriefLink,
@@ -172,7 +173,7 @@ export async function gatherBriefData(
 
   // 解析全量激活频道,得到"应排除的 id 集合"和"保留的 id 集合"
   const allActive = await prisma.channel.findMany({
-    where: { isActive: true, isListed: true },
+    where: { isActive: true, isListed: true, ...excludeNewsWhere },
     select: { id: true, name: true },
   });
   const excludedNames = new Set<string>(EXCLUDED_BRIEF_CHANNELS);

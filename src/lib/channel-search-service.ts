@@ -142,7 +142,7 @@ export async function searchChannelMessages(
         ON c.id = m."channelId"
        AND c."isActive" = true
        AND c."isListed" = true
-       AND c.category IS DISTINCT FROM 'research'
+       AND c.category IS NULL
       LEFT JOIN "MessageImage" mi
         ON mi."messageId" = m.id
        AND mi."ocrStatus" = 'success'

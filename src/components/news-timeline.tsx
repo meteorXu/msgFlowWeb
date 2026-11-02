@@ -1,0 +1,193 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, Radio, RefreshCw } from "lucide-react";
+import type { NewsFeedResult, NewsItem } from "@/lib/news-feed";
+import { cn } from "@/lib/utils";
+
+/**
+ * 7×24 快讯流。新闻感优先:细时间轴 + 大标题 + 弱化元信息,
+ * 配色沿用站内 slate/sky。
+ */
+export function NewsTimeline() {
+  const [items, setItems] = useState<NewsItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const cursorRef = useRef<string | null>(null);
+
+  const load = useCallback(async (before: string | null, append: boolean) => {
+    const qs = new URLSearchParams({ limit: "30" });
+    if (before) qs.set("before", before);
+    const res = await fetch(`/api/news/feed?${qs.toString()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status === 401 ? "请先登录后查看" : "快讯加载失败");
+    const data = (await res.json()) as NewsFeedResult;
+    cursorRef.current = data.nextCursor;
+    setHasMore(data.hasMore);
+    setItems((prev) => (append ? [...prev, ...data.items] : data.items));
+    setUpdatedAt(new Date().toISOString());
+    return data;
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        await load(null, false);
+        if (cancelled) return;
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : "快讯加载失败");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    void run();
+    // 7×24:每 60 秒静默刷新一次
+    const timer = setInterval(() => {
+      void load(null, false).catch(() => undefined);
+    }, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [load]);
+
+  async function loadMore() {
+    if (!cursorRef.current || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      await load(cursorRef.current, true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "加载失败");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-3xl">
+      {/* 头部 */}
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900">
+            <span className="relative flex h-2.5 w-2.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
+            </span>
+            7×24 快讯
+          </h1>
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+            <Radio className="h-3 w-3" />
+            全天候财经快讯 · 独立于 KOL 观点流
+          </p>
+        </div>
+        <div className="flex items-center gap-2 text-xs text-slate-400">
+          {updatedAt && (
+            <span>
+              更新于{" "}
+              {new Date(updatedAt).toLocaleTimeString("zh-CN", {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+                hour12: false,
+              })}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => void load(null, false).catch(() => undefined)}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-slate-600 transition-colors hover:border-sky-300 hover:text-sky-700"
+          >
+            <RefreshCw className="h-3 w-3" />
+            刷新
+          </button>
+        </div>
+      </div>
+
+      {loading && (
+        <div className="flex items-center justify-center py-16 text-slate-400">
+          <Loader2 className="h-5 w-5 animate-spin" />
+          <span className="ml-2 text-sm">加载快讯…</span>
+        </div>
+      )}
+
+      {!loading && error && (
+        <div className="rounded-lg border border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-600">
+          {error}
+        </div>
+      )}
+
+      {!loading && !error && items.length === 0 && (
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500">
+          暂无快讯
+        </div>
+      )}
+
+      {/* 时间轴 */}
+      {items.length > 0 && (
+        <ol className="relative border-l border-slate-200 pl-5">
+          {items.map((item, idx) => (
+            <li key={item.id} className="relative pb-5 last:pb-0">
+              <span
+                className={cn(
+                  "absolute -left-[26px] top-1.5 h-2 w-2 rounded-full ring-4 ring-slate-50",
+                  idx === 0 ? "bg-rose-500" : "bg-slate-300",
+                )}
+              />
+              <time
+                className="font-mono text-[11px] tabular-nums text-slate-400"
+                dateTime={item.createdAt}
+              >
+                {new Date(item.createdAt).toLocaleTimeString("zh-CN", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: false,
+                })}
+              </time>
+              <div className="mt-1">
+                {item.title && (
+                  <h2 className="text-[15px] font-semibold leading-6 text-slate-900">
+                    {item.title}
+                  </h2>
+                )}
+                {item.body && (
+                  <p className="mt-1 font-serif-cn text-[13px] leading-6 text-slate-600">
+                    {item.body}
+                  </p>
+                )}
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                  {item.source && (
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
+                      {item.source}
+                    </span>
+                  )}
+                  <span className="rounded bg-sky-50 px-1.5 py-0.5 text-sky-700">
+                    {item.channelName}
+                  </span>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {hasMore && (
+        <div className="mt-5 flex justify-center">
+          <button
+            type="button"
+            onClick={() => void loadMore()}
+            disabled={loadingMore}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700 transition-colors hover:border-sky-300 hover:text-sky-700 disabled:opacity-50"
+          >
+            {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            加载更多
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

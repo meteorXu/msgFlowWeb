@@ -1,8 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronRight, Clock, MessageSquare, Rss, Star, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ChevronRight, Clock, MessageSquare, Rss, Search, Star, X } from "lucide-react";
 import { formatRelativeZhCn } from "@/lib/format-utils";
+import { ChannelNameSearch } from "@/components/channel-name-search";
+import { createChannelNameMatcher } from "@/lib/channel-name-filter";
 import type { ChannelBadgeInfo } from "@/lib/channel-feed-types";
 
 interface ChannelSidebarProps {
@@ -10,7 +13,6 @@ interface ChannelSidebarProps {
   badges: ChannelBadgeInfo[];
   selectedChannelId: string | null;
   pendingStars: Set<string>;
-  totalUnread: number;
   onClose: () => void;
   onSelect: (id: string) => void;
   onToggleStar: (id: string, starred: boolean, e: React.MouseEvent) => void;
@@ -21,13 +23,20 @@ export function ChannelSidebar({
   badges,
   selectedChannelId,
   pendingStars,
-  totalUnread,
   onClose,
   onSelect,
   onToggleStar,
 }: ChannelSidebarProps) {
-  const starred = badges.filter((b) => b.isStarred);
-  const others = badges.filter((b) => !b.isStarred);
+  const [query, setQuery] = useState("");
+  const matchName = useMemo(() => createChannelNameMatcher(query), [query]);
+  const visibleBadges = useMemo(
+    () => badges.filter((b) => matchName(b.channelName, b.investmentStyle)),
+    [badges, matchName],
+  );
+  const starred = visibleBadges.filter((b) => b.isStarred);
+  const others = visibleBadges.filter((b) => !b.isStarred);
+  const unreadCount = visibleBadges.filter((b) => b.hasUnread).length;
+  const isFiltering = query.trim().length > 0;
 
   return (
     <aside
@@ -53,27 +62,73 @@ export function ChannelSidebar({
         <div className="flex items-center gap-3 text-xs text-gray-500">
           <span>
             <span className="font-semibold text-gray-900 tabular-nums">
-              {badges.length}
+              {isFiltering ? `${visibleBadges.length}/${badges.length}` : badges.length}
             </span>{" "}
             个频道
           </span>
-          {totalUnread > 0 && (
+          {unreadCount > 0 && (
             <>
               <span className="w-1 h-1 rounded-full bg-gray-300" />
               <span className="inline-flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                 <span className="font-semibold text-red-600 tabular-nums">
-                  {totalUnread}
+                  {unreadCount}
                 </span>{" "}
                 条未读
               </span>
             </>
           )}
         </div>
+        <ChannelNameSearch
+          value={query}
+          onChange={setQuery}
+          placeholder="搜索频道"
+          className="mt-3"
+        />
       </div>
 
       <div className="flex-1 overflow-y-auto p-2">
-        {badges.length > 0 ? (
+        {badges.length === 0 ? (
+          <div className="text-center py-12 px-4">
+            <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+              <MessageSquare className="w-7 h-7 text-gray-400" />
+            </div>
+            <h3 className="text-sm font-medium text-gray-900 mb-1">
+              还没有订阅频道
+            </h3>
+            <p className="text-xs text-gray-500 mb-4">
+              订阅频道后即可查看最新消息
+            </p>
+            <Link
+              href="/channels"
+              onClick={onClose}
+              className="inline-flex items-center gap-1 text-sm text-sky-600 hover:text-sky-700 font-medium"
+            >
+              去订阅
+              <ChevronRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+        ) : visibleBadges.length === 0 ? (
+          <div className="text-center py-12 px-4">
+            <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+              <Search className="w-7 h-7 text-gray-400" />
+            </div>
+            <h3 className="text-sm font-medium text-gray-900 mb-1">
+              没有匹配的频道
+            </h3>
+            <p className="text-xs text-gray-500 mb-4">
+              没有找到包含「{query.trim()}」的频道
+            </p>
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="inline-flex items-center gap-1 text-sm text-sky-600 hover:text-sky-700 font-medium"
+            >
+              清空搜索
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
           <div className="space-y-3">
             {starred.length > 0 && (
               <SidebarGroup label="常用" count={starred.length} showCount>
@@ -110,26 +165,6 @@ export function ChannelSidebar({
                 </ul>
               </SidebarGroup>
             )}
-          </div>
-        ) : (
-          <div className="text-center py-12 px-4">
-            <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-              <MessageSquare className="w-7 h-7 text-gray-400" />
-            </div>
-            <h3 className="text-sm font-medium text-gray-900 mb-1">
-              还没有订阅频道
-            </h3>
-            <p className="text-xs text-gray-500 mb-4">
-              订阅频道后即可查看最新消息
-            </p>
-            <Link
-              href="/channels"
-              onClick={onClose}
-              className="inline-flex items-center gap-1 text-sm text-sky-600 hover:text-sky-700 font-medium"
-            >
-              去订阅
-              <ChevronRight className="w-3.5 h-3.5" />
-            </Link>
           </div>
         )}
       </div>

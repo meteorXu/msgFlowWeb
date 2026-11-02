@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { callLLM } from "@/lib/llm";
 import { cachedJson } from "@/lib/cache";
+import { excludeNewsWhere } from "@/lib/channel-category";
 
 const INVESTMENT_STYLE_PROMPT = `请根据以下投资策略频道的最近50条消息内容，提炼出该频道的核心投资风格。
 
@@ -86,6 +87,7 @@ export async function analyzeAllChannelsInvestmentStyle(): Promise<void> {
     where: {
       isActive: true,
       isListed: true,
+      ...excludeNewsWhere,
       investmentStyle: null, // 只分析尚未分析过的
     },
     select: { id: true, name: true },

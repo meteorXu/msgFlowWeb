@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import stockNamesData from "../../stock_names.json";
+import {  } from "@/lib/channel-category";
 
 export const WORD_CLOUD_LIMIT = 50;
 export const WORD_CLOUD_CACHE_TTL_MS = 60 * 1000;
@@ -180,6 +181,7 @@ export async function calculateWordCloud(scope: WordCloudScope): Promise<WordClo
         AND c."isActive" = true
         AND c."isListed" = true
         AND c."category" IS DISTINCT FROM 'research'
+        AND c."category" IS DISTINCT FROM 'news'
         AND c."name" NOT IN (${Prisma.join(EXCLUDED_CHANNEL_NAMES)})
     `;
 

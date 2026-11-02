@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
+import { excludeNewsRelation } from "@/lib/channel-category";
 
 /**
  * 取"今天各群盘面讨论材料" —— 盘后复盘 / 题材聚合 / 情绪温度 / 个性化早晚报共用。
@@ -30,7 +31,7 @@ export async function gatherTodayMaterial(
   const perMsgLen = opts.perMsgLen ?? 240;
   const start = opts.since ?? new Date(Date.now() - hours * 3600_000);
   const rows = await prisma.message.findMany({
-    where: { createdAt: { gte: start }, channel: { isActive: true, isListed: true } },
+    where: { createdAt: { gte: start }, channel: { isActive: true, isListed: true, ...excludeNewsRelation } },
     orderBy: { createdAt: "desc" },
     take: 400,
     select: {

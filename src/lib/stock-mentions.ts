@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { excludeNewsRelation } from "@/lib/channel-category";
 
 /**
  * 全频道个股提及检索 —— 个股 AI 诊断卡的数据源。
@@ -38,7 +39,7 @@ export async function searchStockMentions(query: string): Promise<StockMentionRe
   const rows = await prisma.message.findMany({
     where: {
       createdAt: { gte: start },
-      channel: { isActive: true, isListed: true },
+      channel: { isActive: true, isListed: true, ...excludeNewsRelation },
       OR: [
         { content: { contains: q, mode: "insensitive" } },
         { imagesList: { some: { ocrText: { contains: q, mode: "insensitive" } } } },

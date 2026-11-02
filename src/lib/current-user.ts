@@ -4,6 +4,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { excludeNewsRelation } from "@/lib/channel-category";
 
 export const getCurrentSession = cache(async () => auth());
 
@@ -35,6 +36,7 @@ export const getCurrentMainUser = cache(async () => {
           channel: {
             isActive: true,
             isListed: true,
+            ...excludeNewsRelation,
           },
         },
         select: {

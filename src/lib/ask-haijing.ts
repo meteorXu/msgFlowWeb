@@ -4,6 +4,7 @@ import { callLLM } from "@/lib/llm";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { gatherTodayMaterial } from "@/lib/today-material";
 import { buildAskMessages } from "@/lib/ask-haijing-prompt";
+import { excludeNewsRelation } from "@/lib/channel-category";
 
 /**
  * 问海鲸 —— 轻量 RAG 问答(关键词检索 + LLM 作答,不依赖向量库)。
@@ -72,7 +73,7 @@ async function retrieve(question: string): Promise<string> {
     const rows = await prisma.message.findMany({
       where: {
         createdAt: { gte: start },
-        channel: { isActive: true, isListed: true },
+        channel: { isActive: true, isListed: true, ...excludeNewsRelation },
         OR: keywords.flatMap((k) => [
           { content: { contains: k, mode: "insensitive" as const } },
           { imagesList: { some: { ocrText: { contains: k, mode: "insensitive" as const } } } },

@@ -534,7 +534,6 @@ export default function ZhijianPage() {
         badges={sortedBadges}
         selectedChannelId={selectedChannelId}
         pendingStars={pendingStars}
-        totalUnread={totalUnread}
         onClose={() => setSidebarOpen(false)}
         onSelect={handleSelectChannel}
         onToggleStar={handleToggleStar}

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Check, ChevronDown, Gift, Loader2, LogOut, Palette, ReceiptText, ShieldCheck, X, Zap } from "lucide-react";
+import { Check, ChevronDown, Gift, LayoutDashboard, Loader2, LogOut, Palette, ReceiptText, ShieldCheck, X, Zap } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { AnimeAvatar } from "@/components/anime-avatar";
 import { getUserAvatarSrc, getUserAvatarThumbSrc, USER_AVATAR_ASSETS } from "@/lib/avatar-assets";
@@ -91,6 +91,14 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
               >
                 首页
               </NavLink>
+              {/* 7×24:纯新闻推送流,独立于 KOL 直播间 */}
+              <NavLink
+                href="/news"
+                current={pathname?.startsWith("/news") ?? false}
+                className={navBtn}
+              >
+                7×24
+              </NavLink>
               <NavLink
                 href="/zhibojian"
                 current={pathname?.startsWith("/zhibojian") ?? false}
@@ -103,7 +111,7 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
               </NavLink>
               */}<NavLink
                 href="/ai"
-                current={["/ai", "/stock", "/recap", "/themes", "/sentiment", "/digest", "/ask"].some(
+                current={["/ai", "/stock", "/themes", "/sentiment", "/digest", "/ask"].some(
                   (p) => pathname?.startsWith(p) ?? false,
                 )}
                 className={navBtn}
@@ -127,6 +135,14 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
                   智库
                 </NavLink>
               )}
+              {/* 盘后复盘:与「智库」同级的顶层入口,数据来自公开行情口径,登录即可查看 */}
+              <NavLink
+                href="/recap"
+                current={pathname?.startsWith("/recap") ?? false}
+                className={navBtn}
+              >
+                盘后复盘
+              </NavLink>
             </div>
 
             {/* My Dropdown:固定在右侧、移出滚动条,菜单不会被裁切 */}
@@ -206,6 +222,15 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
 
                     {/* Menu items */}
                     <div className="py-1">
+                      <Link
+                        href="/workspace"
+                        role="menuitem"
+                        className="flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-sky-50 hover:text-sky-700 transition-colors"
+                        onClick={() => setOpen(false)}
+                      >
+                        <LayoutDashboard className="w-4 h-4 text-gray-400" />
+                        我的工作台
+                      </Link>
                       <Link
                         href="/invite"
                         role="menuitem"

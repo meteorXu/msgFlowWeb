@@ -9,6 +9,7 @@ import DashboardWidgets from "./widgets";
 import RecentMessages from "./recent-messages";
 import HeroBanner from "./hero-banner";
 import { FeatureCards } from "./feature-cards";
+import { excludeNewsWhere } from "@/lib/channel-category";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export default async function DashboardPage() {
   const avatarSeed = user.id;
   const avatarGenderSeed = user.name || user.email || user.id;
   const activeChannelCount = user.subscriptions.length === 0
-    ? await prisma.channel.count({ where: { isActive: true, isListed: true } })
+    ? await prisma.channel.count({ where: { isActive: true, isListed: true, ...excludeNewsWhere } })
     : 0;
 
   return (
