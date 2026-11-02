@@ -78,7 +78,7 @@ test("buildPushedStockTemperatureSnapshot normalizes optional crawler fields onc
     previousLimitUp: null,
     limitUpStocks: [{ code: "000001" }],
     buckets: { gt0: 10 },
-    snapshotDate: "2026-06-19",
+    snapshotDate: "2026-06-20",
     updatedAt: "2026-06-19T18:00:00.000Z",
   });
 });
