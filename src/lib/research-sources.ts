@@ -73,10 +73,6 @@ type ResearchTimelineMessageRecord = {
   }[];
 };
 
-type ResearchRecentLinkRecord = {
-  url: string;
-};
-
 function formatDateKey(date: Date): string {
   return date.toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" });
 }
@@ -88,11 +84,6 @@ function formatDateLabel(date: Date): string {
     day: "2-digit",
     weekday: "short",
   });
-}
-
-function isAudioUrl(url: string): boolean {
-  const normalized = url.toLowerCase();
-  return AUDIO_EXTENSIONS.some((ext) => normalized.includes(ext));
 }
 
 function cleanTimelineLinkUrl(rawUrl: string): string {
@@ -112,9 +103,10 @@ export function buildResearchSourceOverviewData(params: {
   channels: ResearchChannelRecord[];
   recentChannelStats: ResearchRecentChannelStat[];
   timelineMessages: ResearchTimelineMessageRecord[];
-  recentLinks: ResearchRecentLinkRecord[];
+  linkCount: number;
+  audioLinkCount: number;
 }): ResearchSourceOverview {
-  const { channels, recentChannelStats, timelineMessages, recentLinks } = params;
+  const { channels, recentChannelStats, timelineMessages, linkCount, audioLinkCount } = params;
   const channelMap = new Map(channels.map((channel) => [channel.id, channel]));
   const recentCountByChannel = new Map(
     recentChannelStats.map((entry) => [entry.channelId, entry._count._all]),
@@ -173,8 +165,8 @@ export function buildResearchSourceOverviewData(params: {
     timeline: Array.from(grouped.values()).sort((a, b) => (a.dateKey < b.dateKey ? 1 : -1)),
     stats: {
       messageCount: recentChannelStats.reduce((sum, entry) => sum + entry._count._all, 0),
-      linkCount: recentLinks.length,
-      audioLinkCount: recentLinks.filter((link) => isAudioUrl(link.url)).length,
+      linkCount,
+      audioLinkCount,
       latestUpdateAt,
     },
   };
@@ -202,17 +194,25 @@ export async function listResearchSourceOverview(): Promise<ResearchSourceOvervi
       })
     : [];
 
-  const recentLinks = channelIds.length
-    ? await prisma.messageLink.findMany({
-        where: {
-          message: {
-            channelId: { in: channelIds },
-            createdAt: { gte: start },
+  const linkWhere = {
+    message: {
+      channelId: { in: channelIds },
+      createdAt: { gte: start },
+    },
+  };
+  const [linkCount, audioLinkCount] = channelIds.length
+    ? await Promise.all([
+        prisma.messageLink.count({ where: linkWhere }),
+        prisma.messageLink.count({
+          where: {
+            ...linkWhere,
+            OR: AUDIO_EXTENSIONS.map((ext) => ({
+              url: { contains: ext, mode: "insensitive" as const },
+            })),
           },
-        },
-        select: { url: true },
-      })
-    : [];
+        }),
+      ])
+    : [0, 0];
 
   const timelineMessages = channelIds.length
     ? await prisma.message.findMany({
@@ -242,7 +242,7 @@ export async function listResearchSourceOverview(): Promise<ResearchSourceOvervi
   logInfo("research_sources", "timeline_query", {
     channelCount: channels.length,
     recentMessageCount: recentChannelStats.reduce((sum, entry) => sum + entry._count._all, 0),
-    recentLinkCount: recentLinks.length,
+    recentLinkCount: linkCount,
     timelineMessageCount: timelineMessages.length,
     timelineMessagesWithLinks: timelineMessages.filter((message) => message.links.length > 0).length,
   });
@@ -251,7 +251,8 @@ export async function listResearchSourceOverview(): Promise<ResearchSourceOvervi
     channels,
     recentChannelStats,
     timelineMessages,
-    recentLinks,
+    linkCount,
+    audioLinkCount,
   });
 }
 

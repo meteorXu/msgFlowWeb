@@ -16,10 +16,8 @@ test("buildResearchSourceOverviewData keeps all research channels and full per-c
       { channelId: "c3", _count: { _all: 16 }, _max: { createdAt: new Date("2026-07-15T21:34:34.000Z") } },
       { channelId: "c4", _count: { _all: 6 }, _max: { createdAt: new Date("2026-07-15T18:42:42.000Z") } },
     ],
-    recentLinks: [
-      { url: "https://example.com/a.pdf" },
-      { url: "https://example.com/audio.m4a?sign=1" },
-    ],
+    linkCount: 2,
+    audioLinkCount: 1,
     timelineMessages: [
       {
         id: "m1",
