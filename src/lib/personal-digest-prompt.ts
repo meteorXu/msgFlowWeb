@@ -1,4 +1,5 @@
 import type { LLMMessage } from "@/lib/llm-types";
+import { asText, normalizeAttitude, parseJsonObject, validateEvidence } from "@/lib/channel-view-core";
 
 export const DIGEST_ATTITUDES = ["乐观", "谨慎", "中性", "看空"] as const;
 export type DigestAttitude = (typeof DIGEST_ATTITUDES)[number];
@@ -46,23 +47,6 @@ export function buildChannelDigestMessages(
   ];
 }
 
-function parseJsonObject(raw: string): Record<string, unknown> | null {
-  const text = raw
-    .replace(/^\s*```(?:json)?\s*/i, "")
-    .replace(/\s*```\s*$/, "");
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  try {
-    const value: unknown = JSON.parse(text.slice(start, end + 1));
-    return value && typeof value === "object" && !Array.isArray(value)
-      ? value as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 export function parseChannelDigestOutput(
   raw: string,
   sources: DigestEvidenceSource[],
@@ -70,25 +54,13 @@ export function parseChannelDigestOutput(
   const object = parseJsonObject(raw);
   if (!object) return null;
 
-  const coreView = String(object.coreView ?? "").replace(/\s+/g, " ").trim();
+  // asText 而不是 String(...)：模型偶尔把 coreView 返回成对象，
+  // String(obj) 会得到 "[object Object]" 且非空，绕过下面的空值守卫。
+  const coreView = asText(object.coreView);
   if (!coreView) return null;
 
-  const candidateAttitude = String(object.attitude ?? "").trim();
-  const attitude = DIGEST_ATTITUDES.includes(candidateAttitude as DigestAttitude)
-    ? candidateAttitude as DigestAttitude
-    : "中性";
-  const sourceById = new Map(sources.map((source) => [source.messageId, source]));
-  const evidence = Array.isArray(object.evidence)
-    ? object.evidence.flatMap((item) => {
-        if (!item || typeof item !== "object") return [];
-        const candidate = item as Record<string, unknown>;
-        const messageId = String(candidate.messageId ?? "").trim();
-        const quote = String(candidate.quote ?? "").trim();
-        const source = sourceById.get(messageId);
-        if (!source || !quote || quote.length > 220 || !source.content.includes(quote)) return [];
-        return [{ messageId, createdAt: source.createdAt, quote }];
-      }).slice(0, 3)
-    : [];
+  const attitude = normalizeAttitude(object.attitude, DIGEST_ATTITUDES);
+  const evidence = validateEvidence(object.evidence, sources);
 
   return { coreView, attitude, evidence };
 }

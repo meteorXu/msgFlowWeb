@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { getChannelDigest, isSubscribedToChannel, parseDigestWindowScope } from "@/lib/personal-digest";
+import {
+  getChannelDigest,
+  isKolDigestChannel,
+  isSubscribedToChannel,
+  parseDigestWindowScope,
+} from "@/lib/personal-digest";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +21,12 @@ export async function GET(
   const { channelId } = await params;
   const allowed = await isSubscribedToChannel(session.user.id, channelId);
   if (!allowed) {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  }
+
+  // 分类口径校验：智库 / 7×24 频道不出现在 KOL 摘要里。
+  const isKolChannel = await isKolDigestChannel(channelId);
+  if (!isKolChannel) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 

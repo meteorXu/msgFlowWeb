@@ -36,14 +36,14 @@ export type StockTemperatureSnapshot = {
   sealRate: number | null;
   failRate: number | null;
   previousLimitUp: StockTemperatureStats["previousLimitUp"] | null;
-  limitUpStocks: any[];
-  buckets: Record<string, any>;
+  limitUpStocks: unknown[];
+  buckets: Record<string, unknown>;
   snapshotDate: string;
   updatedAt: string;
 };
 
 export type StockTemperatureLoadResult =
-  | { kind: "cached"; stored: Record<string, any>; sMaxage: number; staleWhileRevalidate: number }
+  | { kind: "cached"; stored: Record<string, unknown>; sMaxage: number; staleWhileRevalidate: number }
   | { kind: "pending" };
 
 let lastFetchAttempt = 0;
@@ -66,35 +66,50 @@ export function buildStockTemperatureSnapshot(
   };
 }
 
+/** 数值字段兜底：非数字/NaN 一律归 0，避免把 undefined 写进统计。 */
+function numField(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 export function buildPushedStockTemperatureSnapshot(
-  data: Record<string, any>,
+  data: Record<string, unknown>,
   now: Date = new Date(),
 ): StockTemperatureSnapshot | null {
   if (typeof data.temperature !== "number") return null;
 
+  const previousLimitUp =
+    data.previousLimitUp && typeof data.previousLimitUp === "object" && !Array.isArray(data.previousLimitUp)
+      ? (data.previousLimitUp as StockTemperatureStats["previousLimitUp"])
+      : null;
+
   return {
-    upCount: data.upCount || 0,
-    downCount: data.downCount || 0,
-    flatCount: data.flatCount || 0,
+    upCount: numField(data.upCount),
+    downCount: numField(data.downCount),
+    flatCount: numField(data.flatCount),
     temperature: data.temperature,
-    changePercent: data.changePercent || 0,
-    source: data.source || "manual",
-    limitUp: data.limitUp || 0,
-    limitUpNonST: data.limitUpNonST || 0,
-    limitDown: data.limitDown || 0,
-    limitDownNonST: data.limitDownNonST || 0,
+    changePercent: numField(data.changePercent),
+    source: typeof data.source === "string" && data.source ? data.source : "manual",
+    limitUp: numField(data.limitUp),
+    limitUpNonST: numField(data.limitUpNonST),
+    limitDown: numField(data.limitDown),
+    limitDownNonST: numField(data.limitDownNonST),
     marketMedian: typeof data.marketMedian === "number" ? data.marketMedian : null,
     averageChangePercent: typeof data.averageChangePercent === "number" ? data.averageChangePercent : null,
-    strongUpCount: data.strongUpCount || 0,
-    strongDownCount: data.strongDownCount || 0,
+    strongUpCount: numField(data.strongUpCount),
+    strongDownCount: numField(data.strongDownCount),
     shortTermScore: typeof data.shortTermScore === "number" ? data.shortTermScore : null,
-    touchedLimitUp: data.touchedLimitUp || 0,
-    failedLimitUp: data.failedLimitUp || 0,
+    touchedLimitUp: numField(data.touchedLimitUp),
+    failedLimitUp: numField(data.failedLimitUp),
     sealRate: typeof data.sealRate === "number" ? data.sealRate : null,
     failRate: typeof data.failRate === "number" ? data.failRate : null,
-    previousLimitUp: data.previousLimitUp || null,
-    limitUpStocks: Array.isArray(data.limitUpStocks) ? data.limitUpStocks : [],
-    buckets: data.buckets || {},
+    previousLimitUp,
+    limitUpStocks: Array.isArray(data.limitUpStocks)
+      ? (data.limitUpStocks as StockTemperatureStats["limitUpStocks"])
+      : [],
+    buckets:
+      data.buckets && typeof data.buckets === "object" && !Array.isArray(data.buckets)
+        ? (data.buckets as Record<string, unknown>)
+        : {},
     snapshotDate: beijingDateKey(now),
     updatedAt: now.toISOString(),
   };
@@ -158,7 +173,9 @@ export async function fetchAndStoreStockTemperatureFromSina(): Promise<boolean> 
     const previousStored = previous ? parseStored(previous.value) : null;
     const previousLimitUps: PreviousLimitUpStock[] =
       previousStored?.snapshotDate && previousStored.snapshotDate !== beijingDateKey()
-        ? previousStored.limitUpStocks ?? []
+        ? Array.isArray(previousStored.limitUpStocks)
+          ? (previousStored.limitUpStocks as PreviousLimitUpStock[])
+          : []
         : [];
     const stocks = await fetchSinaPages();
     if (stocks.length < SINA_MIN_STOCKS) {
@@ -184,7 +201,8 @@ export async function loadStockTemperature(): Promise<StockTemperatureLoadResult
 
   const now = Date.now();
   const stored = cached ? parseStored(cached.value) : null;
-  const storedUpdatedAt = stored?.updatedAt ? new Date(stored.updatedAt).getTime() : 0;
+  const storedUpdatedAt =
+    typeof stored?.updatedAt === "string" ? new Date(stored.updatedAt).getTime() : 0;
   const ageMs = storedUpdatedAt ? now - storedUpdatedAt : Infinity;
   const isStale = ageMs > STOCK_TEMPERATURE_STALE_THRESHOLD_MS;
   const legacySnapshot = isLegacySnapshot(stored);

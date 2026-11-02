@@ -11,6 +11,7 @@ import {
   type DigestEvidenceSource,
 } from "@/lib/personal-digest-prompt";
 import { PERSONAL_DIGEST_WINDOW_HOURS } from "@/lib/personal-digest-constants";
+import { excludeNewsRelation, regularChannelRelation } from "@/lib/channel-category";
 
 export const DIGEST_DISCLAIMER =
   "本简报仅聚合呈现你订阅频道的公开观点，不构成任何投资建议。市场有风险，决策需独立判断。";
@@ -177,7 +178,7 @@ export async function listDigestChannels(
     where: {
       channelId: { in: channelIds },
       createdAt: { gte: window.start },
-      channel: { isActive: true },
+      channel: { isActive: true, ...regularChannelRelation },
     },
     _count: { _all: true },
   });
@@ -374,6 +375,23 @@ async function buildChannelDigest(
     inputTokens: llm.inputTokens,
     found: true,
   };
+}
+
+/**
+ * 该频道是否属于「KOL 观点摘要」口径。
+ *
+ * 智库(research)与 7×24(news)是两类特殊频道：
+ * 它们的观点由各自的专属页面承载，不应混进 KOL 频道摘要。
+ * 列表口径用 regularChannelRelation，单条入口也必须用同一套判断 ——
+ * 否则用户知道 channelId 就能绕过列表直接拿到摘要。
+ */
+export async function isKolDigestChannel(channelId: string): Promise<boolean> {
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    select: { isActive: true, isListed: true, category: true },
+  });
+  if (!channel || !channel.isActive || !channel.isListed) return false;
+  return channel.category === null;
 }
 
 export async function getChannelDigest(

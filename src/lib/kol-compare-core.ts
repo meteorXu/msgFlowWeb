@@ -1,4 +1,11 @@
 import type { LLMMessage } from "@/lib/llm-types";
+import { regularChannelRelation } from "@/lib/channel-category";
+import {
+  asText,
+  normalizeAttitude as normalizeAttitudeValue,
+  parseJsonObject,
+  validateEvidence,
+} from "@/lib/channel-view-core";
 
 export const KOL_ATTITUDES = ["乐观", "谨慎", "中性", "看空"] as const;
 export type KolAttitude = (typeof KOL_ATTITUDES)[number];
@@ -43,7 +50,7 @@ export function kolComparableMessageWhere(since: Date, channelIds?: string | str
     channel: {
       isActive: true,
       isListed: true,
-      OR: [{ category: null }, { category: { not: "research" } }],
+      ...regularChannelRelation,
     },
   };
 }
@@ -157,28 +164,8 @@ export function buildKolComparisonMessages(
   ];
 }
 
-function parseJsonObject(raw: string): Record<string, unknown> | null {
-  const text = raw
-    .replace(/^\s*[\u0060]{3}(?:json)?\s*/i, "")
-    .replace(/\s*[\u0060]{3}\s*$/, "");
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  try {
-    const value: unknown = JSON.parse(text.slice(start, end + 1));
-    return value && typeof value === "object" && !Array.isArray(value)
-      ? value as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 function normalizeAttitude(value: unknown): KolAttitude {
-  const attitude = String(value ?? "").trim();
-  return KOL_ATTITUDES.includes(attitude as KolAttitude)
-    ? attitude as KolAttitude
-    : "中性";
+  return normalizeAttitudeValue(value, KOL_ATTITUDES);
 }
 
 export function parseKolChannelOutput(
@@ -188,21 +175,12 @@ export function parseKolChannelOutput(
   const object = parseJsonObject(raw);
   if (!object) return null;
 
-  const coreView = String(object.coreView ?? "").replace(/\s+/g, " ").trim();
+  // asText 而不是 String(...)：模型偶尔把 coreView 返回成对象，
+  // String(obj) 会得到 "[object Object]" 且非空，绕过下面的空值守卫。
+  const coreView = asText(object.coreView);
   if (!coreView) return null;
 
-  const sourceById = new Map(sources.map((source) => [source.messageId, source]));
-  const evidence = Array.isArray(object.evidence)
-    ? object.evidence.flatMap((item) => {
-        if (!item || typeof item !== "object") return [];
-        const candidate = item as Record<string, unknown>;
-        const messageId = String(candidate.messageId ?? "").trim();
-        const quote = String(candidate.quote ?? "").trim();
-        const source = sourceById.get(messageId);
-        if (!source || !quote || quote.length > 220 || !source.content.includes(quote)) return [];
-        return [{ messageId, createdAt: source.createdAt, quote }];
-      }).slice(0, 3)
-    : [];
+  const evidence = validateEvidence(object.evidence, sources);
 
   return { coreView, attitude: normalizeAttitude(object.attitude), evidence };
 }
@@ -210,11 +188,11 @@ export function parseKolChannelOutput(
 export function parseKolComparisonOutput(raw: string): KolComparisonAnalysis | null {
   const object = parseJsonObject(raw);
   if (!object) return null;
-  const summary = String(object.summary ?? "").replace(/\s+/g, " ").trim();
+  const summary = asText(object.summary);
   if (!summary) return null;
   const toStrings = (value: unknown, max: number) =>
     Array.isArray(value)
-      ? value.map((item) => String(item ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, max)
+      ? value.map((item) => asText(item)).filter(Boolean).slice(0, max)
       : [];
   return {
     summary,

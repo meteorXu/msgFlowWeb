@@ -6,7 +6,11 @@ interface AdminTokenPayload {
 }
 
 function getSecret(): string {
-  const secret = process.env.ADMIN_AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+  const dedicated = process.env.ADMIN_AUTH_SECRET?.trim();
+  const fallback = process.env.NEXTAUTH_SECRET?.trim();
+  // 专用密钥优先。未配置专用密钥时，从 NEXTAUTH_SECRET 派生一把「域分离」的
+  // admin 签名密钥（加前缀），避免同一把密钥既能签用户 session 又能签 admin token。
+  const secret = dedicated || (fallback ? `admin:${fallback}` : "");
   if (!secret || secret.length < 32) {
     throw new Error("ADMIN_AUTH_SECRET or NEXTAUTH_SECRET must be at least 32 characters");
   }

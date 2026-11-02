@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  boundedOcrFailureEventScanLimit,
   buildOcrFailureEventHash,
   isTerminalOcrFailureEventStatus,
   splitFailedImageKey,
 } from "@/lib/admin-ocr-reprocess";
+
+test("OCR failure scans remain bounded while overfetching enough events to group images", () => {
+  assert.equal(boundedOcrFailureEventScanLimit(1), 100);
+  assert.equal(boundedOcrFailureEventScanLimit(200), 1_000);
+  assert.equal(boundedOcrFailureEventScanLimit(500), 1_000);
+});
 
 test("splitFailedImageKey keeps parent image and segment suffix", () => {
   assert.deepEqual(

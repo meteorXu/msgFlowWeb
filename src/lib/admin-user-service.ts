@@ -1,5 +1,7 @@
 import { addOneYear, RESEARCH_VIP_ANNUAL_COST } from "@/lib/subscription-display";
+import { addMonths } from "date-fns";
 import { prisma } from "@/lib/db";
+import { excludeNewsWhere } from "@/lib/channel-category";
 
 export type AdminUserErrorCode =
   | "USER_NOT_FOUND"
@@ -80,7 +82,7 @@ export async function getAdminUserDetail(userId: string) {
     }),
     prisma.user.count({ where: { invitedBy: userId } }),
     prisma.channel.findMany({
-      where: { isListed: true },
+      where: { isListed: true, ...excludeNewsWhere },
       select: { id: true, name: true, icon: true },
       orderBy: { name: "asc" },
     }),
@@ -211,10 +213,21 @@ export async function updateAdminUser(input: AdminUserUpdateInput): Promise<{ su
 
     for (const toggle of channelToggles) {
       if (toggle.subscribed) {
+        // update 分支必须真正重新激活：已存在但 expiresAt 已过期的订阅，
+        // 若 update 留空则用户依然拿不到访问权（admin 界面却显示成功）。
         await tx.subscription.upsert({
           where: { userId_channelId: { userId: input.userId, channelId: toggle.channelId } },
-          update: {},
-          create: { userId: input.userId, channelId: toggle.channelId },
+          update: {
+            subscribedAt: new Date(),
+            expiresAt: addMonths(new Date(), 1),
+            lastReadAt: null,
+          },
+          create: {
+            userId: input.userId,
+            channelId: toggle.channelId,
+            subscribedAt: new Date(),
+            expiresAt: addMonths(new Date(), 1),
+          },
         });
       } else {
         await tx.subscription.deleteMany({

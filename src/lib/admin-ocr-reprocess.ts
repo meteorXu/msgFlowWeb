@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 const FAILURE_EVENT_STATUSES = new Set(["error", "failed"]);
 export const TERMINAL_FAILURE_EVENT_STATUSES = new Set(["error", "failed"]);
 const ACTIVE_REQUEST_STATUSES = new Set(["pending", "running"]);
+const MIN_EVENT_SCAN = 100;
+const MAX_EVENT_SCAN = 1_000;
 
 export interface OcrFailureSyncEventInput {
   ts?: string | null;
@@ -36,6 +38,10 @@ export interface AdminOcrFailureFilters {
   requestStatus?: string;
   onlyActionable?: boolean;
   limit?: number;
+}
+
+export function boundedOcrFailureEventScanLimit(limit: number): number {
+  return Math.min(Math.max(limit * 5, MIN_EVENT_SCAN), MAX_EVENT_SCAN);
 }
 
 function cleanText(value: unknown, max = 500): string | null {
@@ -308,12 +314,14 @@ export async function listAdminOcrFailures(filters: AdminOcrFailureFilters) {
     ],
   };
 
-  const events = await prisma.ocrFailureEvent.findMany({
+  const eventScanLimit = boundedOcrFailureEventScanLimit(limit);
+  const fetchedEvents = await prisma.ocrFailureEvent.findMany({
     where,
     orderBy: [
       { messageCreatedAt: "desc" },
       { occurredAt: "desc" },
     ],
+    take: eventScanLimit + 1,
     include: {
       requests: {
         orderBy: { createdAt: "desc" },
@@ -321,6 +329,8 @@ export async function listAdminOcrFailures(filters: AdminOcrFailureFilters) {
       },
     },
   });
+  const hasMore = fetchedEvents.length > eventScanLimit;
+  const events = fetchedEvents.slice(0, eventScanLimit);
 
   // 按 rootImageKey 分组聚合
   const groupedByImage = new Map<string, typeof events>();
@@ -425,6 +435,7 @@ export async function listAdminOcrFailures(filters: AdminOcrFailureFilters) {
     items: filtered,
     total: filtered.length,
     availableErrorTypes,
+    hasMore,
   };
 }
 

@@ -49,6 +49,8 @@ export async function loadDashboardRecentMessages(userId: string, limit: number)
           AND (s."expiresAt" IS NULL OR s."expiresAt" > NOW())
           AND c."isActive" = true
           AND c."isListed" = true
+          -- 与 zhibojian 侧栏同一口径：排除智库(research)与 7×24(news)
+          AND c.category IS NULL
       ),
       candidates AS (
         SELECT

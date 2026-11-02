@@ -17,14 +17,21 @@ const source: KolEvidenceSource = {
   content: "指数回到关键支撑位，若成交量放大则关注证券板块。",
 };
 
-test("eligible KOL channels are public, active, non-research channels with messages in-window", () => {
+test("eligible KOL channels are public, active, non-research and non-news channels with messages in-window", () => {
   const since = new Date("2026-10-27T10:00:00.000Z");
+  // 契约测试：KOL 口径 = 普通 KOL 频道（category 为 null），
+  // 排除智库(research)与 7×24 快讯(news)两类特殊频道。
+  // 形状写死而非引用 regularChannelRelation —— 这样口径一旦变动，
+  // 测试会失败并提醒同步更新，而不是跟着实现静默漂移。
   assert.deepEqual(kolComparableMessageWhere(since), {
     createdAt: { gte: since },
     channel: {
       isActive: true,
       isListed: true,
-      OR: [{ category: null }, { category: { not: "research" } }],
+      AND: [
+        { OR: [{ category: null }, { category: { not: "research" } }] },
+        { OR: [{ category: null }, { category: { not: "news" } }] },
+      ],
     },
   });
   assert.deepEqual(kolComparableMessageWhere(since, ["c1", "c2"]).channelId, {

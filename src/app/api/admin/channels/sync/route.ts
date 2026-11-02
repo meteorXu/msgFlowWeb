@@ -1,14 +1,24 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { parseChatIds } from "@/lib/admin-channel-form";
+import { requireAnyBearerSecret } from "@/lib/bearer-auth";
 
 /**
  * GET /api/admin/channels/sync
  *
  * Returns all active channels in the format expected by msgflowtrading's sync_config.json.
- * No auth required - this endpoint is called by the msgflowtrading worker on the server.
+ *
+ * 这个接口会返回全部频道的飞书 chat_id —— 属于敏感清单，必须鉴权。
+ * 采集 worker 侧通过 Authorization: Bearer 传入凭据（INGEST_SECRET，
+ * 与 /api/ingest 同一把；或在部署侧配置了 MSGFLOWTRADING_SYNC_TOKEN 时用那把）。
  */
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const authError = requireAnyBearerSecret(req, [
+    "MSGFLOWTRADING_SYNC_TOKEN",
+    "INGEST_SECRET",
+  ]);
+  if (authError) return authError;
+
   try {
     const channels = await prisma.channel.findMany({
       where: { isActive: true },

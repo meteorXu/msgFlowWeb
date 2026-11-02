@@ -9,7 +9,7 @@ export function beijingDateKey(now: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
-export function parseStored(value: string): Record<string, any> {
+export function parseStored(value: string): Record<string, unknown> {
   try {
     return JSON.parse(value);
   } catch {
@@ -17,7 +17,7 @@ export function parseStored(value: string): Record<string, any> {
   }
 }
 
-export function isLegacySnapshot(stored: Record<string, any> | null): boolean {
+export function isLegacySnapshot(stored: Record<string, unknown> | null): boolean {
   return Boolean(
     stored &&
     (
@@ -30,7 +30,11 @@ export function isLegacySnapshot(stored: Record<string, any> | null): boolean {
   );
 }
 
-export function cachedTemperatureResponse(stored: Record<string, any>, sMaxage: number, staleWhileRevalidate: number) {
+export function cachedTemperatureResponse(
+  stored: Record<string, unknown>,
+  sMaxage: number,
+  staleWhileRevalidate: number,
+) {
   return NextResponse.json(
     { ...stored, timestamp: stored.updatedAt, cached: true },
     {

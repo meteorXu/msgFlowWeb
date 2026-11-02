@@ -27,7 +27,7 @@ const FLUSH_INTERVAL_MS = 5_000;    // or after 5s, whichever comes first
 const FLUSH_URL = "/api/track";
 const RETRY_BACKOFF_MS = 15_000;    // after send failure
 
-let queue: QueuedEvent[] = [];
+const queue: QueuedEvent[] = [];
 let flushing = false;
 let nextFlushAt = 0;
 let retryAt = 0;
