@@ -1,30 +1,47 @@
+# ============================================================
+# msgFlowWeb 定时任务 —— Debian / 腾讯云
+#
+# 安装:
+#   install -m 644 -o root -g root deploy/debian/msgflow-cron /etc/cron.d/msgflow-cron
+#
+# 设计说明:
+#   1. 凭据不在本文件里,统一从 /app/msgflowweb.env 读取 —— 那就是 app 容器
+#      实际使用的 env 文件(canonical layout)。之前 cron 用的是
+#      /opt/msgflow/msgflowweb.env,那是旧路径下的另一份文件,secret 值与
+#      app 用的并不相同,属于路径漂移。
+#   2. 每条任务用 `/bin/bash -lc '...'`:
+#      - 单引号是关键。cron 会先对命令做变量替换,若写成双引号,
+#        ${CRON_SECRET} 会在 bash 启动前就被替换成空串。
+#      - 单引号内 cron 不做任何替换,整段原样交给 bash;bash 先 source
+#        env 文件,再展开 ${CRON_SECRET}。
+#      - cron 的默认 shell 不支持 source,必须显式走 bash -l。
+#   3. CRON_TZ 必须是这个变量名:TZ= 只影响命令执行环境,不影响 cron 的触发时刻。
+#      之前误用 TZ= 时,若宿主机不在 Asia/Shanghai,brief 会在北京时间下午才生成。
+# ============================================================
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-CRON_SECRET=replace-with-your-cron-secret
 
-# Use Asia/Shanghai business schedule even if the server is in Tokyo.
-# 必须是 CRON_TZ：TZ= 只影响命令执行的环境变量，不影响 cron 的触发时刻。
-# 之前用 TZ= 时，如果宿主机不在 Asia/Shanghai，brief 会在北京时间下午才生成。
 CRON_TZ=Asia/Shanghai
 
-# Media summaries: 07:40 Tue-Sat Shanghai time, same as old UTC 23:40 Sun-Thu.
-40 7 * * 2-6 root curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/media-summaries" >> /var/log/msgflow-cron.log 2>&1
+# Media summaries: 07:40 Tue-Sat Shanghai time.
+40 7 * * 2-6 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/media-summaries"' >> /var/log/msgflow-cron.log 2>&1
 
 # Premarket brief: 08:00, 08:30, 09:00, 09:30 Mon-Fri Shanghai time.
-0,30 8-9 * * 1-5 root curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/brief?force=1" >> /var/log/msgflow-cron.log 2>&1
+0,30 8-9 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/brief?force=1"' >> /var/log/msgflow-cron.log 2>&1
 
-# Research digest: every 6 hours, incremental update by default; fixed 24h window is handled by application code.
-0 */6 * * * root curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/research-digest" >> /var/log/msgflow-cron.log 2>&1
+# Research digest: every 6 hours; app uses latest 24h research-channel window.
+0 */6 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/research-digest"' >> /var/log/msgflow-cron.log 2>&1
 
 # Research hot-table archive: keep recent research messages fast, move older rows to MessageHistory.
-20 3 * * * root curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/archive-messages?retentionDays=7&batchSize=1000" >> /var/log/msgflow-cron.log 2>&1
+20 3 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/archive-messages?retentionDays=7&batchSize=1000"' >> /var/log/msgflow-cron.log 2>&1
 
-# Daily recap: 15:30 after close, Mon-Fri. Without this the /recap page and
-# the workspace both stay empty until a user opens them (lazy generation).
-50 15 * * 1-5 root curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap" >> /var/log/msgflow-cron.log 2>&1
+# Daily recap: 15:30 after close, Mon-Fri.
+# 没有这一条,/recap 页面与工作台的「今日情报总览」一直是空的,
+# 只有第一个打开页面的用户会触发懒生成。
+50 15 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap"' >> /var/log/msgflow-cron.log 2>&1
 
 # Word cloud: every 5 minutes.
-*/5 * * * * root curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud" >> /var/log/msgflow-cron.log 2>&1
+*/5 * * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud"' >> /var/log/msgflow-cron.log 2>&1
 
 # Docker build cache: safe to prune; affects only future build speed, not running containers/images/volumes.
 45 3 * * 0 root docker builder prune -af --filter "until=168h" >> /var/log/msgflow-docker-prune.log 2>&1
