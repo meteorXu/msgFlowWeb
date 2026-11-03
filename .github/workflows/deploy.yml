@@ -135,6 +135,15 @@ jobs:
             cd /app/msgFlowWeb/deploy/debian
             COMPOSE=(docker compose --env-file /app/msgflowweb.env -f /app/msgFlowWeb/deploy/debian/docker-compose.yml)
 
+            # 构建前先清构建缓存。
+            # 一次完整构建会新增十几 GB 缓存,而这台机器整盘只有 49G ——
+            # 缓存堆到 17G 时磁盘就写不下了,构建会以 "no space left on device"
+            # 失败(2026-11-04 早上那次部署就是这样中止的,标记停在上一版)。
+            # 0 active 的缓存没有任何构建在用,清掉是安全的。
+            echo ">>> 清理构建缓存(构建前)"
+            "${COMPOSE[@]}" builder prune -af 2>&1 | tail -2
+            df -h / | tail -1
+
             "${COMPOSE[@]}" build app
             # 先迁移：migrate deploy 应用待执行迁移，随后 status 必须显示已是最新。
             # 若生产库与 schema.prisma 漂移，status 会失败并中止部署（不会带着漂移上线）。
@@ -144,6 +153,10 @@ jobs:
             "${COMPOSE[@]}" up -d app
             sleep 15
             "${COMPOSE[@]}" ps app
+
+            # 构建后清一次,不给缓存留堆积空间
+            "${COMPOSE[@]}" builder prune -af 2>&1 | tail -2
+            df -h / | tail -1
             SRC_CHANGED=0
       - name: Verify Web
         uses: appleboy/ssh-action@v1.0.3
