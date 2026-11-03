@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
 
 export function beijingDateKey(now: Date = new Date()): string {
-  const utc = now.getTime() + now.getTimezoneOffset() * 60_000;
-  const beijing = new Date(utc + 8 * 3_600_000);
+  // 固定 +08:00 偏移，不依赖宿主机本地时区。
+  //
+  // 之前用 getTimezoneOffset() 换算：在 UTC 机器上正确，但在
+  // Asia/Shanghai 机器上会退化成 UTC 日期（慢 8 小时）——
+  // 而生产容器正是 TZ=Asia/Shanghai，于是"今天/昨天"的快照判定整体错位。
+  const beijing = new Date(now.getTime() + 8 * 3_600_000);
   const year = beijing.getUTCFullYear();
   const month = String(beijing.getUTCMonth() + 1).padStart(2, "0");
   const day = String(beijing.getUTCDate()).padStart(2, "0");
