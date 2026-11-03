@@ -5,8 +5,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getCurrentMainUser } from "@/lib/current-user";
 import { loadDashboardRecentMessages } from "@/lib/dashboard-recent";
 import { briefKeyForDate, readBriefFromCache } from "@/lib/brief";
-import { readLatestDailyRecap } from "@/lib/daily-recap";
-import { DailyRecapReportView } from "@/components/daily-recap-report";
 import { getHotThemes } from "@/lib/hot-themes";
 import { getMarketSentiment } from "@/lib/market-sentiment";
 import { readResearchDigestFromCache, researchDigestKeyForDate } from "@/lib/research-digest";
@@ -65,11 +63,6 @@ function stripMarkdown(input: string, maxLength: number): string {
   return `${collapsed.slice(0, Math.max(0, maxLength - 1)).trimEnd()}...`;
 }
 
-/** 北京日期 YYYY-MM-DD */
-function beijingTodayLabel(): string {
-  return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-}
-
 function formatBjTime(iso: string | null | undefined): string {
   if (!iso) return "-";
   const date = new Date(iso);
@@ -115,7 +108,7 @@ function toneForIndex(index: number): LensTone {
 
 export default async function WorkspacePage() {
   const { session, user } = await getCurrentMainUser();
-  const [sentiment, themes, brief, digest, recentMessages, stockTemperature, latestRecap] =
+  const [sentiment, themes, brief, digest, recentMessages, stockTemperature] =
     await Promise.all([
       getMarketSentiment(),
       getHotThemes(),
@@ -123,8 +116,6 @@ export default async function WorkspacePage() {
       readResearchDigestFromCache(researchDigestKeyForDate()),
       loadDashboardRecentMessages(user.id, 6),
       loadStockTemperature(),
-      // 工作台展示「最近一份」盘后复盘：收盘前当天通常还没生成，回退到上一份。
-      readLatestDailyRecap(),
     ]);
 
   const isVip = session.user.isVip === true;
@@ -213,53 +204,69 @@ export default async function WorkspacePage() {
 
   return (
     <div className="w-full space-y-10 pb-4">
-      {/* ============ 主体：盘后复盘报告 ============
-          版式与数据来源对齐「盘后复盘 · A股每日观察」：
-          三个核心结论 → 情绪判断 → 指数仪表盘 → 阶段对比 → 涨跌主线 →
-          多空线索 → 活跃与承压方向 → 情绪力度 → 主力净流入 → 成交额榜 →
-          涨停梯队 → 次日观察重点。
-          行情事实来自腾讯行情/东方财富（market-data.ts），叙事由 LLM 生成。 */}
-      {latestRecap ? (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <p className="text-[11px] font-medium uppercase tracking-[0.24em] text-ink-mute">
-                Daily Intelligence
-              </p>
-              <h2 className="mt-1 font-serif-cn text-2xl text-ink">今日情报总览</h2>
-              <p className="mt-1 text-xs text-ink-mute">
-                数据日期 {latestRecap.report.date || latestRecap.date}
-                {latestRecap.report.date !== beijingTodayLabel() ? "（最近一份已生成）" : ""}
-              </p>
+      <section className="relative overflow-hidden rounded-xl border border-slate-200 bg-[linear-gradient(135deg,#fdfbf6_0%,#ffffff_52%,#f5f9ff_100%)] px-6 py-7 shadow-sm sm:px-8 sm:py-8">
+        <div className="absolute inset-y-0 right-0 hidden w-[32%] bg-[radial-gradient(circle_at_top_right,rgba(14,165,233,0.12),transparent_62%)] lg:block" />
+        <div className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-end">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="h-7 border-slate-300 bg-white/80 px-3 text-[11px] font-medium uppercase tracking-[0.22em] text-slate-700">
+                Workspace
+              </Badge>
+              <Badge variant="outline" className="h-7 border-amber-200 bg-amber-50 px-3 text-[11px] text-amber-800">
+                今日市场
+              </Badge>
+              <Badge variant="outline" className="h-7 border-sky-200 bg-sky-50 px-3 text-[11px] text-sky-800">
+                今日视角
+              </Badge>
             </div>
-            <Link
-              href="/recap"
-              className="inline-flex items-center gap-1 text-sm font-medium text-ink transition-colors hover:text-sky-700"
-            >
-              查看完整复盘
-              <ArrowRight className="h-4 w-4" />
-            </Link>
+            <h1 className="mt-4 font-display text-3xl leading-tight text-ink sm:text-[2.4rem]">
+              今日工作台
+            </h1>
+            <p className="mt-3 max-w-2xl text-sm leading-7 text-slate-600 sm:text-[15px]">
+              把情绪、预期、龙头、梯队和研究观察压缩到同一张盘中桌面，方便快速浏览、跳转和复核。
+            </p>
+            <div className="mt-5 flex flex-wrap gap-3 text-sm text-slate-600">
+              <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white/80 px-3 py-1.5">
+                <Sparkles className="h-4 w-4 text-amber-500" />
+                情绪 {sentiment.mood}
+              </span>
+              <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white/80 px-3 py-1.5">
+                <TrendingUp className="h-4 w-4 text-sky-600" />
+                主线 {topTheme?.name ?? "待识别"}
+              </span>
+              <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white/80 px-3 py-1.5">
+                <Radio className="h-4 w-4 text-rose-500" />
+                频道 {user.subscriptions.length} 个
+              </span>
+            </div>
           </div>
-          <DailyRecapReportView data={latestRecap.report} />
-        </section>
-      ) : (
-        <section className="rounded-xl border border-ink/10 bg-paper px-6 py-14 text-center shadow-sm">
-          <p className="font-mono text-[11px] uppercase tracking-[0.3em] text-ink-mute">
-            Daily Intelligence
-          </p>
-          <h2 className="mt-2 font-serif-cn text-2xl text-ink">今日盘后复盘尚未生成</h2>
-          <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-ink-mute">
-            盘后复盘在交易日 15:30 之后生成。届时这里会展示完整的市场情报报告：三个核心结论、情绪判断、指数仪表盘、涨跌主线、涨停梯队与主力资金榜。
-          </p>
-          <Link
-            href="/recap"
-            className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-ink underline"
-          >
-            前往复盘页
-            <ArrowRight className="h-4 w-4" />
-          </Link>
-        </section>
-      )}
+
+          <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-white/90 p-4 shadow-sm">
+            <div>
+              <div className="text-[11px] uppercase tracking-[0.18em] text-slate-500">市场温度</div>
+              <div className="mt-1 font-display text-3xl text-ink">
+                {typeof stockSnapshot?.temperature === "number" ? `${stockSnapshot.temperature.toFixed(0)}°` : "--"}
+              </div>
+              <div className="mt-1 text-sm text-slate-600">{temperatureLabel(Number(stockSnapshot?.temperature))}</div>
+            </div>
+            <div>
+              <div className="text-[11px] uppercase tracking-[0.18em] text-slate-500">盘前窗口</div>
+              <div className="mt-1 text-lg font-semibold text-slate-900">{brief?.window.endLabel ?? "待生成"}</div>
+              <div className="mt-1 text-sm text-slate-600">{brief ? `${formatCount(brief.messageCount)} 条素材` : "暂无简报缓存"}</div>
+            </div>
+            <div>
+              <div className="text-[11px] uppercase tracking-[0.18em] text-slate-500">主线题材</div>
+              <div className="mt-1 text-lg font-semibold text-slate-900">{topTheme?.name ?? "待识别"}</div>
+              <div className="mt-1 text-sm text-slate-600">{topTheme?.stocks?.slice(0, 2).join(" / ") || "等待聚类完成"}</div>
+            </div>
+            <div>
+              <div className="text-[11px] uppercase tracking-[0.18em] text-slate-500">研究摘要</div>
+              <div className="mt-1 text-lg font-semibold text-slate-900">{isVip ? "已接入" : "预览模式"}</div>
+              <div className="mt-1 text-sm text-slate-600">{digest ? `${formatBjTime(digest.generatedAt)} 更新` : "暂无缓存"}</div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <section className="space-y-4">
         <div className="flex items-end justify-between gap-4">

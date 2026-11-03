@@ -69,7 +69,7 @@ export interface MarketSnapshot {
     limitUp: number | null;
     limitDown: number | null;
     brokenLimitUp: number | null;
-    /** 封板率 0-1 */
+    /** 封板率,0-1 的比率(与 advanceRatio / upDownRatio 同单位,渲染层再乘 100) */
     sealRate: number | null;
     /** 市场温度 0-100 */
     temperature: number | null;
@@ -138,6 +138,22 @@ function decodeGbk(bytes: Uint8Array): string {
 function num(v: unknown): number | null {
   const n = typeof v === "number" ? v : Number(v);
   return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * 封板率 = 涨停 / (涨停 + 炸板)。
+ *
+ * 返回 0-1 的比率(不是百分数)—— 渲染层统一乘 100。
+ * 这个单位必须和同对象的 advanceRatio / upDownRatio 一致:
+ * 之前这里存百分数、渲染层又乘 100,页面上就出现了 5850% / 10000%。
+ */
+export function computeSealRate(
+  limitUpCount: number,
+  brokenCount: number,
+): number | null {
+  const attempts = limitUpCount + brokenCount;
+  if (attempts <= 0) return null;
+  return limitUpCount / attempts;
 }
 
 // ---------------------------------------------------------------- 指数(腾讯)
@@ -293,7 +309,8 @@ async function fetchBreadthFromTemperature() {
     limitUp,
     limitDown,
     brokenLimitUp: broken,
-    sealRate: num(s.sealRate),
+    // stock_temperature 的 sealRate 是百分数(0-100),这里换算成比率,与 advanceRatio 对齐
+    sealRate: num(s.sealRate) !== null ? num(s.sealRate)! / 100 : null,
     temperature,
     advanceRatio: total && total > 0 && up !== null ? up / total : null,
   };
@@ -422,15 +439,11 @@ export async function fetchMarketSnapshot(
       limitDown: breadth?.limitDown ?? (pools.limitDown.length > 0 ? pools.limitDown.length : null),
       brokenLimitUp:
         breadth?.brokenLimitUp ?? (pools.broken.length > 0 ? pools.broken.length : null),
-      // 封板率 = 涨停 / (涨停 + 炸板)。
+      // 封板率 = 涨停 / (涨停 + 炸板),单位是比率(0-1)。
       // 不能用 stock_temperature 的 sealRate：采集侧把 failed_limit_up 硬编码成 0
-      // （新浪收盘快照没有炸板数），所以那个值恒等于 100。
+      // （新浪收盘快照没有炸板数），所以那个值恒等于 100,不是真实封板率。
       sealRate:
-        pools.limitUp.length + pools.broken.length > 0
-          ? Math.round(
-              (pools.limitUp.length / (pools.limitUp.length + pools.broken.length)) * 1000,
-            ) / 10
-          : breadth?.sealRate ?? null,
+        computeSealRate(pools.limitUp.length, pools.broken.length) ?? breadth?.sealRate ?? null,
       temperature: breadth?.temperature ?? null,
       advanceRatio: breadth?.advanceRatio ?? null,
     },
