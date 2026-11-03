@@ -13,6 +13,9 @@ import { excludeNewsWhere } from "@/lib/channel-category";
 
 export const dynamic = "force-dynamic";
 
+/** 「我的策略信源」最多直接列出这么多个,其余走「查看全部」 */
+const SHOWN_SOURCE_LIMIT = 30;
+
 export default async function DashboardPage() {
   const { user } = await getCurrentMainUser();
   const displayName = user.name ? `@${user.name}` : `用户 ${user.id.slice(-6)}`;
@@ -59,14 +62,21 @@ export default async function DashboardPage() {
       {user.subscriptions.length > 0 && (
         <Card className="p-6">
           <div className="flex items-center justify-between mb-5">
-            <h2 className="text-lg font-semibold text-gray-900">我的策略信源</h2>
+            <h2 className="text-lg font-semibold text-gray-900">
+              我的策略信源
+              {user.subscriptions.length > SHOWN_SOURCE_LIMIT && (
+                <span className="ml-2 text-sm font-normal text-gray-500">
+                  显示前 {SHOWN_SOURCE_LIMIT} / 共 {user.subscriptions.length} 个
+                </span>
+              )}
+            </h2>
             <Link href="/zhibojian" className="text-sm text-sky-600 hover:text-sky-700">
               查看全部
             </Link>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {user.subscriptions.map((sub) => (
+            {user.subscriptions.slice(0, SHOWN_SOURCE_LIMIT).map((sub) => (
               <Link
                 key={sub.channel.id}
                 href={`/zhibojian?channelId=${sub.channel.id}`}
