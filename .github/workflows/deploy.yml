@@ -83,18 +83,55 @@ jobs:
             STAGE=/app/.deploy-staging/web-${{ github.sha }}
             test -f "$STAGE/deploy/debian/docker-compose.yml"
 
-            # compose 与 env 文件在服务器侧维护（env 含密码，不能进 git），
-            # 部署前先备份，失败时可回滚。
-            BAK=/app/backups/deploy-$(date +%Y%m%d_%H%M%S)
-            mkdir -p "$BAK"
-            for f in deploy/debian/docker-compose.yml deploy/debian/msgflowweb.env; do
-              if [ -f "/app/msgFlowWeb/$f" ]; then
-                mkdir -p "$BAK/$(dirname $f)"
-                cp -a "/app/msgFlowWeb/$f" "$BAK/$f"
-              fi
-            done
+            # 服务器自有的东西:env / compose / 部署标记 / 依赖目录。
+            # 同步源码时必须排除 —— rsync --delete 默认不会删被 exclude 的文件。
+            SYNC_EXCLUDES=(
+              --exclude='.git'
+              --exclude='node_modules'
+              --exclude='.next'
+              --exclude='.env.local'
+              --exclude='.env.production'
+              --exclude='deploy/debian/docker-compose.yml'
+              --exclude='deploy/debian/msgflowweb.env'
+              --exclude='.deployed_commit'
+              --exclude='dev.db'
+              --exclude='sync_state/'
+            )
 
-            rsync -a --exclude='.env.local' --exclude='.env.production' --exclude='deploy/debian/docker-compose.yml' --exclude='deploy/debian/msgflowweb.env' "$STAGE/" /app/msgFlowWeb/
+            # 变更前给当前源码树留一份快照,失败时按快照还原。
+            # 不能用服务器 git HEAD 还原:线上源码是 rsync 过去的 staged 树,
+            # 与服务器 checkout 可能不是同一个 commit。
+            BAK=/app/backups/deploy-$(date +%Y%m%d_%H%M%S)
+            mkdir -p "$BAK/source"
+            rsync -a --exclude='.git' --exclude='node_modules' --exclude='.next' \
+                  /app/msgFlowWeb/ "$BAK/source/"
+
+            SRC_CHANGED=0
+            restore_source() {
+              echo ">>> 部署失败,按快照还原源码"
+              rsync -a --delete "${SYNC_EXCLUDES[@]}" "$BAK/source/" /app/msgFlowWeb/ || {
+                echo ">>> 源码还原失败,请人工介入"; return 1; }
+            }
+            trap 'rc=$?; if [ "$rc" -ne 0 ] && [ "$SRC_CHANGED" = "1" ]; then restore_source || true; fi; exit "$rc"' EXIT
+
+            # 删除感知同步:git 里删掉的文件必须真的从服务器消失。
+            # 之前用的是普通 rsync -a,git 删掉的文件会留在服务器上 ——
+            # 路由组改名(如 (main)/news -> (public)/news)就会在构建上下文里
+            # 留下两个解析到同一路径的页面,Turbopack 直接构建失败。
+            rsync -a --delete "${SYNC_EXCLUDES[@]}" "$STAGE/" /app/msgFlowWeb/
+            SRC_CHANGED=1
+
+            # 构建前预检:同一个路径不能有两个页面/路由处理器。
+            # 把路由组段 (group) 归一化后再比较,命中即中止并给出可读信息。
+            DUP=$(find /app/msgFlowWeb/src/app \( -name 'page.tsx' -o -name 'route.ts' \) 2>/dev/null \
+                  | sed 's#.*/src/app##; s#\(/(page\|route\)\.tsx$##; s#/page\.tsx$##; s#/route\.ts$##; s#(/[^)]*)##g' \
+                  | sort | uniq -d)
+            if [ -n "$DUP" ]; then
+              echo "ERROR: 以下路径解析到同一个路由(构建会失败):"
+              echo "$DUP"
+              exit 1
+            fi
+
             cd /app/msgFlowWeb/deploy/debian
             COMPOSE=(docker compose --env-file /app/msgflowweb.env -f /app/msgFlowWeb/deploy/debian/docker-compose.yml)
 
@@ -107,6 +144,7 @@ jobs:
             "${COMPOSE[@]}" up -d app
             sleep 15
             "${COMPOSE[@]}" ps app
+            SRC_CHANGED=0
       - name: Verify Web
         uses: appleboy/ssh-action@v1.0.3
         with:
