@@ -17,7 +17,7 @@ import { loadStockTemperature } from "@/lib/stock-temperature-service";
 const TENCENT_QUOTE_URL = "https://qt.gtimg.cn/q=";
 const EM_POOL_URL = "https://push2ex.eastmoney.com";
 const EM_POOL_UT = "7eea3edcaed734bea9cbfc24409ed989";
-const EM_DATACENTER_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get";
+const EM_CLIST_URL = "https://push2.eastmoney.com/api/qt/clist/get";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
@@ -109,6 +109,32 @@ async function fetchText(url: string, referer?: string, timeoutMs = 15_000): Pro
   return res.text();
 }
 
+/**
+ * 取原始字节。腾讯行情 qt.gtimg.cn 返回的是 GBK，不是 UTF-8 ——
+ * 之前用 res.text()（按 UTF-8 解码），导致"上证指数"变成"��ָ֤��"。
+ */
+async function fetchBytes(url: string, referer?: string, timeoutMs = 15_000): Promise<Uint8Array> {
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": UA,
+      ...(referer ? { Referer: referer } : {}),
+    },
+    cache: "no-store",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** GBK 解码（Node 带 full-icu 时可用；不可用时退回 UTF-8，避免整体失败）。 */
+function decodeGbk(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("gbk").decode(bytes);
+  } catch {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+}
+
 function num(v: unknown): number | null {
   const n = typeof v === "number" ? v : Number(v);
   return Number.isFinite(n) ? n : null;
@@ -131,7 +157,11 @@ const INDEX_SPECS = [
  * 下标:1=名称 3=最新价 4=昨收 31=涨跌额 32=涨跌幅% 37=成交额(万元)
  */
 async function fetchIndexQuotes(): Promise<IndexQuote[]> {
-  const text = await fetchText(`${TENCENT_QUOTE_URL}${INDEX_SPECS.map((s) => s.code).join(",")}`, "https://gu.qq.com/");
+  const bytes = await fetchBytes(
+    `${TENCENT_QUOTE_URL}${INDEX_SPECS.map((s) => s.code).join(",")}`,
+    "https://gu.qq.com/",
+  );
+  const text = decodeGbk(bytes);
   const out: IndexQuote[] = [];
   for (const spec of INDEX_SPECS) {
     const m = text.match(new RegExp(`v_${spec.code}="([^"]*)"`));
@@ -168,7 +198,10 @@ interface EmPoolRow {
 }
 
 async function fetchPool(kind: "ZT" | "ZB" | "DT", tradingDay: string): Promise<EmPoolRow[]> {
-  const url = `${EM_POOL_URL}/getTopic${kind}Pool?ut=${EM_POOL_UT}&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=fbt%3Aasc&date=${tradingDay}`;
+  // 东财只接受 date=YYYYMMDD。传 2026-11-03 会得到 {"rc":102,"data":null}，
+  // 池子整个为空 —— 涨停梯队、活跃/承压方向、市场最高板全是空的。
+  const date = tradingDay.replace(/-/g, "");
+  const url = `${EM_POOL_URL}/getTopic${kind}Pool?ut=${EM_POOL_UT}&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=fbt%3Aasc&date=${date}`;
   const text = await fetchText(url, "https://quote.eastmoney.com/");
   const parsed = JSON.parse(text) as { data?: { pool?: EmPoolRow[] } | null };
   const pool = parsed.data?.pool;
@@ -192,27 +225,50 @@ async function fetchLimitPools(tradingDay: string) {
 
 // ---------------------------------------------------------------- 资金流 / 成交额榜(datacenter-web)
 
-interface EmRankRow {
-  SECURITY_CODE?: string;
-  SECURITY_NAME_ABBR?: string;
-  TRADE_DATE?: string;
-  NEW_PRICE?: number;
-  CHANGE_RATE?: number;
-  AMOUNT?: number;
-  MAIN_NET_INFLOW?: number;
-  SUPERDEAL_INFLOW?: number;
-  BIGDEAL_INFLOW?: number;
+/**
+ * 东财榜单接口（clist）。
+ *
+ * 之前用 datacenter-web 的 RPT_DMSK_TS_STOCKNEW，该报表没有 MAIN_NET_INFLOW
+ * 也没有 AMOUNT 列，东财直接回 "MAIN_NET_INFLOW排序列不存在" → 两张表全空。
+ * clist 用 fid 指定排序口径：
+ *   f62 = 主力净流入，f6 = 成交额
+ */
+interface EmClistRow {
+  f12?: string; // 代码
+  f14?: string; // 名称
+  f2?: string | number; // 最新价
+  f3?: string | number; // 涨跌幅
+  f62?: string | number; // 主力净流入
+  f6?: string | number; // 成交额
 }
 
-async function fetchEmRankings(
-  reportName: string,
-  sortColumn: string,
-): Promise<EmRankRow[]> {
-  const url = `${EM_DATACENTER_URL}?reportName=${reportName}&columns=ALL&pageSize=20&pageNumber=1&sortColumns=${sortColumn}&sortTypes=-1&source=WEB&client=WEB`;
-  const text = await fetchText(url, "https://data.eastmoney.com/");
-  const parsed = JSON.parse(text) as { result?: { data?: EmRankRow[] } | null };
-  const rows = parsed.result?.data;
+async function fetchClistRanking(
+  fid: "f62" | "f6",
+  fs: string,
+  limit = 10,
+): Promise<EmClistRow[]> {
+  const url =
+    `${EM_CLIST_URL}?pn=1&pz=${limit}&po=1&np=1&fltt=2&invt=2&fid=${fid}` +
+    `&fs=${encodeURIComponent(fs)}&fields=f12,f14,f2,f3,f62,f6`;
+  const text = await fetchText(url, "https://quote.eastmoney.com/");
+  const parsed = JSON.parse(text) as { data?: { diff?: EmClistRow[] } | null };
+  const rows = parsed.data?.diff;
   return Array.isArray(rows) ? rows : [];
+}
+
+/** 全 A 股（沪主板+深主板+创业板+科创板） */
+const EM_FS_ALL_A = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23";
+
+function toRankRows(rows: EmClistRow[]): StockRankRow[] {
+  return rows.map((r, i) => ({
+    rank: i + 1,
+    name: String(r.f14 ?? "").trim(),
+    code: String(r.f12 ?? "").trim(),
+    close: num(r.f2),
+    changePct: num(r.f3),
+    mainNetInflow: num(r.f62),
+    turnover: num(r.f6),
+  }));
 }
 
 // ---------------------------------------------------------------- 宽度(复用已持久化的市场温度快照)
@@ -275,15 +331,26 @@ export async function fetchMarketSnapshot(
       };
     });
 
-  const rankings = await fetchEmRankings("RPT_DMSK_TS_STOCKNEW", "MAIN_NET_INFLOW")
-    .then((v) => {
-      sources.push("eastmoney:capitalflow");
-      return v;
-    })
-    .catch(() => {
-      degradedFlags.push("capitalflow");
-      return [] as EmRankRow[];
-    });
+  const [mainInflowRows, turnoverRows] = await Promise.all([
+    fetchClistRanking("f62", EM_FS_ALL_A)
+      .then((v) => {
+        sources.push("eastmoney:clist:f62");
+        return v;
+      })
+      .catch(() => {
+        degradedFlags.push("capitalflow");
+        return [] as EmClistRow[];
+      }),
+    fetchClistRanking("f6", EM_FS_ALL_A)
+      .then((v) => {
+        sources.push("eastmoney:clist:f6");
+        return v;
+      })
+      .catch(() => {
+        degradedFlags.push("turnover");
+        return [] as EmClistRow[];
+      }),
+  ]);
 
   const breadth = await fetchBreadthFromTemperature().catch(() => null);
   if (breadth) sources.push("stock_temperature");
@@ -332,32 +399,8 @@ export async function fetchMarketSnapshot(
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 
   // 资金流榜 / 成交额榜
-  const mainInflowTop: StockRankRow[] = rankings
-    .filter((r) => r.SECURITY_CODE)
-    .slice(0, 10)
-    .map((r, i) => ({
-      rank: i + 1,
-      name: String(r.SECURITY_NAME_ABBR ?? "").trim(),
-      code: String(r.SECURITY_CODE ?? "").trim(),
-      close: num(r.NEW_PRICE),
-      changePct: num(r.CHANGE_RATE),
-      mainNetInflow: num(r.MAIN_NET_INFLOW),
-      turnover: num(r.AMOUNT),
-    }));
-
-  const turnoverTop: StockRankRow[] = [...rankings]
-    .filter((r) => r.SECURITY_CODE)
-    .sort((a, b) => (num(b.AMOUNT) ?? 0) - (num(a.AMOUNT) ?? 0))
-    .slice(0, 10)
-    .map((r, i) => ({
-      rank: i + 1,
-      name: String(r.SECURITY_NAME_ABBR ?? "").trim(),
-      code: String(r.SECURITY_CODE ?? "").trim(),
-      close: num(r.NEW_PRICE),
-      changePct: num(r.CHANGE_RATE),
-      mainNetInflow: num(r.MAIN_NET_INFLOW),
-      turnover: num(r.AMOUNT),
-    }));
+  const mainInflowTop: StockRankRow[] = toRankRows(mainInflowRows).slice(0, 10);
+  const turnoverTop: StockRankRow[] = toRankRows(turnoverRows).slice(0, 10);
 
   // 沪深两市成交额 = 上证 + 深证
   const marketTurnover =
@@ -379,7 +422,15 @@ export async function fetchMarketSnapshot(
       limitDown: breadth?.limitDown ?? (pools.limitDown.length > 0 ? pools.limitDown.length : null),
       brokenLimitUp:
         breadth?.brokenLimitUp ?? (pools.broken.length > 0 ? pools.broken.length : null),
-      sealRate: breadth?.sealRate ?? null,
+      // 封板率 = 涨停 / (涨停 + 炸板)。
+      // 不能用 stock_temperature 的 sealRate：采集侧把 failed_limit_up 硬编码成 0
+      // （新浪收盘快照没有炸板数），所以那个值恒等于 100。
+      sealRate:
+        pools.limitUp.length + pools.broken.length > 0
+          ? Math.round(
+              (pools.limitUp.length / (pools.limitUp.length + pools.broken.length)) * 1000,
+            ) / 10
+          : breadth?.sealRate ?? null,
       temperature: breadth?.temperature ?? null,
       advanceRatio: breadth?.advanceRatio ?? null,
     },
