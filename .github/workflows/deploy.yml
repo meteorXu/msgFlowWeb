@@ -96,17 +96,17 @@ jobs:
 
             rsync -a --exclude='.env.local' --exclude='.env.production' --exclude='deploy/debian/docker-compose.yml' --exclude='deploy/debian/msgflowweb.env' "$STAGE/" /app/msgFlowWeb/
             cd /app/msgFlowWeb/deploy/debian
-            export POSTGRES_PASSWORD="$(grep '^POSTGRES_PASSWORD=' /app/msgflowweb.env | cut -d= -f2-)"
+            COMPOSE=(docker compose --env-file /app/msgflowweb.env -f /app/msgFlowWeb/deploy/debian/docker-compose.yml)
 
-            docker compose build app
+            "${COMPOSE[@]}" build app
             # 先迁移：migrate deploy 应用待执行迁移，随后 status 必须显示已是最新。
             # 若生产库与 schema.prisma 漂移，status 会失败并中止部署（不会带着漂移上线）。
-            docker compose run --rm --no-deps app ./node_modules/.bin/prisma migrate deploy
-            docker compose run --rm --no-deps app ./node_modules/.bin/prisma migrate status
+            "${COMPOSE[@]}" run --rm --no-deps app ./node_modules/.bin/prisma migrate deploy
+            "${COMPOSE[@]}" run --rm --no-deps app ./node_modules/.bin/prisma migrate status
 
-            docker compose up -d app
+            "${COMPOSE[@]}" up -d app
             sleep 15
-            docker compose ps app
+            "${COMPOSE[@]}" ps app
       - name: Verify Web
         uses: appleboy/ssh-action@v1.0.3
         with:
