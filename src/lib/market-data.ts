@@ -217,7 +217,13 @@ async function fetchPool(kind: "ZT" | "ZB" | "DT", tradingDay: string): Promise<
   // 东财只接受 date=YYYYMMDD。传 2026-11-03 会得到 {"rc":102,"data":null}，
   // 池子整个为空 —— 涨停梯队、活跃/承压方向、市场最高板全是空的。
   const date = tradingDay.replace(/-/g, "");
-  const url = `${EM_POOL_URL}/getTopic${kind}Pool?ut=${EM_POOL_UT}&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=fbt%3Aasc&date=${date}`;
+  // 排序字段按池子类型区分:
+  //   涨停池 / 炸板池 -> fbt(首次封板时间)
+  //   跌停池         -> fund(最后封单资金)。用 fbt 时东财会返回 rc=0 但 pool:[],
+  //                   当天明明有十几只跌停(响应里的 tc 字段是真实数量)却取不到,
+  //                   于是"承压方向"永远是空的。
+  const sort = kind === "DT" ? "fund" : "fbt";
+  const url = `${EM_POOL_URL}/getTopic${kind}Pool?ut=${EM_POOL_UT}&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=${sort}%3Aasc&date=${date}`;
   const text = await fetchText(url, "https://quote.eastmoney.com/");
   const parsed = JSON.parse(text) as { data?: { pool?: EmPoolRow[] } | null };
   const pool = parsed.data?.pool;
