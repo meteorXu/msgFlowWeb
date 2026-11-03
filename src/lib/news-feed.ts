@@ -20,6 +20,8 @@ export interface NewsItem {
   /** 原文里的频道/来源标注,如「财联社」「每经」 */
   source: string | null;
   hasImage: boolean;
+  /** 正文是否因为过长而被截断(前端据此显示「展开」) */
+  bodyTruncated: boolean;
 }
 
 export interface NewsFeedResult {
@@ -34,6 +36,15 @@ const RE_TITLE_BRACKET = /^【([^】]{4,80})】/;
 const RE_TITLE_HASH = /^#([^#\n]{4,80})#/;
 const RE_HASH_SEG = /#([^#\s]{2,30})#/g;
 const RE_SOURCE = /(财联社|每经|每日经济新闻|证券时报|第一财经|智通财经|上证报|澎湃|新华|界面新闻|格隆汇|华尔街见闻|央视|财新)/;
+
+/**
+ * 飞书图片占位符:整行只有「图片」,或「【来源】：图片」。
+ * 这一页不展示图片(也不下载),所以占位符文本必须去掉,不能露出"图片"两个字。
+ */
+const RE_IMAGE_PLACEHOLDER = /(^|\n)[ \t]*(?:【[^】]{0,12}】[ \t]*[:：]?[ \t]*)?图片[ \t]*(?=\n|$)/g;
+
+/** 正文保留的最大长度(超出部分由前端展开查看) */
+const BODY_MAX_CHARS = 4000;
 
 function parseNewsContent(raw: string): { title: string | null; body: string; source: string | null } {
   const text = (raw || "").replace(/\r/g, "").trim();
@@ -55,7 +66,10 @@ function parseNewsContent(raw: string): { title: string | null; body: string; so
   }
 
   // 正文里剩下的 #话题# 去掉,避免噪声
-  body = body.replace(RE_HASH_SEG, " ").replace(/\s+/g, " ").trim();
+  body = body.replace(RE_HASH_SEG, " ");
+  // 图片占位符整行去掉(这一页不展示图片)
+  body = body.replace(RE_IMAGE_PLACEHOLDER, "\n");
+  body = body.replace(/\s+/g, " ").trim();
 
   const src = text.match(RE_SOURCE);
   const source = src ? src[1] : null;
@@ -103,7 +117,8 @@ export async function loadNewsFeed(opts: {
       channelName: row.channel.name,
       createdAt: row.createdAt.toISOString(),
       title: parsed.title,
-      body: parsed.body.slice(0, 600),
+      body: parsed.body.slice(0, BODY_MAX_CHARS),
+      bodyTruncated: parsed.body.length > BODY_MAX_CHARS,
       source: parsed.source,
       hasImage: Boolean(row.images),
     };

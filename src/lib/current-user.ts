@@ -8,10 +8,14 @@ import { excludeNewsRelation } from "@/lib/channel-category";
 
 export const getCurrentSession = cache(async () => auth());
 
-export const getCurrentMainUser = cache(async () => {
+/**
+ * 取当前用户,但**不强制登录** —— 未登录返回 null,已停用仍跳 /disabled。
+ * 供公开路由(如 7×24 快讯页)使用。
+ */
+export const getCurrentMainUserOrNull = cache(async () => {
   const session = await getCurrentSession();
   if (!session?.user) {
-    redirect("/login");
+    return null;
   }
 
   if (session.user.isActive === false) {
@@ -55,7 +59,7 @@ export const getCurrentMainUser = cache(async () => {
   });
 
   if (!user) {
-    redirect("/login");
+    return null;
   }
 
   if (user.isActive === false) {
@@ -66,4 +70,12 @@ export const getCurrentMainUser = cache(async () => {
     session,
     user,
   };
+});
+
+export const getCurrentMainUser = cache(async () => {
+  const result = await getCurrentMainUserOrNull();
+  if (!result) {
+    redirect("/login");
+  }
+  return result;
 });

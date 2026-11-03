@@ -18,9 +18,19 @@ interface HeaderProps {
   name?: string | null;
   avatarPath?: string | null;
   isVip?: boolean;
+  /** 匿名访问(公开路由)时为 true:隐藏用户下拉,显示登录/注册入口 */
+  isAnonymous?: boolean;
 }
 
-export default function Header({ points, userId, email, name, avatarPath, isVip = false }: HeaderProps) {
+export default function Header({
+  points,
+  userId,
+  email,
+  name,
+  avatarPath,
+  isVip = false,
+  isAnonymous = false,
+}: HeaderProps) {
   const [open, setOpen] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
   const [selectedAvatar, setSelectedAvatar] = useState<string | null>(avatarPath ?? null);
@@ -145,8 +155,26 @@ export default function Header({ points, userId, email, name, avatarPath, isVip 
               </NavLink>
             </div>
 
+            {/* 匿名态:只给登录/注册入口,不下发任何用户数据 */}
+            {isAnonymous && (
+              <div className="flex shrink-0 items-center gap-2">
+                <Link
+                  href="/login"
+                  className="rounded-full border border-slate-200 bg-white/80 px-3 py-1.5 text-sm text-slate-700 transition-colors hover:border-sky-300 hover:text-sky-700"
+                >
+                  登录
+                </Link>
+                <Link
+                  href="/register"
+                  className="rounded-full bg-slate-950 px-3 py-1.5 text-sm text-white transition-colors hover:bg-slate-800"
+                >
+                  注册
+                </Link>
+              </div>
+            )}
+
             {/* My Dropdown:固定在右侧、移出滚动条,菜单不会被裁切 */}
-            <div className="relative shrink-0">
+            <div className={cn("relative shrink-0", isAnonymous && "hidden")}>
               <Button
                 variant="ghost"
                 onClick={() => setOpen(!open)}

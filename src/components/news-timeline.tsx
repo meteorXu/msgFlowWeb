@@ -10,6 +10,17 @@ import { cn } from "@/lib/utils";
  * 配色沿用站内 slate/sky。
  */
 export function NewsTimeline() {
+  // 展开状态按条目 id 记录:正文超过一屏高度时折叠,点击展开。
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const isExpanded = (id: string) => expandedIds.has(id);
+  const toggleExpanded = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const [items, setItems] = useState<NewsItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -155,9 +166,25 @@ export function NewsTimeline() {
                   </h2>
                 )}
                 {item.body && (
-                  <p className="mt-1 font-serif-cn text-[13px] leading-6 text-slate-600">
-                    {item.body}
-                  </p>
+                  <div className="mt-1">
+                    <p
+                      className={cn(
+                        "font-serif-cn text-[13px] leading-6 text-slate-600",
+                        !isExpanded(item.id) && "max-h-24 overflow-hidden",
+                      )}
+                    >
+                      {item.body}
+                    </p>
+                    {(item.bodyTruncated || item.body.length > 140) && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(item.id)}
+                        className="mt-1 text-[11px] font-medium text-sky-600 transition-colors hover:text-sky-700"
+                      >
+                        {isExpanded(item.id) ? "收起" : "展开"}
+                      </button>
+                    )}
+                  </div>
                 )}
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
                   {item.source && (
