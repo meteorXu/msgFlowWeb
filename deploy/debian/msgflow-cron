@@ -43,5 +43,9 @@ CRON_TZ=Asia/Shanghai
 # Word cloud: every 5 minutes.
 */5 * * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud"' >> /var/log/msgflow-cron.log 2>&1
 
-# Docker build cache: safe to prune; affects only future build speed, not running containers/images/volumes.
-45 3 * * 0 root docker builder prune -af --filter "until=168h" >> /var/log/msgflow-docker-prune.log 2>&1
+# Docker build cache: affects only future build speed, not running containers/images/volumes.
+# 每天清理:一次完整构建会新增十几 GB 缓存,而整盘只有 49G。
+# 原来只在周日清、且只清 7 天前的,缓存会一直堆到磁盘写满 ——
+# 磁盘满的表现是 nginx 和 sshd 一起失去响应(2026-11-03 全站失联),
+# 而且构建本身会因为 "no space left on device" 而失败。
+45 3 * * * root docker builder prune -af >> /var/log/msgflow-docker-prune.log 2>&1
