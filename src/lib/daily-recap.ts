@@ -328,6 +328,9 @@ export async function generateDailyRecap(
       purpose: "daily_recap",
       maxTokens: 8000,
       temperature: 0.3,
+      // 默认 60 秒不够：上下文放宽到 ~9 万 token 后，M3.1-Flash 实测要 108 秒。
+      // 150 秒给足余量，两次尝试加起来正好落在路由的 300 秒上限内。
+      timeoutMs: 150_000,
     });
 
     if (!llm.ok) {
@@ -372,6 +375,7 @@ export async function generateDailyRecap(
         purpose: "daily_recap",
         maxTokens: 8000,
         temperature: 0.1,
+        timeoutMs: 150_000,
       });
       if (!retry.ok) {
         await finishReportRun(runId, {

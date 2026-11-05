@@ -4,7 +4,7 @@ import { getDailyRecap } from "@/lib/daily-recap";
 import { logAiCall } from "@/lib/ai-usage-log";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 /**
  * GET /api/recap/daily?date=YYYY-MM-DD
