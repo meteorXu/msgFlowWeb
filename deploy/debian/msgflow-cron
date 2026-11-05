@@ -49,3 +49,7 @@ CRON_TZ=Asia/Shanghai
 # 磁盘满的表现是 nginx 和 sshd 一起失去响应(2026-11-03 全站失联),
 # 而且构建本身会因为 "no space left on device" 而失败。
 45 3 * * * root docker builder prune -af >> /var/log/msgflow-docker-prune.log 2>&1
+
+# 磁盘维护:清理构建缓存/悬空镜像/旧部署备份与 staging,检查水位并在超标时告警。
+# 每天一次(构建缓存凌晨清,水位检查和备份清理放在白天,便于人工看到告警)。
+30 4 * * * root /usr/local/sbin/msgflow-disk-maintenance >> /var/log/msgflow-disk.log 2>&1

@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# ============================================================
+# msgFlowWeb 磁盘维护 —— Debian / 腾讯云
+#
+# 为什么要它
+# ----------
+# 2026-11-03 全站失联过一次：磁盘写满，症状是 nginx 和 sshd 一起失去响应
+# （内核还在 accept 连接，但用户态进程卡在写日志上，sshd 连 banner 都不发）。
+#
+# 写满的原因不是单一因素，是三个都在涨、而且从来没清理过：
+#
+#   1. Docker 构建缓存 —— 一次完整 Next.js 构建新增十几 GB。
+#      原来只在周日清、且只清 7 天前的，缓存会一直堆到磁盘写满。
+#   2. 悬空镜像 —— `docker builder prune` **不删镜像**。每次构建把上一个
+#      msgflowweb:latest 变成 dangling，又是一个 1~2 GB，一直堆。
+#   3. 部署备份与 staging 目录 —— 每次部署留一份完整源码快照和一份 staging
+#      拷贝，从来没删过。
+#
+# 这个脚本做三件事：清理、水位检查、超水位告警。
+#
+# 用法: disk-maintenance.sh [--dry-run]
+# 安装: install -m 755 -o root -g root disk-maintenance.sh /usr/local/sbin/msgflow-disk-maintenance
+# ============================================================
+set -Eeuo pipefail
+
+BACKUP_ROOT="${BACKUP_ROOT:-/app/backups}"
+STAGING_ROOT="${STAGING_ROOT:-/app/.deploy-staging}"
+LOG_FILE="${LOG_FILE:-/var/log/msgflow-disk.log}"
+TRADING_DIR="${TRADING_DIR:-/app/msgflowtrading}"
+
+# 保留最近几份备份 / staging。3 份足够回滚，多了纯占磁盘。
+KEEP_BACKUPS="${KEEP_BACKUPS:-3}"
+KEEP_STAGING="${KEEP_STAGING:-3}"
+
+# 磁盘水位（百分比）。超过 WARN 告警，超过 CRIT 升级告警。
+WARN_PCT="${WARN_PCT:-85}"
+CRIT_PCT="${CRIT_PCT:-92}"
+
+# 单个日志文件超过这个大小就截断（保留最近的部分由 logrotate 负责）。
+MAX_LOG_MB="${MAX_LOG_MB:-20}"
+
+DRY_RUN=0
+[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+
+log() { printf '[%s] [disk] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG_FILE"; }
+
+run() {
+  if (( DRY_RUN == 1 )); then
+    log "DRY-RUN: $*"
+    return 0
+  fi
+  "$@" >>"$LOG_FILE" 2>&1 || log "命令失败(已忽略): $*"
+}
+
+used_pct() {
+  # 优先用 df --output（GNU coreutils，Debian 上有）—— 直接点名列，
+  # 不依赖表头列数。退化路径按 "%" 定位那一列，
+  # 因为不同系统的 df 输出列数并不一致（挂载点名字里带空格就会多出一列）。
+  local pct
+  if pct="$(df --output=pcent / 2>/dev/null | tail -1 | tr -d ' %')" && [[ "$pct" =~ ^[0-9]+$ ]]; then
+    printf '%s' "$pct"
+    return
+  fi
+  df -P / | awk 'NR>1 { for (i=1;i<=NF;i++) if ($i ~ /%/) { gsub("%","",$i); print $i; exit } }'
+}
+
+used_human() {
+  if df --output=size,used,pcent / >/dev/null 2>&1; then
+    df --output=size,used,pcent / | tail -1 | awk '{print $1"/"$2" ("$3")"}'
+    return
+  fi
+  df -h / | awk 'NR>1 {
+    n = 0;
+    for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+[KMGTP]$/) { n++; if (n == 1) sz = $i; if (n == 2) us = $i }
+    if (sz != "") for (i = 1; i <= NF; i++) if ($i ~ /%/) { printf "%s/%s (%s)\n", us, sz, $i; exit }
+  }'
+}
+
+# ------------------------------------------------------------
+# 1. 清理
+# ------------------------------------------------------------
+log "开始清理"
+
+# 构建缓存：一次完整构建十几 GB，是最大的单块。
+run docker builder prune -af
+
+# 悬空镜像：builder prune 不管这个。不带 -a 的 prune 只删 dangling，
+# 而每次构建的旧 msgflowweb:latest 正是 dangling —— 所以这里要 -a，
+# 但正在被容器使用的镜像（含 msgflowweb:latest）不会被删。
+run docker image prune -af
+
+# 部署备份：每次部署一份完整源码快照。
+if [[ -d "$BACKUP_ROOT" ]]; then
+  while IFS= read -r old; do
+    [[ -n "$old" ]] || continue
+    log "删除旧备份: $old"
+    run rm -rf "$old"
+  done < <(ls -dt "$BACKUP_ROOT"/deploy-* "$BACKUP_ROOT"/trading-deploy 2>/dev/null | tail -n "+$((KEEP_BACKUPS + 1))")
+fi
+
+# staging 目录：每次部署一份完整拷贝。
+if [[ -d "$STAGING_ROOT" ]]; then
+  while IFS= read -r old; do
+    [[ -n "$old" ]] || continue
+    log "删除旧 staging: $old"
+    run rm -rf "$old"
+  done < <(ls -dt "$STAGING_ROOT"/web-* 2>/dev/null | tail -n "+$((KEEP_STAGING + 1))")
+fi
+
+# 大日志文件：cron 日志和采集侧的任务日志都是只追加、从不轮转的。
+for f in /var/log/msgflow-cron.log /var/log/msgflow-webhook.log /var/log/msgflow-docker-prune.log; do
+  [[ -f "$f" ]] || continue
+  size_mb=$(( $(stat -c%s "$f" 2>/dev/null || echo 0) / 1024 / 1024 ))
+  if (( size_mb > MAX_LOG_MB )); then
+    log "截断日志 $f（${size_mb}MB > ${MAX_LOG_MB}MB）"
+    run truncate -s 0 "$f"
+  fi
+done
+
+# 采集侧的任务日志按天一个文件，天然会越积越多。
+if [[ -d "$TRADING_DIR/logs" ]]; then
+  stale_logs="$(find "$TRADING_DIR/logs" -maxdepth 1 -type f -name '*.log' -mtime +14 2>/dev/null | wc -l)"
+  if (( stale_logs > 0 )); then
+    log "删除 14 天前的任务日志: ${stale_logs} 个"
+    run find "$TRADING_DIR/logs" -maxdepth 1 -type f -name '*.log' -mtime +14 -delete
+  fi
+fi
+
+# ------------------------------------------------------------
+# 2. 水位检查
+# ------------------------------------------------------------
+PCT="$(used_pct)"
+USED="$(used_human)"
+log "磁盘使用: $USED"
+
+# 顺带把占用最大的几块打出来，方便判断是谁在长。
+{
+  echo "--- 占用明细 ---"
+  docker system df 2>&1 | grep -E "Build Cache|Images|Containers|Local Volumes"
+  du -sh "$BACKUP_ROOT" "$STAGING_ROOT" 2>/dev/null
+} >>"$LOG_FILE" 2>&1 || true
+
+# ------------------------------------------------------------
+# 3. 告警
+# ------------------------------------------------------------
+notify_disk() {
+  local level="$1" text="$2"
+  log "${level}: ${text}"
+  # 复用采集侧的飞书通知通道（lark-cli + sync_config.json 里的 notify_user_id）。
+  # 两套代码在同一台机器上，直接 import 即可。
+  if [[ -d "$TRADING_DIR" ]] && [[ -f "$TRADING_DIR/notifier.py" ]]; then
+    python3 - "$level" "$text" <<'PYEOF' || log "告警发送失败(不影响清理结果)"
+import json
+import pathlib
+import sys
+
+level, text = sys.argv[1], sys.argv[2]
+base = pathlib.Path("/app/msgflowtrading")
+try:
+    sys.path.insert(0, str(base))
+    from notifier import send_notify
+    cfg = json.loads((base / "sync_config.json").read_text(encoding="utf-8"))
+    uid = str(cfg.get("notify_user_id") or "").strip()
+    if not uid:
+        raise SystemExit("no notify_user_id")
+    send_notify(str(base), f"{level}\n\n{text}", [uid])
+except Exception as exc:
+    print(f"notify failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+PYEOF
+  fi
+}
+
+if [[ -n "$PCT" ]] && (( PCT >= CRIT_PCT )); then
+  notify_disk "🔴 磁盘严重不足 ${PCT}%" \
+    "msgFlow 主机根分区已用 ${PCT}%（${USED}）。已自动清理构建缓存/悬空镜像/旧备份，若仍偏高请尽快扩容或检查是否有进程在持续写日志。"
+elif [[ -n "$PCT" ]] && (( PCT >= WARN_PCT )); then
+  notify_disk "🟡 磁盘水位偏高 ${PCT}%" \
+    "msgFlow 主机根分区已用 ${PCT}%（${USED}）。已自动清理构建缓存/悬空镜像/旧备份。"
+fi
+
+log "清理完成"

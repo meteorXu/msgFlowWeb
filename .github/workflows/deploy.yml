@@ -157,6 +157,24 @@ jobs:
             # 构建后清一次,不给缓存留堆积空间
             "${COMPOSE[@]}" builder prune -af 2>&1 | tail -2
             df -h / | tail -1
+
+            # builder prune 不删镜像 —— 每次构建把上一个 msgflowweb:latest
+            # 变成 dangling 又是一个 1~2 GB,一直堆就是磁盘写满。
+            docker image prune -af 2>&1 | tail -2
+
+            # 每次部署留下的 staging 拷贝和源码备份也一直在长。
+            # 只保留最近 3 份,够回滚就行。
+            rm -rf "$STAGE"
+            ls -dt /app/backups/deploy-* 2>/dev/null | tail -n +4 | xargs -r rm -rf
+            ls -dt /app/.deploy-staging/web-* 2>/dev/null | tail -n +4 | xargs -r rm -rf
+
+            # 装上磁盘维护脚本并立刻跑一次。
+            # /etc/cron.d/msgflow-cron 不在这里改 —— 那是手工安装的文件,
+            # 线上可能已经有仓库之外的条目,覆盖它风险太大;日更的那一条
+            # 由人工安装 cron 文件时带上去。
+            install -m 755 -o root -g root /app/msgFlowWeb/deploy/debian/disk-maintenance.sh /usr/local/sbin/msgflow-disk-maintenance
+            /usr/local/sbin/msgflow-disk-maintenance || true
+            df -h / | tail -1
             SRC_CHANGED=0
       - name: Verify Web
         uses: appleboy/ssh-action@v1.0.3
