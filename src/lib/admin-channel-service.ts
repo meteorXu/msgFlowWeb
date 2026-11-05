@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { parseChatIds } from "@/lib/admin-channel-form";
 import { compensateChannelUnlisting } from "@/lib/subscription-compensation";
+import { normalizePollTier } from "@/lib/poll-tier";
 
 export class AdminChannelError extends Error {
   constructor(
@@ -26,6 +27,7 @@ type ChannelInput = {
   ocrEnabled?: unknown;
   initTime?: unknown;
   category?: unknown;
+  pollTier?: unknown;
 };
 
 type AdminChannelRow = {
@@ -41,6 +43,7 @@ type AdminChannelRow = {
   weight: number;
   initTime: string | null;
   category: string | null;
+  pollTier: string;
   createdAt: Date;
   updatedAt: Date;
   subscriberCount: bigint;
@@ -92,6 +95,9 @@ export function normalizeAdminChannelInput(input: ChannelInput, mode: "create" |
     ocrEnabled: typeof input.ocrEnabled === "boolean" ? input.ocrEnabled : true,
     initTime: typeof input.initTime === "string" && input.initTime ? input.initTime : null,
     category,
+    // 档位只接受 fast/normal/slow；缺失或非法一律落到 normal，
+    // 这样"档位没填"不会变成"频道不采集"。
+    pollTier: normalizePollTier(input.pollTier),
   };
 }
 
@@ -110,6 +116,7 @@ export async function listAdminChannels() {
       c.weight,
       c."initTime",
       c.category,
+      c."pollTier",
       c."createdAt",
       c."updatedAt",
       COALESCE(subs."subscriberCount", 0)::bigint AS "subscriberCount",

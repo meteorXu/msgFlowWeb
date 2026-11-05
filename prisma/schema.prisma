@@ -61,6 +61,7 @@ model Channel {
   initTime      String? // 同步起始时间，格式：YYYY-MM-DD HH:MM:SS
   category      String? // "research" | "kol" | "macro" | null; header 智库专栏筛选用
   investmentStyle String? // AI提炼的投资风格标签，如"短线游资"、"中长线价值"、"题材追踪"、"宏观策略"
+  pollTier       String        @default("normal") // 拉取档位 fast|normal|slow；决定 worker 多久拉一次这个频道
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   subscriptions Subscription[]

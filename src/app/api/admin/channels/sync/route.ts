@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { parseChatIds } from "@/lib/admin-channel-form";
 import { requireAnyBearerSecret } from "@/lib/bearer-auth";
+import { normalizePollTier } from "@/lib/poll-tier";
 
 /**
  * GET /api/admin/channels/sync
@@ -38,6 +39,8 @@ export async function GET(req: NextRequest) {
         enable: channel.isActive,
         fail_count: 0,
         ocr_enabled: channel.ocrEnabled,
+        // 拉取档位:worker 据此把频道分到高频/常规/低频三条独立通道。
+        poll_tier: normalizePollTier(channel.pollTier),
       };
     });
 

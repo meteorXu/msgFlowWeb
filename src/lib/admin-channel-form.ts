@@ -1,3 +1,5 @@
+import { normalizePollTier, type PollTier } from "@/lib/poll-tier";
+
 export interface ParsedChatId {
   chat_id: string;
   chat_group_name?: string;
@@ -18,6 +20,8 @@ export interface ChannelFormData {
   isResearch: boolean;
   isNews: boolean;
   initTime: string;
+  /** 拉取档位：决定 worker 多久拉一次这个频道 */
+  pollTier: PollTier;
 }
 
 export const DEFAULT_CHANNEL_FORM_DATA: ChannelFormData = {
@@ -35,6 +39,7 @@ export const DEFAULT_CHANNEL_FORM_DATA: ChannelFormData = {
   isResearch: false,
   isNews: false,
   initTime: "",
+  pollTier: "normal",
 };
 
 export const CHANNEL_ICON_OPTIONS = [
@@ -156,6 +161,7 @@ export function buildFeishuChatIds(chatId: string, chatGroupName: string, fallba
 export function buildChannelPayload(formData: ChannelFormData) {
   return {
     ...formData,
+    pollTier: normalizePollTier(formData.pollTier),
     isListed: formData.isResearch ? false : formData.isListed,
     category: formData.isResearch ? "research" : formData.isNews ? "news" : null,
     feishuChatIds: buildFeishuChatIds(formData.chatId, formData.chatGroupName, formData.name),
