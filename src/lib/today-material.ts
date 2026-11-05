@@ -33,7 +33,9 @@ export async function gatherTodayMaterial(
   const rows = await prisma.message.findMany({
     where: { createdAt: { gte: start }, channel: { isActive: true, isListed: true, ...excludeNewsRelation } },
     orderBy: { createdAt: "desc" },
-    take: 400,
+    // 取的行数要跟着 max 走 —— 之前固定 400，复盘只要 120 条，
+    // 白查了 280 条再丢掉。
+    take: Math.max(400, max),
     select: {
       content: true,
       channel: { select: { name: true } },

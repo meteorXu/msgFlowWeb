@@ -63,6 +63,35 @@ jobs:
         uses: actions/checkout@v4
       - name: Install transfer tools
         run: sudo apt-get update && sudo apt-get install -y sshpass rsync
+
+      # ============================================================
+      # 构建放在 CI runner 上做，线上只收镜像。
+      #
+      # 线上那台机器只有 1.9GB 内存 / 2 核。next build 需要好几 GB，
+      # 在线上构建会把内核逼到疯狂换页 —— 表现是 nginx 和 sshd 一起
+      # 失去响应(2026-11-05 全站失联 33 分钟,当时误判成磁盘满,
+      # 实际磁盘只有 42%)。runner 有 7GB 内存,构建挪过来就没有这个问题。
+      # ============================================================
+      - name: Build image on the runner
+        run: |
+          docker build -t msgflowweb:latest .
+          docker image inspect msgflowweb:latest --format 'built: {{.Id}} {{.Architecture}}/{{.Os}}'
+
+      - name: Ship image to server
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          # 流式传输，不落地 tar 文件 —— 线上磁盘也紧张。
+          # gzip -1：镜像本身已是压缩过的层，压缩率收益不大，速度更重要。
+          docker save msgflowweb:latest \
+            | gzip -1 \
+            | sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=no "$SSH_USER@$SSH_HOST" \
+                'gunzip | docker load'
+          sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=no "$SSH_USER@$SSH_HOST" \
+            "docker image inspect msgflowweb:latest --format 'loaded: {{.Id}} {{.Architecture}}/{{.Os}}'"
+
       - name: Stage checked-out source on server
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}

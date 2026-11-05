@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
-import { logError, logInfo } from "@/lib/server-log";
+import { logError, logInfo, logWarn } from "@/lib/server-log";
 import { fetchMarketSnapshot, type MarketSnapshot } from "@/lib/market-data";
 import {
   buildDailyRecapMessages,
@@ -15,6 +15,7 @@ import type {
   RecapSide,
 } from "@/lib/daily-recap-types";
 import { gatherTodayMaterial, tradingDayStartUtc } from "@/lib/today-material";
+import { extractJsonObject } from "@/lib/json-extract";
 import { finishReportRun, startReportRun } from "@/lib/report-run";
 
 /**
@@ -312,14 +313,20 @@ export async function generateDailyRecap(
     const history = await readSentimentHistory(date, 6);
     const { material, count } = await gatherTodayMaterial({
       since: tradingDayStartUtc(),
-      max: 120,
+      // 之前只取 120 条、每条截到 240 字 —— 实测输入才 11k token，
+      // 而模型能吃 75 万（Text-01 当初就是为大上下文选的，换模型后不能缩水）。
+      // 频道讨论文本多，截太狠等于没给模型看全。
+      max: 400,
+      perMsgLen: 500,
     });
 
     const factSheet = buildMarketFactSheet(snapshot);
+    const promptMessages = buildDailyRecapMessages(factSheet, material, history);
+
     const llm = await callLLM({
-      messages: buildDailyRecapMessages(factSheet, material, history),
+      messages: promptMessages,
       purpose: "daily_recap",
-      maxTokens: 3000,
+      maxTokens: 8000,
       temperature: 0.3,
     });
 
@@ -333,18 +340,59 @@ export async function generateDailyRecap(
       throw new Error("daily_recap_llm_failed");
     }
 
-    const raw = llm.content;
-    const s = raw.indexOf("{");
-    const e = raw.lastIndexOf("}");
-    if (s < 0 || e <= s) {
-      await finishReportRun(runId, { status: "error", errorMessage: "llm_bad_json" });
-      throw new Error("daily_recap_bad_json");
+    // 解析要容错：模型带围栏、夹说明文字、字符串里有花括号都很常见。
+    // 原来"取第一个 { 到最后一个 }"切出来经常不是合法 JSON ——
+    // 2026-11-05 那次就是调用成功但解析失败（llm_bad_json），当天没复盘。
+    let obj = extractJsonObject(llm.content);
+    let tokens = {
+      inputTokens: llm.inputTokens ?? 0,
+      outputTokens: llm.outputTokens ?? 0,
+      cost: llm.cost ?? 0,
+    };
+
+    // 还是不行就重试一次，并追加一条更严格的指令。
+    // 模型的输出外形不固定（同一份输入 11-04 成功、11-05 失败），
+    // 重试一次比直接放弃划算得多。
+    if (!obj) {
+      logWarn("daily_recap", "json_parse_failed_retrying", {
+        date,
+        contentLength: llm.content.length,
+        head: llm.content.slice(0, 160),
+      });
+      const retry = await callLLM({
+        messages: [
+          ...promptMessages,
+          {
+            role: "user" as const,
+            content:
+              "上一次输出不是合法 JSON。请只输出一个 JSON 对象，" +
+              "第一个字符是 {、最后一个字符是 }，不要任何解释文字、不要 markdown 围栏。",
+          },
+        ],
+        purpose: "daily_recap",
+        maxTokens: 8000,
+        temperature: 0.1,
+      });
+      if (!retry.ok) {
+        await finishReportRun(runId, {
+          status: "error",
+          errorMessage: `llm_failed_on_retry: ${retry.error ?? "unknown"}`,
+        });
+        throw new Error("daily_recap_llm_failed");
+      }
+      obj = extractJsonObject(retry.content);
+      tokens = {
+        inputTokens: tokens.inputTokens + (retry.inputTokens ?? 0),
+        outputTokens: tokens.outputTokens + (retry.outputTokens ?? 0),
+        cost: tokens.cost + (retry.cost ?? 0),
+      };
     }
-    let obj: Record<string, unknown>;
-    try {
-      obj = JSON.parse(raw.slice(s, e + 1));
-    } catch {
-      await finishReportRun(runId, { status: "error", errorMessage: "llm_bad_json" });
+
+    if (!obj) {
+      await finishReportRun(runId, {
+        status: "error",
+        errorMessage: "llm_bad_json: retry also produced unparsable output",
+      });
       throw new Error("daily_recap_bad_json");
     }
 
@@ -353,9 +401,7 @@ export async function generateDailyRecap(
     await finishReportRun(runId, {
       status: "success",
       messageCount: count,
-      inputTokens: llm.inputTokens ?? 0,
-      outputTokens: llm.outputTokens ?? 0,
-      cost: llm.cost ?? 0,
+      ...tokens,
     });
     logInfo("daily_recap", "generated", {
       date,
