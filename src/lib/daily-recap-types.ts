@@ -145,11 +145,11 @@ export interface DailyRecapReport {
   };
 
   /** 12 群内观点 · 收盘后每 3 小时增量刷新 */
-  kolInsights: RecapKolInsight[];
+  kolInsights?: RecapKolInsight[];
   /** 群内观点的最后更新时间 */
-  kolUpdatedAt: string | null;
+  kolUpdatedAt?: string | null;
   /** 已纳入材料的最新一条消息时间，作为增量刷新的游标 */
-  materialCursor: string | null;
+  materialCursor?: string | null;
 
   /** 参与叙述的群讨论条数 */
   messageCount: number;

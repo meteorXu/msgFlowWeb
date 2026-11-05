@@ -524,6 +524,23 @@ export function inKolRefreshWindow(now: Date = new Date()): boolean {
   return hour >= RECAP_KOL_REFRESH_WINDOW_START_HOUR || hour < RECAP_KOL_REFRESH_WINDOW_END_HOUR;
 }
 
+/** 刷新间隔（分钟）。可在 SystemSettings 里用 recap_kol_refresh_minutes 调整。 */
+export const DEFAULT_KOL_REFRESH_INTERVAL_MINUTES = 180;
+
+async function readKolRefreshIntervalMinutes(): Promise<number> {
+  try {
+    const row = await prisma.systemSettings.findUnique({
+      where: { key: "recap_kol_refresh_minutes" },
+      select: { value: true },
+    });
+    const parsed = Number(row?.value);
+    if (Number.isSafeInteger(parsed) && parsed >= 30) return parsed;
+  } catch {
+    // 读不到就用默认值
+  }
+  return DEFAULT_KOL_REFRESH_INTERVAL_MINUTES;
+}
+
 export async function refreshDailyRecapKol(
   opts: { now?: Date; force?: boolean } = {},
 ): Promise<{ refreshed: boolean; reason: string; insights?: number }> {
@@ -537,6 +554,17 @@ export async function refreshDailyRecapKol(
   if (!latest) return { refreshed: false, reason: "no_report" };
 
   const report = latest.report;
+
+  // 「不算高频」的硬保证：距上次刷新不足间隔就跳过。
+  // cron 是每 3 小时一次，这条是给手动触发和 cron 重试兜底的 ——
+  // 不管谁来调，最低间隔都不会被突破。
+  const intervalMinutes = await readKolRefreshIntervalMinutes();
+  if (!opts.force && report.kolUpdatedAt) {
+    const ageMinutes = (now.getTime() - new Date(report.kolUpdatedAt).getTime()) / 60_000;
+    if (Number.isFinite(ageMinutes) && ageMinutes < intervalMinutes) {
+      return { refreshed: false, reason: "too_soon", insights: report.kolInsights?.length ?? 0 };
+    }
+  }
 
   // 上次刷新后没有新讨论 —— 连模型都不用调。
   const since = report.materialCursor
