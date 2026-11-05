@@ -199,7 +199,21 @@ jobs:
             "${COMPOSE[@]}" run --rm --no-deps app ./node_modules/.bin/prisma migrate status
 
             "${COMPOSE[@]}" up -d --no-deps app
-            sleep 15
+
+            # 等容器真的 healthy 再继续。
+            # compose 的 healthcheck start_period 是 30 秒，之前固定 sleep 15
+            # 就去验收 —— 那时容器还在 starting，验收必然失败。
+            # 以前服务器上要构建，容器早就热了，问题被掩盖了；
+            # 改成 CI 构建后部署变快，这一步就露出来了。
+            echo ">>> 等待容器 healthy"
+            for i in $(seq 1 30); do
+              status="$(docker ps --format '{{.Status}}' --filter name=msgflow-web | head -1)"
+              echo "    [$i] $status"
+              case "$status" in
+                *healthy*) echo ">>> 容器已 healthy"; break ;;
+              esac
+              sleep 5
+            done
             "${COMPOSE[@]}" ps app
 
             # 构建后清一次,不给缓存留堆积空间
@@ -236,6 +250,16 @@ jobs:
           command_timeout: 3m
           script: |
             set -e
+            # 等应用真的起来再验收。容器刚重建时 Next 还在起，
+            # 头几秒 /api/health 会连不上 —— 直接验会误判成部署失败。
+            echo ">>> 等待应用就绪"
+            for i in $(seq 1 30); do
+              if curl -fsS --max-time 5 http://127.0.0.1:3000/api/health 2>/dev/null | grep -q '"db":"up"'; then
+                echo ">>> 应用已就绪 (第 $i 次探测)"
+                break
+              fi
+              sleep 4
+            done
             # 健康检查探 DB（/api/health），不要只看容器"活着"。
             curl -fsS http://127.0.0.1:3000/api/health | grep -q '"db":"up"'
             docker ps --format '{{.Names}} {{.Status}}' | grep '^msgflow-web .*healthy'
