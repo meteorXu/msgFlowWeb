@@ -87,9 +87,9 @@ jobs:
           # gzip -1：镜像本身已是压缩过的层，压缩率收益不大，速度更重要。
           docker save msgflowweb:latest \
             | gzip -1 \
-            | sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=no "$SSH_USER@$SSH_HOST" \
+            | sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" \
                 'gunzip | docker load'
-          sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=no "$SSH_USER@$SSH_HOST" \
+          sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" \
             "docker image inspect msgflowweb:latest --format 'loaded: {{.Id}} {{.Architecture}}/{{.Os}}'"
 
       - name: Stage checked-out source on server
@@ -98,14 +98,17 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
         run: |
-          sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=no "$SSH_USER@$SSH_HOST" "rm -rf /app/.deploy-staging/web-${GITHUB_SHA} && mkdir -p /app/.deploy-staging/web-${GITHUB_SHA}"
-          sshpass -p "$SSH_PASSWORD" rsync -az --delete --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='dev.db' --exclude='.env.local' --exclude='.env.production' -e "ssh -o StrictHostKeyChecking=no" ./ "$SSH_USER@$SSH_HOST:/app/.deploy-staging/web-${GITHUB_SHA}/"
+          sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" "rm -rf /app/.deploy-staging/web-${GITHUB_SHA} && mkdir -p /app/.deploy-staging/web-${GITHUB_SHA}"
+          sshpass -p "$SSH_PASSWORD" rsync -az --delete --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='dev.db' --exclude='.env.local' --exclude='.env.production' -e "ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts" ./ "$SSH_USER@$SSH_HOST:/app/.deploy-staging/web-${GITHUB_SHA}/"
       - name: Deploy Web from staged checkout
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           password: ${{ secrets.SSH_PASSWORD }}
+          # 固定生产主机的密钥指纹。StrictHostKeyChecking=no 会让 SSH 通道
+          # 被中间人劫持时，部署凭据和源码树一起交出去 —— 这里必须校验。
+          fingerprint: SHA256:K/GEnUNaUzngLl30rgYycD7Dw8fnl4qT9egphFdfzCE
           command_timeout: 20m
           script: |
             set -e
@@ -173,13 +176,29 @@ jobs:
             "${COMPOSE[@]}" builder prune -af 2>&1 | tail -2
             df -h / | tail -1
 
-            "${COMPOSE[@]}" build app
+            # ============================================================
+            # 镜像已经在 CI runner 上构建好并传上来了，**这里绝不再构建**。
+            #
+            # 这台机器只有 1.9GB 内存 / 2 核。next build 需要好几 GB，
+            # 在这里构建会把内核逼到疯狂换页 —— nginx 和 sshd 一起失去响应，
+            # 整个站点失联 33 分钟(2026-11-05)。
+            #
+            # 之前漏删了服务器端的 build，等于两个地方同时构建，线上那个
+            # 把主机压垮了。现在缺镜像就直接失败，绝不退化成在本地构建。
+            # ============================================================
+            if ! docker image inspect msgflowweb:latest >/dev/null 2>&1; then
+              echo "ERROR: 镜像 msgflowweb:latest 不存在(CI 构建或传输失败)，中止部署。"
+              echo "       这台机器内存不够，不能在这里构建。"
+              exit 1
+            fi
+            docker image inspect msgflowweb:latest --format '镜像: {{.Id}} {{.Created}}'
+
             # 先迁移：migrate deploy 应用待执行迁移，随后 status 必须显示已是最新。
             # 若生产库与 schema.prisma 漂移，status 会失败并中止部署（不会带着漂移上线）。
             "${COMPOSE[@]}" run --rm --no-deps app ./node_modules/.bin/prisma migrate deploy
             "${COMPOSE[@]}" run --rm --no-deps app ./node_modules/.bin/prisma migrate status
 
-            "${COMPOSE[@]}" up -d app
+            "${COMPOSE[@]}" up -d --no-deps app
             sleep 15
             "${COMPOSE[@]}" ps app
 
@@ -211,6 +230,9 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           password: ${{ secrets.SSH_PASSWORD }}
+          # 固定生产主机的密钥指纹。StrictHostKeyChecking=no 会让 SSH 通道
+          # 被中间人劫持时，部署凭据和源码树一起交出去 —— 这里必须校验。
+          fingerprint: SHA256:K/GEnUNaUzngLl30rgYycD7Dw8fnl4qT9egphFdfzCE
           command_timeout: 3m
           script: |
             set -e
