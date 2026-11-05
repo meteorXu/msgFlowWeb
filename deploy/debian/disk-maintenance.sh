@@ -77,8 +77,9 @@ used_pct() {
 }
 
 used_human() {
-  if df --output=size,used,pcent / >/dev/null 2>&1; then
-    df --output=size,used,pcent / | tail -1 | awk '{print $1"/"$2" ("$3")"}'
+  # df --output 本身不带 -h 的单位，必须同时给 -h，否则出来是 1K-blocks 的裸数字。
+  if df -h --output=size,used,pcent / >/dev/null 2>&1; then
+    df -h --output=size,used,pcent / | tail -1 | awk '{print $1"/"$2" ("$3")"}'
     return
   fi
   df -h / | awk 'NR>1 {
