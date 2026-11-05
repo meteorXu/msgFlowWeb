@@ -373,10 +373,10 @@ export function ChannelFeedView({
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-3">
-                              <span className="truncate text-sm font-medium text-slate-900">
+                              <span className="truncate text-[15px] font-semibold text-slate-900">
                                 {item.channelName}
                               </span>
-                              <span className="flex-shrink-0 text-xs tabular-nums text-gray-400">
+                              <span className="flex-shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
                                 {formatZhCnDateTime(item.createdAt, {
                                   month: "2-digit",
                                   day: "2-digit",
@@ -515,7 +515,7 @@ export function ChannelFeedView({
                         <div className="min-w-0 flex-1">
                           <div className="mb-1.5 flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5">
-                              <span className="text-xs tabular-nums text-gray-500">
+                              <span className="font-mono text-[11px] tabular-nums text-slate-400">
                                 {formatZhCnDateTime(msg.createdAt, {
                                   month: "2-digit",
                                   day: "2-digit",
@@ -566,7 +566,7 @@ export function ChannelFeedView({
                           {msg.content && (
                             <LinkifiedText
                               text={msg.content}
-                              className="block font-serif-cn text-[16px] leading-[1.85] text-slate-900"
+                              className="block font-serif-cn text-[15px] leading-7 text-slate-700"
                             />
                           )}
                         </div>
