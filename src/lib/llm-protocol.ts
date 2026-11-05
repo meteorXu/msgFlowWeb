@@ -1,5 +1,21 @@
 import type { LLMMessage } from "@/lib/llm-types";
 
+/**
+ * MiniMax 的 M3.1 系列强制要求 adaptive thinking。
+ *
+ * 带 thinking:{type:"disabled"} 会被直接 400 拒绝：
+ *   invalid params, model "MiniMax-M3.1-Flash" requires adaptive thinking;
+ *   thinking.type="disabled" is not supported
+ *
+ * 这些模型改用官方文本生成接口的 output_config.effort 参数。
+ * effort 取 "high"：取 "max" 会多出思考块和思考 token（实测多 20 个 token，
+ * 收益不抵成本）。响应里出现的 thinking 块解析时会被忽略
+ * —— parseAnthropicResponse 只取 type === "text" 的块。
+ */
+export function requiresAdaptiveThinking(model: string): boolean {
+  return /M3\.1/i.test(model);
+}
+
 export function buildAnthropicBody(
   model: string,
   messages: LLMMessage[],
@@ -15,7 +31,9 @@ export function buildAnthropicBody(
     model,
     max_tokens: maxTokens,
     temperature,
-    thinking: { type: "disabled" },
+    ...(requiresAdaptiveThinking(model)
+      ? { output_config: { effort: "high" } }
+      : { thinking: { type: "disabled" } }),
     ...(system ? { system } : {}),
     messages: chatMessages,
   };

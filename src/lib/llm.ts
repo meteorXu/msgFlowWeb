@@ -62,7 +62,10 @@ function isModelUnavailableError(error: string): boolean {
   return lower.includes("model unavailable")
     || lower.includes("model is unavailable")
     || lower.includes("model_not_found")
-    || lower.includes("model not found");
+    || lower.includes("model not found")
+    // 上游把模型下架时的原话是 "The model X is no longer available. (2069)"。
+    // 之前匹配不到，模型被下架后每次调用都要白撞一次，从不进入冷却。
+    || lower.includes("no longer available");
 }
 
 function isProviderAuthError(error: string): boolean {

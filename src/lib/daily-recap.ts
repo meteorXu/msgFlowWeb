@@ -324,7 +324,12 @@ export async function generateDailyRecap(
     });
 
     if (!llm.ok) {
-      await finishReportRun(runId, { status: "error", errorMessage: "llm_failed" });
+      // 把真实的失败原因记进 ReportRun。之前只记 "llm_failed"，
+      // 上游把模型下架了也看不出来 —— 要 SSH 上翻日志才知道是哪回事。
+      await finishReportRun(runId, {
+        status: "error",
+        errorMessage: `llm_failed: ${llm.error ?? "unknown"}`,
+      });
       throw new Error("daily_recap_llm_failed");
     }
 
