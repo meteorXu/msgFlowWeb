@@ -545,6 +545,44 @@ export function DailyRecapReportView({
             ))}
           </div>
         </section>
+
+        {/* 12 群内观点 —— 唯一会随时间变化的一块，收盘后每 3 小时增量刷新 */}
+        {data.kolInsights && data.kolInsights.length > 0 && (
+          <section>
+            <SectionHead
+              no="12"
+              title="群内观点 · 各家在聊什么"
+              note={
+                data.kolUpdatedAt
+                  ? `更新于 ${new Date(data.kolUpdatedAt).toLocaleString("zh-CN", {
+                      month: "numeric",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: false,
+                    })} · 收盘后每 3 小时刷新`
+                  : undefined
+              }
+            />
+            <div className="grid gap-2 md:grid-cols-2">
+              {data.kolInsights.map((item, i) => (
+                <div
+                  key={`${item.channel}-${i}`}
+                  className="rounded-lg border border-ink/10 bg-paper p-4"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h3 className="text-sm font-bold text-ink">{item.channel}</h3>
+                    <span className="shrink-0 font-mono text-[11px] text-ink-mute">
+                      {item.tone}
+                      {item.mentions > 1 ? ` · ${item.mentions}次` : ""}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-[13px] leading-6 text-ink-soft">{item.viewpoint}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
 
       {/* 页脚 */}

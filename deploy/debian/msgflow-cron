@@ -40,6 +40,12 @@ CRON_TZ=Asia/Shanghai
 # 只有第一个打开页面的用户会触发懒生成。
 50 15 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap"' >> /var/log/msgflow-cron.log 2>&1
 
+# 群内观点增量刷新:每 3 小时一次。
+# 收盘到次日开盘前各群还会继续聊复盘,这段窗口里复盘里的 KOL 观点要跟着更新。
+# 只把新增的讨论发给模型做合并,行情事实不重算 —— 比整份重生成省一个数量级的 token。
+# 窗口之外(盘中)或没有新讨论时,接口直接返回 skipped,不调模型。
+0 */3 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap-refresh"' >> /var/log/msgflow-cron.log 2>&1
+
 # Word cloud: every 5 minutes.
 */5 * * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud"' >> /var/log/msgflow-cron.log 2>&1
 

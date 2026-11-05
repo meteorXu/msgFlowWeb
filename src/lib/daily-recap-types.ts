@@ -41,6 +41,24 @@ export interface RecapSentimentPoint {
   score: number;
 }
 
+/**
+ * 一条群内观点。
+ *
+ * 这块是复盘里唯一会变的部分：行情事实收盘后就定了，但收评到次日开盘前
+ * 各群还会持续聊复盘。所以它单独存、单独按增量刷新，
+ * 不需要把整份报告重新生成一遍。
+ */
+export interface RecapKolInsight {
+  /** 频道名 */
+  channel: string;
+  /** 这条观点的要点 */
+  viewpoint: string;
+  /** 偏多 / 偏空 / 中性 / 分歧 */
+  tone: string;
+  /** 这条观点被提及的次数，同一观点合并计数 */
+  mentions: number;
+}
+
 export interface DailyRecapReport {
   /** 2026-10-26 */
   date: string;
@@ -125,6 +143,13 @@ export interface DailyRecapReport {
     mainline: string[];
     position: string[];
   };
+
+  /** 12 群内观点 · 收盘后每 3 小时增量刷新 */
+  kolInsights: RecapKolInsight[];
+  /** 群内观点的最后更新时间 */
+  kolUpdatedAt: string | null;
+  /** 已纳入材料的最新一条消息时间，作为增量刷新的游标 */
+  materialCursor: string | null;
 
   /** 参与叙述的群讨论条数 */
   messageCount: number;

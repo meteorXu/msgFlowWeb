@@ -9,6 +9,8 @@ import { excludeNewsRelation } from "@/lib/channel-category";
 export interface TodayMaterial {
   material: string;
   count: number;
+  /** 纳入材料里最新一条消息的时间 —— 增量刷新时用它当游标 */
+  cursor: string | null;
 }
 
 /** 今天交易日起点:北京时间今天 09:00 对应的 UTC 时刻。 */
@@ -38,10 +40,14 @@ export async function gatherTodayMaterial(
     take: Math.max(400, max),
     select: {
       content: true,
+      createdAt: true,
       channel: { select: { name: true } },
       imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
     },
   });
+  // 游标 = 纳入材料里最新一条消息的时间（rows 已按 createdAt desc 排序）。
+  // 增量刷新时用它当起点，只取这之后新增的讨论。
+  const cursor = rows.length > 0 ? rows[0].createdAt.toISOString() : null;
   const items = rows
     .map((r) => {
       const text = appendUniqueOcrText(
@@ -54,5 +60,5 @@ export async function gatherTodayMaterial(
     })
     .filter(Boolean)
     .slice(0, max);
-  return { material: items.join("\n"), count: items.length };
+  return { material: items.join("\n"), count: items.length, cursor };
 }

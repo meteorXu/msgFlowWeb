@@ -5,11 +5,13 @@ import { logError, logInfo, logWarn } from "@/lib/server-log";
 import { fetchMarketSnapshot, type MarketSnapshot } from "@/lib/market-data";
 import {
   buildDailyRecapMessages,
+  buildKolRefreshMessages,
   buildMarketFactSheet,
 } from "@/lib/daily-recap-prompt";
 import type {
   DailyRecapReport,
   RecapConclusion,
+  RecapKolInsight,
   RecapLine,
   RecapSector,
   RecapSide,
@@ -143,12 +145,34 @@ function parseSide(v: unknown): RecapSide {
 
 // ------------------------------------------------------------------ 组装
 
+/** 解析群内观点清单 */
+function parseKolInsights(raw: unknown): RecapKolInsight[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RecapKolInsight[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const channel = str(record.channel, 40);
+    const viewpoint = str(record.viewpoint, 200);
+    if (!channel || !viewpoint) continue;
+    const mentionsRaw = Number(record.mentions);
+    out.push({
+      channel,
+      viewpoint,
+      tone: str(record.tone, 12) || "中性",
+      mentions: Number.isFinite(mentionsRaw) && mentionsRaw > 0 ? Math.round(mentionsRaw) : 1,
+    });
+  }
+  return out.slice(0, 10);
+}
+
 function buildReport(
   date: string,
   snapshot: MarketSnapshot,
   llm: Record<string, unknown>,
   messageCount: number,
   history: { date: string; score: number }[],
+  materialCursor?: string | null,
 ): DailyRecapReport {
   const sentimentObj = (llm.sentiment ?? {}) as Record<string, unknown>;
   const llmScore = Number(sentimentObj.score);
@@ -233,6 +257,9 @@ function buildReport(
       mainline: strArray((llm.tomorrowFocus as Record<string, unknown>)?.mainline, 3),
       position: strArray((llm.tomorrowFocus as Record<string, unknown>)?.position, 3),
     },
+    kolInsights: parseKolInsights((llm as Record<string, unknown>)?.kolInsights),
+    kolUpdatedAt: new Date().toISOString(),
+    materialCursor: materialCursor ?? null,
     messageCount,
     asOf: new Date().toISOString(),
     dataNote: DAILY_RECAP_DATA_NOTE,
@@ -310,8 +337,24 @@ export async function generateDailyRecap(
 
   try {
     const snapshot = await fetchMarketSnapshot(date);
+
+    // 交易日守卫：行情自带的交易日期和请求日期不一致，说明当天没有交易
+    // （周末、法定假期，或还没开盘）。这时生成出来的"复盘"内容其实是
+    // 上一个交易日的，挂着一个假日期 —— 国庆那几天最容易出这种报告。
+    if (snapshot.actualTradingDay && snapshot.actualTradingDay !== date) {
+      await finishReportRun(runId, {
+        status: "skipped",
+        errorMessage: `not_a_trading_day: 行情日期 ${snapshot.actualTradingDay}`,
+      });
+      logInfo("daily_recap", "skipped_not_trading_day", {
+        date,
+        actualTradingDay: snapshot.actualTradingDay,
+      });
+      throw new Error("daily_recap_not_trading_day");
+    }
+
     const history = await readSentimentHistory(date, 6);
-    const { material, count } = await gatherTodayMaterial({
+    const { material, count, cursor } = await gatherTodayMaterial({
       since: tradingDayStartUtc(),
       // 之前只取 120 条、每条截到 240 字 —— 实测输入才 11k token，
       // 而模型能吃 75 万（Text-01 当初就是为大上下文选的，换模型后不能缩水）。
@@ -400,7 +443,7 @@ export async function generateDailyRecap(
       throw new Error("daily_recap_bad_json");
     }
 
-    const report = buildReport(date, snapshot, obj, count, history);
+    const report = buildReport(date, snapshot, obj, count, history, cursor);
     await persistReport(date, report);
     await finishReportRun(runId, {
       status: "success",
@@ -450,4 +493,103 @@ export async function getDailyRecap(opts: {
     logError("daily_recap", "get_failed", error, { date });
     return null;
   }
+}
+
+/**
+ * 群内观点的增量刷新。
+ *
+ * 复盘里只有这一块会变：行情事实收盘后就定了，但收评到次日开盘前
+ * 各群还会持续聊复盘（用户要求：交易日 9 点之前都能看到前一天的复盘，
+ * 而其中关于 KOL 的观点每 3 小时更新一次）。
+ *
+ * 省 token 的做法在这里：**只把上次刷新之后新增的讨论发给模型**，
+ * 再把已有的观点清单一起给它做合并。
+ *   - 整份报告重生成一次：输入 ~9 万 token
+ *   - 增量刷新一次：输入 ~2-3 万 token，输出只有那份清单
+ * 而且没有新讨论就完全不调模型。
+ *
+ * 刷新窗口：收盘后到次日开盘前（16:00 - 09:00 北京时间）。
+ * 盘中不刷新 —— 那段时间大家聊的是当天，不是昨天的复盘。
+ */
+export const RECAP_KOL_REFRESH_WINDOW_START_HOUR = 16;
+export const RECAP_KOL_REFRESH_WINDOW_END_HOUR = 9;
+
+function beijingHour(now: Date = new Date()): number {
+  return new Date(now.getTime() + 8 * 3600_000).getUTCHours();
+}
+
+/** 当前是否处在"收盘后、次日开盘前"的刷新窗口内 */
+export function inKolRefreshWindow(now: Date = new Date()): boolean {
+  const hour = beijingHour(now);
+  return hour >= RECAP_KOL_REFRESH_WINDOW_START_HOUR || hour < RECAP_KOL_REFRESH_WINDOW_END_HOUR;
+}
+
+export async function refreshDailyRecapKol(
+  opts: { now?: Date; force?: boolean } = {},
+): Promise<{ refreshed: boolean; reason: string; insights?: number }> {
+  const now = opts.now ?? new Date();
+
+  if (!opts.force && !inKolRefreshWindow(now)) {
+    return { refreshed: false, reason: "outside_window" };
+  }
+
+  const latest = await readLatestDailyRecap();
+  if (!latest) return { refreshed: false, reason: "no_report" };
+
+  const report = latest.report;
+
+  // 上次刷新后没有新讨论 —— 连模型都不用调。
+  const since = report.materialCursor
+    ? new Date(new Date(report.materialCursor).getTime() + 1000)
+    : new Date(now.getTime() - 3 * 3600_000);
+  const { material, count, cursor } = await gatherTodayMaterial({
+    since,
+    max: 200,
+    perMsgLen: 400,
+  });
+
+  if (count === 0) {
+    // 只更新"上次更新于"的时间戳，报告内容不动。
+    const updated = { ...report, kolUpdatedAt: new Date().toISOString() };
+    await persistReport(report.date, updated);
+    return { refreshed: false, reason: "no_new_material", insights: report.kolInsights?.length ?? 0 };
+  }
+
+  const llm = await callLLM({
+    messages: buildKolRefreshMessages({
+      date: report.date,
+      existing: report.kolInsights ?? [],
+      material,
+    }),
+    purpose: "daily_recap_kol_refresh",
+    maxTokens: 2000,
+    temperature: 0.3,
+    timeoutMs: 90_000,
+  });
+
+  if (!llm.ok) {
+    logError("daily_recap", "kol_refresh_failed", llm.error, { date: report.date });
+    return { refreshed: false, reason: `llm_failed: ${llm.error ?? "unknown"}` };
+  }
+
+  const obj = extractJsonObject(llm.content);
+  const insights = parseKolInsights((obj as Record<string, unknown> | null)?.kolInsights);
+  if (insights.length === 0) {
+    return { refreshed: false, reason: "bad_json", insights: report.kolInsights?.length ?? 0 };
+  }
+
+  const updated: DailyRecapReport = {
+    ...report,
+    kolInsights: insights,
+    kolUpdatedAt: new Date().toISOString(),
+    materialCursor: cursor ?? report.materialCursor ?? null,
+  };
+  await persistReport(report.date, updated);
+
+  logInfo("daily_recap", "kol_refreshed", {
+    date: report.date,
+    newMessages: count,
+    insights: insights.length,
+  });
+  return { refreshed: true, reason: "ok", insights: insights.length };
 }

@@ -6,8 +6,11 @@ import { ShareableCardView } from "@/components/shareable-card-view";
 import { DailyRecapReportView } from "@/components/daily-recap-report";
 import type { DailyRecapReport } from "@/lib/daily-recap-types";
 
+/** 接口在"当天还没生成"时会回退到上一个交易日的复盘。 */
+type RecapResponse = DailyRecapReport & { isPreviousTradingDay?: boolean };
+
 export default function RecapPage() {
-  const [data, setData] = useState<DailyRecapReport | null>(null);
+  const [data, setData] = useState<RecapResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notReady, setNotReady] = useState(false);
@@ -26,7 +29,7 @@ export default function RecapPage() {
           return;
         }
         if (!res.ok) throw new Error("复盘生成失败");
-        const d = (await res.json()) as DailyRecapReport;
+        const d = (await res.json()) as RecapResponse;
         if (!cancelled) setData(d);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "复盘生成失败");
@@ -47,6 +50,12 @@ export default function RecapPage() {
         <p className="mt-1 text-sm text-ink-mute">
           公开行情事实 + 各群 KOL 讨论，整理成一份每日复盘
         </p>
+        {data?.isPreviousTradingDay && (
+          <p className="mx-auto mt-3 inline-block rounded-full border border-ink/15 bg-paper px-3 py-1 font-mono text-[11px] text-ink-mute">
+            上一交易日 · {data.date} 收盘
+            {data.weekday ? ` ${data.weekday}` : ""} · 群内观点每 3 小时更新
+          </p>
+        )}
       </div>
 
       {loading && (

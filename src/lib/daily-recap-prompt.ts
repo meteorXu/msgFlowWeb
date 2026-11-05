@@ -47,7 +47,10 @@ export const DAILY_RECAP_SYSTEM_PROMPT = `你是"海鲸"的盘后复盘助手。
     "indexEmotion": ["3 条,每条一个可观察的具体条件"],
     "mainline": ["3 条"],
     "position": ["3 条,关于纪律而非具体买卖"]
-  }
+  },
+  "kolInsights": [
+    { "channel": "频道名", "viewpoint": "这条观点的要点，一句话，必须来自群讨论原文", "tone": "偏多|偏空|中性|分歧", "mentions": 1 }
+  ]
 }
 
 字段数量要求：
@@ -56,6 +59,8 @@ export const DAILY_RECAP_SYSTEM_PROMPT = `你是"海鲸"的盘后复盘助手。
 - longShort 三组各 3 条，label 自拟但要具体(如 高度/切位/局部、宽度/量能/结构、惯性/验证/外部)
 - tomorrowFocus 三组各 3 条
 - stocks 只列 2-4 只，必须来自行情事实表里的个股名单;
+- kolInsights 最多 10 条，按被提及次数从多到少排；必须是群讨论里的真实观点，
+  不要复述行情事实表里已有的数字，也不要写"群内讨论认为"这类空话;
 `;
 
 /** 把行情快照压成给 LLM 的事实表(只含真实取到的数字) */
@@ -144,6 +149,77 @@ ${material || "(今天群讨论较少)"}
 请基于以上信息输出 JSON。数字一律引用事实表，群讨论作为观点转述。`;
   return [
     { role: "system", content: DAILY_RECAP_SYSTEM_PROMPT },
+    { role: "user", content: user },
+  ];
+}
+
+/**
+ * 群内观点的**增量**刷新提示词。
+ *
+ * 为什么要单独一套：复盘里只有群内观点会变 —— 行情事实收盘后就定了，
+ * 但收评到次日开盘前各群还会持续聊复盘。
+ *
+ * 如果每次都重新生成整份报告，输入就得把整个交易日的材料再发一遍
+ * （实测 ~9 万 token）。这里只发「上次刷新之后新增的讨论」，
+ * 加上已有的观点清单让模型做合并，输出也只有那一份清单。
+ * 单次刷新的输入因此从 ~9 万降到 ~2-3 万 token。
+ */
+export const KOL_REFRESH_SYSTEM_PROMPT = `你是"海鲸"的复盘助手，负责维护一份交易日复盘里的「群内观点」清单。
+
+## 硬性合规红线
+1. 只转述各 KOL 的公开观点，绝不荐股、绝不给目标价、绝不给涨跌预测。
+2. 严禁编造：每一条观点都必须能在给出的群讨论材料里找到出处。
+3. 观点是 KOL 的看法，不是已确认的事实 —— 不得改写成结论。
+
+## 写作风格
+- 短句，一句话一个要点，不要复述行情数字。
+- 不要"群内讨论认为""有观点认为"这类空话，直接说谁说了什么。
+
+只输出 JSON 对象，不要 markdown 代码块，不要多余文字：
+
+{
+  "kolInsights": [
+    { "channel": "频道名", "viewpoint": "这条观点的要点，一句话", "tone": "偏多|偏空|中性|分歧", "mentions": 1 }
+  ]
+}
+
+要求：
+- 输出的是**合并后**的完整清单，不是只有新增的部分。
+- 同一条观点被多个频道提到时，合并成一条，mentions 累加。
+- 最多 10 条，按 mentions 从多到少排。
+- 没有新增观点时，原样返回已有清单，mentions 不变。`;
+
+export function buildKolRefreshMessages(params: {
+  date: string;
+  existing: {
+    channel: string;
+    viewpoint: string;
+    tone: string;
+    mentions: number;
+  }[];
+  material: string;
+}): LLMMessage[] {
+  const existingText = params.existing.length
+    ? params.existing
+        .map(
+          (item, index) =>
+            `${index + 1}. [${item.channel}·${item.tone}·${item.mentions}次] ${item.viewpoint}`,
+        )
+        .join("\n")
+    : "(还没有观点)";
+
+  const user = `复盘日期：${params.date}
+
+— 已有观点清单（需要合并，不要丢掉）—
+${existingText}
+
+— 上次刷新之后新增的群讨论 —
+${params.material || "(这段时间没有新的讨论)"}
+
+请输出合并后的完整观点清单。只输出 JSON。`;
+
+  return [
+    { role: "system", content: KOL_REFRESH_SYSTEM_PROMPT },
     { role: "user", content: user },
   ];
 }

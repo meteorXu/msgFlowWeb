@@ -31,6 +31,8 @@ export interface IndexQuote {
   changePct: number;
   /** 成交额(元) */
   amount: number;
+  /** 行情服务器自己的交易日期 YYYY-MM-DD；用来判断这一天到底有没有交易 */
+  tradeDate?: string | null;
 }
 
 export interface StockRankRow {
@@ -55,8 +57,10 @@ export interface LimitUpStock {
 }
 
 export interface MarketSnapshot {
-  /** 北京日期 YYYY-MM-DD */
+  /** 请求的北京日期 YYYY-MM-DD */
   tradingDay: string;
+  /** 行情里实际的交易日期；与 tradingDay 不同说明当天不是交易日(假期/周末/未开盘) */
+  actualTradingDay: string | null;
   capturedAt: string;
   indices: IndexQuote[];
   /** 沪深两市成交额(元) */
@@ -170,7 +174,12 @@ const INDEX_SPECS = [
 /**
  * 腾讯行情返回形如:
  *   v_sh000001="1~上证指数~000001~3681.47~3648.30~3676.92~433622829~...~20261028161400~33.17~0.91~3684.49~3652.37~..."
- * 下标:1=名称 3=最新价 4=昨收 31=涨跌额 32=涨跌幅% 37=成交额(万元)
+ * 下标:1=名称 3=最新价 4=昨收 30=行情时间戳 31=涨跌额 32=涨跌幅% 37=成交额(万元)
+ *
+ * 下标 30 是关键:它是行情服务器自己的交易时间戳。
+ * 用它才能分清「交易日」和「工作日」—— 国庆这种法定假期是工作日但不是交易日,
+ * 拿到的行情时间戳仍是上一个交易日,照着它生成复盘就会给假期生成一份
+ * 内容其实是上个交易日的报告。
  */
 async function fetchIndexQuotes(): Promise<IndexQuote[]> {
   const bytes = await fetchBytes(
@@ -194,10 +203,19 @@ async function fetchIndexQuotes(): Promise<IndexQuote[]> {
       change: num(f[31]) ?? 0,
       changePct,
       amount: (num(f[37]) ?? 0) * 10_000, // 万元 → 元
+      tradeDate: parseQuoteDate(f[30]),
     });
   }
   if (out.length === 0) throw new Error("tencent_index_empty");
   return out;
+}
+
+/** 腾讯行情时间戳 "20261028161400" -> "2026-10-28" */
+export function parseQuoteDate(raw: string | undefined): string | null {
+  if (!raw || raw.length < 8) return null;
+  const s = raw.slice(0, 8);
+  if (!/^\d{8}$/.test(s)) return null;
+  return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
 }
 
 // ---------------------------------------------------------------- 涨停/炸板/跌停池
@@ -433,6 +451,9 @@ export async function fetchMarketSnapshot(
 
   return {
     tradingDay,
+    // 行情自带的交易日期。请求日与它不一致 = 当天不是交易日
+    // （周末、法定假期、或还没开盘），此时不该生成当天的复盘。
+    actualTradingDay: indices.find((i) => i.tradeDate)?.tradeDate ?? null,
     capturedAt: new Date().toISOString(),
     indices,
     marketTurnover,
