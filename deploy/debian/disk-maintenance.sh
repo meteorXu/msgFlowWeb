@@ -39,6 +39,18 @@ CRIT_PCT="${CRIT_PCT:-92}"
 # 单个日志文件超过这个大小就截断（保留最近的部分由 logrotate 负责）。
 MAX_LOG_MB="${MAX_LOG_MB:-20}"
 
+# 只删比这更旧的备份/staging。正在进行的部署刚建的备份是唯一的回滚点，
+# 万一这个脚本跟部署撞上，不能把它删了。
+MIN_AGE_MINUTES="${MIN_AGE_MINUTES:-120}"
+
+old_enough() {
+  local path="$1" mtime now
+  mtime="$(stat -c %Y "$path" 2>/dev/null || echo 0)"
+  [[ "$mtime" == "0" ]] && return 0
+  now="$(date +%s)"
+  (( (now - mtime) / 60 >= MIN_AGE_MINUTES ))
+}
+
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
 
@@ -90,18 +102,31 @@ run docker builder prune -af
 run docker image prune -af
 
 # 部署备份：每次部署一份完整源码快照。
+#
+# 两套备份的层级不一样，不能混在一个 ls 里 —— /app/backups/trading-deploy 是
+# trading-deploy/<时间戳>/ 的**父目录**，把它当兄弟目录删会把整个 trading
+# 备份目录连同里面所有备份一次删光。所以分开处理，且只删具体的时间戳子目录。
 if [[ -d "$BACKUP_ROOT" ]]; then
   while IFS= read -r old; do
     [[ -n "$old" ]] || continue
-    log "删除旧备份: $old"
+    if ! old_enough "$old"; then log "跳过(刚创建，可能是进行中部署的回滚点): $old"; continue; fi
+    log "删除旧 web 部署备份: $old"
     run rm -rf "$old"
-  done < <(ls -dt "$BACKUP_ROOT"/deploy-* "$BACKUP_ROOT"/trading-deploy 2>/dev/null | tail -n "+$((KEEP_BACKUPS + 1))")
+  done < <(ls -dt "$BACKUP_ROOT"/deploy-* 2>/dev/null | tail -n "+$((KEEP_BACKUPS + 1))")
+
+  while IFS= read -r old; do
+    [[ -n "$old" ]] || continue
+    if ! old_enough "$old"; then log "跳过(刚创建，可能是进行中部署的回滚点): $old"; continue; fi
+    log "删除旧 trading 部署备份: $old"
+    run rm -rf "$old"
+  done < <(ls -dt "$BACKUP_ROOT"/trading-deploy/*/ 2>/dev/null | tail -n "+$((KEEP_BACKUPS + 1))")
 fi
 
 # staging 目录：每次部署一份完整拷贝。
 if [[ -d "$STAGING_ROOT" ]]; then
   while IFS= read -r old; do
     [[ -n "$old" ]] || continue
+    if ! old_enough "$old"; then log "跳过(刚创建，可能是进行中部署的 staging): $old"; continue; fi
     log "删除旧 staging: $old"
     run rm -rf "$old"
   done < <(ls -dt "$STAGING_ROOT"/web-* 2>/dev/null | tail -n "+$((KEEP_STAGING + 1))")
