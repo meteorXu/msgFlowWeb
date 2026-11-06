@@ -177,7 +177,7 @@ jobs:
             # 失败(2026-11-04 早上那次部署就是这样中止的,标记停在上一版)。
             # 0 active 的缓存没有任何构建在用,清掉是安全的。
             echo ">>> 清理构建缓存(构建前)"
-            "${COMPOSE[@]}" builder prune -af 2>&1 | tail -2
+            docker builder prune -af < /dev/null 2>&1 | tail -2
             df -h / | tail -1
 
             # ============================================================
@@ -199,15 +199,20 @@ jobs:
 
             # 先迁移：migrate deploy 应用待执行迁移，随后 status 必须显示已是最新。
             # 若生产库与 schema.prisma 漂移，status 会失败并中止部署（不会带着漂移上线）。
-            "${COMPOSE[@]}" run --rm --no-deps app ./node_modules/.bin/prisma migrate deploy
-            "${COMPOSE[@]}" run --rm --no-deps app ./node_modules/.bin/prisma migrate status
+            #
+            # < /dev/null 不能省。脚本是通过 `ssh host 'bash -s' < 脚本` 送过去的，
+            # 而 docker compose run 默认接管 stdin —— 它会把脚本剩下的内容
+            # 当成自己的输入吃掉，bash 随即读到 EOF，脚本在这里就断了：
+            # up -d 根本没执行，容器还是旧的，但部署却"成功"了。
+            "${COMPOSE[@]}" run --rm --no-deps -T app ./node_modules/.bin/prisma migrate deploy < /dev/null
+            "${COMPOSE[@]}" run --rm --no-deps -T app ./node_modules/.bin/prisma migrate status < /dev/null
 
             # --force-recreate 不能省。
             # compose 只在**服务定义**变了的时候才重建容器；镜像 tag 指向了
             # 新的 image ID，它照样认为"没变化"，于是继续跑着旧容器 ——
             # 部署显示成功，线上代码却是旧的（2026-11-06 就这么踩了一次：
             # 新接口在源码里有、容器里 404）。
-            "${COMPOSE[@]}" up -d --no-deps --force-recreate app
+            "${COMPOSE[@]}" up -d --no-deps --force-recreate app < /dev/null
 
             # 等容器真的 healthy 再继续。
             # compose 的 healthcheck start_period 是 30 秒，之前固定 sleep 15
@@ -223,10 +228,10 @@ jobs:
               esac
               sleep 5
             done
-            "${COMPOSE[@]}" ps app
+            "${COMPOSE[@]}" ps app < /dev/null
 
             # 构建后清一次,不给缓存留堆积空间
-            "${COMPOSE[@]}" builder prune -af 2>&1 | tail -2
+            docker builder prune -af < /dev/null 2>&1 | tail -2
             df -h / | tail -1
 
             # builder prune 不删镜像 —— 每次构建把上一个 msgflowweb:latest
