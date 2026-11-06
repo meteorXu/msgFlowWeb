@@ -559,8 +559,8 @@ export async function refreshDailyRecapKol(
   // cron 是每 3 小时一次，这条是给手动触发和 cron 重试兜底的 ——
   // 不管谁来调，最低间隔都不会被突破。
   const intervalMinutes = await readKolRefreshIntervalMinutes();
-  if (!opts.force && report.kolUpdatedAt) {
-    const ageMinutes = (now.getTime() - new Date(report.kolUpdatedAt).getTime()) / 60_000;
+  if (!opts.force && report.kolRefreshedAt) {
+    const ageMinutes = (now.getTime() - new Date(report.kolRefreshedAt).getTime()) / 60_000;
     if (Number.isFinite(ageMinutes) && ageMinutes < intervalMinutes) {
       return { refreshed: false, reason: "too_soon", insights: report.kolInsights?.length ?? 0 };
     }
@@ -578,7 +578,11 @@ export async function refreshDailyRecapKol(
 
   if (count === 0) {
     // 只更新"上次更新于"的时间戳，报告内容不动。
-    const updated = { ...report, kolUpdatedAt: new Date().toISOString() };
+    const updated = {
+      ...report,
+      kolUpdatedAt: new Date().toISOString(),
+      kolRefreshedAt: new Date().toISOString(),
+    };
     await persistReport(report.date, updated);
     return { refreshed: false, reason: "no_new_material", insights: report.kolInsights?.length ?? 0 };
   }
@@ -610,6 +614,7 @@ export async function refreshDailyRecapKol(
     ...report,
     kolInsights: insights,
     kolUpdatedAt: new Date().toISOString(),
+    kolRefreshedAt: new Date().toISOString(),
     materialCursor: cursor ?? report.materialCursor ?? null,
   };
   await persistReport(report.date, updated);

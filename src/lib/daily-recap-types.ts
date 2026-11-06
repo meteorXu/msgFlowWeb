@@ -146,8 +146,12 @@ export interface DailyRecapReport {
 
   /** 12 群内观点 · 收盘后每 3 小时增量刷新 */
   kolInsights?: RecapKolInsight[];
-  /** 群内观点的最后更新时间 */
+  /** 群内观点的最后更新时间（初次生成或刷新都会更新，用于展示） */
   kolUpdatedAt?: string | null;
+  /** 上次「增量刷新」的时间。守卫只看这个 —— 初次生成不算刷新，
+   *  否则收评后第一个刷新点会被"距上次不足 3 小时"挡掉，
+   *  而那恰恰是讨论最集中的时段。 */
+  kolRefreshedAt?: string | null;
   /** 已纳入材料的最新一条消息时间，作为增量刷新的游标 */
   materialCursor?: string | null;
 
