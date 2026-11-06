@@ -202,7 +202,12 @@ jobs:
             "${COMPOSE[@]}" run --rm --no-deps app ./node_modules/.bin/prisma migrate deploy
             "${COMPOSE[@]}" run --rm --no-deps app ./node_modules/.bin/prisma migrate status
 
-            "${COMPOSE[@]}" up -d --no-deps app
+            # --force-recreate 不能省。
+            # compose 只在**服务定义**变了的时候才重建容器；镜像 tag 指向了
+            # 新的 image ID，它照样认为"没变化"，于是继续跑着旧容器 ——
+            # 部署显示成功，线上代码却是旧的（2026-11-06 就这么踩了一次：
+            # 新接口在源码里有、容器里 404）。
+            "${COMPOSE[@]}" up -d --no-deps --force-recreate app
 
             # 等容器真的 healthy 再继续。
             # compose 的 healthcheck start_period 是 30 秒，之前固定 sleep 15
