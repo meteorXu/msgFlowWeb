@@ -32,9 +32,13 @@ export async function GET(req: NextRequest) {
   let isPreviousTradingDay = false;
 
   try {
-    report = await getDailyRecap({ date });
+    // 页面请求**不**触发现生成。
+    // 上下文放宽之后一次生成要 ~110 秒，页面请求会挂在那儿；
+    // 而且定时任务每天 15:50 已经会生成，没有理由让第一个打开页面的人来干这件事。
+    // 这里只读：当天有就展示当天的，没有就展示上一个交易日的。
+    report = await getDailyRecap({ date, allowGenerate: false });
   } catch {
-    // 生成失败（非交易日、或 LLM 出错）也走回退，不给用户一个硬错误。
+    // 读取失败也走回退，不给用户一个硬错误。
     report = null;
   }
 
