@@ -81,36 +81,40 @@ jobs:
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
-          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+          # 密码走环境变量，不进 argv（sshpass -e 从 SSHPASS 读）
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
         run: |
           # 流式传输，不落地 tar 文件 —— 线上磁盘也紧张。
           # gzip -1：镜像本身已是压缩过的层，压缩率收益不大，速度更重要。
           docker save msgflowweb:latest \
             | gzip -1 \
-            | sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" \
+            | sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" \
                 'gunzip | docker load'
-          sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" \
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" \
             "docker image inspect msgflowweb:latest --format 'loaded: {{.Id}} {{.Architecture}}/{{.Os}}'"
 
       - name: Stage checked-out source on server
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
-          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
         run: |
-          sshpass -p "$SSH_PASSWORD" ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" "rm -rf /app/.deploy-staging/web-${GITHUB_SHA} && mkdir -p /app/.deploy-staging/web-${GITHUB_SHA}"
-          sshpass -p "$SSH_PASSWORD" rsync -az --delete --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='dev.db' --exclude='.env.local' --exclude='.env.production' -e "ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts" ./ "$SSH_USER@$SSH_HOST:/app/.deploy-staging/web-${GITHUB_SHA}/"
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" "rm -rf /app/.deploy-staging/web-${GITHUB_SHA} && mkdir -p /app/.deploy-staging/web-${GITHUB_SHA}"
+          sshpass -e rsync -az --delete --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='dev.db' --exclude='.env.local' --exclude='.env.production' -e "ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts" ./ "$SSH_USER@$SSH_HOST:/app/.deploy-staging/web-${GITHUB_SHA}/"
+      # 不用 appleboy/ssh-action。它的 fingerprint 参数只吃一把密钥的指纹，
+      # 而 ssh 客户端协商到哪一把取决于各自的算法偏好 —— 服务器同时提供
+      # ed25519/ecdsa/rsa 时，它拿到的那把和我们固定的那把不是同一把，
+      # 结果就是 "host key fingerprint mismatch"，部署直接失败。
+      # 改用 OpenSSH + known_hosts：按主机名固定密钥，客户端协商到哪一把
+      # 都必须在文件里有对应条目，否则拒绝连接。
       - name: Deploy Web from staged checkout
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          password: ${{ secrets.SSH_PASSWORD }}
-          # 固定生产主机的密钥指纹。StrictHostKeyChecking=no 会让 SSH 通道
-          # 被中间人劫持时，部署凭据和源码树一起交出去 —— 这里必须校验。
-          fingerprint: SHA256:K/GEnUNaUzngLl30rgYycD7Dw8fnl4qT9egphFdfzCE
-          command_timeout: 20m
-          script: |
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          # 密码走环境变量，不进 argv（sshpass -e 从 SSHPASS 读）
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          cat > "$RUNNER_TEMP/deploy-web.sh" <<'DEPLOY_SCRIPT'
             set -e
             STAGE=/app/.deploy-staging/web-${{ github.sha }}
             test -f "$STAGE/deploy/debian/docker-compose.yml"
@@ -238,17 +242,15 @@ jobs:
             /usr/local/sbin/msgflow-disk-maintenance || true
             df -h / | tail -1
             SRC_CHANGED=0
+          DEPLOY_SCRIPT
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" 'bash -s' < "$RUNNER_TEMP/deploy-web.sh"
       - name: Verify Web
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          password: ${{ secrets.SSH_PASSWORD }}
-          # 固定生产主机的密钥指纹。StrictHostKeyChecking=no 会让 SSH 通道
-          # 被中间人劫持时，部署凭据和源码树一起交出去 —— 这里必须校验。
-          fingerprint: SHA256:K/GEnUNaUzngLl30rgYycD7Dw8fnl4qT9egphFdfzCE
-          command_timeout: 3m
-          script: |
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          cat > "$RUNNER_TEMP/verify-web.sh" <<'VERIFY_SCRIPT'
             set -e
             # 等应用真的起来再验收。容器刚重建时 Next 还在起，
             # 头几秒 /api/health 会连不上 —— 直接验会误判成部署失败。
@@ -268,3 +270,5 @@ jobs:
             # 部署失败时 .deployed_commit 会指向一个根本没上线的版本。
             echo "${{ github.sha }}" > /app/msgFlowWeb/.deployed_commit
             test "$(cat /app/msgFlowWeb/.deployed_commit)" = "${{ github.sha }}"
+          VERIFY_SCRIPT
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" 'bash -s' < "$RUNNER_TEMP/verify-web.sh"
