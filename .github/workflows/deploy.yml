@@ -275,6 +275,19 @@ jobs:
             # 健康检查探 DB（/api/health），不要只看容器"活着"。
             curl -fsS http://127.0.0.1:3000/api/health | grep -q '"db":"up"'
             docker ps --format '{{.Names}} {{.Status}}' | grep '^msgflow-web .*healthy'
+
+            # 确认跑着的容器确实是刚传上来的那个镜像。
+            # compose 不会因为镜像 tag 指向了新的 image ID 就重建容器 ——
+            # 之前连着三次"部署显示成功、线上跑的还是旧代码"，就是缺这道检查。
+            running_image="$(docker inspect msgflow-web --format '{{.Image}}' 2>/dev/null)"
+            loaded_image="$(docker image inspect msgflowweb:latest --format '{{.Id}}' 2>/dev/null)"
+            if [ "$running_image" != "$loaded_image" ]; then
+              echo "ERROR: 运行的容器不是刚加载的镜像"
+              echo "  running=$running_image"
+              echo "  loaded =$loaded_image"
+              exit 1
+            fi
+            echo ">>> 容器镜像与部署镜像一致: $running_image"
             test "$(curl -ksS -o /dev/null -w '%{http_code}' https://www.msgflow.vip/)" = "200"
             # 标记写在全部校验通过之后 —— 之前标记先写、校验后做，
             # 部署失败时 .deployed_commit 会指向一个根本没上线的版本。
