@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAnyBearerSecret } from "@/lib/bearer-auth";
-import { generateDailyRecap } from "@/lib/daily-recap";
+import { beijingDayLabel, generateDailyRecap, readDailyRecap } from "@/lib/daily-recap";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -11,6 +11,25 @@ async function handle(req: NextRequest) {
 
   const dateParam = req.nextUrl.searchParams.get("date");
   const date = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : undefined;
+  const force = req.nextUrl.searchParams.get("force") === "1";
+
+  // 幂等：当天已经生成过就直接跳过，不重复调模型。
+  //
+  // 原来这个任务每天只跑一次（15:50），生成失败那天就没有复盘了 ——
+  // 2026-11-06 那份空报告就是这么留下的，一整天没人发现。
+  // 现在 cron 在收盘后每小时跑一次，失败会在当晚补上。
+  if (!force) {
+    const existing = await readDailyRecap(date ?? beijingDayLabel());
+    if (existing) {
+      return NextResponse.json({
+        ok: true,
+        skipped: true,
+        reason: "already_generated",
+        date: existing.date,
+        finishedAt: new Date().toISOString(),
+      });
+    }
+  }
 
   try {
     const report = await generateDailyRecap(date, "cron");

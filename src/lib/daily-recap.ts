@@ -36,7 +36,7 @@ const SETTING_PREFIX = "daily_recap_";
 const REPORT_TYPE = "market_recap";
 const CACHE_TTL_SECONDS = 2 * 60 * 60;
 
-function beijingDayLabel(d: Date = new Date()): string {
+export function beijingDayLabel(d: Date = new Date()): string {
   return new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
