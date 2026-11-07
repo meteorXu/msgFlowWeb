@@ -6,6 +6,7 @@ import {
   normalizeContentPageParams,
   normalizeFeedPageParams,
 } from "@/lib/channel-message-service";
+import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
 
 test("normalizeContentPageParams clamps pagination and reads content flags", () => {
   const params = normalizeContentPageParams(new URLSearchParams({
@@ -92,5 +93,26 @@ test("mapFeedMessage returns legacy feed shape with ISO createdAt", () => {
     images: null,
     createdAt: "2026-06-20T01:02:03.000Z",
     imagesList: [],
+    // 交易信号在服务端算好，随消息一起返回
+    tradingSignal: null,
+    tradingHighlights: [],
   });
+});
+
+test("mapFeedMessage attaches the trading signal and its highlight ranges", () => {
+  const mapped = mapFeedMessage({
+    id: "m2",
+    content: "今天买入北方华创 002371",
+    images: null,
+    createdAt: new Date("2026-06-20T01:02:03Z"),
+    imagesList: [],
+  });
+
+  assert.equal(mapped.tradingSignal?.action, "buy");
+  assert.ok((mapped.tradingSignal?.matched ?? []).includes("买入"));
+  assert.equal(mapped.tradingHighlights.length, 1);
+  // 高亮区间是相对归一化后的文本算的（HTML 实体会被折成空格，长度会变），
+  // 渲染端 LinkifiedText 做的也是同一套归一化。
+  const [range] = mapped.tradingHighlights;
+  assert.equal(normalizeHtmlWhitespace(mapped.content).slice(range.start, range.end), "买入");
 });
