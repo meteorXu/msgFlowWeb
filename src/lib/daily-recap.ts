@@ -229,7 +229,10 @@ function buildReport(
       advanceRatio: snapshot.breadth.advanceRatio,
       upDownRatio,
     },
-    sentimentHistory: history,
+    // 轨迹要含当日：历史只到前一天为止（readSentimentHistory 排除当日），
+    // 不把当天的分数接上，就看不到"今天在近 6 天里处于什么位置"——
+    // 组件里给当日加了高亮，但那一项永远命中不了。
+    sentimentHistory: [...history, { date, score: quantScore }],
     sentimentHistoryNote: str(llm.sentimentHistoryNote, 300),
     strongLine: parseSide(llm.strongLine),
     weakLine: parseSide(llm.weakLine),

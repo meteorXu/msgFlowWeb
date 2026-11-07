@@ -280,7 +280,11 @@ export function DailyRecapReportView({
         {/* 03 阶段对比 */}
         {data.sentimentHistory.length > 0 && (
           <section>
-            <SectionHead no="03" title="阶段对比 · 近 6 个交易日情绪轨迹" note="自建情绪评分 0–100" />
+            <SectionHead
+              no="03"
+              title="阶段对比 · 近 6 个交易日情绪轨迹"
+              note="自建情绪评分 0–100 · 末位为当日"
+            />
             <div className="rounded-lg border border-ink/10 bg-paper p-4">
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
                 {data.sentimentHistory.map((p) => (
@@ -298,6 +302,7 @@ export function DailyRecapReportView({
                     </p>
                     <p className="mt-0.5 font-mono text-[10px] text-ink-mute">
                       {p.date.slice(5)}
+                      {p.date === data.date ? " 当日" : ""}
                     </p>
                   </div>
                 ))}

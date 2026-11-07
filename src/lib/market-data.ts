@@ -17,7 +17,19 @@ import { loadStockTemperature } from "@/lib/stock-temperature-service";
 const TENCENT_QUOTE_URL = "https://qt.gtimg.cn/q=";
 const EM_POOL_URL = "https://push2ex.eastmoney.com";
 const EM_POOL_UT = "7eea3edcaed734bea9cbfc24409ed989";
-const EM_CLIST_URL = "https://push2.eastmoney.com/api/qt/clist/get";
+/**
+ * 东财 clist 的可用域名，按优先级。
+ *
+ * push2.eastmoney.com 会 **302 跳到 push2delay.eastmoney.com** —— 多一跳，
+ * 就多一次可能超时的机会（生产机房网络抖动时这一跳最容易吃掉 15 秒超时，
+ * 2026-11-06 的主力净流入榜和成交额榜就因此是空的）。
+ * push2delay 直连即可，没有重定向。
+ * push2ex 只服务涨停池，不提供 clist 路径。
+ */
+const EM_CLIST_HOSTS = [
+  "https://push2delay.eastmoney.com/api/qt/clist/get",
+  "https://push2.eastmoney.com/api/qt/clist/get",
+];
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
@@ -287,13 +299,26 @@ async function fetchClistRanking(
   fs: string,
   limit = 10,
 ): Promise<EmClistRow[]> {
-  const url =
-    `${EM_CLIST_URL}?pn=1&pz=${limit}&po=1&np=1&fltt=2&invt=2&fid=${fid}` +
+  const query =
+    `?pn=1&pz=${limit}&po=1&np=1&fltt=2&invt=2&fid=${fid}` +
     `&fs=${encodeURIComponent(fs)}&fields=f12,f14,f2,f3,f62,f6`;
-  const text = await fetchText(url, "https://quote.eastmoney.com/");
-  const parsed = JSON.parse(text) as { data?: { diff?: EmClistRow[] } | null };
-  const rows = parsed.data?.diff;
-  return Array.isArray(rows) ? rows : [];
+
+  let lastError: unknown = null;
+  for (const host of EM_CLIST_HOSTS) {
+    try {
+      // 超时放宽到 25 秒：采集侧负载高的时候东财这一跳本来就慢，
+      // 15 秒容易在网络抖动时把整张表判成空。
+      const text = await fetchText(`${host}${query}`, "https://quote.eastmoney.com/", 25_000);
+      const parsed = JSON.parse(text) as { data?: { diff?: EmClistRow[] } | null };
+      const rows = parsed.data?.diff;
+      if (Array.isArray(rows) && rows.length > 0) return rows;
+      // 返回了但没有数据：换下一个域名再试，别把空表当成结论。
+      lastError = new Error(`empty rows from ${host}`);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("eastmoney clist unavailable");
 }
 
 /** 全 A 股（沪主板+深主板+创业板+科创板） */
