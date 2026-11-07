@@ -2,6 +2,7 @@ import { cachedJson } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import { runMapReduceSummary } from "@/lib/map-reduce-summary";
 import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normalize";
+import { detectTradingSignals, isTradeAction } from "@/lib/trading-signal";
 
 export interface ChannelTodaySummarySection {
   id: string;
@@ -386,6 +387,61 @@ export async function canViewTodayChannelSummary(
   return Boolean(subscription);
 }
 
+/**
+ * 当天的买卖操作 —— 用规则算，不靠模型总结。
+ *
+ * 群里的买卖多是暗语（"一层"、"加"、"减"、"关注"…），模型总结容易漏、
+ * 也容易把"讨论"写成"操作"。所以这一栏直接从当天的消息里确定性提取：
+ * 命中买入/卖出信号的原文摘出来，买卖分开列。
+ */
+function buildTradeActionSection(
+  rows: Array<{
+    content: string;
+    channel: { name: string };
+    imagesList: { ocrText: string | null }[];
+  }>,
+): ChannelTodaySummarySection | null {
+  const buys: string[] = [];
+  const sells: string[] = [];
+
+  for (const row of rows) {
+    const text = appendUniqueOcrText(
+      row.content,
+      row.imagesList.map((image) => image.ocrText),
+    );
+    const signal = detectTradingSignals(text);
+    if (!signal || !isTradeAction(signal.action)) continue;
+    const snippet = text.replace(/\s+/g, " ").trim().slice(0, 70);
+    if (!snippet) continue;
+    const line = `${row.channel.name}｜${snippet}`;
+    if (signal.action === "buy") {
+      if (!buys.includes(line)) buys.push(line);
+    } else if (!sells.includes(line)) {
+      sells.push(line);
+    }
+  }
+
+  if (buys.length === 0 && sells.length === 0) return null;
+
+  const parts: string[] = [];
+  if (buys.length > 0) {
+    parts.push(
+      `买入 / 加仓（${buys.length} 条）\n${buys.slice(0, 8).map((line) => `· ${line}`).join("\n")}`,
+    );
+  }
+  if (sells.length > 0) {
+    parts.push(
+      `卖出 / 减仓（${sells.length} 条）\n${sells.slice(0, 8).map((line) => `· ${line}`).join("\n")}`,
+    );
+  }
+
+  return {
+    id: "trade-actions",
+    title: "当日买卖操作",
+    body: parts.join("\n\n"),
+  };
+}
+
 async function buildTodayChannelSummary(channelId: string): Promise<ChannelTodaySummary> {
   const now = new Date();
   const window = buildTodayWindow(now);
@@ -473,7 +529,12 @@ async function buildTodayChannelSummary(channelId: string): Promise<ChannelToday
     };
   }
 
-  const content = llm.content.trim();
+  const narrative = llm.content.trim();
+  const tradeSection = buildTradeActionSection(rows);
+  // 买卖栏放最前面 —— 它是当天最该被看到的信息。
+  const content = tradeSection
+    ? `## ${tradeSection.title}\n${tradeSection.body}\n\n${narrative}`
+    : narrative;
   return {
     channelId,
     name,
@@ -482,7 +543,9 @@ async function buildTodayChannelSummary(channelId: string): Promise<ChannelToday
     category,
     found: Boolean(content),
     content,
-    sections: parseSections(content),
+    sections: tradeSection
+      ? [tradeSection, ...parseSections(narrative)]
+      : parseSections(narrative),
     messageCount: rows.length,
     sampledCount: sampled.length,
     chunkCount: llm.chunkCount,

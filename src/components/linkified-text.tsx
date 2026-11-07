@@ -3,10 +3,28 @@ import { cleanLinkUrl } from "@/lib/ingest-payload";
 import { cn } from "@/lib/utils";
 import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
 
+export interface TextHighlight {
+  /** 相对**归一化后**文本的偏移（与 normalizeHtmlWhitespace 之后的文本对齐） */
+  start: number;
+  end: number;
+  /** 语义类别，决定配色 */
+  tone?: "buy" | "sell" | "watch" | "position" | "board";
+}
+
 interface LinkifiedTextProps {
   text: string;
   className?: string;
+  /** 需要高亮的片段（例如买卖动作词） */
+  highlights?: TextHighlight[];
 }
+
+const HIGHLIGHT_TONES: Record<NonNullable<TextHighlight["tone"]>, string> = {
+  buy: "bg-red-50 text-red-700 decoration-red-300",
+  sell: "bg-emerald-50 text-emerald-700 decoration-emerald-300",
+  watch: "bg-sky-50 text-sky-700 decoration-sky-300",
+  position: "bg-amber-50 text-amber-800 decoration-amber-300",
+  board: "bg-violet-50 text-violet-700 decoration-violet-300",
+};
 
 const URL_RE = /(https?:\/\/[^\s<>"'，。！？；；、]+|www\.[^\s<>"'，。！？；；、]+)/gi;
 const MARKDOWN_LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|www\.[^\s)]+)\)/gi;
@@ -26,17 +44,56 @@ function splitUrlToken(token: string): { url: string; suffix: string } {
   };
 }
 
-export function LinkifiedText({ text, className }: LinkifiedTextProps) {
+export function LinkifiedText({ text, className, highlights }: LinkifiedTextProps) {
   const nodes: ReactNode[] = [];
   const normalizedText = normalizeHtmlWhitespace(text);
 
-  const pushUrlifiedText = (value: string, keyPrefix: string) => {
+  // 把一段纯文本按高亮区间切开，命中的部分包一层 <mark>。
+  const pushHighlighted = (value: string, offset: number, keyPrefix: string) => {
+    if (!highlights || highlights.length === 0) {
+      nodes.push(value);
+      return;
+    }
+    const end = offset + value.length;
+    let cursor = offset;
+    let hit = 0;
+    for (const range of highlights) {
+      if (range.end <= cursor) continue;
+      if (range.start >= end) break;
+      const from = Math.max(range.start, cursor);
+      const to = Math.min(range.end, end);
+      if (from > cursor) {
+        nodes.push(value.slice(cursor - offset, from - offset));
+      }
+      const tone = range.tone ?? "watch";
+      nodes.push(
+        <mark
+          key={`${keyPrefix}-hl-${range.start}`}
+          className={cn(
+            "rounded-sm px-0.5 font-medium underline decoration-1 underline-offset-2",
+            HIGHLIGHT_TONES[tone],
+          )}
+        >
+          {value.slice(from - offset, to - offset)}
+        </mark>,
+      );
+      cursor = to;
+      hit += 1;
+    }
+    if (hit === 0) {
+      nodes.push(value);
+      return;
+    }
+    if (cursor < end) nodes.push(value.slice(cursor - offset));
+  };
+
+  const pushUrlifiedText = (value: string, keyPrefix: string, offset: number) => {
     let lastIndex = 0;
     for (const match of value.matchAll(URL_RE)) {
       const raw = match[0];
       const index = match.index ?? 0;
       if (index > lastIndex) {
-        nodes.push(value.slice(lastIndex, index));
+        pushHighlighted(value.slice(lastIndex, index), offset + lastIndex, keyPrefix);
       }
 
       const { url, suffix } = splitUrlToken(raw);
@@ -59,7 +116,7 @@ export function LinkifiedText({ text, className }: LinkifiedTextProps) {
     }
 
     if (lastIndex < value.length) {
-      nodes.push(value.slice(lastIndex));
+      pushHighlighted(value.slice(lastIndex), offset + lastIndex, keyPrefix);
     }
   };
 
@@ -70,7 +127,7 @@ export function LinkifiedText({ text, className }: LinkifiedTextProps) {
     const href = match[2];
     const index = match.index ?? 0;
     if (index > lastMarkdownIndex) {
-      pushUrlifiedText(normalizedText.slice(lastMarkdownIndex, index), `text-${index}`);
+      pushUrlifiedText(normalizedText.slice(lastMarkdownIndex, index), `text-${index}`, lastMarkdownIndex);
     }
 
     const { url, suffix } = splitUrlToken(href);
@@ -93,7 +150,7 @@ export function LinkifiedText({ text, className }: LinkifiedTextProps) {
   }
 
   if (lastMarkdownIndex < normalizedText.length) {
-    pushUrlifiedText(normalizedText.slice(lastMarkdownIndex), `text-${lastMarkdownIndex}`);
+    pushUrlifiedText(normalizedText.slice(lastMarkdownIndex), `text-${lastMarkdownIndex}`, lastMarkdownIndex);
   }
 
   return <span className={cn("whitespace-pre-wrap break-words", className)}>{nodes}</span>;

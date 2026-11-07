@@ -19,6 +19,8 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { LinkifiedText } from "@/components/linkified-text";
 import { formatRelativeZhCn, formatZhCnDateTime } from "@/lib/format-utils";
+import { TRADING_ACTION_LABELS } from "@/lib/trading-signal";
+import { cn } from "@/lib/utils";
 import type {
   ChannelBadgeInfo,
   ChannelFeed,
@@ -506,6 +508,13 @@ export function ChannelFeedView({
                       id={`message-${msg.id}`}
                       className={`scroll-mt-28 border-gray-200/85 bg-white/95 p-4 shadow-[0_1px_0_rgba(15,23,42,0.03)] transition-colors hover:border-slate-300 sm:p-5 ${
                         msg.id === activeMessageId ? "border-sky-300 bg-sky-50/70 ring-1 ring-sky-100" : ""
+                      } ${
+                        // 买卖信号的消息左边描一道色，买卖一眼可辨
+                        msg.tradingSignal?.action === "buy"
+                          ? "border-l-2 border-l-red-400"
+                          : msg.tradingSignal?.action === "sell"
+                            ? "border-l-2 border-l-emerald-400"
+                            : ""
                       }`}
                     >
                       <div className="flex items-start gap-3">
@@ -523,6 +532,25 @@ export function ChannelFeedView({
                                   minute: "2-digit",
                                 })}
                               </span>
+                              {msg.tradingSignal && (
+                                <span
+                                  className={cn(
+                                    "rounded px-1.5 py-0.5 font-mono text-[10px] font-medium",
+                                    msg.tradingSignal.action === "buy"
+                                      ? "bg-red-50 text-red-700"
+                                      : msg.tradingSignal.action === "sell"
+                                        ? "bg-emerald-50 text-emerald-700"
+                                        : msg.tradingSignal.action === "watch"
+                                          ? "bg-sky-50 text-sky-700"
+                                          : msg.tradingSignal.action === "board"
+                                            ? "bg-violet-50 text-violet-700"
+                                            : "bg-amber-50 text-amber-800",
+                                  )}
+                                  title={`命中：${msg.tradingSignal.matched.join("、")}`}
+                                >
+                                  {TRADING_ACTION_LABELS[msg.tradingSignal.action]}
+                                </span>
+                              )}
                               <Button
                                 type="button"
                                 variant={speakingMessageId === msg.id ? "secondary" : "ghost"}
@@ -566,6 +594,7 @@ export function ChannelFeedView({
                           {msg.content && (
                             <LinkifiedText
                               text={msg.content}
+                              highlights={msg.tradingHighlights}
                               className="block font-serif-cn text-[15px] leading-7 text-slate-700"
                             />
                           )}

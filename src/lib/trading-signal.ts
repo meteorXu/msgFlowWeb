@@ -1,0 +1,275 @@
+import stockNames from "../../stock_names.json";
+import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
+
+/**
+ * 交易信号识别。
+ *
+ * 群里说"买卖"很少直说，多半是暗语："一层"、"加"、"减"、"关注"、"降低关注"。
+ * 这套词表是从生产库 8 万条消息、2000 万字里统计出来的（见 README 里的说明），
+ * 不是拍脑袋列的 —— 出现频次最高的是「加」26693、「减」7056、「关注」7017、
+ * 「买入」3464、「兑现」2442、「仓位」2402、「持仓」2345、「卖出」1920。
+ *
+ * 分两类：
+ *   - 明确动作（买入/卖出/加仓/减仓/上车/下车/…）：看到就是信号
+ *   - 弱信号（单字「加」「减」，以及板级词「一层」「首板」…）：
+ *     必须附近有股票指代（6 位代码或股票名）才算数，
+ *     否则"加"只是"加油""加个好友"之类的噪音。
+ *
+ * 否定优先：「不加」「没买」「别追」会抵消掉后面的动作词。
+ */
+
+export type TradingAction = "buy" | "sell" | "watch" | "position" | "board";
+
+export const TRADING_ACTION_LABELS: Record<TradingAction, string> = {
+  buy: "买入",
+  sell: "卖出",
+  watch: "关注",
+  position: "仓位",
+  board: "板异动",
+};
+
+export interface TradingSignal {
+  action: TradingAction;
+  /** 命中的词 */
+  matched: string[];
+  /** 0–1。低于 0.45 基本可以当作噪音 */
+  confidence: number;
+}
+
+export interface TradingHighlightRange {
+  start: number;
+  end: number;
+  action: TradingAction;
+}
+
+/**
+ * 词表：每项带权重。
+ *
+ * 权重来自语料频次与语义强度，不是拍脑袋：
+ *   1.00 明确买卖动作（买入/卖出/加仓/减仓/上车/下车/…）
+ *   0.90 明确的关注度变化（降低关注/取消关注/加关注/关注度）
+ *   0.75 弱信号：单字「加」「减」，且**必须附近有股票指代**
+ *   0.70 仓位状态（仓位/持仓/底仓/半仓/满仓/空仓/成本价/均价/套牢）
+ *   0.70 板级异动（一层/二层/首板/打板/接力/封板/炸板/撬板）
+ *   0.55 裸「关注」——太泛，只在有第二个信号时才作数
+ */
+const TERM_WEIGHTS: Record<string, number> = {
+  // 买入侧
+  买入: 1, 买进: 1, 买回: 1, 买了: 1, 再买: 1, 又买: 1,
+  加仓: 1, 上车: 1, 入场: 1, 建仓: 1, 抄底: 1, 低吸: 1,
+  埋伏: 1, 潜伏: 1, 抢筹: 1, 吸筹: 1, 拿住: 1, 捂住: 1, 接回: 1, 加关注: 1,
+  // 卖出侧
+  卖出: 1, 卖掉: 1, 卖了: 1, 再卖: 1, 减仓: 1, 清仓: 1, 出手: 1, 离场: 1,
+  下车: 1, 兑现: 1, 落袋: 1, 止盈: 1, 解套: 1, 减掉: 1, 减一点: 1, 卖掉一半: 1,
+  // 关注度变化
+  降低关注: 0.9, 降低关注度: 0.9, 减少关注: 0.9, 取消关注: 0.9, 关注度: 0.9,
+  // 仓位状态
+  仓位: 0.7, 持仓: 0.7, 底仓: 0.7, 半仓: 0.7, 满仓: 0.7, 空仓: 0.7,
+  重仓: 0.7, 轻仓: 0.7, 成本价: 0.7, 均价: 0.7, 套牢: 0.7,
+  // 板级异动
+  一层: 0.7, 二层: 0.7, 三层: 0.7, 首板: 0.7, 二板: 0.7, 三板: 0.7,
+  打板: 0.7, 接力: 0.7, 封板: 0.7, 炸板: 0.7, 撬板: 0.7,
+  // 裸关注：太泛
+  关注: 0.55,
+};
+
+/** 每个词属于哪一类信号。 */
+const TERM_ACTIONS: Record<string, TradingAction> = {
+  买入: "buy", 买进: "buy", 买回: "buy", 买了: "buy", 再买: "buy", 又买: "buy",
+  加仓: "buy", 上车: "buy", 入场: "buy", 建仓: "buy", 抄底: "buy", 低吸: "buy",
+  埋伏: "buy", 潜伏: "buy", 抢筹: "buy", 吸筹: "buy", 拿住: "buy", 捂住: "buy",
+  接回: "buy", 加关注: "buy",
+  卖出: "sell", 卖掉: "sell", 卖了: "sell", 再卖: "sell", 减仓: "sell", 清仓: "sell",
+  出手: "sell", 离场: "sell", 下车: "sell", 兑现: "sell", 落袋: "sell", 止盈: "sell",
+  解套: "sell", 减掉: "sell", 减一点: "sell", 卖掉一半: "sell",
+  降低关注: "watch", 降低关注度: "watch", 减少关注: "watch", 取消关注: "watch",
+  关注度: "watch", 关注: "watch",
+  仓位: "position", 持仓: "position", 底仓: "position", 半仓: "position",
+  满仓: "position", 空仓: "position", 重仓: "position", 轻仓: "position",
+  成本价: "position", 均价: "position", 套牢: "position",
+  一层: "board", 二层: "board", 三层: "board", 首板: "board", 二板: "board",
+  三板: "board", 打板: "board", 接力: "board", 封板: "board", 炸板: "board",
+  撬板: "board",
+};
+
+/** 弱信号：单字，必须附近有股票指代才算数。 */
+const WEAK_TERMS: Array<[TradingAction, string]> = [
+  ["buy", "加"],
+  ["sell", "减"],
+];
+
+const WEAK_WEIGHT = 0.75;
+
+const NEGATIONS = [
+  "不再买入", "不再卖出", "不再加仓", "不再减仓", "不再买", "不再卖", "不再加", "不再减",
+  "没有买入", "没有卖出", "没有加仓", "没有减仓", "没有买", "没有卖", "没有加", "没有减",
+  "并未买入", "并未卖出", "未买入", "未卖出", "未加仓", "未减仓",
+  "不要买", "不要卖", "不要加", "不要减", "不能买", "不能卖",
+  "没买", "没卖", "没加", "没减", "没进", "没上",
+  "不加", "不减", "不追", "别追", "别买", "别卖", "勿追", "勿买", "勿加", "勿减",
+  "不是买", "不是卖", "没必要买", "没必要卖",
+];
+
+const NEGATION_WINDOW = 6;
+
+/**
+ * 买卖动作的单字否定前缀。
+ *
+ * 「不加仓」= 不 + 加仓 —— 否定词里的「加」正好是词「加仓」的一部分，
+ * 只看词前 6 个字符只能看到「不」。所以买卖这一类要按单字前缀来判。
+ * 仓位那一类不用：「没有仓位」本身就是一个有意义的仓位状态，不是噪音。
+ */
+const BUY_SELL_NEGATION_PREFIXES = [
+  "不再", "没有", "并未", "不要", "不能", "没必要", "不必",
+  "不", "没", "别", "勿", "未",
+];
+
+const STOCK_NAMES = new Set(stockNames.names ?? []);
+const CODE_RE = /\d{6}/;
+
+/** 文本里是否提到过某只股票（6 位代码或股票名）。 */
+function mentionsStock(text: string): boolean {
+  if (CODE_RE.test(text)) return true;
+  for (let len = 4; len >= 2; len -= 1) {
+    for (let i = 0; i + len <= text.length; i += 1) {
+      if (STOCK_NAMES.has(text.slice(i, i + len))) return true;
+    }
+  }
+  return false;
+}
+
+/** 某处附近有没有股票指代。 */
+function hasStockNear(text: string, index: number, radius = 16): boolean {
+  const from = Math.max(0, index - radius);
+  const to = Math.min(text.length, index + radius);
+  return mentionsStock(text.slice(from, to));
+}
+
+/** 这个位置前面有没有否定词。 */
+function isNegated(text: string, index: number, action: TradingAction): boolean {
+  const from = Math.max(0, index - NEGATION_WINDOW);
+  const window = text.slice(from, index);
+  if (NEGATIONS.some((neg) => window.endsWith(neg))) return true;
+  if (action === "buy" || action === "sell") {
+    if (BUY_SELL_NEGATION_PREFIXES.some((neg) => window.endsWith(neg))) return true;
+  }
+  return false;
+}
+
+interface TermHit {
+  start: number;
+  end: number;
+  action: TradingAction;
+  term: string;
+  strong: boolean;
+}
+
+/**
+ * 找出文本里所有交易信号词。
+ * 长词优先，避免「加仓」被拆成「加」。
+ */
+function findTermHits(text: string): TermHit[] {
+  const terms = [
+    ...Object.keys(TERM_WEIGHTS).map((term) => ({
+      action: TERM_ACTIONS[term] ?? "position",
+      term,
+      strong: true,
+    })),
+    ...WEAK_TERMS.map(([action, term]) => ({ action, term, strong: false })),
+  ].sort((a, b) => b.term.length - a.term.length);
+
+  const taken = new Array<boolean>(text.length).fill(false);
+  const hits: TermHit[] = [];
+
+  for (const { action, term, strong } of terms) {
+    let from = 0;
+    for (;;) {
+      const at = text.indexOf(term, from);
+      if (at === -1) break;
+      from = at + 1;
+      if (taken[at]) continue;
+      let free = true;
+      for (let i = at; i < at + term.length; i += 1) {
+        if (taken[i]) {
+          free = false;
+          break;
+        }
+      }
+      if (!free) continue;
+      if (isNegated(text, at, action)) continue;
+      if (!strong && !hasStockNear(text, at)) continue;
+      for (let i = at; i < at + term.length; i += 1) taken[i] = true;
+      hits.push({ start: at, end: at + term.length, action, term, strong });
+    }
+  }
+
+  return hits.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * 判断一条消息里有没有交易信号。
+ * 返回 null 表示没有（或者弱到可以忽略）。
+ */
+export function detectTradingSignals(rawText: string): TradingSignal | null {
+  const text = normalizeHtmlWhitespace(rawText ?? "");
+  if (!text) return null;
+
+  const hits = findTermHits(text);
+  if (hits.length === 0) return null;
+
+  const scores = new Map<TradingAction, number>();
+  const matchedByAction = new Map<TradingAction, string[]>();
+
+  for (const hit of hits) {
+    const weight = hit.strong ? (TERM_WEIGHTS[hit.term] ?? 0.7) : WEAK_WEIGHT;
+    scores.set(hit.action, (scores.get(hit.action) ?? 0) + weight);
+    const list = matchedByAction.get(hit.action) ?? [];
+    if (!list.includes(hit.term)) list.push(hit.term);
+    matchedByAction.set(hit.action, list);
+  }
+
+  let best: TradingAction | null = null;
+  let bestScore = 0;
+  for (const [action, score] of scores) {
+    if (score > bestScore) {
+      best = action;
+      bestScore = score;
+    }
+  }
+  if (!best) return null;
+
+  // 置信度：单个明确动作(1.0) -> 0.625；单个弱信号(0.75) -> 0.47；
+  // 两个动作 -> 1.0。低于 0.4 视为噪音。
+  const confidence = Math.min(1, bestScore / 1.6);
+  if (confidence < 0.4) return null;
+
+  return {
+    action: best,
+    matched: matchedByAction.get(best) ?? [],
+    confidence: Math.round(confidence * 100) / 100,
+  };
+}
+
+/**
+ * 需要高亮的片段。只保留"主信号"那个类别的词，
+ * 否则一条消息会被四种颜色刷满，反而看不清重点。
+ */
+export function findTradingHighlightRanges(rawText: string): {
+  ranges: TradingHighlightRange[];
+  signal: TradingSignal | null;
+} {
+  const text = normalizeHtmlWhitespace(rawText ?? "");
+  const signal = detectTradingSignals(rawText);
+  if (!signal) return { ranges: [], signal: null };
+
+  const hits = findTermHits(text).filter((hit) => hit.action === signal.action);
+  return {
+    ranges: hits.map((hit) => ({ start: hit.start, end: hit.end, action: hit.action })),
+    signal,
+  };
+}
+
+/** 是否属于"买卖操作"（只有买入/卖出进这一栏）。 */
+export function isTradeAction(action: TradingAction): boolean {
+  return action === "buy" || action === "sell";
+}

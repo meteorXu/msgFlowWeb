@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { findTradingHighlightRanges } from "@/lib/trading-signal";
 import type { ChannelFeed } from "@/lib/channel-feed-types";
 import { cleanLinkUrl } from "@/lib/ingest-payload";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
@@ -137,15 +138,31 @@ export function mapFeedMessage(message: {
   createdAt: Date;
   imagesList: { ocrText: string | null }[];
 }) {
+  const content = appendUniqueOcrText(
+    message.content,
+    message.imagesList.map((image) => image.ocrText),
+  );
+  // 买卖信号在服务端算好：词表 2000 个股票名 + 上百个信号词，
+  // 塞进客户端不合适，而且服务端算一次、翻页复用更省。
+  const { ranges, signal } = findTradingHighlightRanges(content);
   return {
     id: message.id,
-    content: appendUniqueOcrText(
-      message.content,
-      message.imagesList.map((image) => image.ocrText),
-    ),
+    content,
     images: message.images,
     createdAt: message.createdAt.toISOString(),
     imagesList: [],
+    tradingSignal: signal
+      ? {
+          action: signal.action,
+          matched: signal.matched,
+          confidence: signal.confidence,
+        }
+      : null,
+    tradingHighlights: ranges.map((range) => ({
+      start: range.start,
+      end: range.end,
+      tone: range.action,
+    })),
   };
 }
 

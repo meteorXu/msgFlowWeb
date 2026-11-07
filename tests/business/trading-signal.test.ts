@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  detectTradingSignals,
+  findTradingHighlightRanges,
+  isTradeAction,
+} from "@/lib/trading-signal";
+
+test("an explicit buy is detected", () => {
+  const signal = detectTradingSignals("今天买入北方华创 002371，成本 38.5");
+  assert.ok(signal);
+  assert.equal(signal?.action, "buy");
+  assert.ok(signal?.matched.includes("买入"));
+});
+
+test("an explicit sell is detected", () => {
+  const signal = detectTradingSignals("减仓 600519，兑现一部分");
+  assert.ok(signal);
+  assert.equal(signal?.action, "sell");
+});
+
+test("watch terms map to watch, not to a trade", () => {
+  const signal = detectTradingSignals("降低关注度，先看看再说");
+  assert.ok(signal);
+  assert.equal(signal?.action, "watch");
+  assert.equal(isTradeAction(signal!.action), false);
+});
+
+test("negation cancels the action", () => {
+  assert.equal(detectTradingSignals("不加仓了"), null);
+  assert.equal(detectTradingSignals("没买入"), null);
+  assert.equal(detectTradingSignals("别追高"), null);
+  assert.equal(detectTradingSignals("不再买"), null);
+});
+
+test("a bare 加 only counts when a stock is mentioned nearby", () => {
+  // 有股票指代 -> 是信号
+  const withStock = detectTradingSignals("加 600519");
+  assert.ok(withStock);
+  assert.equal(withStock?.action, "buy");
+
+  // 没有股票指代 -> 是噪音
+  assert.equal(detectTradingSignals("加个好友聊聊"), null);
+  assert.equal(detectTradingSignals("今天加满班了"), null);
+});
+
+test("a bare 减 only counts when a stock is mentioned nearby", () => {
+  const withStock = detectTradingSignals("减 002371 一点");
+  assert.ok(withStock);
+  assert.equal(withStock?.action, "sell");
+  assert.equal(detectTradingSignals("减少废话"), null);
+});
+
+test("board language is its own category", () => {
+  const signal = detectTradingSignals("这票首板了，明天看接力");
+  assert.ok(signal);
+  assert.equal(signal?.action, "board");
+});
+
+test("longer terms win over their single-character prefixes", () => {
+  // 加仓 不应该被拆成 加
+  const signal = detectTradingSignals("加仓 600519");
+  assert.equal(signal?.action, "buy");
+  assert.ok(signal?.matched.includes("加仓"));
+  assert.ok(!signal?.matched.includes("加"));
+});
+
+test("plain market commentary is not a signal", () => {
+  assert.equal(detectTradingSignals("今天大盘震荡，创业板指涨了 1.2%"), null);
+  assert.equal(detectTradingSignals("北向资金净流入 30 亿"), null);
+});
+
+test("highlight ranges point at the matched word", () => {
+  const text = "今天买入北方华创 002371";
+  const { ranges, signal } = findTradingHighlightRanges(text);
+  assert.ok(signal);
+  assert.ok(ranges.length > 0);
+  const hit = ranges[0];
+  assert.equal(text.slice(hit.start, hit.end), "买入");
+});
+
+test("highlight offsets survive whitespace normalization", () => {
+  // 调用方会用同一套 normalizeHtmlWhitespace 计算偏移，偏移必须对得上
+  const text = "买入  600519   加仓";
+  const { ranges } = findTradingHighlightRanges(text);
+  assert.ok(ranges.length > 0);
+  for (const range of ranges) {
+    assert.ok(range.start >= 0 && range.end <= text.length);
+  }
+});

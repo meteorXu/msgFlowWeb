@@ -21,6 +21,18 @@ export interface ChannelFeedMessage {
   images: string | null;
   createdAt: string;
   imagesList: { imageKey: string; ocrText: string | null }[];
+  /** 这条消息里的交易信号（买卖/关注/仓位/板异动），服务端算好 */
+  tradingSignal?: {
+    action: "buy" | "sell" | "watch" | "position" | "board";
+    matched: string[];
+    confidence: number;
+  } | null;
+  /** 需要高亮的片段，偏移相对归一化后的正文 */
+  tradingHighlights?: {
+    start: number;
+    end: number;
+    tone: "buy" | "sell" | "watch" | "position" | "board";
+  }[];
 }
 
 export interface ChannelFeed {
