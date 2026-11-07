@@ -5,6 +5,7 @@ import {
   RECAP_KOL_REFRESH_WINDOW_END_HOUR,
   RECAP_KOL_REFRESH_WINDOW_START_HOUR,
   inKolRefreshWindow,
+  isDegenerateRecap,
 } from "@/lib/daily-recap";
 
 test("parseQuoteDate reads the trading date out of a Tencent quote timestamp", () => {
@@ -40,4 +41,25 @@ test("the refresh window covers post-close until the next open", () => {
 test("the refresh window boundaries match the documented hours", () => {
   assert.equal(RECAP_KOL_REFRESH_WINDOW_START_HOUR, 16);
   assert.equal(RECAP_KOL_REFRESH_WINDOW_END_HOUR, 9);
+});
+
+test("a recap with no conclusions is treated as broken", () => {
+  // 提示词要求 conclusions 恰好 3 条。一条都没有 = 生成时被截断或解析失败，
+  // 落下来的是一份"看起来成功、其实空的"报告 —— 比没有报告更糟。
+  const base = {
+    date: "2026-11-06",
+    conclusions: [],
+    kolInsights: [],
+  } as unknown as Parameters<typeof isDegenerateRecap>[0];
+
+  assert.equal(isDegenerateRecap(base), true);
+  assert.equal(
+    isDegenerateRecap({ ...base, conclusions: [{ headline: "x" }] } as never),
+    false,
+  );
+  assert.equal(
+    isDegenerateRecap({ ...base, kolInsights: [{ channel: "c" }] } as never),
+    false,
+  );
+  assert.equal(isDegenerateRecap(null), false);
 });

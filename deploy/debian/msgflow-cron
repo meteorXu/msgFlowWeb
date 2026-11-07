@@ -35,13 +35,18 @@ CRON_TZ=Asia/Shanghai
 # Research hot-table archive: keep recent research messages fast, move older rows to MessageHistory.
 20 3 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/archive-messages?retentionDays=7&batchSize=1000"' >> /var/log/msgflow-cron.log 2>&1
 
-# Daily recap: 15:50 after close, Mon-Fri.
+# Daily recap: 15:50 after close, every day.
 # 没有这一条,/recap 页面与工作台的「今日情报总览」一直是空的。
 #
-# 收盘后每小时跑一次(15:50-20:50),接口是幂等的:当天已经生成过就直接跳过,
-# 不重复调模型。原来一天只跑一次,生成失败那天整天就没有复盘 ——
+# 收盘后每小时跑一次(15:50-20:50),接口是幂等的:
+#   - 当天已经生成过 → 直接跳过，不重复调模型
+#   - 当天不是交易日 → 不生成，但会检查最近一份复盘是否残缺，残缺就补生成
+#   - 当天还没生成 → 生成
+#
+# 原来一天只跑一次(而且只在工作日跑),生成失败那天整天就没有复盘 ——
 # 2026-11-06 那份空报告就是这么留下的,一整天没人发现。
-50 15-20 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap"' >> /var/log/msgflow-cron.log 2>&1
+# 现在周末也跑,是为了让上面那条「自愈」有机会生效。
+50 15-20 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap"' >> /var/log/msgflow-cron.log 2>&1
 
 # 群内观点增量刷新:每 3 小时一次。
 # 收盘到次日开盘前各群还会继续聊复盘,这段窗口里复盘里的 KOL 观点要跟着更新。

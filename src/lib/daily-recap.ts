@@ -567,6 +567,20 @@ export function isOutputTruncated(
   return typeof outputTokens === "number" && outputTokens >= maxTokens - 16;
 }
 
+/**
+ * 判断一份复盘是不是残缺的。
+ *
+ * 提示词要求 conclusions 恰好 3 条 —— 一条都没有就说明这份报告是坏的：
+ * 生成时输出被截断、或者 JSON 解析失败后落了一份默认值。
+ * 这种报告看起来像成功的（标题、页脚都在），但内容是空的，比没有更糟。
+ */
+export function isDegenerateRecap(report: DailyRecapReport | null): boolean {
+  if (!report) return false;
+  const conclusions = Array.isArray(report.conclusions) ? report.conclusions.length : 0;
+  const insights = Array.isArray(report.kolInsights) ? report.kolInsights.length : 0;
+  return conclusions === 0 && insights === 0;
+}
+
 export const RECAP_KOL_REFRESH_WINDOW_START_HOUR = 16;
 export const RECAP_KOL_REFRESH_WINDOW_END_HOUR = 9;
 

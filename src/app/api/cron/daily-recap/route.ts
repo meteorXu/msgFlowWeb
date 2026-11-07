@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAnyBearerSecret } from "@/lib/bearer-auth";
-import { beijingDayLabel, generateDailyRecap, readDailyRecap } from "@/lib/daily-recap";
+import {
+  beijingDayLabel,
+  generateDailyRecap,
+  isDegenerateRecap,
+  readDailyRecap,
+  readLatestDailyRecap,
+} from "@/lib/daily-recap";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -28,6 +34,28 @@ async function handle(req: NextRequest) {
         date: existing.date,
         finishedAt: new Date().toISOString(),
       });
+    }
+
+    // 自愈：当天没有可生成的复盘时（周末、节假日），检查最近一份已落库的
+    // 复盘是不是残缺的 —— 一条结论都没有，说明当初生成时被截断或解析失败，
+    // 重新生成一次。残缺报告比没有报告更糟：它看起来是成功的。
+    const latest = await readLatestDailyRecap();
+    if (latest && isDegenerateRecap(latest.report)) {
+      const ageHours = (Date.now() - new Date(latest.report.asOf).getTime()) / 3_600_000;
+      if (Number.isFinite(ageHours) && ageHours >= 2) {
+        console.warn(
+          `[daily-recap] 最近的复盘 ${latest.report.date} 是残缺的，重新生成`,
+        );
+        const repaired = await generateDailyRecap(latest.report.date, "cron-repair");
+        return NextResponse.json({
+          ok: true,
+          repaired: true,
+          date: repaired.date,
+          title: repaired.title,
+          sentimentScore: repaired.sentiment.score,
+          finishedAt: new Date().toISOString(),
+        });
+      }
     }
   }
 
