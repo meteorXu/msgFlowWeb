@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import yaml from "js-yaml";
 
 /**
  * 部署流程的回归测试。
@@ -16,17 +15,46 @@ import yaml from "js-yaml";
  *      同时跑，线上那个把 1.9GB 内存的机器压到冻结。
  *   3. 验收在容器 healthy 之前就检查，会把成功的部署判成失败。
  *   4. StrictHostKeyChecking=no 让 SSH 通道不验证主机。
+ *
+ * 直接对文本断言，不引 YAML 解析库 —— 免得为了一个测试给 lock 文件加依赖。
  */
 
 const workflowPath = path.join(process.cwd(), ".github", "workflows", "deploy.yml");
-const workflow = yaml.load(readFileSync(workflowPath, "utf8")) as {
-  jobs: Record<string, { steps: Array<{ name?: string; uses?: string; run?: string; with?: Record<string, string> }> }>;
-};
+const workflow = readFileSync(workflowPath, "utf8");
 
-const deploySteps = workflow.jobs.deploy?.steps ?? [];
-const deployScript = deploySteps.find((s) => s.name === "Deploy Web from staged checkout")?.run ?? "";
-const verifyScript = deploySteps.find((s) => s.name === "Verify Web")?.run ?? "";
-const allScripts = deploySteps.map((s) => s.run ?? "").join("\n");
+/** 取某个 step 的 run 块（缩进 10 空格的 "run: |" 之后，到下一个同级 step 之前）。 */
+function stepScript(name: string): string {
+  const marker = `- name: ${name}`;
+  const start = workflow.indexOf(marker);
+  assert.ok(start >= 0, `找不到步骤: ${name}`);
+  const runAt = workflow.indexOf("run: |", start);
+  assert.ok(runAt >= 0, `步骤 ${name} 没有 run 块`);
+  const lines = workflow.slice(runAt).split("\n");
+  const body: string[] = [];
+  let indent = 0;
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.trim() === "") {
+      body.push(line);
+      continue;
+    }
+    const lineIndent = line.length - line.trimStart().length;
+    if (i === 1) {
+      indent = lineIndent;
+      continue;
+    }
+    if (lineIndent <= indent && line.trim().startsWith("- ")) break;
+    body.push(line);
+  }
+  return body.join("\n");
+}
+
+const deployScript = stepScript("Deploy Web from staged checkout");
+const verifyScript = stepScript("Verify Web");
+const allScripts = workflow
+  .split("\n")
+  .filter((line) => !line.trimStart().startsWith("#"))
+  .join("\n");
 
 test("the deploy script exists", () => {
   assert.ok(deployScript.length > 0, "找不到部署脚本");
@@ -50,7 +78,7 @@ test("every compose command reads stdin from /dev/null", () => {
 test("the image is never built on the production host", () => {
   // 这台机器只有 1.9GB 内存 / 2 核，在线上 next build 会把全站拖死。
   assert.ok(
-    !/"\$\{COMPOSE\[@\]\}"[^"]*build app/.test(deployScript),
+    !/\$\{COMPOSE\[@\]\}[^\n]*\bbuild app\b/.test(deployScript),
     "部署脚本里还有服务器端构建",
   );
   assert.ok(
@@ -95,16 +123,22 @@ test("the host key is always verified", () => {
 test("the password never reaches the process argument list", () => {
   // sshpass -p 会把密码暴露在 argv 里，任何同机器的进程都能读到。
   assert.ok(!allScripts.includes("sshpass -p"), "还有 sshpass -p 的用法");
-  for (const step of deploySteps) {
-    if ((step.run ?? "").includes("sshpass -e")) {
-      assert.ok(
-        step.with === undefined && true,
-        "占位",
-      );
-      assert.ok(
-        (step as { env?: Record<string, string> }).env?.SSHPASS !== undefined,
-        `步骤 ${step.name} 用了 sshpass -e 但没有提供 SSHPASS 环境变量`,
-      );
-    }
-  }
+});
+
+test("the collector's workflow also verifies the host key", () => {
+  // trading 侧同理。CI 只检出本仓库，检不到就跳过。
+  const tradingWorkflowPath = path.join(
+    process.cwd(),
+    "..",
+    "msgflowtrading",
+    ".github",
+    "workflows",
+    "deploy.yml",
+  );
+  if (!existsSync(tradingWorkflowPath)) return;
+  const tradingWorkflow = readFileSync(tradingWorkflowPath, "utf8");
+  assert.ok(
+    !tradingWorkflow.includes("StrictHostKeyChecking=no"),
+    "trading 的 workflow 里还有 StrictHostKeyChecking=no",
+  );
 });

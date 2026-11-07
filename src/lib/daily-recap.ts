@@ -366,15 +366,33 @@ export async function generateDailyRecap(
     const factSheet = buildMarketFactSheet(snapshot);
     const promptMessages = buildDailyRecapMessages(factSheet, material, history);
 
-    const llm = await callLLM({
+    let llm = await callLLM({
       messages: promptMessages,
       purpose: "daily_recap",
-      maxTokens: 8000,
+      maxTokens: RECAP_MAX_OUTPUT_TOKENS,
       temperature: 0.3,
       // 默认 60 秒不够：上下文放宽到 ~9 万 token 后，M3.1-Flash 实测要 108 秒。
       // 150 秒给足余量，两次尝试加起来正好落在路由的 300 秒上限内。
       timeoutMs: 150_000,
     });
+
+    // 预算被思考吃光 → 正文写不完。换更大的预算再来一次，
+    // 而不是把一份半截 JSON 存进库（那会安静地变成一份空报告）。
+    if (llm.ok && isOutputTruncated(llm.outputTokens, RECAP_MAX_OUTPUT_TOKENS)) {
+      logWarn("daily_recap", "output_truncated_retrying", {
+        date,
+        outputTokens: llm.outputTokens,
+        maxTokens: RECAP_MAX_OUTPUT_TOKENS,
+      });
+      const bigger = await callLLM({
+        messages: promptMessages,
+        purpose: "daily_recap",
+        maxTokens: RECAP_RETRY_MAX_OUTPUT_TOKENS,
+        temperature: 0.3,
+        timeoutMs: 150_000,
+      });
+      if (bigger.ok) llm = bigger;
+    }
 
     if (!llm.ok) {
       // 把真实的失败原因记进 ReportRun。之前只记 "llm_failed"，
@@ -384,6 +402,16 @@ export async function generateDailyRecap(
         errorMessage: `llm_failed: ${llm.error ?? "unknown"}`,
       });
       throw new Error("daily_recap_llm_failed");
+    }
+
+    if (isOutputTruncated(llm.outputTokens, RECAP_RETRY_MAX_OUTPUT_TOKENS)) {
+      await finishReportRun(runId, {
+        status: "error",
+        errorMessage:
+          `llm_output_truncated: outputTokens=${llm.outputTokens} ` +
+          `maxTokens=${RECAP_RETRY_MAX_OUTPUT_TOKENS}（思考吃光了预算）`,
+      });
+      throw new Error("daily_recap_output_truncated");
     }
 
     // 解析要容错：模型带围栏、夹说明文字、字符串里有花括号都很常见。
@@ -416,7 +444,7 @@ export async function generateDailyRecap(
           },
         ],
         purpose: "daily_recap",
-        maxTokens: 8000,
+        maxTokens: RECAP_MAX_OUTPUT_TOKENS,
         temperature: 0.1,
         timeoutMs: 150_000,
       });
@@ -511,6 +539,34 @@ export async function getDailyRecap(opts: {
  * 刷新窗口：收盘后到次日开盘前（16:00 - 09:00 北京时间）。
  * 盘中不刷新 —— 那段时间大家聊的是当天，不是昨天的复盘。
  */
+/**
+ * 复盘的输出预算。
+ *
+ * M3.1 系列是强制自适应思考的（thinking:{type:"disabled"} 会被 400 拒绝），
+ * 思考 token 和正文**共用同一份 max_tokens**。
+ * 2026-11-06 实测：输入 2.3 万 token 的复盘任务，模型把 8000 的预算
+ * 几乎全花在思考上，正文只剩 51 个字符 —— JSON 写了一半被截断，
+ * 解析出来是一份空报告（标题退化、0 条结论、0 条观点），而且**不报错**。
+ * 所以预算必须给思考留出余量，而且要能识别截断。
+ */
+export const RECAP_MAX_OUTPUT_TOKENS = 24000;
+export const RECAP_RETRY_MAX_OUTPUT_TOKENS = 48000;
+/** 群内观点刷新的输出预算（同样要给思考留余量）。 */
+export const KOL_REFRESH_MAX_OUTPUT_TOKENS = 8000;
+
+/**
+ * 判断输出是否被 max_tokens 截断。
+ *
+ * LLMSuccess 没有暴露 stop_reason，但输出 token 数顶到上限就意味着截断 ——
+ * 这个判断比解析失败更早，能区分「模型写得不好」和「预算不够」。
+ */
+export function isOutputTruncated(
+  outputTokens: number | undefined,
+  maxTokens: number,
+): boolean {
+  return typeof outputTokens === "number" && outputTokens >= maxTokens - 16;
+}
+
 export const RECAP_KOL_REFRESH_WINDOW_START_HOUR = 16;
 export const RECAP_KOL_REFRESH_WINDOW_END_HOUR = 9;
 
@@ -594,7 +650,7 @@ export async function refreshDailyRecapKol(
       material,
     }),
     purpose: "daily_recap_kol_refresh",
-    maxTokens: 2000,
+    maxTokens: KOL_REFRESH_MAX_OUTPUT_TOKENS,
     temperature: 0.3,
     timeoutMs: 90_000,
   });
@@ -602,6 +658,15 @@ export async function refreshDailyRecapKol(
   if (!llm.ok) {
     logError("daily_recap", "kol_refresh_failed", llm.error, { date: report.date });
     return { refreshed: false, reason: `llm_failed: ${llm.error ?? "unknown"}` };
+  }
+
+  if (isOutputTruncated(llm.outputTokens, KOL_REFRESH_MAX_OUTPUT_TOKENS)) {
+    logError("daily_recap", "kol_refresh_output_truncated", null, {
+      date: report.date,
+      outputTokens: llm.outputTokens,
+      maxTokens: KOL_REFRESH_MAX_OUTPUT_TOKENS,
+    });
+    return { refreshed: false, reason: "output_truncated" };
   }
 
   const obj = extractJsonObject(llm.content);
