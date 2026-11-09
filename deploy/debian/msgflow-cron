@@ -27,7 +27,11 @@ CRON_TZ=Asia/Shanghai
 40 7 * * 2-6 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/media-summaries"' >> /var/log/msgflow-cron.log 2>&1
 
 # Premarket brief: 08:00, 08:30, 09:00, 09:30 Mon-Fri Shanghai time.
-0,30 8-9 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/brief?force=1"' >> /var/log/msgflow-cron.log 2>&1
+#
+# 已暂停(2026-11-10)。/brief/today 现在直接呈现各频道发出来的盘前计划原文 ——
+# 由各频道自己在收盘后写，比模型隔夜总结出来的简报更贴近群里的原话，
+# 也没有"隔夜内容不全"的窗口问题。接口还在，想恢复把下面这行取消注释即可。
+# 0,30 8-9 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/brief?force=1"' >> /var/log/msgflow-cron.log 2>&1
 
 # Research digest: every 6 hours; app uses latest 24h research-channel window.
 0 */6 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/research-digest"' >> /var/log/msgflow-cron.log 2>&1

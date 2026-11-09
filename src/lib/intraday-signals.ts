@@ -1,0 +1,131 @@
+import { prisma } from "@/lib/db";
+import { appendUniqueOcrText } from "@/lib/text-normalize";
+import { detectTradingSignals, isTradeAction } from "@/lib/trading-signal";
+import { beijingDateLabel, intradayWindow } from "@/lib/session-window";
+
+/**
+ * 盘中交易信号 —— 每个频道当天实际发生的买卖。
+ *
+ * 只收「已经成交」的动作（买入/卖出），和盘前计划分开：
+ * 盘前计划说的是打算，盘中信号说的是做了。
+ */
+
+export interface IntradaySignal {
+  id: string;
+  channelId: string;
+  content: string;
+  createdAt: string;
+  timeLabel: string;
+  action: "buy" | "sell";
+  matched: string[];
+}
+
+export interface IntradayChannel {
+  channelId: string;
+  name: string;
+  icon: string | null;
+  buys: IntradaySignal[];
+  sells: IntradaySignal[];
+  total: number;
+}
+
+export interface IntradayResult {
+  date: string;
+  windowStart: string;
+  windowEnd: string;
+  /** 是不是当天这一场（false 表示今天还没开盘，展示的是上一场） */
+  isToday: boolean;
+  channels: IntradayChannel[];
+  totalSignals: number;
+  buyCount: number;
+  sellCount: number;
+}
+
+const MAX_CANDIDATES = 2000;
+const MAX_PER_CHANNEL = 12;
+
+/** 时间标签：同一天只显示时分，跨天补上日期。 */
+function signalTimeLabel(createdAt: Date, now: Date): string {
+  const bj = new Date(createdAt.getTime() + 8 * 3600_000).toISOString();
+  if (bj.slice(0, 10) === beijingDateLabel(now)) return bj.slice(11, 16);
+  return `${bj.slice(5, 10).replace("-", "/")} ${bj.slice(11, 16)}`;
+}
+
+export async function getIntradaySignals(now = new Date()): Promise<IntradayResult> {
+  const window = intradayWindow(now);
+
+  const rows = await prisma.message.findMany({
+    where: {
+      createdAt: { gte: window.start, lte: window.end },
+      channel: { isActive: true, isListed: true },
+    },
+    orderBy: { createdAt: "desc" },
+    take: MAX_CANDIDATES,
+    select: {
+      id: true,
+      content: true,
+      createdAt: true,
+      channel: { select: { id: true, name: true, icon: true } },
+      imagesList: {
+        where: { ocrStatus: "success" },
+        select: { ocrText: true },
+      },
+    },
+  });
+
+  const channels = new Map<string, IntradayChannel>();
+  let buyCount = 0;
+  let sellCount = 0;
+
+  for (const row of rows) {
+    const content = appendUniqueOcrText(
+      row.content,
+      row.imagesList.map((image) => image.ocrText),
+    );
+    if (!content.trim()) continue;
+
+    const signal = detectTradingSignals(content, { reference: row.createdAt });
+    if (!signal || !isTradeAction(signal.action)) continue;
+    if (signal.action !== "buy" && signal.action !== "sell") continue;
+
+    if (signal.action === "buy") buyCount += 1;
+    else sellCount += 1;
+
+    const channel = channels.get(row.channel.id) ?? {
+      channelId: row.channel.id,
+      name: row.channel.name,
+      icon: row.channel.icon,
+      buys: [],
+      sells: [],
+      total: 0,
+    };
+    if (channel.buys.length + channel.sells.length >= MAX_PER_CHANNEL) continue;
+
+    const item: IntradaySignal = {
+      id: row.id,
+      channelId: row.channel.id,
+      content,
+      createdAt: row.createdAt.toISOString(),
+      timeLabel: signalTimeLabel(row.createdAt, now),
+      action: signal.action,
+      matched: signal.matched,
+    };
+    channel.total += 1;
+    if (signal.action === "buy") channel.buys.push(item);
+    else channel.sells.push(item);
+    channels.set(row.channel.id, channel);
+  }
+
+  const list = Array.from(channels.values()).sort((a, b) => b.total - a.total);
+
+  return {
+    date: beijingDateLabel(window.end),
+    windowStart: window.start.toISOString(),
+    windowEnd: window.end.toISOString(),
+    isToday: window.isToday,
+    channels: list,
+    totalSignals: buyCount + sellCount,
+    buyCount,
+    sellCount,
+  };
+}

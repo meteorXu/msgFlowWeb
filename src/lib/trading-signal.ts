@@ -16,6 +16,11 @@ import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
  *     否则"加"只是"加油""加个好友"之类的噪音。
  *
  * 否定优先：「不加」「没买」「别追」会抵消掉后面的动作词。
+ *
+ * 还有第三类：**复盘 / 盘前计划**。
+ * 收盘后到次日开盘前，各群会发"明日思路""周二思路""11.10 策略""标的：…"这类内容，
+ * 说的是还没发生的事。它必须和盘中交易分开 —— 「明日思路：明天买入 600519」
+ * 判成买入会让人以为已经成交了。
  */
 
 export type TradingAction =
@@ -210,6 +215,60 @@ export const CONTEXTUAL_TERMS: Array<{
 /** 上下文词的搜索半径（字符）。 */
 const CONTEXT_RADIUS = 12;
 
+/**
+ * 周几 + 思路/计划/打法 → 盘前计划。
+ *
+ * 「周二思路」「周三计划」「周末复盘」是收盘后最常见的标题形式 ——
+ * 周一三五/周X 都有。单独一个「周二」说明不了什么（「周二有人发帖」也带），
+ * 所以必须紧跟一个计划/复盘词。
+ */
+const WEEKDAY_PLAN_RE = /周[一二三四五六日天末][\s]*(?:的)?[\s]*(思路|计划|打法|策略|标的)/g;
+const WEEKDAY_REVIEW_RE = /周[一二三四五六日天末][\s]*(?:的)?[\s]*(复盘|回顾|总结)/g;
+
+/**
+ * 日期 + 计划词 → 盘前计划。
+ *
+ * 群里直接写日期：「11.10 策略」「11月10日 思路」「11月10号 标的」。
+ * 这个日期指的是**即将到来的交易日** —— 11-09 晚上发「11.10 策略」，
+ * 说的是 11-10 那一场。
+ *
+ * 因此光有日期不算数：
+ *   - 必须紧跟计划词（「2026年11月9日 23:35 11.10 策略」里，前一个日期
+ *     后面跟的是时间戳，不能算；后一个跟「策略」才算）
+ *   - 而且日期要落在参考日往后的 0~3 天内，否则是回顾不是计划
+ */
+const DATE_PLAN_RE =
+  /(\d{1,2})\s*[.\-/月]\s*(\d{1,2})\s*[日号]?\s*(策略|思路|计划|标的|打法)/g;
+
+/** 计划词跟在日期后面，最多允许隔这几个字符（"11.10  策略"）。 */
+const DATE_PLAN_GAP = 2;
+
+/**
+ * 「标的：」这种带冒号的形式 —— 直接就是盘前计划的清单头。
+ * 单独一个「标的」在盘中闲聊里也常见（「这个标的不错」），
+ * 所以只有带冒号、或者附近有未来指向词时才当计划。
+ */
+const TARGET_COLON_RE = /标的\s*[:：]/g;
+
+/**
+ * 未来指向词：这些词后面的买卖动作说的是「打算」，不是「已经做了」。
+ *
+ * 「明日清仓即可」「明天买入 600519」—— 都是计划。
+ * 「今天买入北方华创」—— 那是已经成交的动作。
+ */
+const FUTURE_MARKERS = [
+  "明天", "明日", "次日", "后天", "隔夜", "盘前", "今晚", "晚间", "明日竞价", "明早",
+];
+
+/** 未来指向词与动作词之间允许隔多少个字符。 */
+const FUTURE_WINDOW = 14;
+
+/** 「标的」附近多远以内出现未来指向词也算计划。 */
+const TARGET_FUTURE_WINDOW = 20;
+
+/** 面向未来时会被改判成「计划」的强度动作（板级词、仓位状态不算）。 */
+const FUTURE_SCOPED_ACTIONS: TradingAction[] = ["buy", "sell"];
+
 const NEGATIONS = [
   "不再买入", "不再卖出", "不再加仓", "不再减仓", "不再买", "不再卖", "不再加", "不再减",
   "没有买入", "没有卖出", "没有加仓", "没有减仓", "没有买", "没有卖", "没有加", "没有减",
@@ -305,10 +364,152 @@ function hasContextNear(
 }
 
 /**
+ * 日期标记解析：把「11.10」「11月10日」这类写法解析成 (月, 日)。
+ */
+interface DateMarker {
+  month: number;
+  day: number;
+}
+
+/**
+ * 这个日期是不是「即将到来的交易日」。
+ *
+ * 群里说「11.10 策略」，那个 11.10 指的是下一场要开盘的交易日 ——
+ * 11-09 晚上发的，指 11-10；11-10 早上发的，指 11-10。
+ *
+ * 判定：落在参考日（含）往后 0~3 天内。往前的是回顾，不是计划。
+ * 参考日一般是这条消息的发送时间。
+ */
+export function isUpcomingTradingDay(marker: DateMarker, reference: Date): boolean {
+  const bj = new Date(reference.getTime() + 8 * 3600_000);
+  const year = bj.getUTCFullYear();
+  const today = Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate());
+
+  let target = Date.UTC(year, marker.month - 1, marker.day);
+  // 跨年：1 月的日期在 12 月写的消息里，指的是下一年
+  if (target < today - 180 * 86400_000) {
+    target = Date.UTC(year + 1, marker.month - 1, marker.day);
+  }
+  const diffDays = Math.round((target - today) / 86400_000);
+  return diffDays >= 0 && diffDays <= 3;
+}
+
+/** 附近有没有未来指向词。 */
+function hasFutureMarkerNear(text: string, index: number, radius: number): boolean {
+  const from = Math.max(0, index - radius);
+  const to = Math.min(text.length, index + radius);
+  const window = text.slice(from, to);
+  return FUTURE_MARKERS.some((marker) => window.includes(marker));
+}
+
+/** 动作词前面不远处有没有未来指向词（「明日清仓」）。 */
+function futureScopeBefore(text: string, index: number): boolean {
+  const from = Math.max(0, index - FUTURE_WINDOW);
+  const window = text.slice(from, index);
+  return FUTURE_MARKERS.some((marker) => window.includes(marker));
+}
+
+/**
+ * 模式匹配：词表覆盖不到的、更结构化的盘前计划写法。
+ *
+ * 这些必须先跑 —— 它们比通用词表更具体（「11.10 策略」里的「策略」
+ * 不能单独当成计划词，因为它要靠前面的日期）。
+ */
+function findPatternHits(text: string, reference: Date): TermHit[] {
+  const hits: TermHit[] = [];
+
+  // 周几 + 思路/计划 → 盘前计划
+  WEEKDAY_PLAN_RE.lastIndex = 0;
+  for (const match of text.matchAll(WEEKDAY_PLAN_RE)) {
+    const at = match.index ?? 0;
+    hits.push({
+      start: at,
+      end: at + match[0].length,
+      action: "plan",
+      term: match[0],
+      strong: true,
+      weight: 1,
+    });
+  }
+
+  // 周几 + 复盘/回顾 → 复盘
+  WEEKDAY_REVIEW_RE.lastIndex = 0;
+  for (const match of text.matchAll(WEEKDAY_REVIEW_RE)) {
+    const at = match.index ?? 0;
+    hits.push({
+      start: at,
+      end: at + match[0].length,
+      action: "review",
+      term: match[0],
+      strong: true,
+      weight: 1,
+    });
+  }
+
+  // 日期 + 计划词 → 盘前计划（日期必须落在即将到来的交易日）
+  DATE_PLAN_RE.lastIndex = 0;
+  for (const match of text.matchAll(DATE_PLAN_RE)) {
+    const at = match.index ?? 0;
+    const month = Number(match[1]);
+    const day = Number(match[2]);
+    if (!Number.isFinite(month) || !Number.isFinite(day)) continue;
+    if (month < 1 || month > 12 || day < 1 || day > 31) continue;
+    if (!isUpcomingTradingDay({ month, day }, reference)) continue;
+    // 日期和计划词之间隔太多（比如中间还夹了别的内容）就不算
+    const gap = match[0].length - match[1].length - match[2].length - match[3].length;
+    if (gap > DATE_PLAN_GAP + 4) continue;
+    hits.push({
+      start: at,
+      end: at + match[0].length,
+      action: "plan",
+      term: match[0],
+      strong: true,
+      weight: 1,
+    });
+  }
+
+  // 「标的：」→ 盘前计划的清单头
+  TARGET_COLON_RE.lastIndex = 0;
+  for (const match of text.matchAll(TARGET_COLON_RE)) {
+    const at = match.index ?? 0;
+    hits.push({
+      start: at,
+      end: at + match[0].length,
+      action: "plan",
+      term: "标的",
+      strong: true,
+      weight: 1,
+    });
+  }
+
+  // 单独一个「标的」，附近有未来指向词也算
+  {
+    let from = 0;
+    for (;;) {
+      const at = text.indexOf("标的", from);
+      if (at === -1) break;
+      from = at + 1;
+      if (hits.some((hit) => hit.start <= at && at < hit.end)) continue;
+      if (!hasFutureMarkerNear(text, at, TARGET_FUTURE_WINDOW)) continue;
+      hits.push({
+        start: at,
+        end: at + 2,
+        action: "plan",
+        term: "标的",
+        strong: true,
+        weight: 0.95,
+      });
+    }
+  }
+
+  return hits.sort((a, b) => a.start - b.start);
+}
+
+/**
  * 找出文本里所有交易信号词。
  * 长词优先，避免「加仓」被拆成「加」。
  */
-function findTermHits(text: string): TermHit[] {
+function findTermHits(text: string, reference: Date): TermHit[] {
   const terms: Array<{
     action: TradingAction;
     term: string;
@@ -352,6 +553,20 @@ function findTermHits(text: string): TermHit[] {
   const taken = new Array<boolean>(text.length).fill(false);
   const hits: TermHit[] = [];
 
+  // 模式匹配先跑 —— 更具体的写法优先占位，通用词表不能让它们拆开。
+  for (const hit of findPatternHits(text, reference)) {
+    let free = true;
+    for (let i = hit.start; i < hit.end; i += 1) {
+      if (taken[i]) {
+        free = false;
+        break;
+      }
+    }
+    if (!free) continue;
+    for (let i = hit.start; i < hit.end; i += 1) taken[i] = true;
+    hits.push(hit);
+  }
+
   for (const { action, term, strong, weight, context } of terms) {
     let from = 0;
     for (;;) {
@@ -378,22 +593,48 @@ function findTermHits(text: string): TermHit[] {
         }
       }
       for (let i = at; i < at + term.length; i += 1) taken[i] = true;
-      hits.push({ start: at, end: at + term.length, action, term, strong, weight });
+
+      // 「明日清仓」「明天买入」—— 说的是打算做，不是已经做了。
+      // 强度动作（买卖）在未来指向词面前改判成盘前计划。
+      const rescoped =
+        strong &&
+        FUTURE_SCOPED_ACTIONS.includes(action) &&
+        futureScopeBefore(text, at)
+          ? { action: "plan" as TradingAction, weight: 1 }
+          : { action, weight };
+
+      hits.push({
+        start: at,
+        end: at + term.length,
+        action: rescoped.action,
+        term,
+        strong,
+        weight: rescoped.weight,
+      });
     }
   }
 
   return hits.sort((a, b) => a.start - b.start);
 }
 
+/** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
+export interface SignalContext {
+  /** 参考时间，默认取当前时间。传消息的发送时间更准。 */
+  reference?: Date;
+}
+
 /**
  * 判断一条消息里有没有交易信号。
  * 返回 null 表示没有（或者弱到可以忽略）。
  */
-export function detectTradingSignals(rawText: string): TradingSignal | null {
+export function detectTradingSignals(
+  rawText: string,
+  ctx: SignalContext = {},
+): TradingSignal | null {
   const text = normalizeHtmlWhitespace(rawText ?? "");
   if (!text) return null;
 
-  const hits = findTermHits(text);
+  const hits = findTermHits(text, ctx.reference ?? new Date());
   if (hits.length === 0) return null;
 
   const scores = new Map<TradingAction, number>();
@@ -448,15 +689,19 @@ export function detectTradingSignals(rawText: string): TradingSignal | null {
  * 需要高亮的片段。只保留"主信号"那个类别的词，
  * 否则一条消息会被四种颜色刷满，反而看不清重点。
  */
-export function findTradingHighlightRanges(rawText: string): {
+export function findTradingHighlightRanges(
+  rawText: string,
+  ctx: SignalContext = {},
+): {
   ranges: TradingHighlightRange[];
   signal: TradingSignal | null;
 } {
   const text = normalizeHtmlWhitespace(rawText ?? "");
-  const signal = detectTradingSignals(rawText);
+  const reference = ctx.reference ?? new Date();
+  const signal = detectTradingSignals(rawText, { reference });
   if (!signal) return { ranges: [], signal: null };
 
-  const hits = findTermHits(text);
+  const hits = findTermHits(text, reference);
   // 复盘 / 盘前计划这一档，两个子类别一起高亮 ——
   // 一条消息里「复盘」和「明日思路」经常同时出现，分开高亮反而割裂。
   const keep = isPlanAction(signal.action)

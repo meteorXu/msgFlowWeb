@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Check, ChevronDown, Gift, LayoutDashboard, Loader2, LogOut, Palette, ReceiptText, ShieldCheck, X, Zap } from "lucide-react";
+import { BookOpen, Check, ChevronDown, Gift, LayoutDashboard, Loader2, LogOut, Palette, ReceiptText, ShieldCheck, X, Zap } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { AnimeAvatar } from "@/components/anime-avatar";
 import { getUserAvatarSrc, getUserAvatarThumbSrc, USER_AVATAR_ASSETS } from "@/lib/avatar-assets";
@@ -119,15 +119,21 @@ export default function Header({
               {/*
                 消息流
               </NavLink>
-              */}<NavLink
-                href="/ai"
-                current={["/ai", "/stock", "/themes", "/sentiment", "/digest", "/ask"].some(
-                  (p) => pathname?.startsWith(p) ?? false,
-                )}
-                className={navBtn}
-              >
-                AI 工具
-              </NavLink>
+              */}
+              {/*
+                「AI 工具」这一组入口先从顶部导航隐藏 ——
+                顶部现在留给「直播 / 盘前计划 / 盘中交易 / 盘后复盘」这几条主线。
+                页面本身没动，URL 直接访问照样能用。
+                <NavLink
+                  href="/ai"
+                  current={["/ai", "/stock", "/themes", "/sentiment", "/digest", "/ask"].some(
+                    (p) => pathname?.startsWith(p) ?? false,
+                  )}
+                  className={navBtn}
+                >
+                  AI 工具
+                </NavLink>
+              */}
               <NavLink
                 href="/channels"
                 current={pathname === "/channels"}
@@ -136,15 +142,22 @@ export default function Header({
                 <span className="hidden sm:inline">策略信源</span>
                 <span className="sm:hidden">信源</span>
               </NavLink>
-              {isVip && (
-                <NavLink
-                  href="/research"
-                  current={pathname === "/research"}
-                  className={navBtn}
-                >
-                  智库
-                </NavLink>
-              )}
+              {/* 盘前计划:收盘后各频道发出来的次日计划,原文按频道呈现 */}
+              <NavLink
+                href="/brief/today"
+                current={pathname?.startsWith("/brief") ?? false}
+                className={navBtn}
+              >
+                盘前计划
+              </NavLink>
+              {/* 盘中交易:各频道当天实际发生的买卖,与「盘后复盘」对标 */}
+              <NavLink
+                href="/intraday"
+                current={pathname?.startsWith("/intraday") ?? false}
+                className={navBtn}
+              >
+                盘中交易
+              </NavLink>
               {/* 盘后复盘:与「智库」同级的顶层入口,数据来自公开行情口径,登录即可查看 */}
               <NavLink
                 href="/recap"
@@ -259,6 +272,17 @@ export default function Header({
                         <LayoutDashboard className="w-4 h-4 text-gray-400" />
                         我的工作台
                       </Link>
+                      {isVip && (
+                        <Link
+                          href="/research"
+                          role="menuitem"
+                          className="flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-sky-50 hover:text-sky-700 transition-colors"
+                          onClick={() => setOpen(false)}
+                        >
+                          <BookOpen className="w-4 h-4 text-gray-400" />
+                          智库
+                        </Link>
+                      )}
                       <Link
                         href="/invite"
                         role="menuitem"

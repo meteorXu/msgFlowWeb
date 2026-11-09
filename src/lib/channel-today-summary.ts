@@ -398,6 +398,7 @@ export async function canViewTodayChannelSummary(
 function buildReviewPlanSection(
   rows: Array<{
     content: string;
+    createdAt: Date;
     channel: { name: string };
     imagesList: { ocrText: string | null }[];
   }>,
@@ -410,7 +411,7 @@ function buildReviewPlanSection(
       row.content,
       row.imagesList.map((image) => image.ocrText),
     );
-    const signal = detectTradingSignals(text);
+    const signal = detectTradingSignals(text, { reference: row.createdAt });
     if (!signal || !isPlanAction(signal.action)) continue;
     const snippet = text.replace(/\s+/g, " ").trim().slice(0, 70);
     if (!snippet) continue;
@@ -453,6 +454,7 @@ function buildReviewPlanSection(
 function buildTradeActionSection(
   rows: Array<{
     content: string;
+    createdAt: Date;
     channel: { name: string };
     imagesList: { ocrText: string | null }[];
   }>,
@@ -465,7 +467,7 @@ function buildTradeActionSection(
       row.content,
       row.imagesList.map((image) => image.ocrText),
     );
-    const signal = detectTradingSignals(text);
+    const signal = detectTradingSignals(text, { reference: row.createdAt });
     if (!signal || !isTradeAction(signal.action)) continue;
     const snippet = text.replace(/\s+/g, " ").trim().slice(0, 70);
     if (!snippet) continue;

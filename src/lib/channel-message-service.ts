@@ -145,7 +145,11 @@ export function mapFeedMessage(message: {
   );
   // 买卖信号在服务端算好：词表 2000 个股票名 + 上百个信号词，
   // 塞进客户端不合适，而且服务端算一次、翻页复用更省。
-  const { ranges, signal } = findTradingHighlightRanges(content);
+  // 参考时间用消息自己的发送时间 —— 「11.10 策略」里的日期是不是
+  // 即将到来的交易日，要相对这条消息发出的时候算。
+  const { ranges, signal } = findTradingHighlightRanges(content, {
+    reference: message.createdAt,
+  });
   return {
     id: message.id,
     content,

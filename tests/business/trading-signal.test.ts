@@ -6,6 +6,7 @@ import {
   detectTradingSignals,
   findTradingHighlightRanges,
   isTradeAction,
+  isUpcomingTradingDay,
 } from "@/lib/trading-signal";
 
 test("an explicit buy is detected", () => {
@@ -171,4 +172,91 @@ test("plan highlights point at the plan words", () => {
   assert.equal(signal?.action, "plan");
   assert.ok(ranges.length > 0);
   assert.equal(text.slice(ranges[0].start, ranges[0].end), "明日思路");
+});
+
+// --- 周几思路 / 标的 / 日期+策略 ----------------------------------------
+
+// 参考时间：2026-11-09 22:16 北京 = 14:16 UTC
+const REF_1109_2216 = new Date("2026-11-09T14:16:00Z");
+// 2026-11-10 00:11 北京 = 2026-11-09 16:11 UTC
+const REF_1110_0011 = new Date("2026-11-09T16:11:00Z");
+
+test("周X思路 is a plan", () => {
+  const signal = detectTradingSignals("周二思路 订阅 本轮情绪上升小周期", {
+    reference: REF_1110_0011,
+  });
+  assert.equal(signal?.action, "plan");
+});
+
+test("周X计划 and 周X打法 are plans, 周X复盘 is a review", () => {
+  assert.equal(detectTradingSignals("周三计划 本周节奏", { reference: REF_1109_2216 })?.action, "plan");
+  assert.equal(detectTradingSignals("周五打法 本周节奏", { reference: REF_1109_2216 })?.action, "plan");
+  assert.equal(detectTradingSignals("周末复盘 本周节奏", { reference: REF_1109_2216 })?.action, "review");
+});
+
+test("标的：xxx starts a plan list", () => {
+  const signal = detectTradingSignals(
+    "晚上简单说两句。标的：阳光照明，围绕恐慌杀跌略低于预期",
+    { reference: REF_1109_2216 },
+  );
+  assert.equal(signal?.action, "plan");
+});
+
+test("a bare 标的 in intraday chatter is not a plan", () => {
+  assert.equal(detectTradingSignals("这个标的不错，走出来了"), null);
+});
+
+test("11.10 策略 is a plan for the upcoming session", () => {
+  const signal = detectTradingSignals(
+    "23:35 2026年11月9日 23:35 11.10 策略 1. 闽发尾盘抢跑说明资金还是很畏惧七板的高度",
+    { reference: REF_1109_2216 },
+  );
+  assert.equal(signal?.action, "plan");
+});
+
+test("11月10日 策略 is a plan too", () => {
+  const signal = detectTradingSignals("11月10日 策略 明天重点看二进三梯队", {
+    reference: REF_1109_2216,
+  });
+  assert.equal(signal?.action, "plan");
+});
+
+test("the posting timestamp is not mistaken for a plan date", () => {
+  // 「2026年11月9日 23:35」后面跟的是时间，不是计划词
+  const signal = detectTradingSignals("2026年11月9日 23:35 今天大盘震荡", {
+    reference: REF_1109_2216,
+  });
+  assert.notEqual(signal?.action, "plan");
+});
+
+test("a date in the past is a review, not a plan", () => {
+  // 11.05 已经过去了
+  const signal = detectTradingSignals("11.05 策略 上周做的", { reference: REF_1109_2216 });
+  assert.notEqual(signal?.action, "plan");
+});
+
+test("a future marker turns a trade into a plan", () => {
+  assert.equal(detectTradingSignals("明日清仓即可", { reference: REF_1109_2216 })?.action, "plan");
+  assert.equal(detectTradingSignals("明天买入 600519", { reference: REF_1109_2216 })?.action, "plan");
+  // 但「今天买入」还是已经成交的动作
+  assert.equal(detectTradingSignals("今天买入 600519", { reference: REF_1109_2216 })?.action, "buy");
+});
+
+test("board talk is not re-scoped by a future marker", () => {
+  assert.equal(
+    detectTradingSignals("这票首板了，明天看接力", { reference: REF_1109_2216 })?.action,
+    "board",
+  );
+});
+
+test("isUpcomingTradingDay only accepts the next few days", () => {
+  const ref = new Date("2026-11-09T08:00:00Z"); // 11-09 16:00 北京
+  assert.equal(isUpcomingTradingDay({ month: 11, day: 9 }, ref), true);
+  assert.equal(isUpcomingTradingDay({ month: 11, day: 10 }, ref), true);
+  assert.equal(isUpcomingTradingDay({ month: 11, day: 12 }, ref), true);
+  assert.equal(isUpcomingTradingDay({ month: 11, day: 13 }, ref), false);
+  assert.equal(isUpcomingTradingDay({ month: 11, day: 5 }, ref), false);
+  // 跨年：12-30 说的「1.2」指的是下一年
+  const dec = new Date("2026-12-30T08:00:00Z");
+  assert.equal(isUpcomingTradingDay({ month: 1, day: 2 }, dec), true);
 });
