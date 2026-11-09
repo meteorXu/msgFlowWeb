@@ -25,14 +25,20 @@ test("before the close the plan window starts at the previous session's close", 
 });
 
 test("the plan window skips the weekend", () => {
-  // 11-09 是周一 → 起点是 11-09 15:00
+  // 11-09 是周一。早上 08:00 还没到当天的收盘点，起点是**上一个**交易日的
+  // 收盘 —— 也就是上周五 11-06 15:00，这样周五晚上发出来的周一计划才在窗口里。
   assert.equal(
     planWindowStartUtc(bj(2026, 11, 9, 8, 0)).toISOString(),
-    "2026-11-09T07:00:00.000Z",
+    "2026-11-06T07:00:00.000Z",
   );
-  // 11-10 周二早上 → 起点仍然是 11-09 15:00
+  // 11-10 周二早上 → 起点是 11-09 15:00
   assert.equal(
     planWindowStartUtc(bj(2026, 11, 10, 8, 0)).toISOString(),
+    "2026-11-09T07:00:00.000Z",
+  );
+  // 11-09 周一收盘之后 → 起点就是 11-09 15:00
+  assert.equal(
+    planWindowStartUtc(bj(2026, 11, 9, 22, 16)).toISOString(),
     "2026-11-09T07:00:00.000Z",
   );
   // 11-14 周六 → 起点回到周五 11-13 15:00
