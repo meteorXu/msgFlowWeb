@@ -57,9 +57,12 @@ test("a recap with no conclusions is treated as broken", () => {
     isDegenerateRecap({ ...base, conclusions: [{ headline: "x" }] } as never),
     false,
   );
+  // 有群内观点、但叙事还是空的 —— 依然是坏的。
+  // 2026-11-06 那份就是这样：观点刷新先跑完填了 10 条观点，叙事的 0 条结论
+  // 就被掩盖了，修复接口一直判定它"健康"。
   assert.equal(
     isDegenerateRecap({ ...base, kolInsights: [{ channel: "c" }] } as never),
-    false,
+    true,
   );
   assert.equal(isDegenerateRecap(null), false);
 });

@@ -579,9 +579,11 @@ export function isOutputTruncated(
  */
 export function isDegenerateRecap(report: DailyRecapReport | null): boolean {
   if (!report) return false;
+  // 只看结论数 —— 提示词要求 conclusions 恰好 3 条，0 条就说明叙事这一段
+  // 是坏的。之前还要求「观点数也是 0」，结果群内观点刷新先跑完、把观点填上，
+  // 叙事坏掉就被掩盖了（2026-11-06 那份就是这样：10 条观点 + 0 条结论）。
   const conclusions = Array.isArray(report.conclusions) ? report.conclusions.length : 0;
-  const insights = Array.isArray(report.kolInsights) ? report.kolInsights.length : 0;
-  return conclusions === 0 && insights === 0;
+  return conclusions === 0;
 }
 
 export const RECAP_KOL_REFRESH_WINDOW_START_HOUR = 16;

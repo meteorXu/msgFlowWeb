@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAnyBearerSecret } from "@/lib/bearer-auth";
 import {
+  beijingDayLabel,
   generateDailyRecap,
   isDegenerateRecap,
   readLatestDailyRecap,
@@ -35,6 +36,22 @@ async function handle(req: NextRequest) {
     const latest = await readLatestDailyRecap();
     if (!latest) {
       return NextResponse.json({ ok: true, repaired: false, reason: "no_report" });
+    }
+
+    // 只修当天的。
+    //
+    // 行情接口（指数、涨跌家数）只给**最新交易日**的数据，历史日期重建出来的
+    // 报告会把今天的行情写进那天的报告 —— 比空着更糟。
+    // 历史日期的复盘如果坏了，只能等下一个交易日的复盘把它顶掉。
+    const today = beijingDayLabel();
+    if (latest.report.date !== today) {
+      return NextResponse.json({
+        ok: true,
+        repaired: false,
+        reason: "not_today",
+        date: latest.report.date,
+        detail: "历史日期的复盘不能重建（行情接口只提供最新交易日的数据）",
+      });
     }
     if (!isDegenerateRecap(latest.report)) {
       return NextResponse.json({
