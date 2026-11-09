@@ -35,13 +35,22 @@ CRON_TZ=Asia/Shanghai
 # Research hot-table archive: keep recent research messages fast, move older rows to MessageHistory.
 20 3 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/archive-messages?retentionDays=7&batchSize=1000"' >> /var/log/msgflow-cron.log 2>&1
 
-# Daily recap: 15:50 after close, Mon-Fri, every 3 hours (15:50 / 18:50 / 21:50).
+# Daily recap: 15:50 after close, Mon-Fri, every 3 hours (15:50 / 18:50 / 21:50 / 00:50 / 03:50).
 # 没有这一条,/recap 页面与工作台的「今日情报总览」一直是空的。
 #
 # 接口是幂等的:当天已经生成过就直接跳过,不重复调模型。
 # 每 3 小时重试一次就够了 —— 复盘是收盘后的产物,晚几个小时补上没关系。
 # 原来一天只跑一次,生成失败那天整天就没有复盘(2026-11-06 就是这么空了一天的)。
-50 15/3 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap"' >> /var/log/msgflow-cron.log 2>&1
+#
+# 小时必须写成显式列表,不能写 15/3!
+# Debian 的 cron(Vixie)只在分钟字段支持步进,小时字段里的 "起点/步长"
+# 写法它不认 —— 会报 "bad hour",而且是**整个文件都不执行**:
+#   2026-11-09 00:44 cron[1062]: Error: bad hour; while reading /etc/cron.d/msgflow-cron
+#   2026-11-09 00:44 cron[1062]: (*system*msgflow-cron) ERROR (Syntax error, this crontab file will be ignored)
+# 那一行是 11-09 00:43 改的,结果当天起复盘、词云、研报摘要、归档全停,
+# 而且 /recap 一直显示 11-06 那份空报告,没有任何报错提示。
+# 小时字段里的 "*/n" 和 "a-b/n" 是支持的,"a/n" 不支持 —— 所以这里写死列表。
+50 15,18,21,0,3 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap"' >> /var/log/msgflow-cron.log 2>&1
 
 # 补生成:检查最近一份复盘,残缺(一条结论都没有)就重新生成。
 # 单独一个任务、每天一次就够了 —— 兜底而已,不需要频繁。

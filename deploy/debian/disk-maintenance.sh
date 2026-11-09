@@ -167,6 +167,49 @@ log "磁盘使用: $USED"
 } >>"$LOG_FILE" 2>&1 || true
 
 # ------------------------------------------------------------
+# 2.5 定时任务健康检查
+# ------------------------------------------------------------
+# cron 文件里语法错一个字符，cron 会把**整个文件**忽略掉，
+# 而且只往 syslog 写一行 —— 没有任何告警。
+#
+# 2026-11-09 就是这么停了一整天：小时字段写成 "15/3"，
+# Debian 的 cron(Vixie) 只在分钟字段认步进写法，小时字段的 "起点/步长" 不认，
+# 于是报 "bad hour" 并忽略整个 /etc/cron.d/msgflow-cron。
+# 结果复盘、词云、研报摘要、消息归档全停，/recap 一直显示 11-06 那份空报告，
+# 没有任何一个页面或日志提示过。
+#
+# 这里查两件事：
+#   1. cron 日志是不是新鲜的 —— 词云每 5 分钟跑一次，不新鲜就是没在跑
+#   2. journal 里有没有 cron 拒绝 msgflow-cron 的记录（给出具体原因）
+CRON_LOG="${CRON_LOG:-/var/log/msgflow-cron.log}"
+CRON_STALE_MINUTES="${CRON_STALE_MINUTES:-180}"
+CRON_PROBLEMS=()
+
+if [[ -f "$CRON_LOG" ]]; then
+  cron_mtime="$(stat -c %Y "$CRON_LOG" 2>/dev/null || echo 0)"
+  cron_age_min=$(( ( $(date +%s) - cron_mtime ) / 60 ))
+  if (( cron_age_min > CRON_STALE_MINUTES )); then
+    CRON_PROBLEMS+=("cron 日志 ${cron_age_min} 分钟没有更新（${CRON_LOG}）—— 词云每 5 分钟跑一次，正常不会超过 10 分钟")
+  fi
+else
+  CRON_PROBLEMS+=("找不到 cron 日志 ${CRON_LOG}")
+fi
+
+if command -v journalctl >/dev/null 2>&1; then
+  cron_err="$(journalctl -u cron --since '24 hours ago' --no-pager 2>/dev/null \
+    | grep -i 'msgflow-cron' | grep -iE 'error|bad' | tail -2 || true)"
+  if [[ -n "$cron_err" ]]; then
+    CRON_PROBLEMS+=("cron 拒绝过 /etc/cron.d/msgflow-cron：$(echo "$cron_err" | tail -1)")
+  fi
+fi
+
+if (( ${#CRON_PROBLEMS[@]} > 0 )); then
+  log "定时任务异常: ${CRON_PROBLEMS[*]}"
+else
+  log "定时任务检查: cron 正常"
+fi
+
+# ------------------------------------------------------------
 # 3. 告警
 # ------------------------------------------------------------
 notify_disk() {
@@ -197,7 +240,16 @@ PYEOF
   fi
 }
 
-if [[ -n "$PCT" ]] && (( PCT >= CRIT_PCT )); then
+# 定时任务停摆比磁盘告警更致命 —— 复盘、词云、研报摘要全靠它，先报。
+if (( ${#CRON_PROBLEMS[@]} > 0 )); then
+  notify_disk "🔴 msgFlow 定时任务异常" \
+    "生产机的 cron 任务可能已经停了：
+$(printf '%s\n' "${CRON_PROBLEMS[@]}" | sed 's/^/· /')
+
+如果 cron 文件被忽略了，/etc/cron.d/msgflow-cron 里**所有**任务都会停
+（复盘、词云、研报摘要、消息归档）。查 syslog 里的 'bad hour' / 'Syntax error'，
+注意 Debian 的 cron 不认小时字段的 '起点/步长' 写法（要写成显式列表）。"
+elif [[ -n "$PCT" ]] && (( PCT >= CRIT_PCT )); then
   notify_disk "🔴 磁盘严重不足 ${PCT}%" \
     "msgFlow 主机根分区已用 ${PCT}%（${USED}）。已自动清理构建缓存/悬空镜像/旧备份，若仍偏高请尽快扩容或检查是否有进程在持续写日志。"
 elif [[ -n "$PCT" ]] && (( PCT >= WARN_PCT )); then
