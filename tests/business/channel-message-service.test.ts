@@ -93,6 +93,8 @@ test("mapFeedMessage returns legacy feed shape with ISO createdAt", () => {
     images: null,
     createdAt: "2026-06-20T01:02:03.000Z",
     imagesList: [],
+    // 链接跟消息一起返回 —— 频道流以前完全不读 MessageLink，链接就没了
+    links: [],
     // 交易信号在服务端算好，随消息一起返回
     tradingSignal: null,
     tradingHighlights: [],
@@ -115,4 +117,46 @@ test("mapFeedMessage attaches the trading signal and its highlight ranges", () =
   // 渲染端 LinkifiedText 做的也是同一套归一化。
   const [range] = mapped.tradingHighlights;
   assert.equal(normalizeHtmlWhitespace(mapped.content).slice(range.start, range.end), "买入");
+});
+
+test("mapFeedMessage carries the message links through", () => {
+  // 频道流以前完全不读 MessageLink —— 富文本 href、卡片链接、
+  // 语音/文件的下载地址就只落在那张表里，于是链接在频道流里整个消失。
+  const mapped = mapFeedMessage({
+    id: "m3",
+    content: "发了一条语音（39″）： 附件：点击播放 ->",
+    images: null,
+    createdAt: new Date("2026-06-20T01:02:03Z"),
+    imagesList: [],
+    links: [{
+      id: "l3",
+      url: "https://wxresource-1252524126.file.myqcloud.com/appe8ij4ltc1501/sound/abc_1.mp3",
+      urlType: "other",
+      fetchStatus: "skipped",
+    }],
+  });
+
+  assert.equal(mapped.links?.length, 1);
+  assert.equal(mapped.links?.[0]?.urlType, "other");
+});
+
+test("mapFeedMessage sanitizes malformed attachment urls from historical rows", () => {
+  const mapped = mapFeedMessage({
+    id: "m4",
+    content: "hello",
+    images: null,
+    createdAt: new Date("2026-06-20T01:02:03Z"),
+    imagesList: [],
+    links: [{
+      id: "l4",
+      url: "https://pushmedia.oss-cn-beijing.aliyuncs.com/zsxq/20260718/sample.pdf,fileName=sample.pdf",
+      urlType: "other",
+      fetchStatus: "success",
+    }],
+  });
+
+  assert.equal(
+    mapped.links?.[0]?.url,
+    "https://pushmedia.oss-cn-beijing.aliyuncs.com/zsxq/20260718/sample.pdf",
+  );
 });
