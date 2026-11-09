@@ -18,7 +18,6 @@ import {
 } from "@/lib/admin-channel-form";
 import { formatZhCnDateTime, formatZhCnDate } from "@/lib/format-utils";
 import {
-  AUTO_TIER_THRESHOLDS,
   normalizePollTier,
   POLL_TIER_DESCRIPTIONS,
   POLL_TIER_LABELS,
@@ -60,7 +59,6 @@ export default function AdminChannelsPage() {
   const [bulkSaving, setBulkSaving] = useState(false);
   const [enriching, setEnriching] = useState(false);
   const [enrichProgress, setEnrichProgress] = useState<{ done: number; remaining: number } | null>(null);
-  const [autoTiering, setAutoTiering] = useState(false);
 
   // 频道搜索：纯客户端过滤。管理员按频道名或分类（news / research）查找。
   const [channelQuery, setChannelQuery] = useState("");
@@ -315,83 +313,6 @@ export default function AdminChannelsPage() {
     }
   }
 
-  /**
-   * 按规则自动分档 —— 分类优先、消息量兜底。
-   *
-   * 先 dry run 预览，确认后才写。人工判断 99 个频道既费劲又不稳定，
-   * 规则可以重复执行，新加的频道随时能重跑一次。
-   */
-  async function autoAssignTiers() {
-    if (autoTiering) return;
-    setAutoTiering(true);
-    try {
-      const previewRes = await fetch("/api/admin/channels/auto-tier", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dryRun: true }),
-      });
-      const preview = await previewRes.json().catch(() => null);
-      if (!previewRes.ok) {
-        toast.error(preview?.error || "计算分档失败");
-        return;
-      }
-
-      const changed = (preview?.changed ?? []) as Array<{
-        name: string;
-        currentTier: string;
-        suggestedTier: string;
-        messagesPerDay: number;
-      }>;
-      const summary = (preview?.summary ?? { fast: 0, normal: 0, slow: 0 }) as Record<string, number>;
-
-      if (changed.length === 0) {
-        toast.success("所有频道的档位都已符合规则，无需调整");
-        return;
-      }
-
-      const shown = changed
-        .slice(0, 12)
-        .map(
-          (item) =>
-            `${item.name}：${POLL_TIER_LABELS[normalizePollTier(item.currentTier)]} → ${POLL_TIER_LABELS[normalizePollTier(item.suggestedTier)]}（${item.messagesPerDay} 条/天）`,
-        )
-        .join("\n");
-      const rest = changed.length > 12 ? `\n… 还有 ${changed.length - 12} 个` : "";
-
-      const confirmed = confirm(
-        [
-          "按「分类优先、消息量兜底」规则重新分档：",
-          "",
-          `分档后：高频 ${summary.fast ?? 0} 个 / 常规 ${summary.normal ?? 0} 个 / 低频 ${summary.slow ?? 0} 个`,
-          `将调整 ${changed.length} 个频道：`,
-          "",
-          shown + rest,
-          "",
-          "确定应用？",
-        ].join("\n"),
-      );
-      if (!confirmed) return;
-
-      const applyRes = await fetch("/api/admin/channels/auto-tier", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dryRun: false }),
-      });
-      const applied = await applyRes.json().catch(() => null);
-      if (!applyRes.ok) {
-        toast.error(applied?.error || "应用分档失败");
-        return;
-      }
-      toast.success(`已按规则调整 ${applied?.applied ?? 0} 个频道的档位`);
-      fetchChannels();
-    } catch (error) {
-      console.error("自动分档失败:", error);
-      toast.error("自动分档失败");
-    } finally {
-      setAutoTiering(false);
-    }
-  }
-
   function startManualPost(channel: Channel) {
     setPostingChannel(channel);
     setManualMessage("");
@@ -641,10 +562,7 @@ export default function AdminChannelsPage() {
                 里配置，每档走自己的定时器，互不拖累。
               </p>
               <p className="mt-1 text-xs text-ink-mute">
-                规则：新闻频道 → 高频档，研报频道 → 低频档，其余按消息量
-                （≥{AUTO_TIER_THRESHOLDS.fast} 条/天 → 高频，
-                ≥{AUTO_TIER_THRESHOLDS.normal} 条/天 → 常规，更低 → 低频）。
-                列表上方「按规则自动分档」可一次套用到全部频道。
+                逐个设置，或在列表上方勾选多个频道后用「批量设置档位」一起改。
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -878,15 +796,6 @@ export default function AdminChannelsPage() {
               {bulkSaving ? "应用中..." : "批量设置档位"}
             </Button>
             <span className="flex-1" />
-            <Button
-              type="button"
-              variant="outline"
-              onClick={autoAssignTiers}
-              disabled={autoTiering || enriching}
-              className="h-9 px-4 font-mono text-xs uppercase tracking-widest rounded-none border-ink/20"
-            >
-              {autoTiering ? "计算中..." : "按规则自动分档"}
-            </Button>
             <Button
               type="button"
               variant="outline"

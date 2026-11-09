@@ -88,3 +88,10 @@ test("highlight offsets survive whitespace normalization", () => {
     assert.ok(range.start >= 0 && range.end <= text.length);
   }
 });
+
+test("半路 counts as a buy and 取关 as a sell", () => {
+  // 「半路」= 半路买入（涨了一段才上车）；「取关」= 全部卖出
+  assert.equal(detectTradingSignals("半路进了 600519")?.action, "buy");
+  assert.equal(detectTradingSignals("取关走人，002371 清了")?.action, "sell");
+});
+

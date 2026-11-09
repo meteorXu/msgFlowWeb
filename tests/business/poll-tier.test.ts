@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  AUTO_TIER_THRESHOLDS,
   DEFAULT_POLL_TIER,
   LARK_RATE_LIMIT_PER_MINUTE,
   LARK_RATE_LIMIT_PER_SECOND,
@@ -13,7 +12,6 @@ import {
   normalizePollTier,
   projectCallsPerMinute,
   resolvePollTierIntervals,
-  suggestPollTier,
 } from "@/lib/poll-tier";
 
 test("normalizePollTier accepts the three known tiers, case-insensitively", () => {
@@ -103,35 +101,4 @@ test("a 3-second fast lane stays inside the budget at realistic channel counts",
   // 94 个频道全放 3 秒就会超线
   const everything = projectCallsPerMinute(94, 3);
   assert.ok(everything > SAFE_CALLS_PER_MINUTE);
-});
-
-test("category wins over volume when suggesting a tier", () => {
-  // 快讯频道：不管多忙都走高频
-  assert.equal(suggestPollTier({ category: "news", messagesPerDay: 0.5 }), "fast");
-  assert.equal(suggestPollTier({ category: "news", messagesPerDay: 500 }), "fast");
-  // 研报频道：不依赖时效
-  assert.equal(suggestPollTier({ category: "research", messagesPerDay: 0.2 }), "slow");
-  assert.equal(suggestPollTier({ category: "research", messagesPerDay: 300 }), "slow");
-});
-
-test("volume decides the tier for ordinary channels", () => {
-  assert.equal(
-    suggestPollTier({ category: null, messagesPerDay: AUTO_TIER_THRESHOLDS.fast + 1 }),
-    "fast",
-  );
-  assert.equal(
-    suggestPollTier({ category: null, messagesPerDay: AUTO_TIER_THRESHOLDS.normal }),
-    "normal",
-  );
-  assert.equal(
-    suggestPollTier({ category: null, messagesPerDay: AUTO_TIER_THRESHOLDS.normal - 1 }),
-    "slow",
-  );
-});
-
-test("a channel with no message data lands on normal, not slow", () => {
-  // 没有数据不等于低频 —— 全新频道不该一上来就被放到 60 秒档。
-  assert.equal(suggestPollTier({ category: null, messagesPerDay: undefined }), "normal");
-  assert.equal(suggestPollTier({ category: null }), "normal");
-  assert.equal(suggestPollTier({ category: null, messagesPerDay: 0 }), "slow");
 });

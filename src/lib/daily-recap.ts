@@ -374,9 +374,11 @@ export async function generateDailyRecap(
       purpose: "daily_recap",
       maxTokens: RECAP_MAX_OUTPUT_TOKENS,
       temperature: 0.3,
-      // 默认 60 秒不够：上下文放宽到 ~9 万 token 后，M3.1-Flash 实测要 108 秒。
-      // 150 秒给足余量，两次尝试加起来正好落在路由的 300 秒上限内。
-      timeoutMs: 150_000,
+      // 超时要按「思考 + 正文」一起算：M3.1 系列强制自适应思考，
+      // 思考 token 和正文共用同一份 max_tokens。2026-11-06 实测思考把
+      // 8000 的预算吃到只剩 51 个字符的正文 —— 之后换 M3.1-Flash 就
+      // 再没有一份报告生成成功过。按 ~75 token/s，20000 token 约 133 秒。
+      timeoutMs: 240_000,
     });
 
     // 预算被思考吃光 → 正文写不完。换更大的预算再来一次，
@@ -392,7 +394,7 @@ export async function generateDailyRecap(
         purpose: "daily_recap",
         maxTokens: RECAP_RETRY_MAX_OUTPUT_TOKENS,
         temperature: 0.3,
-        timeoutMs: 150_000,
+        timeoutMs: 240_000,
       });
       if (bigger.ok) llm = bigger;
     }
@@ -449,7 +451,7 @@ export async function generateDailyRecap(
         purpose: "daily_recap",
         maxTokens: RECAP_MAX_OUTPUT_TOKENS,
         temperature: 0.1,
-        timeoutMs: 150_000,
+        timeoutMs: 240_000,
       });
       if (!retry.ok) {
         await finishReportRun(runId, {
@@ -552,7 +554,7 @@ export async function getDailyRecap(opts: {
  * 解析出来是一份空报告（标题退化、0 条结论、0 条观点），而且**不报错**。
  * 所以预算必须给思考留出余量，而且要能识别截断。
  */
-export const RECAP_MAX_OUTPUT_TOKENS = 24000;
+export const RECAP_MAX_OUTPUT_TOKENS = 20000;
 export const RECAP_RETRY_MAX_OUTPUT_TOKENS = 48000;
 /** 群内观点刷新的输出预算（同样要给思考留余量）。 */
 export const KOL_REFRESH_MAX_OUTPUT_TOKENS = 8000;
@@ -671,7 +673,8 @@ export async function refreshDailyRecapKol(
     purpose: "daily_recap_kol_refresh",
     maxTokens: KOL_REFRESH_MAX_OUTPUT_TOKENS,
     temperature: 0.3,
-    timeoutMs: 90_000,
+    // 刷新的材料很少，但思考照样要预算 —— 同样按「思考 + 正文」留余量。
+    timeoutMs: 120_000,
   });
 
   if (!llm.ok) {

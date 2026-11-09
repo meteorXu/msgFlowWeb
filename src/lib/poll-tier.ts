@@ -121,58 +121,6 @@ export function projectCallsPerMinute(
   return Math.ceil(channelCount * (60 / intervalSeconds));
 }
 
-/**
- * 自动分档的阈值（条/天，近 7 天平均）。
- *
- * 为什么按消息量分：拉取频率要跟「这个频道多久出一条」匹配。
- * 一天出 200 条的快讯和一天出 2 条的研报用同一个间隔，前者会积压、
- * 后者在空转 —— 这就是为什么要分档。
- *
- * 为什么 news / research 不看消息量：它们的类别本身就是语义。
- * 研报频道天然低频（一天几条很正常），活跃度低不代表可以放慢到
- * 错过公告；快讯频道天然高频，按量分反而更准。
- */
-export const AUTO_TIER_THRESHOLDS = {
-  /** ≥ 这个条/天 → 高频档 */
-  fast: 50,
-  /** ≥ 这个条/天 → 常规档；低于它 → 低频档 */
-  normal: 5,
-} as const;
-
-/** 自动分档的统计窗口（天）。 */
-export const AUTO_TIER_WINDOW_DAYS = 7;
-
-export type TierSuggestionInput = {
-  category?: string | null;
-  /** 近 7 天平均每天多少条 */
-  messagesPerDay?: number;
-};
-
-/**
- * 给单个频道建议档位。
- *
- * 规则（按优先级）：
- *   1. category = "news"     → fast   （7×24 快讯，要即时）
- *   2. category = "research" → slow   （研报，不依赖时效）
- *   3. 其余按消息量：≥50/天 → fast，≥5/天 → normal，<5/天 → slow
- *
- * 消息量拿不到（全新频道、一条消息都没有）时落到 normal ——
- * 没有数据不等于低频。
- */
-export function suggestPollTier(input: TierSuggestionInput): PollTier {
-  const category = (input.category ?? "").trim().toLowerCase();
-
-  if (category === "news") return POLL_TIER_FAST;
-  if (category === "research") return POLL_TIER_SLOW;
-
-  const perDay = input.messagesPerDay;
-  if (!Number.isFinite(perDay) || perDay === undefined || perDay < 0) {
-    return POLL_TIER_NORMAL;
-  }
-  if (perDay >= AUTO_TIER_THRESHOLDS.fast) return POLL_TIER_FAST;
-  if (perDay >= AUTO_TIER_THRESHOLDS.normal) return POLL_TIER_NORMAL;
-  return POLL_TIER_SLOW;
-}
 
 /**
  * 从一份 settings map 里解出各档位间隔。
