@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseQuoteDate } from "@/lib/market-data";
+import { tradingDayEndUtcFor, tradingDayStartUtcFor } from "@/lib/today-material";
 import {
   RECAP_KOL_REFRESH_WINDOW_END_HOUR,
   RECAP_KOL_REFRESH_WINDOW_START_HOUR,
@@ -65,4 +66,25 @@ test("a recap with no conclusions is treated as broken", () => {
     true,
   );
   assert.equal(isDegenerateRecap(null), false);
+});
+
+test("the material window follows the day being recapped, not today", () => {
+  // 重生成历史日期时，材料必须取那一天的讨论。
+  // 之前写死"今天"，重建 11-09 的复盘会拿 11-10 的讨论，报告就串了。
+  const start = tradingDayStartUtcFor("2026-11-09");
+  const end = tradingDayEndUtcFor("2026-11-09");
+  assert.ok(start && end);
+
+  // 09:00 北京 = 01:00 UTC
+  assert.equal(start.toISOString(), "2026-11-09T01:00:00.000Z");
+  // 上界是次日 09:00 北京 —— 收盘后到次日开盘前那段复盘讨论也算这一天
+  assert.equal(end.toISOString(), "2026-11-10T01:00:00.000Z");
+
+  // 窗口覆盖一整个交易日 + 当晚的复盘讨论
+  assert.equal(end.getTime() - start.getTime(), 24 * 3600_000);
+});
+
+test("a bogus date label gives no window instead of today's", () => {
+  assert.equal(tradingDayStartUtcFor("not-a-date"), null);
+  assert.equal(tradingDayEndUtcFor(""), null);
 });

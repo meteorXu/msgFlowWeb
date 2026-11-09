@@ -19,6 +19,30 @@ export function tradingDayStartUtc(now: Date = new Date()): Date {
   return new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate(), 1, 0, 0)); // 09:00 北京 = 01:00 UTC
 }
 
+/**
+ * 某个交易日 09:00（北京）对应的 UTC 时刻。
+ *
+ * 复盘重生成历史日期时要用它 —— 之前写死"今天"，结果重建 11-09 的复盘
+ * 拿的是 11-10 的讨论，等于把两天的材料混在一起。
+ */
+export function tradingDayStartUtcFor(dateLabel: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateLabel);
+  if (!match) return null;
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 1, 0, 0));
+}
+
+/**
+ * 某个交易日的材料窗口上界 = 次日 09:00（北京）。
+ *
+ * 收盘后到次日开盘前那段的复盘讨论，也算这一天 —— 用户要在 09:00 之前
+ * 看到的就是这一晚聊出来的内容。
+ */
+export function tradingDayEndUtcFor(dateLabel: string): Date | null {
+  const start = tradingDayStartUtcFor(dateLabel);
+  if (!start) return null;
+  return new Date(start.getTime() + 24 * 3600_000);
+}
+
 /** 北京时间今天 00:00 对应的 UTC 时刻。 */
 export function beijingMidnightUtc(now: Date = new Date()): Date {
   const bj = new Date(now.getTime() + 8 * 3600_000);
@@ -26,14 +50,20 @@ export function beijingMidnightUtc(now: Date = new Date()): Date {
 }
 
 export async function gatherTodayMaterial(
-  opts: { hours?: number; since?: Date; max?: number; perMsgLen?: number } = {},
+  opts: { hours?: number; since?: Date; until?: Date; max?: number; perMsgLen?: number } = {},
 ): Promise<TodayMaterial> {
   const hours = opts.hours ?? 13;
   const max = opts.max ?? 80;
   const perMsgLen = opts.perMsgLen ?? 240;
   const start = opts.since ?? new Date(Date.now() - hours * 3600_000);
   const rows = await prisma.message.findMany({
-    where: { createdAt: { gte: start }, channel: { isActive: true, isListed: true, ...excludeNewsRelation } },
+    where: {
+      createdAt: {
+        gte: start,
+        ...(opts.until ? { lte: opts.until } : {}),
+      },
+      channel: { isActive: true, isListed: true, ...excludeNewsRelation },
+    },
     orderBy: { createdAt: "desc" },
     // 取的行数要跟着 max 走 —— 之前固定 400，复盘只要 120 条，
     // 白查了 280 条再丢掉。

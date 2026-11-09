@@ -16,7 +16,7 @@ import type {
   RecapSector,
   RecapSide,
 } from "@/lib/daily-recap-types";
-import { gatherTodayMaterial, tradingDayStartUtc } from "@/lib/today-material";
+import { gatherTodayMaterial, tradingDayEndUtcFor, tradingDayStartUtc, tradingDayStartUtcFor } from "@/lib/today-material";
 import { extractJsonObject } from "@/lib/json-extract";
 import { finishReportRun, startReportRun } from "@/lib/report-run";
 
@@ -357,8 +357,11 @@ export async function generateDailyRecap(
     }
 
     const history = await readSentimentHistory(date, 6);
+    // 材料窗口跟着**要复盘的那一天**走，不是"今天"。
+    // 重生成历史日期时，之前写死今天，等于把两天的讨论混进一份报告。
     const { material, count, cursor } = await gatherTodayMaterial({
-      since: tradingDayStartUtc(),
+      since: tradingDayStartUtcFor(date) ?? tradingDayStartUtc(),
+      until: tradingDayEndUtcFor(date) ?? undefined,
       // 之前只取 120 条、每条截到 240 字 —— 实测输入才 11k token，
       // 而模型能吃 75 万（Text-01 当初就是为大上下文选的，换模型后不能缩水）。
       // 频道讨论文本多，截太狠等于没给模型看全。

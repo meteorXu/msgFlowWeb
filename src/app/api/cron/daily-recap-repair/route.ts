@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAnyBearerSecret } from "@/lib/bearer-auth";
 import {
-  beijingDayLabel,
   generateDailyRecap,
   isDegenerateRecap,
   readLatestDailyRecap,
@@ -38,21 +37,16 @@ async function handle(req: NextRequest) {
       return NextResponse.json({ ok: true, repaired: false, reason: "no_report" });
     }
 
-    // 只修当天的。
+    // 只在「这份报告的日期仍然是最新交易日」时才能重建。
     //
-    // 行情接口（指数、涨跌家数）只给**最新交易日**的数据，历史日期重建出来的
-    // 报告会把今天的行情写进那天的报告 —— 比空着更糟。
-    // 历史日期的复盘如果坏了，只能等下一个交易日的复盘把它顶掉。
-    const today = beijingDayLabel();
-    if (latest.report.date !== today) {
-      return NextResponse.json({
-        ok: true,
-        repaired: false,
-        reason: "not_today",
-        date: latest.report.date,
-        detail: "历史日期的复盘不能重建（行情接口只提供最新交易日的数据）",
-      });
-    }
+    // 行情接口（指数、涨跌家数）只给**最新交易日**的数据 —— 开盘之后
+    // 再去重建昨天的报告，会把今天的行情写进昨天那份，比空着更糟。
+    // 这个判断不靠"日期 == 今天"，而是靠 generateDailyRecap 里的交易日守卫：
+    // 它拿行情自带的交易日期和要生成的日期比对，不一致就判定不是交易日。
+    //
+    // 于是：收盘后到次日开盘前，昨天的复盘是**可以**补的（行情还是昨天的），
+    // 开盘之后自动跳过。原来这里硬拦「非当天」，结果就是 11-09 那份残缺的
+    // 复盘永远补不回来 —— 用户看到的一直是空报告。
     if (!isDegenerateRecap(latest.report)) {
       return NextResponse.json({
         ok: true,
@@ -65,7 +59,23 @@ async function handle(req: NextRequest) {
     console.warn(
       `[daily-recap] 最近的复盘 ${latest.report.date} 是残缺的，重新生成`,
     );
-    const report = await generateDailyRecap(latest.report.date, "cron-repair");
+    let report;
+    try {
+      report = await generateDailyRecap(latest.report.date, "cron-repair");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "failed";
+      if (message === "daily_recap_not_trading_day") {
+        // 行情已经翻到下一个交易日了 —— 这份报告不能再用今天的行情重建。
+        return NextResponse.json({
+          ok: true,
+          repaired: false,
+          reason: "not_a_trading_day",
+          date: latest.report.date,
+          detail: "行情已切换到下一个交易日，这份报告不能重建",
+        });
+      }
+      throw error;
+    }
     return NextResponse.json({
       ok: true,
       repaired: true,
