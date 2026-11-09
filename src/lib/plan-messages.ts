@@ -1,3 +1,4 @@
+import { cachedJson } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { detectTradingSignals, isPlanAction } from "@/lib/trading-signal";
@@ -47,6 +48,13 @@ const MAX_CANDIDATES = 2000;
 const MAX_PER_CHANNEL = 12;
 
 export async function getPlanMessages(now = new Date()): Promise<PlanMessageResult> {
+  // 这个页面每次打开都要扫上千条消息，缓存 5 分钟。
+  // 计划消息本身是收盘后陆续发的，5 分钟的延迟看不出来。
+  const bucket = Math.floor(now.getTime() / (5 * 60_000));
+  return cachedJson(`plans:by-channel:${bucket}`, 5 * 60, () => loadPlanMessages(now));
+}
+
+async function loadPlanMessages(now: Date): Promise<PlanMessageResult> {
   const start = planWindowStartUtc(now);
 
   const rows = await prisma.message.findMany({

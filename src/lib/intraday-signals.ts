@@ -1,3 +1,4 @@
+import { cachedJson } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { detectTradingSignals, isTradeAction } from "@/lib/trading-signal";
@@ -52,6 +53,13 @@ function signalTimeLabel(createdAt: Date, now: Date): string {
 }
 
 export async function getIntradaySignals(now = new Date()): Promise<IntradayResult> {
+  // 盘中每隔几分钟就可能有新动作，缓存 2 分钟 —— 既不压垮数据库，
+  // 也不会让页面明显滞后。
+  const bucket = Math.floor(now.getTime() / (2 * 60_000));
+  return cachedJson(`intraday:signals:${bucket}`, 2 * 60, () => loadIntradaySignals(now));
+}
+
+async function loadIntradaySignals(now: Date): Promise<IntradayResult> {
   const window = intradayWindow(now);
 
   const rows = await prisma.message.findMany({

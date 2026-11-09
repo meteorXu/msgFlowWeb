@@ -42,6 +42,7 @@ export function PlanFeed({
   const [kind, setKind] = useState<KindFilter>("all");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedAll, setCopiedAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const filtered = useMemo(() => {
@@ -78,6 +79,22 @@ export function PlanFeed({
       setTimeout(() => setCopiedId((prev) => (prev === message.id ? null : prev)), 1600);
     } catch {
       setCopiedId(null);
+    }
+  };
+
+  /** 复制当前筛选出来的全部内容，按频道分段 —— 原来这页是「复制到微信」的。 */
+  const copyAll = async () => {
+    const text = filtered
+      .map((group) =>
+        [`【${group.name}】`, ...group.messages.map((message) => message.content)].join("\n"),
+      )
+      .join("\n\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedAll(true);
+      setTimeout(() => setCopiedAll(false), 1800);
+    } catch {
+      setCopiedAll(false);
     }
   };
 
@@ -131,6 +148,24 @@ export function PlanFeed({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              onClick={copyAll}
+              disabled={filtered.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-ink/10 bg-white px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:text-ink disabled:opacity-50"
+            >
+              {copiedAll ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  已复制
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  复制全部
+                </>
+              )}
+            </button>
             <button
               type="button"
               onClick={refresh}
