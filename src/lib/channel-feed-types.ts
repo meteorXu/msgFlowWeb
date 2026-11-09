@@ -21,9 +21,17 @@ export interface ChannelFeedMessage {
   images: string | null;
   createdAt: string;
   imagesList: { imageKey: string; ocrText: string | null }[];
-  /** 这条消息里的交易信号（买卖/关注/仓位/板异动），服务端算好 */
+  /**
+   * 这条消息带的链接。
+   *
+   * 富文本的 href、卡片里的链接、语音/文件的下载地址，
+   * 都只落在 MessageLink 表里 —— 正文里未必有 URL。
+   * 频道流之前不读这张表，链接就整个消失了。
+   */
+  links?: { id: string; url: string; urlType: string; fetchStatus: string }[];
+  /** 这条消息里的交易信号（买卖/关注/仓位/板异动/复盘/盘前计划），服务端算好 */
   tradingSignal?: {
-    action: "buy" | "sell" | "watch" | "position" | "board";
+    action: "buy" | "sell" | "watch" | "position" | "board" | "plan" | "review";
     matched: string[];
     confidence: number;
   } | null;
@@ -31,7 +39,7 @@ export interface ChannelFeedMessage {
   tradingHighlights?: {
     start: number;
     end: number;
-    tone: "buy" | "sell" | "watch" | "position" | "board";
+    tone: "buy" | "sell" | "watch" | "position" | "board" | "plan" | "review";
   }[];
 }
 

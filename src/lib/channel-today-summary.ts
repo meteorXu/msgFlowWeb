@@ -2,7 +2,7 @@ import { cachedJson } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import { runMapReduceSummary } from "@/lib/map-reduce-summary";
 import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normalize";
-import { detectTradingSignals, isTradeAction } from "@/lib/trading-signal";
+import { detectTradingSignals, isPlanAction, isTradeAction } from "@/lib/trading-signal";
 
 export interface ChannelTodaySummarySection {
   id: string;
@@ -388,6 +388,62 @@ export async function canViewTodayChannelSummary(
 }
 
 /**
+ * 当天的复盘与盘前计划 —— 同样用规则算。
+ *
+ * 「明日思路」「盘前思路」这类内容说的是明天要怎么做，
+ * 和「今天买入 600519」不是一回事。它在 detectTradingSignals 里
+ * 会压过盘中买卖动作（见 trading-signal.ts），所以不会混进买卖栏，
+ * 单独列一栏，方向一眼可辨。
+ */
+function buildReviewPlanSection(
+  rows: Array<{
+    content: string;
+    channel: { name: string };
+    imagesList: { ocrText: string | null }[];
+  }>,
+): ChannelTodaySummarySection | null {
+  const reviews: string[] = [];
+  const plans: string[] = [];
+
+  for (const row of rows) {
+    const text = appendUniqueOcrText(
+      row.content,
+      row.imagesList.map((image) => image.ocrText),
+    );
+    const signal = detectTradingSignals(text);
+    if (!signal || !isPlanAction(signal.action)) continue;
+    const snippet = text.replace(/\s+/g, " ").trim().slice(0, 70);
+    if (!snippet) continue;
+    const line = `${row.channel.name}｜${snippet}`;
+    if (signal.action === "review") {
+      if (!reviews.includes(line)) reviews.push(line);
+    } else if (!plans.includes(line)) {
+      plans.push(line);
+    }
+  }
+
+  if (reviews.length === 0 && plans.length === 0) return null;
+
+  const parts: string[] = [];
+  if (reviews.length > 0) {
+    parts.push(
+      `复盘（${reviews.length} 条）\n${reviews.slice(0, 6).map((line) => `· ${line}`).join("\n")}`,
+    );
+  }
+  if (plans.length > 0) {
+    parts.push(
+      `盘前 / 次日计划（${plans.length} 条）\n${plans.slice(0, 6).map((line) => `· ${line}`).join("\n")}`,
+    );
+  }
+
+  return {
+    id: "review-plans",
+    title: "当日复盘与计划",
+    body: parts.join("\n\n"),
+  };
+}
+
+/**
  * 当天的买卖操作 —— 用规则算，不靠模型总结。
  *
  * 群里的买卖多是暗语（"一层"、"加"、"减"、"关注"…），模型总结容易漏、
@@ -531,9 +587,14 @@ async function buildTodayChannelSummary(channelId: string): Promise<ChannelToday
 
   const narrative = llm.content.trim();
   const tradeSection = buildTradeActionSection(rows);
+  const reviewPlanSection = buildReviewPlanSection(rows);
   // 买卖栏放最前面 —— 它是当天最该被看到的信息。
-  const content = tradeSection
-    ? `## ${tradeSection.title}\n${tradeSection.body}\n\n${narrative}`
+  // 复盘/计划排第二 —— 它说的是明天，和已成交的操作要分开看。
+  const leading = [tradeSection, reviewPlanSection].filter(
+    (section): section is ChannelTodaySummarySection => Boolean(section),
+  );
+  const content = leading.length > 0
+    ? `${leading.map((section) => `## ${section.title}\n${section.body}`).join("\n\n")}\n\n${narrative}`
     : narrative;
   return {
     channelId,
@@ -543,9 +604,7 @@ async function buildTodayChannelSummary(channelId: string): Promise<ChannelToday
     category,
     found: Boolean(content),
     content,
-    sections: tradeSection
-      ? [tradeSection, ...parseSections(narrative)]
-      : parseSections(narrative),
+    sections: [...leading, ...parseSections(narrative)],
     messageCount: rows.length,
     sampledCount: sampled.length,
     chunkCount: llm.chunkCount,

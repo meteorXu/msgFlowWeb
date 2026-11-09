@@ -8,7 +8,7 @@ export interface TextHighlight {
   start: number;
   end: number;
   /** 语义类别，决定配色 */
-  tone?: "buy" | "sell" | "watch" | "position" | "board";
+  tone?: "buy" | "sell" | "watch" | "position" | "board" | "plan" | "review";
 }
 
 interface LinkifiedTextProps {
@@ -24,6 +24,10 @@ const HIGHLIGHT_TONES: Record<NonNullable<TextHighlight["tone"]>, string> = {
   watch: "bg-sky-50 text-sky-700 decoration-sky-300",
   position: "bg-amber-50 text-amber-800 decoration-amber-300",
   board: "bg-violet-50 text-violet-700 decoration-violet-300",
+  // 盘前计划用靛蓝（往前看），复盘用灰（回头看）——
+  // 和买卖的红绿一眼能分开，不会在消息流里看串。
+  plan: "bg-indigo-50 text-indigo-700 decoration-indigo-300",
+  review: "bg-slate-100 text-slate-700 decoration-slate-300",
 };
 
 const URL_RE = /(https?:\/\/[^\s<>"'，。！？；；、]+|www\.[^\s<>"'，。！？；；、]+)/gi;

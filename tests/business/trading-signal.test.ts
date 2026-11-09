@@ -106,3 +106,69 @@ test("every term in the vocabulary has an action mapping", () => {
   );
   assert.deepEqual(missing, []);
 });
+
+// --- 复盘 / 盘前计划 ---------------------------------------------------
+
+test("明日思路 is a plan, not an intraday trade", () => {
+  const signal = detectTradingSignals("明日思路：低吸北方华创 002371");
+  assert.ok(signal);
+  assert.equal(signal?.action, "plan");
+  assert.ok(signal?.matched.includes("明日思路"));
+});
+
+test("a plan marker outranks the intraday trade inside it", () => {
+  // 「明日思路：明天买入 600519」说的是计划，不是今天的操作。
+  // 判成买入会让人以为已经成交。
+  const signal = detectTradingSignals("明日思路：明天买入 600519");
+  assert.equal(signal?.action, "plan");
+});
+
+test("复盘 is its own category", () => {
+  const signal = detectTradingSignals("今日复盘：大盘缩量，题材轮动加快");
+  assert.ok(signal);
+  assert.equal(signal?.action, "review");
+});
+
+test("every plan heading the group uses is recognized", () => {
+  for (const phrase of [
+    "明日思路",
+    "明日计划",
+    "明天思路",
+    "全天思路",
+    "盘前思路",
+  ]) {
+    const signal = detectTradingSignals(`${phrase}：低吸 600519`);
+    assert.ok(signal, `${phrase} 应该被识别`);
+    assert.equal(signal?.action, "plan", `${phrase} 应该归到盘前计划`);
+  }
+  // 「复盘」是回头看，单独一档
+  assert.equal(detectTradingSignals("复盘：低吸 600519")?.action, "review");
+});
+
+test("a bare 策略 needs a plan context to count", () => {
+  // 单独的「策略」说明不了什么
+  assert.equal(detectTradingSignals("这个策略不错"), null);
+  // 有上下文才算盘前计划
+  assert.equal(detectTradingSignals("明日策略：低吸 600519")?.action, "plan");
+});
+
+test("a plan message is not counted as a trade action", () => {
+  // 当日买卖操作那一栏只收真的买卖
+  const signal = detectTradingSignals("明日计划：明天卖出 600519");
+  assert.equal(signal?.action, "plan");
+  assert.equal(isTradeAction(signal!.action), false);
+});
+
+test("an intraday trade without a plan marker stays a trade", () => {
+  assert.equal(detectTradingSignals("今天买入 600519")?.action, "buy");
+  // 「明天看接力」不是盘前计划 —— 只是顺口提了一句明天
+  assert.equal(detectTradingSignals("这票首板了，明天看接力")?.action, "board");
+});
+
+test("plan highlights point at the plan words", () => {
+  const text = "明日思路：明天买入 600519";
+  const { ranges, signal } = findTradingHighlightRanges(text);
+  assert.equal(signal?.action, "plan");
+  assert.ok(ranges.length > 0);
+  assert.equal(text.slice(ranges[0].start, ranges[0].end), "明日思路");
+});

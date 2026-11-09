@@ -18,7 +18,14 @@ import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
  * 否定优先：「不加」「没买」「别追」会抵消掉后面的动作词。
  */
 
-export type TradingAction = "buy" | "sell" | "watch" | "position" | "board";
+export type TradingAction =
+  | "buy"
+  | "sell"
+  | "watch"
+  | "position"
+  | "board"
+  | "review"
+  | "plan";
 
 export const TRADING_ACTION_LABELS: Record<TradingAction, string> = {
   buy: "买入",
@@ -26,7 +33,17 @@ export const TRADING_ACTION_LABELS: Record<TradingAction, string> = {
   watch: "关注",
   position: "仓位",
   board: "板异动",
+  review: "复盘",
+  plan: "盘前计划",
 };
+
+/** 复盘 / 盘前计划 —— 这两类说的是「回头看」和「往前看」，不是盘中操作。 */
+export const PLAN_ACTIONS: TradingAction[] = ["review", "plan"];
+
+/** 是否属于「复盘 / 盘前计划」这一档。 */
+export function isPlanAction(action: TradingAction): boolean {
+  return action === "review" || action === "plan";
+}
 
 export interface TradingSignal {
   action: TradingAction;
@@ -108,6 +125,91 @@ const WEAK_TERMS: Array<[TradingAction, string]> = [
 
 const WEAK_WEIGHT = 0.75;
 
+/**
+ * 复盘类词：看到就是「复盘」。
+ *
+ * 这些是标题式用法（"复盘" / "今日复盘"），群里发出来基本都在讲
+ * 回头看今天或者昨天发生了什么，而不是当下的操作。
+ */
+export const REVIEW_TERMS: Record<string, number> = {
+  复盘: 1,
+  复盘一下: 1,
+  今日复盘: 1,
+  收盘复盘: 1,
+  盘后复盘: 1,
+  日终复盘: 1,
+  昨日复盘: 1,
+  上周复盘: 1,
+  本周复盘: 1,
+  复盘总结: 1,
+  复盘要点: 1,
+};
+
+/**
+ * 盘前 / 次日计划类词。
+ *
+ * 「明日思路」「盘前思路」这类标题，在 A 股群里几乎都是收盘后发的
+ * 次日计划 —— 和盘中「今天买入 600519」是完全不同的两类信息，
+ * 混在一起高亮会让人误以为已经成交。
+ */
+export const PLAN_TERMS: Record<string, number> = {
+  明日思路: 1,
+  明日计划: 1,
+  明天思路: 1,
+  明天计划: 1,
+  全天思路: 1,
+  盘前思路: 1,
+  盘前计划: 1,
+  明日策略: 1,
+  明日打法: 1,
+  明日安排: 1,
+  明日主线: 1,
+  明日关注方向: 1,
+  明日操作计划: 1,
+  明日交易计划: 1,
+  次日思路: 1,
+  次日计划: 1,
+  后天思路: 1,
+  后天计划: 1,
+};
+
+/**
+ * 需要上下文才算数的词。
+ *
+ * 光一个「策略」「思路」「计划」说明不了什么 ——
+ * 「这个策略不错」是盘中闲聊，「明日策略：低吸 600519」才是盘前计划。
+ * 所以这些词必须附近出现计划/复盘类的词才算命中。
+ */
+export const CONTEXTUAL_TERMS: Array<{
+  term: string;
+  action: TradingAction;
+  /** 附近必须出现的上下文词 */
+  context: string[];
+  weight: number;
+}> = [
+  {
+    term: "策略",
+    action: "plan",
+    context: ["计划", "思路", "明日", "明天", "次日", "后天", "盘前", "全天", "复盘"],
+    weight: 0.9,
+  },
+  {
+    term: "思路",
+    action: "plan",
+    context: ["计划", "明日", "明天", "次日", "后天", "盘前", "全天"],
+    weight: 0.9,
+  },
+  {
+    term: "计划",
+    action: "plan",
+    context: ["明日", "明天", "次日", "后天", "盘前", "全天"],
+    weight: 0.9,
+  },
+];
+
+/** 上下文词的搜索半径（字符）。 */
+const CONTEXT_RADIUS = 12;
+
 const NEGATIONS = [
   "不再买入", "不再卖出", "不再加仓", "不再减仓", "不再买", "不再卖", "不再加", "不再减",
   "没有买入", "没有卖出", "没有加仓", "没有减仓", "没有买", "没有卖", "没有加", "没有减",
@@ -170,6 +272,36 @@ interface TermHit {
   action: TradingAction;
   term: string;
   strong: boolean;
+  weight: number;
+}
+
+/**
+ * 附近有没有上下文词（排除命中词自身）。
+ *
+ * 「这个策略不错」里，「策略」自己不能算自己的上下文 ——
+ * 否则它会被判成盘前计划，把盘中闲聊全带偏。
+ */
+function hasContextNear(
+  text: string,
+  index: number,
+  term: string,
+  context: string[],
+  radius = CONTEXT_RADIUS,
+): boolean {
+  const from = Math.max(0, index - radius);
+  const to = Math.min(text.length, index + term.length + radius);
+  const window = text.slice(from, to);
+  const offset = from;
+
+  for (const word of context) {
+    let at = window.indexOf(word);
+    while (at !== -1) {
+      // 跳过命中词自身的那次出现
+      if (offset + at !== index) return true;
+      at = window.indexOf(word, at + 1);
+    }
+  }
+  return false;
 }
 
 /**
@@ -177,19 +309,50 @@ interface TermHit {
  * 长词优先，避免「加仓」被拆成「加」。
  */
 function findTermHits(text: string): TermHit[] {
-  const terms = [
+  const terms: Array<{
+    action: TradingAction;
+    term: string;
+    strong: boolean;
+    weight: number;
+    context?: string[];
+  }> = [
     ...Object.keys(TERM_WEIGHTS).map((term) => ({
       action: TERM_ACTIONS[term] ?? "position",
       term,
       strong: true,
+      weight: TERM_WEIGHTS[term] ?? 0.7,
     })),
-    ...WEAK_TERMS.map(([action, term]) => ({ action, term, strong: false })),
+    ...Object.keys(REVIEW_TERMS).map((term) => ({
+      action: "review" as TradingAction,
+      term,
+      strong: true,
+      weight: REVIEW_TERMS[term],
+    })),
+    ...Object.keys(PLAN_TERMS).map((term) => ({
+      action: "plan" as TradingAction,
+      term,
+      strong: true,
+      weight: PLAN_TERMS[term],
+    })),
+    ...WEAK_TERMS.map(([action, term]) => ({
+      action,
+      term,
+      strong: false,
+      weight: WEAK_WEIGHT,
+    })),
+    ...CONTEXTUAL_TERMS.map(({ term, action, context, weight }) => ({
+      action,
+      term,
+      strong: false,
+      weight,
+      context,
+    })),
   ].sort((a, b) => b.term.length - a.term.length);
 
   const taken = new Array<boolean>(text.length).fill(false);
   const hits: TermHit[] = [];
 
-  for (const { action, term, strong } of terms) {
+  for (const { action, term, strong, weight, context } of terms) {
     let from = 0;
     for (;;) {
       const at = text.indexOf(term, from);
@@ -205,9 +368,17 @@ function findTermHits(text: string): TermHit[] {
       }
       if (!free) continue;
       if (isNegated(text, at, action)) continue;
-      if (!strong && !hasStockNear(text, at)) continue;
+      if (!strong) {
+        if (context) {
+          // 上下文词：附近必须有计划/复盘类的词
+          if (!hasContextNear(text, at, term, context)) continue;
+        } else if (!hasStockNear(text, at)) {
+          // 弱信号：附近必须有股票指代
+          continue;
+        }
+      }
       for (let i = at; i < at + term.length; i += 1) taken[i] = true;
-      hits.push({ start: at, end: at + term.length, action, term, strong });
+      hits.push({ start: at, end: at + term.length, action, term, strong, weight });
     }
   }
 
@@ -229,11 +400,26 @@ export function detectTradingSignals(rawText: string): TradingSignal | null {
   const matchedByAction = new Map<TradingAction, string[]>();
 
   for (const hit of hits) {
-    const weight = hit.strong ? (TERM_WEIGHTS[hit.term] ?? 0.7) : WEAK_WEIGHT;
-    scores.set(hit.action, (scores.get(hit.action) ?? 0) + weight);
+    scores.set(hit.action, (scores.get(hit.action) ?? 0) + hit.weight);
     const list = matchedByAction.get(hit.action) ?? [];
     if (!list.includes(hit.term)) list.push(hit.term);
     matchedByAction.set(hit.action, list);
+  }
+
+  // 复盘 / 盘前计划压过盘中买卖动作。
+  //
+  // 「明日思路：明天低吸 600519」说的是计划，不是今天的操作 ——
+  // 判成买入会让人以为已经成交。所以这一类一旦命中就优先。
+  const reviewScore = scores.get("review") ?? 0;
+  const planScore = scores.get("plan") ?? 0;
+  if (reviewScore + planScore > 0) {
+    const action: TradingAction = reviewScore >= planScore ? "review" : "plan";
+    const total = reviewScore + planScore;
+    return {
+      action,
+      matched: matchedByAction.get(action) ?? [],
+      confidence: Math.round(Math.min(1, total / 1.6) * 100) / 100,
+    };
   }
 
   let best: TradingAction | null = null;
@@ -270,9 +456,17 @@ export function findTradingHighlightRanges(rawText: string): {
   const signal = detectTradingSignals(rawText);
   if (!signal) return { ranges: [], signal: null };
 
-  const hits = findTermHits(text).filter((hit) => hit.action === signal.action);
+  const hits = findTermHits(text);
+  // 复盘 / 盘前计划这一档，两个子类别一起高亮 ——
+  // 一条消息里「复盘」和「明日思路」经常同时出现，分开高亮反而割裂。
+  const keep = isPlanAction(signal.action)
+    ? (hit: TermHit) => isPlanAction(hit.action)
+    : (hit: TermHit) => hit.action === signal.action;
+
   return {
-    ranges: hits.map((hit) => ({ start: hit.start, end: hit.end, action: hit.action })),
+    ranges: hits
+      .filter(keep)
+      .map((hit) => ({ start: hit.start, end: hit.end, action: hit.action })),
     signal,
   };
 }

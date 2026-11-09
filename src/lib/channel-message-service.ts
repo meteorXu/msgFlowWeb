@@ -137,6 +137,7 @@ export function mapFeedMessage(message: {
   images: string | null;
   createdAt: Date;
   imagesList: { ocrText: string | null }[];
+  links?: { id: string; url: string; urlType: string; fetchStatus: string }[];
 }) {
   const content = appendUniqueOcrText(
     message.content,
@@ -151,6 +152,10 @@ export function mapFeedMessage(message: {
     images: message.images,
     createdAt: message.createdAt.toISOString(),
     imagesList: [],
+    // 富文本的 href、卡片里的链接、语音/文件的下载地址，
+    // 都只落在 MessageLink 表里 —— 正文里未必有。
+    // 频道流之前完全不读这张表，链接就等于被吞了。
+    links: sanitizeMessageLinks(message.links ?? []),
     tradingSignal: signal
       ? {
           action: signal.action,
@@ -202,6 +207,9 @@ async function loadFocusedChannelFeed(
           where: { ocrStatus: "success" },
           select: { ocrText: true },
         },
+        links: {
+          select: { id: true, url: true, urlType: true, fetchStatus: true },
+        },
       },
     }),
     prisma.message.findFirst({
@@ -214,6 +222,9 @@ async function loadFocusedChannelFeed(
         imagesList: {
           where: { ocrStatus: "success" },
           select: { ocrText: true },
+        },
+        links: {
+          select: { id: true, url: true, urlType: true, fetchStatus: true },
         },
       },
     }),
@@ -229,6 +240,9 @@ async function loadFocusedChannelFeed(
         imagesList: {
           where: { ocrStatus: "success" },
           select: { ocrText: true },
+        },
+        links: {
+          select: { id: true, url: true, urlType: true, fetchStatus: true },
         },
       },
     }),
@@ -350,6 +364,9 @@ export async function loadChannelFeed(
       imagesList: {
         where: { ocrStatus: "success" },
         select: { ocrText: true },
+      },
+      links: {
+        select: { id: true, url: true, urlType: true, fetchStatus: true },
       },
     },
   });

@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ChevronRight,
+  ExternalLink,
   Headphones,
   Loader2,
   MessageSquare,
@@ -20,13 +21,57 @@ import { Input } from "@/components/ui/input";
 import { LinkifiedText } from "@/components/linkified-text";
 import { formatRelativeZhCn, formatZhCnDateTime } from "@/lib/format-utils";
 import { TRADING_ACTION_LABELS } from "@/lib/trading-signal";
+import type { TradingAction } from "@/lib/trading-signal";
 import { cn } from "@/lib/utils";
 import type {
   ChannelBadgeInfo,
   ChannelFeed,
+  ChannelFeedMessage,
   ChannelFeedMeta,
   ChannelSearchResult,
 } from "@/lib/channel-feed-types";
+
+/**
+ * 消息左边的色条。
+ *
+ * 盘中买卖用红绿（一眼看出今天动了手）；
+ * 复盘 / 盘前计划用靛蓝和灰 —— 这一档说的是回头看和往前看，
+ * 和「今天买入 600519」是完全不同的两类信息，不能混在一起看。
+ */
+const SIGNAL_BORDER_CLASSES: Partial<Record<TradingAction, string>> = {
+  buy: "border-l-2 border-l-red-400",
+  sell: "border-l-2 border-l-emerald-400",
+  plan: "border-l-2 border-l-indigo-400",
+  review: "border-l-2 border-l-slate-400",
+};
+
+/** 动作徽章。复盘/盘前计划带一圈描边 —— 看着就是个「标签」而不是实心药丸。 */
+const SIGNAL_BADGE_CLASSES: Partial<Record<TradingAction, string>> = {
+  buy: "bg-red-50 text-red-700",
+  sell: "bg-emerald-50 text-emerald-700",
+  watch: "bg-sky-50 text-sky-700",
+  position: "bg-amber-50 text-amber-800",
+  board: "bg-violet-50 text-violet-700",
+  plan: "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200",
+  review: "bg-slate-100 text-slate-600 ring-1 ring-slate-300",
+};
+
+/**
+ * 正文里已经出现过的链接就不再单列了 —— LinkifiedText 已经把它变成可点的 <a>。
+ * 只补那些「正文里根本没有 URL」的（富文本 href、卡片链接、语音/文件下载地址）。
+ */
+function linksNotInContent(
+  links: ChannelFeedMessage["links"],
+  content: string,
+): NonNullable<ChannelFeedMessage["links"]> {
+  if (!links || links.length === 0) return [];
+  // 正文里的 &amp; 要先还原成 &，否则和表里的 URL 对不上，同一个链接会显示两遍
+  const body = (content ?? "").replace(/&amp;/gi, "&");
+  return links.filter((link) => {
+    if (!link.url) return false;
+    return !body.includes(link.url);
+  });
+}
 
 interface ChannelFeedViewProps {
   loading: boolean;
@@ -509,12 +554,10 @@ export function ChannelFeedView({
                       className={`scroll-mt-28 border-gray-200/85 bg-white/95 p-4 shadow-[0_1px_0_rgba(15,23,42,0.03)] transition-colors hover:border-slate-300 sm:p-5 ${
                         msg.id === activeMessageId ? "border-sky-300 bg-sky-50/70 ring-1 ring-sky-100" : ""
                       } ${
-                        // 买卖信号的消息左边描一道色，买卖一眼可辨
-                        msg.tradingSignal?.action === "buy"
-                          ? "border-l-2 border-l-red-400"
-                          : msg.tradingSignal?.action === "sell"
-                            ? "border-l-2 border-l-emerald-400"
-                            : ""
+                        // 有信号的消息左边描一道色，买卖一眼可辨
+                        msg.tradingSignal
+                          ? (SIGNAL_BORDER_CLASSES[msg.tradingSignal.action] ?? "")
+                          : ""
                       }`}
                     >
                       <div className="flex items-start gap-3">
@@ -536,15 +579,8 @@ export function ChannelFeedView({
                                 <span
                                   className={cn(
                                     "rounded px-1.5 py-0.5 font-mono text-[10px] font-medium",
-                                    msg.tradingSignal.action === "buy"
-                                      ? "bg-red-50 text-red-700"
-                                      : msg.tradingSignal.action === "sell"
-                                        ? "bg-emerald-50 text-emerald-700"
-                                        : msg.tradingSignal.action === "watch"
-                                          ? "bg-sky-50 text-sky-700"
-                                          : msg.tradingSignal.action === "board"
-                                            ? "bg-violet-50 text-violet-700"
-                                            : "bg-amber-50 text-amber-800",
+                                    SIGNAL_BADGE_CLASSES[msg.tradingSignal.action]
+                                      ?? "bg-amber-50 text-amber-800",
                                   )}
                                   title={`命中：${msg.tradingSignal.matched.join("、")}`}
                                 >
@@ -597,6 +633,23 @@ export function ChannelFeedView({
                               highlights={msg.tradingHighlights}
                               className="block font-serif-cn text-[15px] leading-7 text-slate-700"
                             />
+                          )}
+                          {linksNotInContent(msg.links, msg.content).length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {linksNotInContent(msg.links, msg.content).map((link, index) => (
+                                <a
+                                  key={link.id ?? `${link.url}-${index}`}
+                                  href={link.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex h-6 items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 font-mono text-[10px] font-medium text-sky-700 transition-colors hover:border-sky-300 hover:bg-sky-100"
+                                  title={link.url}
+                                >
+                                  <ExternalLink className="h-3 w-3" />
+                                  {link.urlType === "docx" ? "研报原文" : `链接 ${index + 1}`}
+                                </a>
+                              ))}
+                            </div>
                           )}
                         </div>
                       </div>
