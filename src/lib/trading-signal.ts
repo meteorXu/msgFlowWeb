@@ -53,7 +53,7 @@ export interface TradingHighlightRange {
  *   0.70 板级异动（一层/二层/首板/打板/接力/封板/炸板/撬板）
  *   0.55 裸「关注」——太泛，只在有第二个信号时才作数
  */
-const TERM_WEIGHTS: Record<string, number> = {
+export const TERM_WEIGHTS: Record<string, number> = {
   // 买入侧
   买入: 1, 买进: 1, 买回: 1, 买了: 1, 再买: 1, 又买: 1,
   加仓: 1, 上车: 1, 入场: 1, 建仓: 1, 抄底: 1, 低吸: 1,
@@ -78,14 +78,18 @@ const TERM_WEIGHTS: Record<string, number> = {
 };
 
 /** 每个词属于哪一类信号。 */
-const TERM_ACTIONS: Record<string, TradingAction> = {
+export const TERM_ACTIONS: Record<string, TradingAction> = {
   买入: "buy", 买进: "buy", 买回: "buy", 买了: "buy", 再买: "buy", 又买: "buy",
   加仓: "buy", 上车: "buy", 入场: "buy", 建仓: "buy", 抄底: "buy", 低吸: "buy",
   埋伏: "buy", 潜伏: "buy", 抢筹: "buy", 吸筹: "buy", 拿住: "buy", 捂住: "buy",
   接回: "buy", 加关注: "buy",
+  // 半路 = 半路买入（涨了一段才上车）
+  半路: "buy", 半路买入: "buy", 半路加仓: "buy",
   卖出: "sell", 卖掉: "sell", 卖了: "sell", 再卖: "sell", 减仓: "sell", 清仓: "sell",
   出手: "sell", 离场: "sell", 下车: "sell", 兑现: "sell", 落袋: "sell", 止盈: "sell",
   解套: "sell", 减掉: "sell", 减一点: "sell", 卖掉一半: "sell",
+  // 取关 = 全部卖出（这个说法只在清仓时用）
+  取关: "sell", 取关走人: "sell",
   降低关注: "watch", 降低关注度: "watch", 减少关注: "watch", 取消关注: "watch",
   关注度: "watch", 关注: "watch",
   仓位: "position", 持仓: "position", 底仓: "position", 半仓: "position",

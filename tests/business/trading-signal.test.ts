@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  TERM_ACTIONS,
+  TERM_WEIGHTS,
   detectTradingSignals,
   findTradingHighlightRanges,
   isTradeAction,
@@ -95,3 +97,12 @@ test("半路 counts as a buy and 取关 as a sell", () => {
   assert.equal(detectTradingSignals("取关走人，002371 清了")?.action, "sell");
 });
 
+
+test("every term in the vocabulary has an action mapping", () => {
+  // 踩过的坑：把「半路」「取关」加进词表却忘了加 action 映射，
+  // 它们就被当成"仓位"类，方向整个反了。
+  const missing = Object.keys(TERM_WEIGHTS).filter(
+    (term) => !TERM_ACTIONS[term],
+  );
+  assert.deepEqual(missing, []);
+});
