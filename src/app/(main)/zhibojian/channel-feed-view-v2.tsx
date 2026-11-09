@@ -435,7 +435,7 @@ export function ChannelFeedView({
                   {selectedMeta.icon || "#"}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h3 className="text-xl font-bold leading-tight text-gray-900">
+                  <h3 className="text-xl font-bold tracking-tight text-slate-900">
                     {selectedMeta.name}
                   </h3>
                   {selectedMeta.description && (
@@ -617,7 +617,7 @@ export function ChannelFeedView({
                   <Rss className="h-8 w-8 text-gray-400" />
                 )}
               </div>
-              <h3 className="mb-1.5 text-base font-semibold text-gray-900">
+              <h3 className="mb-1.5 text-[15px] font-semibold leading-6 text-slate-900">
                 {sortedBadgeCount > 0
                   ? "\u9009\u62E9\u4E00\u4E2A\u9891\u9053\u67E5\u770B\u76F4\u64AD\u95F4\u6D88\u606F"
                   : "\u8FD8\u6CA1\u6709\u5DF2\u8BA2\u9605\u9891\u9053"}

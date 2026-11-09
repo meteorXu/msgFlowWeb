@@ -46,7 +46,7 @@ export function ChannelSidebar({
     >
       <div className="flex-shrink-0 px-5 pt-5 pb-3 border-b border-gray-100">
         <div className="flex items-center justify-between mb-1">
-          <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+          <h2 className="text-[15px] font-semibold text-slate-900 flex items-center gap-2">
             <Rss className="w-4 h-4 text-sky-600" />
             实时文字消息推送
           </h2>
@@ -93,7 +93,7 @@ export function ChannelSidebar({
             <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
               <MessageSquare className="w-7 h-7 text-gray-400" />
             </div>
-            <h3 className="text-sm font-medium text-gray-900 mb-1">
+            <h3 className="text-sm font-medium text-slate-900 mb-1">
               还没有订阅频道
             </h3>
             <p className="text-xs text-gray-500 mb-4">
@@ -113,7 +113,7 @@ export function ChannelSidebar({
             <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
               <Search className="w-7 h-7 text-gray-400" />
             </div>
-            <h3 className="text-sm font-medium text-gray-900 mb-1">
+            <h3 className="text-sm font-medium text-slate-900 mb-1">
               没有匹配的频道
             </h3>
             <p className="text-xs text-gray-500 mb-4">
