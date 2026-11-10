@@ -215,6 +215,27 @@ model MessageLink {
   @@index([urlType, fetchStatus])
 }
 
+// 交易时段证据归档。
+//
+// 每个交易区间结束就把那一段的盘前计划和盘中交易信号 copy 一份落库，
+// 带上交易日期 —— 这样以后可以按日期回溯当时的证据。
+//
+// 为什么要单独存一份而不是直接查 Message：
+//   1. 盘前计划的消息散布在「上一场收盘 → 当天开盘」这个窗口里，
+//      事后按窗口反查很容易算错（尤其是跨周末和节假日）；
+//   2. 当时命中了哪些标记词、判成了什么类别，是那一刻的结论 ——
+//      词表会变，事后重算得到的结论可能和当时不一样。
+model ChannelSessionArchive {
+  id          String   @id @default(cuid())
+  tradingDate String // 交易日期 YYYY-MM-DD
+  kind        String // "plan" | "intraday"
+  payload     String // JSON 快照
+  createdAt   DateTime @default(now())
+
+  @@unique([tradingDate, kind])
+  @@index([tradingDate])
+}
+
 model MessageArtifact {
   id           String       @id @default(cuid())
   messageId    String

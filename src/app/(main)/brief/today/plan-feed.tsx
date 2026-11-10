@@ -1,43 +1,34 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import { Check, Copy, Filter, RefreshCw, Search } from "lucide-react";
+import { ShareableCardView } from "@/components/shareable-card-view";
 import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  Filter,
-  RefreshCw,
-  Search,
-} from "lucide-react";
+  beijingDateTime,
+  clipText,
+  type DigestView,
+  type EvidenceRow,
+} from "@/components/report-kit";
 import { cn } from "@/lib/utils";
-import type { PlanChannelGroup, PlanMessage } from "@/lib/plan-messages";
+import type { PlanMessage, PlanMessageResult } from "@/lib/plan-messages";
+import { PlanReportCard } from "./plan-report-card";
+
+/**
+ * 盘前计划页。
+ *
+ * 状态全部放在这一层（搜索、筛选、折叠、复制），
+ * 卡片只负责排版 —— ShareableCardView 会把卡片渲染两遍
+ * （桌面可见版 + 供截图的竖版），状态在外层才不会各走各的。
+ */
 
 type KindFilter = "all" | "plan" | "review";
 
 interface PlanFeedProps {
-  groups: PlanChannelGroup[];
-  windowStart: string;
-  windowEnd: string;
-  planCount: number;
-  reviewCount: number;
-  total: number;
+  result: PlanMessageResult;
+  digest: DigestView | null;
 }
 
-function formatTime(iso: string): string {
-  const bj = new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString();
-  return `${bj.slice(5, 10).replace("-", "/")} ${bj.slice(11, 16)}`;
-}
-
-export function PlanFeed({
-  groups,
-  windowStart,
-  windowEnd,
-  planCount,
-  reviewCount,
-  total,
-}: PlanFeedProps) {
+export function PlanFeed({ result, digest }: PlanFeedProps) {
   const [keyword, setKeyword] = useState("");
   const [kind, setKind] = useState<KindFilter>("all");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -45,9 +36,11 @@ export function PlanFeed({
   const [copiedAll, setCopiedAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
+  const noiseIds = useMemo(() => new Set(digest?.noiseIds ?? []), [digest]);
+
   const filtered = useMemo(() => {
     const needle = keyword.trim().toLowerCase();
-    return groups
+    return result.groups
       .map((group) => ({
         ...group,
         messages: group.messages.filter((message) => {
@@ -61,7 +54,26 @@ export function PlanFeed({
         }),
       }))
       .filter((group) => group.messages.length > 0);
-  }, [groups, keyword, kind]);
+  }, [result.groups, keyword, kind]);
+
+  /** 证据区：这一页所有消息的命中标记。 */
+  const evidenceRows = useMemo<EvidenceRow[]>(() => {
+    const rows: EvidenceRow[] = [];
+    for (const group of filtered) {
+      for (const message of group.messages) {
+        rows.push({
+          id: message.id,
+          time: beijingDateTime(message.createdAt),
+          channel: group.name,
+          channelId: group.channelId,
+          matched: message.matched,
+          content: clipText(message.content, 60),
+          noise: noiseIds.has(message.id),
+        });
+      }
+    }
+    return rows;
+  }, [filtered, noiseIds]);
 
   const toggle = (channelId: string) => {
     setCollapsed((prev) => {
@@ -107,7 +119,8 @@ export function PlanFeed({
     }
   };
 
-  const windowLabel = `${formatTime(windowStart)} → ${formatTime(windowEnd)}`;
+  const windowLabel = `${beijingDateTime(result.windowStart)} → ${beijingDateTime(result.windowEnd)}`;
+  const shareDate = beijingDateTime(result.windowEnd).slice(0, 5);
 
   return (
     <div className="space-y-4">
@@ -120,7 +133,7 @@ export function PlanFeed({
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
               placeholder="搜频道名或内容…"
-              className="w-full rounded-lg border border-ink/10 bg-white py-2 pl-8 pr-3 text-sm text-ink outline-none transition focus:border-sky-400 focus:ring-2 focus:ring-sky-100"
+              className="w-full rounded-lg border border-ink/10 bg-white py-2 pl-8 pr-3 text-sm text-ink outline-none transition focus:border-teal-900 focus:ring-2 focus:ring-teal-900/10"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -128,9 +141,9 @@ export function PlanFeed({
               <Filter className="ml-1.5 h-3.5 w-3.5 text-ink-pale" />
               {(
                 [
-                  ["all", `全部 ${total}`],
-                  ["plan", `盘前计划 ${planCount}`],
-                  ["review", `复盘 ${reviewCount}`],
+                  ["all", `全部 ${result.total}`],
+                  ["plan", `盘前计划 ${result.planCount}`],
+                  ["review", `复盘 ${result.reviewCount}`],
                 ] as const
               ).map(([value, label]) => (
                 <button
@@ -177,132 +190,30 @@ export function PlanFeed({
             </button>
           </div>
         </div>
+        <p className="mt-2 px-0.5 text-[11px] text-ink-pale">
+          这一页每天只变几次，汇总每小时更新一次 —— 没有自动刷新，需要时点「刷新」。
+        </p>
       </div>
 
-      {filtered.length === 0 ? (
-        <div className="rounded-xl border border-ink/10 bg-paper p-10 text-center text-sm text-ink-mute">
-          这个窗口里没有匹配的内容。
-          <p className="mt-2 text-xs text-ink-pale">
-            窗口 {windowLabel} · 计划通常在收盘后到次日开盘前发布
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {filtered.map((group) => {
-            const isCollapsed = collapsed.has(group.channelId);
-            const groupPlan = group.messages.filter((m) => m.kind === "plan").length;
-            const groupReview = group.messages.length - groupPlan;
-            return (
-              <section
-                key={group.channelId}
-                className="overflow-hidden rounded-xl border border-ink/10 bg-paper shadow-sm"
-              >
-                <button
-                  type="button"
-                  onClick={() => toggle(group.channelId)}
-                  className="flex w-full items-center gap-3 border-b border-ink/10 bg-paper-tint px-4 py-3 text-left transition hover:bg-slate-50"
-                >
-                  <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sm">
-                    {group.icon || "#"}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-ink">
-                      {group.name}
-                    </span>
-                    <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-mute">
-                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-medium text-indigo-700">
-                        盘前计划 {groupPlan}
-                      </span>
-                      {groupReview > 0 && (
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
-                          复盘 {groupReview}
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                  {isCollapsed ? (
-                    <ChevronRight className="h-4 w-4 flex-shrink-0 text-ink-pale" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 flex-shrink-0 text-ink-pale" />
-                  )}
-                </button>
-
-                {!isCollapsed && (
-                  <ul className="divide-y divide-ink/5">
-                    {group.messages.map((message) => (
-                      <li
-                        key={message.id}
-                        className="group flex gap-3 px-4 py-3 transition hover:bg-slate-50/60"
-                      >
-                        <div className="flex w-16 flex-shrink-0 flex-col items-start gap-1 pt-0.5">
-                          <span className="font-mono text-[11px] tabular-nums text-ink-pale">
-                            {formatTime(message.createdAt)}
-                          </span>
-                          <span
-                            className={cn(
-                              "rounded px-1.5 py-0.5 text-[10px] font-medium",
-                              message.kind === "plan"
-                                ? "bg-indigo-50 text-indigo-700"
-                                : "bg-slate-100 text-slate-600",
-                            )}
-                          >
-                            {message.kind === "plan" ? "盘前计划" : "复盘"}
-                          </span>
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          {/* 原封不动 —— 不改写、不摘要 */}
-                          <p className="whitespace-pre-wrap break-words font-serif-cn text-[15px] leading-7 text-slate-700">
-                            {message.content}
-                          </p>
-                          {message.matched.length > 0 && (
-                            <p className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-ink-pale">
-                              <span>命中</span>
-                              {message.matched.slice(0, 6).map((word) => (
-                                <span
-                                  key={word}
-                                  className="rounded bg-slate-100 px-1 py-0.5 text-slate-500"
-                                >
-                                  {word}
-                                </span>
-                              ))}
-                            </p>
-                          )}
-                        </div>
-                        <div className="flex flex-shrink-0 flex-col items-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => copy(message)}
-                            title="复制原文"
-                            className="inline-flex h-7 items-center gap-1 rounded-md border border-ink/10 bg-white px-2 text-[11px] text-ink-mute opacity-0 transition hover:border-ink/20 hover:text-ink focus:opacity-100 group-hover:opacity-100"
-                          >
-                            {copiedId === message.id ? (
-                              <>
-                                <Check className="h-3 w-3" />
-                                已复制
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3 w-3" />
-                                复制
-                              </>
-                            )}
-                          </button>
-                          <Link
-                            href={`/zhibojian?channel=${group.channelId}&message=${message.id}`}
-                            className="text-[11px] text-ink-pale transition hover:text-sky-700"
-                          >
-                            在频道里看
-                          </Link>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            );
-          })}
-        </div>
-      )}
+      <ShareableCardView
+        renderCard={({ cardId }) => (
+          <PlanReportCard
+            cardId={cardId}
+            groups={filtered}
+            digest={digest}
+            noiseIds={noiseIds}
+            evidenceRows={evidenceRows}
+            windowLabel={windowLabel}
+            planCount={result.planCount}
+            reviewCount={result.reviewCount}
+            collapsed={collapsed}
+            onToggle={toggle}
+            copiedId={copiedId}
+            onCopy={copy}
+          />
+        )}
+        shareFilename={`${shareDate}-盘前计划.png`}
+      />
     </div>
   );
 }

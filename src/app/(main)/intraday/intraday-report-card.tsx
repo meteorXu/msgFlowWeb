@@ -1,0 +1,281 @@
+"use client";
+
+import Link from "next/link";
+import { ArrowDownRight, ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
+import { LinkifiedText } from "@/components/linkified-text";
+import {
+  DigestBlock,
+  EvidenceTable,
+  GOLD,
+  NoiseBadge,
+  SectionHead,
+  TEAL,
+  beijingHm,
+  type DigestView,
+  type EvidenceRow,
+} from "@/components/report-kit";
+import { cn } from "@/lib/utils";
+import type { IntradayChannel, IntradaySignal } from "@/lib/intraday-signals";
+
+/**
+ * 盘中交易卡片。
+ *
+ * 版式对齐「盘后复盘」：深青主色 + 金色点缀 + 编号章节
+ *   01 盘中动作（LLM 汇总）→ 02 频道明细（按频道）→ 03 证据（命中标记）
+ * 买卖沿用 A 股习惯：买入红、卖出绿。
+ */
+
+interface IntradayReportCardProps {
+  cardId?: string;
+  channels: IntradayChannel[];
+  digest: DigestView | null;
+  noiseIds: Set<string>;
+  evidenceRows: EvidenceRow[];
+  windowLabel: string;
+  isToday: boolean;
+  buyCount: number;
+  sellCount: number;
+  totalSignals: number;
+  collapsed: Set<string>;
+  onToggle: (channelId: string) => void;
+}
+
+export function IntradayReportCard({
+  cardId,
+  channels,
+  digest,
+  noiseIds,
+  evidenceRows,
+  windowLabel,
+  isToday,
+  buyCount,
+  sellCount,
+  totalSignals,
+  collapsed,
+  onToggle,
+}: IntradayReportCardProps) {
+  // 章节编号跟着实际渲染的段落走 —— 没有汇总就不占 01。
+  const channelNo = digest ? "02" : "01";
+  const evidenceNo = digest ? "03" : "02";
+  const shownCount = channels.reduce(
+    (n, channel) => n + channel.buys.length + channel.sells.length,
+    0,
+  );
+
+  const renderSignal = (signal: IntradaySignal) => {
+    const isBuy = signal.action === "buy";
+    const isNoise = noiseIds.has(signal.id);
+    return (
+      <li
+        key={signal.id}
+        className={cn(
+          "group flex gap-3 border-l-2 border-transparent px-4 py-2.5 transition hover:bg-paper-tint",
+          isNoise && "opacity-60",
+        )}
+      >
+        <span
+          className={cn(
+            "mt-0.5 inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded",
+            isBuy ? "bg-red-50 text-red-600" : "bg-emerald-50 text-emerald-600",
+          )}
+        >
+          {isBuy ? (
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          ) : (
+            <ArrowDownRight className="h-3.5 w-3.5" />
+          )}
+        </span>
+        <span className="font-mono text-[11px] tabular-nums text-ink-pale">
+          {signal.timeLabel}
+        </span>
+        <span className="min-w-0 flex-1">
+          <LinkifiedText
+            text={signal.content}
+            className="font-serif-cn text-[14px] leading-6 text-ink-soft"
+          />
+          {signal.matched.length > 0 && (
+            <span className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-ink-pale">
+              {signal.matched.slice(0, 5).map((word) => (
+                <span
+                  key={word}
+                  className={cn(
+                    "rounded px-1 py-0.5",
+                    isBuy ? "bg-red-50 text-red-600" : "bg-emerald-50 text-emerald-600",
+                  )}
+                >
+                  {word}
+                </span>
+              ))}
+            </span>
+          )}
+          {isNoise ? (
+            <span className="mt-1 block">
+              <NoiseBadge />
+            </span>
+          ) : null}
+        </span>
+        <Link
+          href={`/zhibojian?channelId=${signal.channelId}&messageId=${signal.id}`}
+          className="flex-shrink-0 self-start text-[11px] text-ink-pale opacity-0 transition hover:text-sky-700 focus:opacity-100 group-hover:opacity-100"
+        >
+          原消息
+        </Link>
+      </li>
+    );
+  };
+
+  return (
+    <article
+      id={cardId}
+      className="overflow-hidden rounded-xl border border-ink/10 bg-paper shadow-sm"
+    >
+      {/* 头部 */}
+      <header className="px-5 py-6 sm:px-7" style={{ background: TEAL }}>
+        <p className="font-mono text-[11px] uppercase tracking-[0.3em] text-white/60">
+          盘中交易 · 各频道当日动作
+        </p>
+        <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+          当日买卖明细
+        </h1>
+        <p className="mt-2 max-w-3xl font-serif-cn text-[13px] leading-6 text-white/80">
+          各频道当天实际发生的买卖 —— 和「盘后复盘」对标，
+          一个看谁动了手，一个看收盘后怎么复盘。
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-white/70">
+          <span>
+            {isToday ? "当日时段" : "上一场"} · {windowLabel}
+          </span>
+          <span>买入 {buyCount}</span>
+          <span>卖出 {sellCount}</span>
+          <span>合计 {totalSignals}</span>
+          {noiseIds.size > 0 && <span>疑似噪音 {noiseIds.size}</span>}
+        </div>
+      </header>
+
+      <div className="space-y-7 p-5 sm:p-7">
+        {/* 01 盘中动作 */}
+        {digest ? (
+          <section>
+            <SectionHead
+              no="01"
+              title="盘中动作 · LLM 汇总"
+              note={`更新于 ${beijingHm(digest.updatedAt)}`}
+            />
+            <DigestBlock digest={digest} />
+          </section>
+        ) : null}
+
+        {/* 02 频道明细 */}
+        <section>
+          <SectionHead
+            no={channelNo}
+            title="频道明细 · 谁动了手"
+            note={`${channels.length} 个频道 · 共 ${shownCount} 条`}
+          />
+          {channels.length === 0 ? (
+            <div className="rounded-lg border border-ink/10 bg-paper p-8 text-center text-sm text-ink-mute">
+              这个时段里没有匹配的交易信号。
+              <p className="mt-2 text-xs text-ink-pale">
+                {isToday ? "开盘后各频道一动手，这里就会出现。" : "上一场没有识别到买卖动作。"}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {channels.map((channel) => {
+                const isCollapsed = collapsed.has(channel.channelId);
+                const count = channel.buys.length + channel.sells.length;
+                return (
+                  <section
+                    key={channel.channelId}
+                    className="overflow-hidden rounded-lg border border-ink/10 bg-paper"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onToggle(channel.channelId)}
+                      className="flex w-full items-center gap-3 border-b border-ink/10 bg-paper-tint px-4 py-3 text-left transition hover:bg-paper"
+                    >
+                      <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-white text-sm ring-1 ring-black/5">
+                        {channel.icon || "#"}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-ink">
+                          {channel.name}
+                        </span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-mute">
+                          {channel.buys.length > 0 && (
+                            <span className="rounded bg-red-50 px-1.5 py-0.5 font-medium text-red-700">
+                              买入 {channel.buys.length}
+                            </span>
+                          )}
+                          {channel.sells.length > 0 && (
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700">
+                              卖出 {channel.sells.length}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      <span className="flex-shrink-0 font-mono text-[11px] text-ink-pale">
+                        {count} 条
+                      </span>
+                      {isCollapsed ? (
+                        <ChevronRight className="h-4 w-4 flex-shrink-0 text-ink-pale" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 flex-shrink-0 text-ink-pale" />
+                      )}
+                    </button>
+
+                    {!isCollapsed && (
+                      <div className="divide-y divide-ink/5">
+                        {channel.buys.length > 0 && (
+                          <div>
+                            <p className="px-4 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-red-600">
+                              买入 / 加仓
+                            </p>
+                            <ul>{channel.buys.map(renderSignal)}</ul>
+                          </div>
+                        )}
+                        {channel.sells.length > 0 && (
+                          <div>
+                            <p className="px-4 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-600">
+                              卖出 / 减仓
+                            </p>
+                            <ul>{channel.sells.map(renderSignal)}</ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* 03 证据 */}
+        <section>
+          <SectionHead
+            no={evidenceNo}
+            title="证据 · 命中标记"
+            note={`共 ${evidenceRows.length} 条 · 原文截断 60 字`}
+          />
+          <div className="rounded-lg border border-ink/10 bg-paper">
+            <EvidenceTable rows={evidenceRows} />
+          </div>
+        </section>
+      </div>
+
+      {/* 页脚 */}
+      <footer className="px-5 py-4 sm:px-7" style={{ background: TEAL }}>
+        <p className="text-[11px] leading-5 text-white/75">
+          <span className="font-medium" style={{ color: GOLD }}>
+            本图数据：
+          </span>
+          各频道原始消息 · 命中标记来自信号识别词表 · 自动整理，仅作盘中参考。
+        </p>
+        <p className="mt-1.5 text-[10px] leading-5 text-white/55">
+          疑似噪音由模型判定并保留原文，仅供参考；本页不构成投资建议。
+        </p>
+      </footer>
+    </article>
+  );
+}

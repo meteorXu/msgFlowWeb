@@ -67,6 +67,17 @@ CRON_TZ=Asia/Shanghai
 # 窗口之外(盘中)或没有新讨论时,接口直接返回 skipped,不调模型。
 0 */3 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap-refresh"' >> /var/log/msgflow-cron.log 2>&1
 
+# 交易区间证据归档:每个交易日 09:00,把两个区间的证据复制入表。
+#   - 盘前计划/复盘:上一场收盘 -> 此刻,归到即将开盘那一天名下
+#   - 盘中交易信号:刚结束那一场的时段,归到刚结束那一天名下
+0 9 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 300 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive"' >> /var/log/msgflow-cron.log 2>&1
+
+# 盘前计划汇总:每小时一次。页面读的是这里落库的结果,页面本身不调模型。
+0 * * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 240 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
+
+# 盘中交易汇总:每 5 分钟一次。信号要快,汇总可以慢一点 —— 慢的那部分做噪音剔除。
+*/5 * * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 240 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
+
 # Word cloud: every 5 minutes.
 */5 * * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud"' >> /var/log/msgflow-cron.log 2>&1
 

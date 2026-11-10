@@ -260,3 +260,31 @@ test("isUpcomingTradingDay only accepts the next few days", () => {
   const dec = new Date("2026-12-30T08:00:00Z");
   assert.equal(isUpcomingTradingDay({ month: 1, day: 2 }, dec), true);
 });
+
+test("吸了 / 回补 are buy signals", () => {
+  // 2026-11-10 09:50「吸了一点点隧原科技」
+  assert.equal(detectTradingSignals("吸了一点点隧原科技")?.action, "buy");
+  assert.equal(detectTradingSignals("回补了一点仓位")?.action, "buy");
+});
+
+test("减一半 is a sell signal", () => {
+  // 2026-11-10 09:33「乐鑫科技减一半」
+  assert.equal(detectTradingSignals("乐鑫科技减一半")?.action, "sell");
+  assert.equal(detectTradingSignals("沐曦减了一半")?.action, "sell");
+});
+
+test("买点 / 短线关注 are buy signals", () => {
+  assert.equal(detectTradingSignals("这里有个买点")?.action, "buy");
+  assert.equal(detectTradingSignals("三维tx，慈文cm 短线关注")?.action, "buy");
+});
+
+test("加到 X 成 and 进 X% are buy signals", () => {
+  assert.equal(detectTradingSignals("加到三成")?.action, "buy");
+  assert.equal(detectTradingSignals("精智达进20%")?.action, "buy");
+});
+
+test("加到 and 进 only count when a position follows", () => {
+  // 「加到微信」「进步」不是交易动作
+  assert.equal(detectTradingSignals("加到微信聊"), null);
+  assert.equal(detectTradingSignals("今天进步很大"), null);
+});

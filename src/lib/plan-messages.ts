@@ -3,7 +3,7 @@ import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { detectTradingSignals, isPlanAction } from "@/lib/trading-signal";
-import { planWindowStartUtc } from "@/lib/session-window";
+import { planWindow, planWindowForTradingDate } from "@/lib/session-window";
 
 /**
  * 盘前计划 / 复盘的消息。
@@ -49,18 +49,38 @@ const MAX_CANDIDATES = 2000;
 const MAX_PER_CHANNEL = 12;
 
 export async function getPlanMessages(now = new Date()): Promise<PlanMessageResult> {
-  // 这个页面每次打开都要扫上千条消息，缓存 5 分钟。
-  // 计划消息本身是收盘后陆续发的，5 分钟的延迟看不出来。
-  const bucket = Math.floor(now.getTime() / (5 * 60_000));
-  return cachedJson(`plans:by-channel:${bucket}`, 5 * 60, () => loadPlanMessages(now));
+  // 这个页面每次打开都要扫上千条消息 —— 缓存键带上「最新一条消息的时间」，
+  // ingest 一落库键就变了，缓存立刻失效。安静时键不变，缓存继续复用。
+  const latest = await prisma.message.findFirst({
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  const stamp = latest?.createdAt.getTime() ?? 0;
+  const bucket = Math.floor(stamp / 60_000);
+  return cachedJson(`plans:by-channel:${bucket}`, 300, () => loadPlanMessages(now));
+}
+
+/** 某个交易日的盘前计划（归档和历史回溯用）。 */
+export async function getPlanMessagesForTradingDate(
+  tradingDate: string,
+): Promise<PlanMessageResult> {
+  const { start, end } = await planWindowForTradingDate(tradingDate);
+  return loadPlanMessagesInWindow(start, end);
 }
 
 async function loadPlanMessages(now: Date): Promise<PlanMessageResult> {
-  const start = await planWindowStartUtc(now);
+  const { start, end } = await planWindow(now);
+  return loadPlanMessagesInWindow(start, end);
+}
+
+async function loadPlanMessagesInWindow(
+  start: Date,
+  end: Date,
+): Promise<PlanMessageResult> {
 
   const rows = await prisma.message.findMany({
     where: {
-      createdAt: { gte: start, lte: now },
+      createdAt: { gte: start, lte: end },
       // 7×24 快讯是纯新闻推送频道，不参与 KOL 口径的统计
       channel: { isActive: true, isListed: true, ...excludeNewsRelation },
     },
@@ -128,7 +148,7 @@ async function loadPlanMessages(now: Date): Promise<PlanMessageResult> {
 
   return {
     windowStart: start.toISOString(),
-    windowEnd: now.toISOString(),
+    windowEnd: end.toISOString(),
     groups: list,
     total: planCount + reviewCount,
     planCount,

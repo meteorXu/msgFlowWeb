@@ -85,8 +85,16 @@ export const TERM_WEIGHTS: Record<string, number> = {
   // 卖出侧
   卖出: 1, 卖掉: 1, 卖了: 1, 再卖: 1, 减仓: 1, 清仓: 1, 出手: 1, 离场: 1,
   下车: 1, 兑现: 1, 落袋: 1, 止盈: 1, 解套: 1, 减掉: 1, 减一点: 1, 卖掉一半: 1,
+  // 减一半 —— "乐鑫科技减一半"（2026-11-10 09:33）
+  减一半: 1, 减了一半: 1,
   // 取关 = 全部卖出（这个说法只在"清仓"时用）
   取关: 1, 取关走人: 1,
+  // 吸了 / 回补 —— 建仓的另外几种说法（2026-11-10 09:50「吸了一点点隧原科技」）
+  吸了: 1, 回补: 1,
+  // 买点 —— "这里有个买点"就是在说买
+  买点: 0.9,
+  // 短线关注 —— 群里的说法是"我短线做它"，按买入算（2026-11-05 09:42）
+  短线关注: 0.9,
   // 关注度变化
   降低关注: 0.9, 降低关注度: 0.9, 减少关注: 0.9, 取消关注: 0.9, 关注度: 0.9,
   // 仓位状态
@@ -110,8 +118,11 @@ export const TERM_ACTIONS: Record<string, TradingAction> = {
   卖出: "sell", 卖掉: "sell", 卖了: "sell", 再卖: "sell", 减仓: "sell", 清仓: "sell",
   出手: "sell", 离场: "sell", 下车: "sell", 兑现: "sell", 落袋: "sell", 止盈: "sell",
   解套: "sell", 减掉: "sell", 减一点: "sell", 卖掉一半: "sell",
+  减一半: "sell", 减了一半: "sell",
   // 取关 = 全部卖出（这个说法只在清仓时用）
   取关: "sell", 取关走人: "sell",
+  // 吸了 / 回补 / 买点 / 短线关注 —— 买入方向
+  吸了: "buy", 回补: "buy", 买点: "buy", 短线关注: "buy",
   降低关注: "watch", 降低关注度: "watch", 减少关注: "watch", 取消关注: "watch",
   关注度: "watch", 关注: "watch",
   仓位: "position", 持仓: "position", 底仓: "position", 半仓: "position",
@@ -242,6 +253,15 @@ const DATE_PLAN_RE =
 
 /** 计划词跟在日期后面，最多允许隔这几个字符（"11.10  策略"）。 */
 const DATE_PLAN_GAP = 2;
+
+/**
+ * 「加到三成」「进 20%」—— 建仓的另外两种写法。
+ *
+ * 为什么用正则而不是词表：「加到」后面必须跟数量（加到微信不算），
+ * 「进」后面必须跟比例（进步不算）。
+ */
+const ADD_TO_RE = /加到\s*(?:[0-9]{1,3}|[一二三四五六七八九十两]{1,3})\s*成?/g;
+const ENTER_POSITION_RE = /进\s*(?:[0-9]{1,3}|[一二三四五六七八九十两]{1,3})\s*(?:%|成)/g;
 
 /**
  * 「标的：」这种带冒号的形式 —— 直接就是盘前计划的清单头。
@@ -466,6 +486,22 @@ function findPatternHits(text: string, reference: Date): TermHit[] {
       strong: true,
       weight: 1,
     });
+  }
+
+  // 加到 X 成 / 进 X% —— 建仓
+  for (const re of [ADD_TO_RE, ENTER_POSITION_RE]) {
+    re.lastIndex = 0;
+    for (const match of text.matchAll(re)) {
+      const at = match.index ?? 0;
+      hits.push({
+        start: at,
+        end: at + match[0].length,
+        action: "buy",
+        term: match[0],
+        strong: true,
+        weight: 1,
+      });
+    }
   }
 
   // 「标的：」→ 盘前计划的清单头

@@ -138,8 +138,79 @@ export function intradayWindowFrom(
   };
 }
 
-export async function planWindowStartUtc(now: Date): Promise<Date> {
-  return planWindowStartFrom(await fetchRecentTradingDays(), now);
+/**
+ * 盘前计划的窗口。
+ *
+ * 起点：当前这一场之前的那个交易日的收盘。
+ * 终点：**开盘**。盘中（09:00-15:00）发布的消息不算盘前计划 ——
+ * 那段时间各群聊的是当天，不是次日；收盘之后到次日开盘前发布的才是计划。
+ */
+/**
+ * 某个交易日的盘前计划窗口：上一场收盘 → 该场开盘。
+ *
+ * 归档和历史回溯用这个 —— 事后按「上一场收盘」反查很容易算错，
+ * 尤其跨周末和节假日。
+ */
+export async function planWindowForTradingDate(
+  tradingDate: string,
+): Promise<{ start: Date; end: Date }> {
+  const days = await fetchRecentTradingDays();
+  const midnight = dayLabelToUtcMidnight(tradingDate);
+  const end = new Date((midnight ?? beijingDayStartUtc(new Date())) + OPEN_HOUR_UTC * 3600_000);
+
+  // 上一场收盘：优先用交易日历里的前一个交易日
+  let prevMidnight: number | null = null;
+  for (const day of days) {
+    if (day >= tradingDate) break;
+    const value = dayLabelToUtcMidnight(day);
+    if (value !== null) prevMidnight = value;
+  }
+  if (prevMidnight === null) {
+    prevMidnight = previousWeekday(midnight ?? beijingDayStartUtc(new Date()));
+  }
+  return {
+    start: new Date(prevMidnight + CLOSE_HOUR_UTC * 3600_000),
+    end,
+  };
+}
+
+/** 某个交易日的盘中时段：09:00 → 15:00（北京）。 */
+export function intradayWindowForTradingDate(tradingDate: string): {
+  start: Date;
+  end: Date;
+} {
+  const midnight = dayLabelToUtcMidnight(tradingDate) ?? beijingDayStartUtc(new Date());
+  return {
+    start: new Date(midnight + OPEN_HOUR_UTC * 3600_000),
+    end: new Date(midnight + CLOSE_HOUR_UTC * 3600_000),
+  };
+}
+
+export async function planWindow(now: Date): Promise<{ start: Date; end: Date }> {
+  const days = await fetchRecentTradingDays();
+  const quoteDay = await fetchQuoteTradingDay();
+  const todayLabel = beijingDateLabel(now);
+  const isTradingToday = quoteDay
+    ? quoteDay === todayLabel
+    : days.length > 0
+      ? days.includes(todayLabel)
+      : !isWeekend(beijingDayStartUtc(now));
+
+  const dayStart = beijingDayStartUtc(now);
+  const openToday = dayStart + OPEN_HOUR_UTC * 3600_000;
+  const closeToday = dayStart + CLOSE_HOUR_UTC * 3600_000;
+
+  if (isTradingToday && now.getTime() >= closeToday) {
+    // 收盘后：今晚发的计划，为下一场准备
+    return { start: new Date(closeToday), end: now };
+  }
+
+  const start = planWindowStartFrom(days, now);
+  if (isTradingToday && now.getTime() >= openToday) {
+    // 盘中：只保留开盘前发布的那些
+    return { start, end: new Date(openToday) };
+  }
+  return { start, end: now };
 }
 
 export async function intradayWindow(now: Date): Promise<{

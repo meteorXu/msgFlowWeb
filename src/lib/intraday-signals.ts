@@ -3,7 +3,11 @@ import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { detectTradingSignals, isTradeAction } from "@/lib/trading-signal";
-import { beijingDateLabel, intradayWindow } from "@/lib/session-window";
+import {
+  beijingDateLabel,
+  intradayWindow,
+  intradayWindowForTradingDate,
+} from "@/lib/session-window";
 
 /**
  * 盘中交易信号 —— 每个频道当天实际发生的买卖。
@@ -54,18 +58,40 @@ function signalTimeLabel(createdAt: Date, now: Date): string {
 }
 
 export async function getIntradaySignals(now = new Date()): Promise<IntradayResult> {
-  // 盘中每隔几分钟就可能有新动作，缓存 2 分钟 —— 既不压垮数据库，
-  // 也不会让页面明显滞后。
-  const bucket = Math.floor(now.getTime() / (2 * 60_000));
-  return cachedJson(`intraday:signals:${bucket}`, 2 * 60, () => loadIntradaySignals(now));
+  // 盘中信号要快，所以缓存不能按固定时长算 ——
+  // 缓存键带上「最新一条消息的时间」，ingest 一落库键就变了，缓存立刻失效，
+  // 页面下一个轮询周期就能看到。行情安静时键不变，缓存继续复用。
+  const latest = await prisma.message.findFirst({
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  const stamp = latest?.createdAt.getTime() ?? 0;
+  const bucket = Math.floor(stamp / 15_000);
+  return cachedJson(`intraday:signals:${bucket}`, 300, () => loadIntradaySignals(now));
+}
+
+/** 某个交易日的盘中信号（归档和历史回溯用）。 */
+export async function getIntradaySignalsForTradingDate(
+  tradingDate: string,
+): Promise<IntradayResult> {
+  const window = intradayWindowForTradingDate(tradingDate);
+  return loadIntradaySignalsInWindow(window.start, window.end, tradingDate);
 }
 
 async function loadIntradaySignals(now: Date): Promise<IntradayResult> {
   const window = await intradayWindow(now);
+  return loadIntradaySignalsInWindow(window.start, window.end, beijingDateLabel(window.end));
+}
+
+async function loadIntradaySignalsInWindow(
+  start: Date,
+  end: Date,
+  dateLabel: string,
+): Promise<IntradayResult> {
 
   const rows = await prisma.message.findMany({
     where: {
-      createdAt: { gte: window.start, lte: window.end },
+      createdAt: { gte: start, lte: end },
       // 7×24 快讯是纯新闻推送频道，不参与 KOL 口径的统计
       channel: { isActive: true, isListed: true, ...excludeNewsRelation },
     },
@@ -116,7 +142,7 @@ async function loadIntradaySignals(now: Date): Promise<IntradayResult> {
       channelId: row.channel.id,
       content,
       createdAt: row.createdAt.toISOString(),
-      timeLabel: signalTimeLabel(row.createdAt, now),
+      timeLabel: signalTimeLabel(row.createdAt, end),
       action: signal.action,
       matched: signal.matched,
     };
@@ -129,10 +155,10 @@ async function loadIntradaySignals(now: Date): Promise<IntradayResult> {
   const list = Array.from(channels.values()).sort((a, b) => b.total - a.total);
 
   return {
-    date: beijingDateLabel(window.end),
-    windowStart: window.start.toISOString(),
-    windowEnd: window.end.toISOString(),
-    isToday: window.isToday,
+    date: dateLabel,
+    windowStart: start.toISOString(),
+    windowEnd: end.toISOString(),
+    isToday: dateLabel === beijingDateLabel(new Date()),
     channels: list,
     totalSignals: buyCount + sellCount,
     buyCount,
