@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
 import { getIntradaySignals } from "@/lib/intraday-signals";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +11,11 @@ export const dynamic = "force-dynamic";
  * 对标「盘后复盘」：一个看收盘后整理的复盘，一个看盘中谁动了手。
  */
 export async function GET() {
+  // 频道内容是付费的 —— 匿名不能拿到。
+  const session = await auth();
+  if (!session?.user?.id) {
+    return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+  }
   try {
     const result = await getIntradaySignals();
     return NextResponse.json(result);
