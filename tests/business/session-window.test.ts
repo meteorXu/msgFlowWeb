@@ -26,6 +26,7 @@ const TRADING_DAYS = [
   "2026-11-09",
   "2026-11-11",
   "2026-11-12",
+  "2026-11-13",
 ];
 
 test("the plan window starts at the last close", () => {
@@ -59,9 +60,14 @@ test("a mid-week holiday does not move the window start", () => {
 });
 
 test("the weekend is skipped by the real calendar too", () => {
-  // 11-14 周六 → 起点是 11-13 15:00
+  // 11-14 周六 → 起点是 11-13（周五）15:00
   assert.equal(
     planWindowStartFrom(TRADING_DAYS, bj(2026, 11, 14, 10, 0)).toISOString(),
+    "2026-11-13T07:00:00.000Z",
+  );
+  // 11-16 周一早上 → 起点还是 11-13 15:00
+  assert.equal(
+    planWindowStartFrom(TRADING_DAYS, bj(2026, 11, 16, 8, 0)).toISOString(),
     "2026-11-13T07:00:00.000Z",
   );
 });
