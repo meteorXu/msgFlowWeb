@@ -99,6 +99,15 @@ test("before the open the intraday window shows the previous session", () => {
   assert.equal(window.end.toISOString(), "2026-11-06T07:00:00.000Z");
 });
 
+test("during a session the window is today even before the kline rolls over", () => {
+  // 日线列表只列已收盘的日子 —— 盘中当天还不在里面。
+  // 「今天是不是交易日」这时候要问行情接口，不能问日线。
+  const window = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 10, 10, 30), true);
+  assert.equal(window.isToday, true);
+  assert.equal(window.start.toISOString(), "2026-11-10T01:00:00.000Z");
+  assert.equal(window.end.toISOString(), "2026-11-10T02:30:00.000Z");
+});
+
 test("on a holiday the intraday window shows the last closed session", () => {
   // 11-10 休市 → 展示 11-09 那一场
   const window = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 10, 10, 0));

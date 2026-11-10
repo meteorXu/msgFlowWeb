@@ -222,6 +222,22 @@ async function fetchIndexQuotes(): Promise<IndexQuote[]> {
   return out;
 }
 
+/**
+ * 行情接口自带的交易日（YYYY-MM-DD）。
+ *
+ * 盘中就是当天，开盘前是上一场，休市日也是上一场 ——
+ * 这是判断「今天是不是交易日」最权威也最省事的来源：
+ * 日线接口只列**已收盘**的日子，盘中它答不了这个问题。
+ */
+export async function fetchQuoteTradingDay(): Promise<string | null> {
+  try {
+    const indices = await fetchIndexQuotes();
+    return indices.find((i) => i.tradeDate)?.tradeDate ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** 腾讯行情时间戳 "20261028161400" -> "2026-10-28" */
 export function parseQuoteDate(raw: string | undefined): string | null {
   if (!raw || raw.length < 8) return null;

@@ -1,3 +1,4 @@
+import { fetchQuoteTradingDay } from "@/lib/market-data";
 import {
   beijingCloseUtcFor,
   fetchRecentTradingDays,
@@ -92,12 +93,17 @@ export function planWindowStartFrom(days: string[], now: Date): Date {
 export function intradayWindowFrom(
   days: string[],
   now: Date,
+  todayIsTrading?: boolean,
 ): { start: Date; end: Date; isToday: boolean } {
   const dayStart = beijingDayStartUtc(now);
   const openToday = dayStart + OPEN_HOUR_UTC * 3600_000;
   const closeToday = dayStart + CLOSE_HOUR_UTC * 3600_000;
   const todayLabel = beijingDateLabel(now);
-  const isTradingToday = days.length > 0 ? days.includes(todayLabel) : !isWeekend(dayStart);
+  // 「今天是不是交易日」优先用行情接口给的答案 ——
+  // 日线列表只列已收盘的日子，盘中它答不了这个问题。
+  const isTradingToday =
+    todayIsTrading ??
+    (days.length > 0 ? days.includes(todayLabel) : !isWeekend(dayStart));
 
   if (isTradingToday) {
     if (now.getTime() >= openToday) {
@@ -141,7 +147,10 @@ export async function intradayWindow(now: Date): Promise<{
   end: Date;
   isToday: boolean;
 }> {
-  return intradayWindowFrom(await fetchRecentTradingDays(), now);
+  const days = await fetchRecentTradingDays();
+  const quoteDay = await fetchQuoteTradingDay();
+  const todayIsTrading = quoteDay ? quoteDay === beijingDateLabel(now) : undefined;
+  return intradayWindowFrom(days, now, todayIsTrading);
 }
 
 /** 北京日期标签（YYYY-MM-DD）。 */
