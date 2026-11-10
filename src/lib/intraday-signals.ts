@@ -1,4 +1,5 @@
 import { cachedJson } from "@/lib/cache";
+import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { detectTradingSignals, isTradeAction } from "@/lib/trading-signal";
@@ -60,12 +61,13 @@ export async function getIntradaySignals(now = new Date()): Promise<IntradayResu
 }
 
 async function loadIntradaySignals(now: Date): Promise<IntradayResult> {
-  const window = intradayWindow(now);
+  const window = await intradayWindow(now);
 
   const rows = await prisma.message.findMany({
     where: {
       createdAt: { gte: window.start, lte: window.end },
-      channel: { isActive: true, isListed: true },
+      // 7×24 快讯是纯新闻推送频道，不参与 KOL 口径的统计
+      channel: { isActive: true, isListed: true, ...excludeNewsRelation },
     },
     orderBy: { createdAt: "desc" },
     take: MAX_CANDIDATES,

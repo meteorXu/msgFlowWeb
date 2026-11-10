@@ -1,11 +1,18 @@
+import {
+  beijingCloseUtcFor,
+  fetchRecentTradingDays,
+} from "@/lib/trading-calendar";
+
 /**
  * 交易时段窗口 —— A 股的时段边界都是北京时间，这里统一换算。
  *
  *   09:00 北京 = 01:00 UTC   （开盘，集合竞价 09:15 起）
  *   15:00 北京 = 07:00 UTC   （收盘）
  *
- * 只按工作日切，不接法定节假日日历 —— 节假日本来就没有消息，
- * 多算一天窗口不会多出内容。
+ * 「哪一天是交易日」问的是真实日历，不是「不是周末就行」——
+ * 周中也有法定假日，见 trading-calendar.ts。
+ *
+ * 计算部分是纯函数（*From），日历是参数；外面那两个 async 包装负责取日历。
  */
 
 const OPEN_HOUR_UTC = 1; // 09:00 北京
@@ -22,46 +29,119 @@ function isWeekend(utcMs: number): boolean {
   return day === 0 || day === 6;
 }
 
-/** 往前找到最近的工作日（周六周日跳过）。 */
+/** 往前找到最近的工作日（周六周日跳过）。仅作为日历取不到时的回退。 */
 function previousWeekday(fromUtcMs: number): number {
   let day = fromUtcMs - DAY_MS;
   while (isWeekend(day)) day -= DAY_MS;
   return day;
 }
 
+/** 把 "YYYY-MM-DD" 换算成那天的 00:00 UTC。 */
+function dayLabelToUtcMidnight(day: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return null;
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+}
+
+/** 在交易日列表里找严格早于 date 的最后一个交易日。 */
+function previousTradingDay(days: string[], date: string): number | null {
+  let found: number | null = null;
+  for (const day of days) {
+    if (day >= date) break;
+    const midnight = dayLabelToUtcMidnight(day);
+    if (midnight !== null) found = midnight;
+  }
+  return found;
+}
+
 /**
- * 盘前计划的窗口起点：最近一次收盘（15:00 北京）。
+ * 盘前计划的窗口起点：当前这一场之前的那个交易日的收盘。
  *
- * 收盘后发的计划是为下一场准备的，所以从上一次收盘开始算；
- * 如果今天还没收盘（早上 08:00 打开页面），起点是上一个工作日的收盘点 ——
- * 这样周五晚上发、周一早上看的计划也在窗口里。
+ * 起点取「收盘时间已经过去的最后一个交易日」——
+ *   11-09 22:16（周一收盘后）→ 11-09 15:00
+ *   11-10 08:00（周二开盘前）→ 11-09 15:00
+ *   周二休市、周三 08:00      → 11-09 15:00（周一晚上发的计划不能漏）
  */
-export function planWindowStartUtc(now: Date): Date {
+export function planWindowStartFrom(days: string[], now: Date): Date {
+  const nowMs = now.getTime();
+  let candidate: string | null = null;
+  for (const day of days) {
+    const close = beijingCloseUtcFor(day);
+    if (!close) continue;
+    if (close.getTime() <= nowMs) candidate = day;
+    else break;
+  }
+  if (candidate) {
+    const close = beijingCloseUtcFor(candidate);
+    if (close) return close;
+  }
+
+  // 日历取不到：退回「只跳周末」的近似
   const dayStart = beijingDayStartUtc(now);
   const closeToday = dayStart + CLOSE_HOUR_UTC * 3600_000;
-  let start = now.getTime() < closeToday ? previousWeekday(closeToday) : closeToday;
-  // 周末看页面：起点回到周五收盘
+  let start = nowMs < closeToday ? previousWeekday(closeToday) : closeToday;
   while (isWeekend(start)) start -= DAY_MS;
   return new Date(start);
 }
 
-/** 盘中交易窗口：今天 09:00 → 现在；还没开盘就取上一场。 */
-export function intradayWindow(now: Date): { start: Date; end: Date; isToday: boolean } {
+/**
+ * 盘中交易窗口：当天 09:00 → 现在；还没开盘就取上一场。
+ *
+ * 休市日取最近一个已收盘的交易日 —— 「今天是不是交易日」也问真实日历。
+ */
+export function intradayWindowFrom(
+  days: string[],
+  now: Date,
+): { start: Date; end: Date; isToday: boolean } {
   const dayStart = beijingDayStartUtc(now);
   const openToday = dayStart + OPEN_HOUR_UTC * 3600_000;
   const closeToday = dayStart + CLOSE_HOUR_UTC * 3600_000;
+  const todayLabel = beijingDateLabel(now);
+  const isTradingToday = days.length > 0 ? days.includes(todayLabel) : !isWeekend(dayStart);
 
-  if (now.getTime() >= openToday) {
-    const end = new Date(Math.min(now.getTime(), closeToday));
-    return { start: new Date(openToday), end, isToday: true };
+  if (isTradingToday) {
+    if (now.getTime() >= openToday) {
+      return {
+        start: new Date(openToday),
+        end: new Date(Math.min(now.getTime(), closeToday)),
+        isToday: true,
+      };
+    }
+    // 还没开盘：取上一个交易日
+    const prev = previousTradingDay(days, todayLabel) ?? previousWeekday(dayStart);
+    return {
+      start: new Date(prev + OPEN_HOUR_UTC * 3600_000),
+      end: new Date(prev + CLOSE_HOUR_UTC * 3600_000),
+      isToday: false,
+    };
   }
 
-  const prev = previousWeekday(dayStart);
+  // 今天休市：展示最近一个已收盘的交易日
+  let prev: number | null = null;
+  for (const day of days) {
+    const close = beijingCloseUtcFor(day);
+    if (!close) continue;
+    if (close.getTime() <= now.getTime()) prev = close.getTime();
+    else break;
+  }
+  if (prev === null) prev = previousWeekday(dayStart);
   return {
-    start: new Date(prev + OPEN_HOUR_UTC * 3600_000),
-    end: new Date(prev + CLOSE_HOUR_UTC * 3600_000),
+    start: new Date(prev - (CLOSE_HOUR_UTC - OPEN_HOUR_UTC) * 3600_000),
+    end: new Date(prev),
     isToday: false,
   };
+}
+
+export async function planWindowStartUtc(now: Date): Promise<Date> {
+  return planWindowStartFrom(await fetchRecentTradingDays(), now);
+}
+
+export async function intradayWindow(now: Date): Promise<{
+  start: Date;
+  end: Date;
+  isToday: boolean;
+}> {
+  return intradayWindowFrom(await fetchRecentTradingDays(), now);
 }
 
 /** 北京日期标签（YYYY-MM-DD）。 */

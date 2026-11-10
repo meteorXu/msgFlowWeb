@@ -1,4 +1,5 @@
 import { cachedJson } from "@/lib/cache";
+import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { detectTradingSignals, isPlanAction } from "@/lib/trading-signal";
@@ -55,12 +56,13 @@ export async function getPlanMessages(now = new Date()): Promise<PlanMessageResu
 }
 
 async function loadPlanMessages(now: Date): Promise<PlanMessageResult> {
-  const start = planWindowStartUtc(now);
+  const start = await planWindowStartUtc(now);
 
   const rows = await prisma.message.findMany({
     where: {
       createdAt: { gte: start, lte: now },
-      channel: { isActive: true, isListed: true },
+      // 7×24 快讯是纯新闻推送频道，不参与 KOL 口径的统计
+      channel: { isActive: true, isListed: true, ...excludeNewsRelation },
     },
     orderBy: { createdAt: "desc" },
     take: MAX_CANDIDATES,

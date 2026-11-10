@@ -3,8 +3,8 @@ import test from "node:test";
 import {
   beijingDateLabel,
   beijingTimeLabel,
-  intradayWindow,
-  planWindowStartUtc,
+  intradayWindowFrom,
+  planWindowStartFrom,
 } from "@/lib/session-window";
 
 /** 北京时间 yyyy-mm-dd hh:mm 对应的 UTC 时刻。 */
@@ -12,64 +12,96 @@ function bj(year: number, month: number, day: number, hour: number, minute = 0):
   return new Date(Date.UTC(year, month - 1, day, hour - 8, minute, 0));
 }
 
+/**
+ * 真实交易日历的样本（取自东方财富指数日线）。
+ * 里面刻意留了缺口：11-10 是周二但休市，11-11 才是下一个交易日 ——
+ * 「只跳周末」的算法在这种情况下会算错。
+ */
+const TRADING_DAYS = [
+  "2026-11-02",
+  "2026-11-03",
+  "2026-11-04",
+  "2026-11-05",
+  "2026-11-06",
+  "2026-11-09",
+  "2026-11-11",
+  "2026-11-12",
+];
+
 test("the plan window starts at the last close", () => {
-  // 11-09 22:16 → 上一个收盘点是 11-09 15:00 北京
-  const now = bj(2026, 11, 9, 22, 16);
-  assert.equal(planWindowStartUtc(now).toISOString(), "2026-11-09T07:00:00.000Z");
+  // 11-09 22:16 → 起点是 11-09 15:00
+  assert.equal(
+    planWindowStartFrom(TRADING_DAYS, bj(2026, 11, 9, 22, 16)).toISOString(),
+    "2026-11-09T07:00:00.000Z",
+  );
 });
 
 test("before the close the plan window starts at the previous session's close", () => {
-  // 11-10 08:00 → 起点是 11-09 15:00
-  const now = bj(2026, 11, 10, 8, 0);
-  assert.equal(planWindowStartUtc(now).toISOString(), "2026-11-09T07:00:00.000Z");
+  // 11-10 周二开盘前（11-10 休市）→ 起点仍然是 11-09 15:00
+  assert.equal(
+    planWindowStartFrom(TRADING_DAYS, bj(2026, 11, 10, 8, 0)).toISOString(),
+    "2026-11-09T07:00:00.000Z",
+  );
 });
 
-test("the plan window skips the weekend", () => {
-  // 11-09 是周一。早上 08:00 还没到当天的收盘点，起点是**上一个**交易日的
-  // 收盘 —— 也就是上周五 11-06 15:00，这样周五晚上发出来的周一计划才在窗口里。
+test("a mid-week holiday does not move the window start", () => {
+  // 11-11 周三开盘前 → 11-10 休市，所以起点还是 11-09 15:00。
+  // 只按「跳周末」算的话这里会算成 11-10 15:00，把周一晚上发的计划整段漏掉。
   assert.equal(
-    planWindowStartUtc(bj(2026, 11, 9, 8, 0)).toISOString(),
+    planWindowStartFrom(TRADING_DAYS, bj(2026, 11, 11, 8, 0)).toISOString(),
+    "2026-11-09T07:00:00.000Z",
+  );
+  // 11-12 周四开盘前 → 11-11 开过盘，起点是 11-11 15:00
+  assert.equal(
+    planWindowStartFrom(TRADING_DAYS, bj(2026, 11, 12, 8, 0)).toISOString(),
+    "2026-11-11T07:00:00.000Z",
+  );
+});
+
+test("the weekend is skipped by the real calendar too", () => {
+  // 11-14 周六 → 起点是 11-13 15:00
+  assert.equal(
+    planWindowStartFrom(TRADING_DAYS, bj(2026, 11, 14, 10, 0)).toISOString(),
+    "2026-11-13T07:00:00.000Z",
+  );
+});
+
+test("without a calendar it falls back to skipping weekends", () => {
+  // 11-09 是周一 → 起点是 11-09 15:00
+  assert.equal(
+    planWindowStartFrom([], bj(2026, 11, 9, 8, 0)).toISOString(),
     "2026-11-06T07:00:00.000Z",
   );
-  // 11-10 周二早上 → 起点是 11-09 15:00
   assert.equal(
-    planWindowStartUtc(bj(2026, 11, 10, 8, 0)).toISOString(),
+    planWindowStartFrom([], bj(2026, 11, 9, 22, 16)).toISOString(),
     "2026-11-09T07:00:00.000Z",
-  );
-  // 11-09 周一收盘之后 → 起点就是 11-09 15:00
-  assert.equal(
-    planWindowStartUtc(bj(2026, 11, 9, 22, 16)).toISOString(),
-    "2026-11-09T07:00:00.000Z",
-  );
-  // 11-14 周六 → 起点回到周五 11-13 15:00
-  assert.equal(
-    planWindowStartUtc(bj(2026, 11, 14, 10, 0)).toISOString(),
-    "2026-11-13T07:00:00.000Z",
-  );
-  // 11-16 周一早上 → 起点是上周五 11-13 15:00
-  assert.equal(
-    planWindowStartUtc(bj(2026, 11, 16, 8, 0)).toISOString(),
-    "2026-11-13T07:00:00.000Z",
   );
 });
 
 test("the intraday window is today's session once the market opens", () => {
-  const now = bj(2026, 11, 10, 10, 30);
-  const window = intradayWindow(now);
+  const window = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 9, 10, 30));
   assert.equal(window.isToday, true);
-  assert.equal(window.start.toISOString(), "2026-11-10T01:00:00.000Z");
-  assert.equal(window.end.toISOString(), "2026-11-10T02:30:00.000Z");
+  assert.equal(window.start.toISOString(), "2026-11-09T01:00:00.000Z");
+  assert.equal(window.end.toISOString(), "2026-11-09T02:30:00.000Z");
 });
 
 test("after the close the intraday window stops at 15:00", () => {
-  const now = bj(2026, 11, 10, 18, 0);
-  const window = intradayWindow(now);
-  assert.equal(window.end.toISOString(), "2026-11-10T07:00:00.000Z");
+  assert.equal(
+    intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 9, 18, 0)).end.toISOString(),
+    "2026-11-09T07:00:00.000Z",
+  );
 });
 
 test("before the open the intraday window shows the previous session", () => {
-  const now = bj(2026, 11, 10, 8, 0);
-  const window = intradayWindow(now);
+  const window = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 9, 8, 0));
+  assert.equal(window.isToday, false);
+  assert.equal(window.start.toISOString(), "2026-11-06T01:00:00.000Z");
+  assert.equal(window.end.toISOString(), "2026-11-06T07:00:00.000Z");
+});
+
+test("on a holiday the intraday window shows the last closed session", () => {
+  // 11-10 休市 → 展示 11-09 那一场
+  const window = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 10, 10, 0));
   assert.equal(window.isToday, false);
   assert.equal(window.start.toISOString(), "2026-11-09T01:00:00.000Z");
   assert.equal(window.end.toISOString(), "2026-11-09T07:00:00.000Z");
