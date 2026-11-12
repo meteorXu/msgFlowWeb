@@ -152,8 +152,10 @@ test("cleanPromotionalContent never touches a url", () => {
     cleanPromotionalContent("https://x.com/news?a=1&b=2 保留"),
     "https://x.com/news?a=1&b=2 保留",
   );
+  // 网页侧的推广规则里没有「一手订阅」——那是采集侧的过滤词（content_filter），
+  // 所以这里原样留着才对；关键还是链接没被动过。
   assert.equal(
     cleanPromotionalContent("一手订阅 https://q.com/p 结束"),
-    "https://q.com/p 结束",
+    "一手订阅 https://q.com/p 结束",
   );
 });
