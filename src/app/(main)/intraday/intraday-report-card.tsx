@@ -5,23 +5,28 @@ import { ArrowDownRight, ArrowUpRight, ChevronDown, ChevronRight } from "lucide-
 import { LinkifiedText } from "@/components/linkified-text";
 import {
   DigestBlock,
-  EvidenceTable,
+  EvidenceTimeline,
   GOLD,
+  ConfirmedBadge,
   NoiseBadge,
+  OverrideBadge,
+  OverrideMenu,
   SectionHead,
   TEAL,
   beijingHm,
+  clipText,
   type DigestView,
   type EvidenceRow,
+  type OverrideKind,
 } from "@/components/report-kit";
 import { cn } from "@/lib/utils";
-import type { IntradayChannel, IntradaySignal } from "@/lib/intraday-signals";
+import type { IntradayChannel, IntradaySignal, MovedIntradaySignal } from "@/lib/intraday-signals";
 
 /**
  * 盘中交易卡片。
  *
  * 版式对齐「盘后复盘」：深青主色 + 金色点缀 + 编号章节
- *   01 盘中动作（LLM 汇总）→ 02 频道明细（按频道）→ 03 证据（命中标记）
+ *   01 盘中动作（LLM 汇总）→ 02 交易证据（时间线）→ 03 频道明细（按频道）
  * 买卖沿用 A 股习惯：买入红、卖出绿。
  */
 
@@ -30,7 +35,11 @@ interface IntradayReportCardProps {
   channels: IntradayChannel[];
   digest: DigestView | null;
   noiseIds: Set<string>;
+  confirmedIds: Set<string>;
+  /** 交易证据：按时间线排 */
   evidenceRows: EvidenceRow[];
+  /** 被人工改判移出本页的消息（只有管理员拿得到） */
+  movedMessages: MovedIntradaySignal[];
   windowLabel: string;
   isToday: boolean;
   buyCount: number;
@@ -38,6 +47,14 @@ interface IntradayReportCardProps {
   totalSignals: number;
   collapsed: Set<string>;
   onToggle: (channelId: string) => void;
+  /** 点证据 → 跳到下面频道明细里的那一条 */
+  onSelectEvidence: (row: EvidenceRow) => void;
+  /** 管理员改判 —— 普通用户这一整块都不渲染 */
+  isAdmin: boolean;
+  overrideOptions: { kind: OverrideKind; label: string }[];
+  pendingOverride: string | null;
+  onOverride: (messageId: string, kind: OverrideKind) => void;
+  onRevertOverride: (messageId: string) => void;
 }
 
 export function IntradayReportCard({
@@ -45,7 +62,9 @@ export function IntradayReportCard({
   channels,
   digest,
   noiseIds,
+  confirmedIds,
   evidenceRows,
+  movedMessages,
   windowLabel,
   isToday,
   buyCount,
@@ -53,10 +72,16 @@ export function IntradayReportCard({
   totalSignals,
   collapsed,
   onToggle,
+  onSelectEvidence,
+  isAdmin,
+  overrideOptions,
+  pendingOverride,
+  onOverride,
+  onRevertOverride,
 }: IntradayReportCardProps) {
   // 章节编号跟着实际渲染的段落走 —— 没有汇总就不占 01。
-  const channelNo = digest ? "02" : "01";
-  const evidenceNo = digest ? "03" : "02";
+  const evidenceNo = digest ? "02" : "01";
+  const channelNo = digest ? "03" : "02";
   const shownCount = channels.reduce(
     (n, channel) => n + channel.buys.length + channel.sells.length,
     0,
@@ -65,9 +90,11 @@ export function IntradayReportCard({
   const renderSignal = (signal: IntradaySignal) => {
     const isBuy = signal.action === "buy";
     const isNoise = noiseIds.has(signal.id);
+    const isConfirmed = confirmedIds.has(signal.id);
     return (
       <li
         key={signal.id}
+        data-msg-id={signal.id}
         className={cn(
           "group flex gap-3 border-l-2 border-transparent px-4 py-2.5 transition hover:bg-paper-tint",
           isNoise && "opacity-60",
@@ -108,18 +135,32 @@ export function IntradayReportCard({
               ))}
             </span>
           )}
-          {isNoise ? (
-            <span className="mt-1 block">
-              <NoiseBadge />
+          {isNoise || isConfirmed || signal.override ? (
+            <span className="mt-1 flex flex-wrap items-center gap-1">
+              {isConfirmed ? <ConfirmedBadge /> : null}
+              {isNoise ? <NoiseBadge /> : null}
+              {signal.override ? <OverrideBadge kind={signal.override} /> : null}
             </span>
           ) : null}
         </span>
-        <Link
-          href={`/zhibojian?channelId=${signal.channelId}&messageId=${signal.id}`}
-          className="flex-shrink-0 self-start text-[11px] text-ink-pale opacity-0 transition hover:text-sky-700 focus:opacity-100 group-hover:opacity-100"
-        >
-          原消息
-        </Link>
+        <span className="flex flex-shrink-0 flex-col items-end gap-1.5 self-start">
+          {isAdmin ? (
+            <OverrideMenu
+              messageId={signal.id}
+              current={signal.override ?? null}
+              options={overrideOptions}
+              onSet={onOverride}
+              onClear={onRevertOverride}
+              disabled={pendingOverride === signal.id}
+            />
+          ) : null}
+          <Link
+            href={`/zhibojian?channelId=${signal.channelId}&messageId=${signal.id}`}
+            className="text-[11px] text-ink-pale opacity-0 transition hover:text-sky-700 focus:opacity-100 group-hover:opacity-100"
+          >
+            原消息
+          </Link>
+        </span>
       </li>
     );
   };
@@ -165,7 +206,60 @@ export function IntradayReportCard({
           </section>
         ) : null}
 
-        {/* 02 频道明细 */}
+        {/* 02 交易证据 */}
+        <section>
+          <SectionHead
+            no={evidenceNo}
+            title="交易证据 · 时间线"
+            note={`${evidenceRows.length} 条 · 点一行跳到下面的频道明细`}
+          />
+          <div className="max-h-[320px] overflow-y-auto rounded-lg border border-ink/10 bg-paper">
+            <EvidenceTimeline
+              rows={evidenceRows}
+              onSelect={onSelectEvidence}
+              emptyText="这个时段里没有匹配的交易信号。"
+            />
+          </div>
+
+          {/* 管理员：被改判移出本页的消息 —— 撤销改判就能放回来 */}
+          {isAdmin && movedMessages.length > 0 ? (
+            <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-50/70 p-4">
+              <p className="text-[12px] font-semibold text-amber-900">
+                人工改判移出本页 · {movedMessages.length} 条
+              </p>
+              <p className="mt-1 text-[11px] leading-5 text-amber-800/80">
+                这些消息被改判成噪音/计划之后就不在盘中交易里了 —— 撤销改判就放回来。
+              </p>
+              <ul className="mt-3 space-y-2">
+                {movedMessages.map((message) => (
+                  <li
+                    key={message.id}
+                    className="flex flex-wrap items-center gap-2 rounded-md bg-white/80 px-3 py-2"
+                  >
+                    <span className="font-mono text-[11px] tabular-nums text-ink-pale">
+                      {message.timeLabel}
+                    </span>
+                    <span className="text-[11px] text-ink-mute">{message.channelName}</span>
+                    <span className="min-w-0 flex-1 text-[12px] leading-5 text-ink-soft">
+                      {clipText(message.content, 80)}
+                    </span>
+                    <OverrideBadge kind={message.override} />
+                    <OverrideMenu
+                      messageId={message.id}
+                      current={message.override}
+                      options={overrideOptions}
+                      onSet={onOverride}
+                      onClear={onRevertOverride}
+                      disabled={pendingOverride === message.id}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </section>
+
+        {/* 03 频道明细 */}
         <section>
           <SectionHead
             no={channelNo}
@@ -249,18 +343,6 @@ export function IntradayReportCard({
               })}
             </div>
           )}
-        </section>
-
-        {/* 03 证据 */}
-        <section>
-          <SectionHead
-            no={evidenceNo}
-            title="证据 · 命中标记"
-            note={`共 ${evidenceRows.length} 条 · 原文截断 60 字`}
-          />
-          <div className="rounded-lg border border-ink/10 bg-paper">
-            <EvidenceTable rows={evidenceRows} />
-          </div>
         </section>
       </div>
 

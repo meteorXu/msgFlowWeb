@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { getDailyRecap, readLatestDailyRecap } from "@/lib/daily-recap";
 import { logAiCall } from "@/lib/ai-usage-log";
+import { isAdminUser } from "@/lib/subscription-scope";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -52,6 +54,24 @@ export async function GET(req: NextRequest) {
     }
     report = latest.report;
     isPreviousTradingDay = true;
+  }
+
+  // 群内观点按订阅过滤 —— 频道内容是按订阅售卖的。
+  // 管理员不受限：他们要能对任意频道的复盘内容做判断。
+  if (!isAdminUser(session.user) && report.kolInsights?.length) {
+    const subscriptions = await prisma.subscription.findMany({
+      where: {
+        userId: session.user.id,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        channel: { isActive: true, isListed: true },
+      },
+      select: { channel: { select: { name: true } } },
+    });
+    const names = new Set(subscriptions.map((row) => row.channel.name));
+    report = {
+      ...report,
+      kolInsights: report.kolInsights.filter((item) => names.has(item.channel)),
+    };
   }
 
   try {

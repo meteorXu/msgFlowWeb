@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Filter, RefreshCw, Search } from "lucide-react";
+import { CheckCircle2, Filter, RefreshCw, Search } from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
 import {
   beijingClock,
@@ -9,6 +9,7 @@ import {
   clipText,
   type DigestView,
   type EvidenceRow,
+  type OverrideKind,
 } from "@/components/report-kit";
 import { cn } from "@/lib/utils";
 import type { IntradayChannel, IntradayResult } from "@/lib/intraday-signals";
@@ -21,7 +22,7 @@ import { IntradayReportCard } from "./intraday-report-card";
  * /api/intraday/signals（服务端每次都按「最新一条消息的时间」重新算缓存键，
  * 消息一变缓存就失效）。
  *
- * 状态全部放在这一层（搜索、筛选、折叠、轮询），
+ * 状态全部放在这一层（搜索、筛选、折叠、轮询、改判），
  * 卡片只负责排版 —— ShareableCardView 会把卡片渲染两遍
  * （桌面可见版 + 供截图的竖版），状态在外层才不会各走各的。
  */
@@ -34,21 +35,49 @@ type SideFilter = "all" | "buy" | "sell";
 interface IntradayFeedProps {
   result: IntradayResult;
   digest: DigestView | null;
+  /** 管理员才能改判分类 —— 普通用户连入口都看不到 */
+  isAdmin: boolean;
 }
+
+/** 改判下拉里的类别。盘中这一页以「买入/卖出」为主。 */
+const OVERRIDE_OPTIONS: { kind: OverrideKind; label: string }[] = [
+  { kind: "buy", label: "买入" },
+  { kind: "sell", label: "卖出" },
+  { kind: "noise", label: "噪音" },
+  { kind: "plan", label: "盘前计划" },
+  { kind: "review", label: "复盘" },
+];
 
 /** 只有消息集合变了才算「有变化」—— 免得每 15 秒空刷一次。 */
 function signature(channels: IntradayChannel[]): string {
   return channels
     .map(
       (channel) =>
-        `${channel.channelId}:${channel.buys.map((b) => b.id).join(",")}|${channel.sells
-          .map((s) => s.id)
+        `${channel.channelId}:${channel.buys.map((b) => `${b.id}:${b.action}`).join(",")}|${channel.sells
+          .map((s) => `${s.id}:${s.action}`)
           .join(",")}`,
     )
     .join(";");
 }
 
-export function IntradayFeed({ result, digest }: IntradayFeedProps) {
+/** 在页面里找到那条消息（桌面可见版和屏外竖版各有一份，取看得见的那份）。 */
+function findVisibleMessage(messageId: string): HTMLElement | null {
+  const nodes = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-msg-id]"),
+  ).filter((node) => node.getAttribute("data-msg-id") === messageId);
+  const visible = nodes.find((node) => {
+    const rect = node.getBoundingClientRect();
+    return (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      rect.right > 0 &&
+      rect.left < window.innerWidth
+    );
+  });
+  return visible ?? nodes[0] ?? null;
+}
+
+export function IntradayFeed({ result, digest, isAdmin }: IntradayFeedProps) {
   const [data, setData] = useState(result);
   const [keyword, setKeyword] = useState("");
   const [side, setSide] = useState<SideFilter>("all");
@@ -56,11 +85,19 @@ export function IntradayFeed({ result, digest }: IntradayFeedProps) {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [lastUpdated, setLastUpdated] = useState(() => beijingClock());
   const [pollError, setPollError] = useState<string | null>(null);
+  /** 正在改判的消息 id */
+  const [pendingOverride, setPendingOverride] = useState<string | null>(null);
+  const [overrideError, setOverrideError] = useState<string | null>(null);
+  /** 点证据之后要滚过去的那条消息 */
+  const [pendingJump, setPendingJump] = useState<string | null>(null);
 
   const signatureRef = useRef(signature(result.channels));
   const pollingRef = useRef(false);
 
   const noiseIds = useMemo(() => new Set(digest?.noiseIds ?? []), [digest]);
+  const confirmedIds = useMemo(() => new Set(digest?.confirmedIds ?? []), [digest]);
+  // 「只看已确认」：模型复核过、判定为确实的那批
+  const [onlyConfirmed, setOnlyConfirmed] = useState(false);
 
   const filtered = useMemo(() => {
     const needle = keyword.trim().toLowerCase();
@@ -77,18 +114,24 @@ export function IntradayFeed({ result, digest }: IntradayFeedProps) {
           ...channel,
           buys: channel.buys.filter((signal) => {
             if (side !== "all" && signal.action !== side) return false;
+            if (onlyConfirmed && !confirmedIds.has(signal.id)) return false;
             return keepSignal(signal.content);
           }),
           sells: channel.sells.filter((signal) => {
             if (side !== "all" && signal.action !== side) return false;
+            if (onlyConfirmed && !confirmedIds.has(signal.id)) return false;
             return keepSignal(signal.content);
           }),
         };
       })
       .filter((channel) => channel.buys.length + channel.sells.length > 0);
-  }, [data.channels, keyword, side]);
+  }, [data.channels, keyword, side, onlyConfirmed, confirmedIds]);
 
-  /** 证据区：这一页所有消息的命中标记。 */
+  /**
+   * 交易证据：按时间线排（早的在前）。
+   *
+   * 行的内容：时间 | 频道 | 命中标记 | 原文（截断）。
+   */
   const evidenceRows = useMemo<EvidenceRow[]>(() => {
     const rows: EvidenceRow[] = [];
     for (const channel of filtered) {
@@ -101,11 +144,14 @@ export function IntradayFeed({ result, digest }: IntradayFeedProps) {
           matched: signal.matched,
           content: clipText(signal.content, 60),
           noise: noiseIds.has(signal.id),
+          confirmed: confirmedIds.has(signal.id),
+          override: signal.override ?? null,
         });
       }
     }
+    rows.sort((a, b) => a.time.localeCompare(b.time));
     return rows;
-  }, [filtered, noiseIds]);
+  }, [filtered, noiseIds, confirmedIds]);
 
   const toggle = (channelId: string) => {
     setCollapsed((prev) => {
@@ -115,6 +161,25 @@ export function IntradayFeed({ result, digest }: IntradayFeedProps) {
       return next;
     });
   };
+
+  /** 点证据 → 展开那个频道，再滚到那一条。 */
+  const jumpToSignal = (row: EvidenceRow) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      next.delete(row.channelId);
+      return next;
+    });
+    setPendingJump(row.id);
+  };
+
+  useEffect(() => {
+    if (!pendingJump) return;
+    findVisibleMessage(pendingJump)?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+    setPendingJump(null);
+  }, [pendingJump]);
 
   /** 拉一轮最新的盘中信号。 */
   const poll = useCallback(async () => {
@@ -152,6 +217,44 @@ export function IntradayFeed({ result, digest }: IntradayFeedProps) {
       window.clearInterval(timer);
     };
   }, [autoRefresh, poll]);
+
+  /** 管理员改判一条消息的分类。 */
+  const applyOverride = async (messageId: string, nextKind: OverrideKind) => {
+    setPendingOverride(messageId);
+    setOverrideError(null);
+    try {
+      const res = await fetch("/api/channel/signal-overrides", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId, kind: nextKind }),
+      });
+      if (!res.ok) throw new Error(`改判失败（${res.status}）`);
+      // 分类变了，列表要重新拉 —— 顺便把这一轮的时间戳更新掉
+      await poll();
+    } catch (error) {
+      setOverrideError(error instanceof Error ? error.message : "改判失败");
+    } finally {
+      setPendingOverride(null);
+    }
+  };
+
+  /** 撤销改判，回到规则判定。 */
+  const revertOverride = async (messageId: string) => {
+    setPendingOverride(messageId);
+    setOverrideError(null);
+    try {
+      const res = await fetch(
+        `/api/channel/signal-overrides?messageId=${encodeURIComponent(messageId)}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) throw new Error(`撤销失败（${res.status}）`);
+      await poll();
+    } catch (error) {
+      setOverrideError(error instanceof Error ? error.message : "撤销失败");
+    } finally {
+      setPendingOverride(null);
+    }
+  };
 
   const windowLabel = `${beijingDateTime(data.windowStart)} → ${beijingDateTime(data.windowEnd)}`;
   const shareDate = beijingDateTime(data.windowEnd).slice(0, 5);
@@ -196,6 +299,29 @@ export function IntradayFeed({ result, digest }: IntradayFeedProps) {
               ))}
             </div>
 
+            <button
+              type="button"
+              onClick={() => setOnlyConfirmed((prev) => !prev)}
+              disabled={confirmedIds.size === 0}
+              title={
+                confirmedIds.size === 0
+                  ? "还没有模型复核结果"
+                  : "只显示模型判定为确实的那几条"
+              }
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition disabled:opacity-40",
+                onlyConfirmed
+                  ? "border-teal-900 bg-teal-900 text-paper"
+                  : "border-ink/10 bg-white text-ink-mute hover:border-ink/20 hover:text-ink",
+              )}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              只看已确认
+              {confirmedIds.size > 0 ? (
+                <span className="font-mono text-[10px] opacity-80">{confirmedIds.size}</span>
+              ) : null}
+            </button>
+
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-ink/10 bg-white px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:text-ink">
               <input
                 type="checkbox"
@@ -226,6 +352,7 @@ export function IntradayFeed({ result, digest }: IntradayFeedProps) {
         <p className="mt-2 px-0.5 text-[11px] text-ink-pale">
           每 15 秒拉一次最新信号，消息一落库这里就会更新。
           {pollError ? `（${pollError}）` : ""}
+          {overrideError ? `（${overrideError}）` : ""}
         </p>
       </div>
 
@@ -236,7 +363,9 @@ export function IntradayFeed({ result, digest }: IntradayFeedProps) {
             channels={filtered}
             digest={digest}
             noiseIds={noiseIds}
+            confirmedIds={confirmedIds}
             evidenceRows={evidenceRows}
+            movedMessages={data.movedMessages ?? []}
             windowLabel={windowLabel}
             isToday={data.isToday}
             buyCount={data.buyCount}
@@ -244,6 +373,12 @@ export function IntradayFeed({ result, digest }: IntradayFeedProps) {
             totalSignals={data.totalSignals}
             collapsed={collapsed}
             onToggle={toggle}
+            onSelectEvidence={jumpToSignal}
+            isAdmin={isAdmin}
+            overrideOptions={OVERRIDE_OPTIONS}
+            pendingOverride={pendingOverride}
+            onOverride={applyOverride}
+            onRevertOverride={revertOverride}
           />
         )}
         shareFilename={`${shareDate}-盘中交易.png`}

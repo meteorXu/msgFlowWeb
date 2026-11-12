@@ -17,13 +17,15 @@ export async function GET(req: NextRequest) {
   if (!session?.user?.id) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
+  const userId = session.user.id;
+  const isVip = session.user.isVip === true;
   // 带 date 就是查历史归档（每个交易日 09:00 落的那份快照）
   const date = req.nextUrl.searchParams.get("date");
   try {
     const result =
       date && /^\d{4}-\d{2}-\d{2}$/.test(date)
-        ? ((await readArchivedIntraday(date)) ?? (await getIntradaySignals()))
-        : await getIntradaySignals();
+        ? ((await readArchivedIntraday(date)) ?? (await getIntradaySignals(userId, isVip)))
+        : await getIntradaySignals(userId, isVip);
     return NextResponse.json(result);
   } catch (error) {
     console.error("[intraday/signals] failed", error);

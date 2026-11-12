@@ -1,0 +1,88 @@
+import { prisma } from "@/lib/db";
+
+/**
+ * 管理员对信号分类的人工改判。
+ *
+ * 规则判定难免有错：
+ *   - 一条被标成「盘前计划」的，其实只是闲聊
+ *   - 一条明显是交易的消息，规则没抓到
+ *
+ * 改判结果**优先于规则** —— 页面读到的就是改判后的类别。
+ * 改判只影响分类，不改原文。
+ */
+
+export type OverrideKind = "plan" | "review" | "buy" | "sell" | "noise";
+
+export const OVERRIDE_KINDS: OverrideKind[] = ["plan", "review", "buy", "sell", "noise"];
+
+export const OVERRIDE_KIND_LABELS: Record<OverrideKind, string> = {
+  plan: "盘前计划",
+  review: "复盘",
+  buy: "买入",
+  sell: "卖出",
+  noise: "噪音",
+};
+
+export function isOverrideKind(value: unknown): value is OverrideKind {
+  return typeof value === "string" && (OVERRIDE_KINDS as string[]).includes(value);
+}
+
+/** 一批消息的人工改判：messageId → 类别。 */
+export type OverrideMap = Map<string, OverrideKind>;
+
+export async function readOverrides(messageIds?: string[]): Promise<OverrideMap> {
+  // 人工改判的条数很少（只有管理员动过的），全量读比几千个 id 的 IN 快得多。
+  const rows = await prisma.signalOverride.findMany({
+    select: { messageId: true, kind: true },
+  });
+  const map: OverrideMap = new Map();
+  for (const row of rows) {
+    if (isOverrideKind(row.kind)) map.set(row.messageId, row.kind);
+  }
+  return map;
+}
+
+/**
+ * 改判表的版本戳 —— 用来挂进缓存键。
+ *
+ * 盘前计划 / 盘中交易的查询结果被缓存了几分钟，
+ * 管理员改判之后如果键不变，页面刷新拿到的还是旧分类（看着像改判没生效）。
+ * 键里带上这个戳，改判一落库键就变了，缓存自然失效。
+ *
+ * 改判表很小（只有管理员手工点出来的那些），全表扫一遍算指纹就行。
+ */
+export async function overrideVersionStamp(): Promise<string> {
+  const rows = await prisma.signalOverride.findMany({
+    select: { messageId: true, kind: true },
+    orderBy: { messageId: "asc" },
+  });
+  if (rows.length === 0) return "v0";
+  // FNV-1a
+  let hash = 2166136261;
+  for (const row of rows) {
+    const text = `${row.messageId}:${row.kind}`;
+    for (let i = 0; i < text.length; i += 1) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+  }
+  return `v${rows.length}-${(hash >>> 0).toString(36)}`;
+}
+
+/** 设置一条消息的改判。管理员专用。 */
+export async function setOverride(
+  messageId: string,
+  kind: OverrideKind,
+  adminUserId: string,
+): Promise<void> {
+  await prisma.signalOverride.upsert({
+    where: { messageId },
+    update: { kind, createdBy: adminUserId },
+    create: { messageId, kind, createdBy: adminUserId },
+  });
+}
+
+/** 撤销一条消息的改判，回到规则判定。 */
+export async function clearOverride(messageId: string): Promise<void> {
+  await prisma.signalOverride.deleteMany({ where: { messageId } });
+}

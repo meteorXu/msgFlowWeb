@@ -1,13 +1,21 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Copy, Filter, RefreshCw, Search } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Filter,
+  RefreshCw,
+  Search,
+} from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
 import {
   beijingDateTime,
-  clipText,
   type DigestView,
   type EvidenceRow,
+  type OverrideKind,
 } from "@/components/report-kit";
 import { cn } from "@/lib/utils";
 import type { PlanMessage, PlanMessageResult } from "@/lib/plan-messages";
@@ -16,7 +24,7 @@ import { PlanReportCard } from "./plan-report-card";
 /**
  * 盘前计划页。
  *
- * 状态全部放在这一层（搜索、筛选、折叠、复制），
+ * 状态全部放在这一层（搜索、筛选、折叠、复制、改判），
  * 卡片只负责排版 —— ShareableCardView 会把卡片渲染两遍
  * （桌面可见版 + 供截图的竖版），状态在外层才不会各走各的。
  */
@@ -26,17 +34,34 @@ type KindFilter = "all" | "plan" | "review";
 interface PlanFeedProps {
   result: PlanMessageResult;
   digest: DigestView | null;
+  /** 管理员才能改判分类 —— 普通用户连入口都看不到 */
+  isAdmin: boolean;
 }
 
-export function PlanFeed({ result, digest }: PlanFeedProps) {
+/** 改判下拉里的类别。盘前计划这一页以「计划/复盘」为主。 */
+const OVERRIDE_OPTIONS: { kind: OverrideKind; label: string }[] = [
+  { kind: "plan", label: "盘前计划" },
+  { kind: "review", label: "复盘" },
+  { kind: "noise", label: "噪音" },
+  { kind: "buy", label: "买入" },
+  { kind: "sell", label: "卖出" },
+];
+
+export function PlanFeed({ result, digest, isAdmin }: PlanFeedProps) {
+  const router = useRouter();
   const [keyword, setKeyword] = useState("");
   const [kind, setKind] = useState<KindFilter>("all");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedAll, setCopiedAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  /** 正在改判的消息 id */
+  const [pendingOverride, setPendingOverride] = useState<string | null>(null);
+  const [overrideError, setOverrideError] = useState<string | null>(null);
 
   const noiseIds = useMemo(() => new Set(digest?.noiseIds ?? []), [digest]);
+  const confirmedIds = useMemo(() => new Set(digest?.confirmedIds ?? []), [digest]);
+  const [onlyConfirmed, setOnlyConfirmed] = useState(false);
 
   const filtered = useMemo(() => {
     const needle = keyword.trim().toLowerCase();
@@ -45,6 +70,7 @@ export function PlanFeed({ result, digest }: PlanFeedProps) {
         ...group,
         messages: group.messages.filter((message) => {
           if (kind !== "all" && message.kind !== kind) return false;
+          if (onlyConfirmed && !confirmedIds.has(message.id)) return false;
           if (!needle) return true;
           return (
             group.name.toLowerCase().includes(needle) ||
@@ -54,26 +80,19 @@ export function PlanFeed({ result, digest }: PlanFeedProps) {
         }),
       }))
       .filter((group) => group.messages.length > 0);
-  }, [result.groups, keyword, kind]);
+  }, [result.groups, keyword, kind, onlyConfirmed, confirmedIds]);
 
-  /** 证据区：这一页所有消息的命中标记。 */
-  const evidenceRows = useMemo<EvidenceRow[]>(() => {
-    const rows: EvidenceRow[] = [];
-    for (const group of filtered) {
-      for (const message of group.messages) {
-        rows.push({
-          id: message.id,
-          time: beijingDateTime(message.createdAt),
-          channel: group.name,
-          channelId: group.channelId,
-          matched: message.matched,
-          content: clipText(message.content, 60),
-          noise: noiseIds.has(message.id),
-        });
-      }
+  /** 原文全文 —— 复制单条时按 id 找原文（证据表里显示的是截断版）。 */
+  const contentById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const group of result.groups) {
+      for (const message of group.messages) map.set(message.id, message.content);
     }
-    return rows;
-  }, [filtered, noiseIds]);
+    for (const message of result.movedMessages ?? []) {
+      map.set(message.id, message.content);
+    }
+    return map;
+  }, [result.groups, result.movedMessages]);
 
   const toggle = (channelId: string) => {
     setCollapsed((prev) => {
@@ -84,11 +103,13 @@ export function PlanFeed({ result, digest }: PlanFeedProps) {
     });
   };
 
-  const copy = async (message: PlanMessage) => {
+  /** 证据表里点「复制」—— 复制的是原文全文，不是表格里截断的那一截。 */
+  const copyRow = async (row: EvidenceRow) => {
+    const text = contentById.get(row.id) ?? row.content;
     try {
-      await navigator.clipboard.writeText(message.content);
-      setCopiedId(message.id);
-      setTimeout(() => setCopiedId((prev) => (prev === message.id ? null : prev)), 1600);
+      await navigator.clipboard.writeText(text);
+      setCopiedId(row.id);
+      setTimeout(() => setCopiedId((prev) => (prev === row.id ? null : prev)), 1600);
     } catch {
       setCopiedId(null);
     }
@@ -116,6 +137,44 @@ export function PlanFeed({ result, digest }: PlanFeedProps) {
       window.location.reload();
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  /** 管理员改判一条消息的分类。 */
+  const applyOverride = async (messageId: string, nextKind: OverrideKind) => {
+    setPendingOverride(messageId);
+    setOverrideError(null);
+    try {
+      const res = await fetch("/api/channel/signal-overrides", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId, kind: nextKind }),
+      });
+      if (!res.ok) throw new Error(`改判失败（${res.status}）`);
+      // 分类变了，列表要重新算 —— 让服务端重跑一次
+      router.refresh();
+    } catch (error) {
+      setOverrideError(error instanceof Error ? error.message : "改判失败");
+    } finally {
+      setPendingOverride(null);
+    }
+  };
+
+  /** 撤销改判，回到规则判定。 */
+  const revertOverride = async (messageId: string) => {
+    setPendingOverride(messageId);
+    setOverrideError(null);
+    try {
+      const res = await fetch(
+        `/api/channel/signal-overrides?messageId=${encodeURIComponent(messageId)}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) throw new Error(`撤销失败（${res.status}）`);
+      router.refresh();
+    } catch (error) {
+      setOverrideError(error instanceof Error ? error.message : "撤销失败");
+    } finally {
+      setPendingOverride(null);
     }
   };
 
@@ -163,6 +222,28 @@ export function PlanFeed({ result, digest }: PlanFeedProps) {
             </div>
             <button
               type="button"
+              onClick={() => setOnlyConfirmed((prev) => !prev)}
+              disabled={confirmedIds.size === 0}
+              title={
+                confirmedIds.size === 0
+                  ? "还没有模型复核结果"
+                  : "只显示模型判定为确实的那几条"
+              }
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition disabled:opacity-40",
+                onlyConfirmed
+                  ? "border-teal-900 bg-teal-900 text-paper"
+                  : "border-ink/10 bg-white text-ink-mute hover:border-ink/20 hover:text-ink",
+              )}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              只看已确认
+              {confirmedIds.size > 0 ? (
+                <span className="font-mono text-[10px] opacity-80">{confirmedIds.size}</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
               onClick={copyAll}
               disabled={filtered.length === 0}
               className="inline-flex items-center gap-1.5 rounded-lg border border-ink/10 bg-white px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:text-ink disabled:opacity-50"
@@ -192,6 +273,7 @@ export function PlanFeed({ result, digest }: PlanFeedProps) {
         </div>
         <p className="mt-2 px-0.5 text-[11px] text-ink-pale">
           这一页每天只变几次，汇总每小时更新一次 —— 没有自动刷新，需要时点「刷新」。
+          {overrideError ? `（${overrideError}）` : ""}
         </p>
       </div>
 
@@ -202,14 +284,20 @@ export function PlanFeed({ result, digest }: PlanFeedProps) {
             groups={filtered}
             digest={digest}
             noiseIds={noiseIds}
-            evidenceRows={evidenceRows}
+            confirmedIds={confirmedIds}
+            movedMessages={result.movedMessages ?? []}
             windowLabel={windowLabel}
             planCount={result.planCount}
             reviewCount={result.reviewCount}
             collapsed={collapsed}
             onToggle={toggle}
             copiedId={copiedId}
-            onCopy={copy}
+            onCopyRow={copyRow}
+            isAdmin={isAdmin}
+            overrideOptions={OVERRIDE_OPTIONS}
+            pendingOverride={pendingOverride}
+            onOverride={applyOverride}
+            onRevertOverride={revertOverride}
           />
         )}
         shareFilename={`${shareDate}-盘前计划.png`}

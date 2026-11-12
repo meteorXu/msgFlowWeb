@@ -140,3 +140,20 @@ test("shouldApplyImageStatusUpdate keeps success overwrites when text is still e
   assert.equal(shouldApplyImageStatusUpdate("pending", "success", ""), true);
   assert.equal(shouldApplyImageStatusUpdate("success", "success", "宸叉湁鏂囨湰"), false);
 });
+
+test("cleanPromotionalContent never touches a url", () => {
+  // 推广文案的清洗规则里有一条匹配 "prp" 加数字 —— 它会命中 URL 内部，
+  // 把链接改掉样。链接必须原样保留。
+  assert.equal(
+    cleanPromotionalContent("看 https://x.com/prp123 这个"),
+    "看 https://x.com/prp123 这个",
+  );
+  assert.equal(
+    cleanPromotionalContent("https://x.com/news?a=1&b=2 保留"),
+    "https://x.com/news?a=1&b=2 保留",
+  );
+  assert.equal(
+    cleanPromotionalContent("一手订阅 https://q.com/p 结束"),
+    "https://q.com/p 结束",
+  );
+});

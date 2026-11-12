@@ -7,6 +7,8 @@ declare module "next-auth" {
       isActive?: boolean;
       isVip?: boolean;
       vipExpiresAt?: string | null;
+      /** 应用内管理员 —— 可以改判信号分类 */
+      role?: string;
     } & DefaultSession["user"];
   }
 }

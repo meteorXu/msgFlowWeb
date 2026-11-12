@@ -114,6 +114,7 @@ model Message {
   links             MessageLink[]
   artifacts         MessageArtifact[]
   stockFactEvidence StockFactEvidence[]
+  signalOverrides  SignalOverride[]
 
   @@index([channelId, createdAt(sort: Desc)])
   @@index([createdAt(sort: Desc)])
@@ -234,6 +235,24 @@ model ChannelSessionArchive {
 
   @@unique([tradingDate, kind])
   @@index([tradingDate])
+}
+
+// 管理员对信号分类的人工改判。
+//
+// 规则判定难免有错：一条消息被标成「盘前计划」其实只是闲聊，
+// 或者一条明显是交易的消息没被规则抓到。管理员可以手工改判，
+// 改判结果优先于规则 —— 页面读到的就是改判后的类别。
+model SignalOverride {
+  id        String   @id @default(cuid())
+  messageId String
+  // "plan" | "review" | "buy" | "sell" | "noise"
+  kind      String
+  createdBy String // 管理员的用户 id
+  createdAt DateTime @default(now())
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId])
+  @@index([kind])
 }
 
 model MessageArtifact {

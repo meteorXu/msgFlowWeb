@@ -1,4 +1,6 @@
 import { cachedJson } from "@/lib/cache";
+import { overrideVersionStamp, readOverrides } from "@/lib/signal-overrides";
+import { channelScopeWhere, getVisibleChannelIds } from "@/lib/subscription-scope";
 import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
@@ -24,6 +26,8 @@ export interface IntradaySignal {
   timeLabel: string;
   action: "buy" | "sell";
   matched: string[];
+  /** 管理员的人工改判（没有就是规则判的） */
+  override?: "plan" | "review" | "buy" | "sell" | "noise";
 }
 
 export interface IntradayChannel {
@@ -33,6 +37,25 @@ export interface IntradayChannel {
   buys: IntradaySignal[];
   sells: IntradaySignal[];
   total: number;
+}
+
+/**
+ * 被人工改判移出盘中交易页的消息（只对管理员返回）。
+ *
+ * 管理员把一条判成噪音/计划之后，它就不在盘中交易这一页了 ——
+ * 但他还得能把它改回去，所以这份名单单独给他看。
+ */
+export interface MovedIntradaySignal {
+  id: string;
+  channelId: string;
+  channelName: string;
+  content: string;
+  createdAt: string;
+  timeLabel: string;
+  /** 命中的标记词 */
+  matched: string[];
+  /** 人工改判成了什么 */
+  override: "plan" | "review" | "buy" | "sell" | "noise";
 }
 
 export interface IntradayResult {
@@ -45,6 +68,8 @@ export interface IntradayResult {
   totalSignals: number;
   buyCount: number;
   sellCount: number;
+  /** 被人工改判移出本页的消息（只有管理员拿得到） */
+  movedMessages?: MovedIntradaySignal[];
 }
 
 const MAX_CANDIDATES = 2000;
@@ -57,7 +82,17 @@ function signalTimeLabel(createdAt: Date, now: Date): string {
   return `${bj.slice(5, 10).replace("-", "/")} ${bj.slice(11, 16)}`;
 }
 
-export async function getIntradaySignals(now = new Date()): Promise<IntradayResult> {
+/**
+ * 取盘中交易信号。
+ *
+ * @param userId 传 null 表示不限范围 —— 后台的 LLM 汇总用这个；
+ *                用户页面传自己的 id，只看得到自己订阅的频道。
+ */
+export async function getIntradaySignals(
+  userId: string | null,
+  isVip = false,
+  now = new Date(),
+): Promise<IntradayResult> {
   // 盘中信号要快，所以缓存不能按固定时长算 ——
   // 缓存键带上「最新一条消息的时间」，ingest 一落库键就变了，缓存立刻失效，
   // 页面下一个轮询周期就能看到。行情安静时键不变，缓存继续复用。
@@ -67,7 +102,13 @@ export async function getIntradaySignals(now = new Date()): Promise<IntradayResu
   });
   const stamp = latest?.createdAt.getTime() ?? 0;
   const bucket = Math.floor(stamp / 15_000);
-  return cachedJson(`intraday:signals:${bucket}`, 300, () => loadIntradaySignals(now));
+  // 改判一落库，缓存键也得变 —— 否则管理员改完看到的还是旧分类
+  const version = await overrideVersionStamp();
+  const scope = userId ? { userId, isVip } : null;
+  const cacheKey = scope
+    ? `intraday:signals:${scope.userId}:${bucket}:${version}`
+    : `intraday:signals:all:${bucket}:${version}`;
+  return cachedJson(cacheKey, 300, () => loadIntradaySignals(now, scope));
 }
 
 /** 某个交易日的盘中信号（归档和历史回溯用）。 */
@@ -75,25 +116,37 @@ export async function getIntradaySignalsForTradingDate(
   tradingDate: string,
 ): Promise<IntradayResult> {
   const window = intradayWindowForTradingDate(tradingDate);
-  return loadIntradaySignalsInWindow(window.start, window.end, tradingDate);
+  return loadIntradaySignalsInWindow(window.start, window.end, tradingDate, null);
 }
 
-async function loadIntradaySignals(now: Date): Promise<IntradayResult> {
+async function loadIntradaySignals(
+  now: Date,
+  scope: { userId: string; isVip: boolean } | null,
+): Promise<IntradayResult> {
   const window = await intradayWindow(now);
-  return loadIntradaySignalsInWindow(window.start, window.end, beijingDateLabel(window.end));
+  return loadIntradaySignalsInWindow(
+    window.start,
+    window.end,
+    beijingDateLabel(window.end),
+    scope,
+  );
 }
 
 async function loadIntradaySignalsInWindow(
   start: Date,
   end: Date,
   dateLabel: string,
+  scope: { userId: string; isVip: boolean } | null,
 ): Promise<IntradayResult> {
+  const channelIds = scope ? await getVisibleChannelIds(scope.userId, scope.isVip) : null;
 
   const rows = await prisma.message.findMany({
     where: {
       createdAt: { gte: start, lte: end },
       // 7×24 快讯是纯新闻推送频道，不参与 KOL 口径的统计
       channel: { isActive: true, isListed: true, ...excludeNewsRelation },
+      // 用户页面只看自己订阅的频道（管理员不限范围）
+      ...channelScopeWhere(channelIds),
     },
     orderBy: { createdAt: "desc" },
     take: MAX_CANDIDATES,
@@ -109,7 +162,10 @@ async function loadIntradaySignalsInWindow(
     },
   });
 
+  const overrides = await readOverrides(rows.map((row) => row.id));
+
   const channels = new Map<string, IntradayChannel>();
+  const moved: MovedIntradaySignal[] = [];
   let buyCount = 0;
   let sellCount = 0;
 
@@ -121,10 +177,28 @@ async function loadIntradaySignalsInWindow(
     if (!content.trim()) continue;
 
     const signal = detectTradingSignals(content, { reference: row.createdAt });
-    if (!signal || !isTradeAction(signal.action)) continue;
-    if (signal.action !== "buy" && signal.action !== "sell") continue;
 
-    if (signal.action === "buy") buyCount += 1;
+    // 管理员的人工改判优先于规则
+    const override = overrides.get(row.id);
+    if (override === "noise" || override === "plan" || override === "review") {
+      // 被改判移出这一页了 —— 管理员要能改回去，单独给他一份名单
+      // （页面只对管理员显示这份名单）
+      moved.push({
+        id: row.id,
+        channelId: row.channel.id,
+        channelName: row.channel.name,
+        content,
+        createdAt: row.createdAt.toISOString(),
+        timeLabel: signalTimeLabel(row.createdAt, end),
+        matched: signal?.matched ?? [],
+        override,
+      });
+      continue;
+    }
+    const action = override ?? signal?.action ?? null;
+    if (action !== "buy" && action !== "sell") continue;
+
+    if (action === "buy") buyCount += 1;
     else sellCount += 1;
 
     const channel = channels.get(row.channel.id) ?? {
@@ -143,11 +217,12 @@ async function loadIntradaySignalsInWindow(
       content,
       createdAt: row.createdAt.toISOString(),
       timeLabel: signalTimeLabel(row.createdAt, end),
-      action: signal.action,
-      matched: signal.matched,
+      action,
+      matched: signal?.matched ?? [],
+      override,
     };
     channel.total += 1;
-    if (signal.action === "buy") channel.buys.push(item);
+    if (action === "buy") channel.buys.push(item);
     else channel.sells.push(item);
     channels.set(row.channel.id, channel);
   }
@@ -163,5 +238,6 @@ async function loadIntradaySignalsInWindow(
     totalSignals: buyCount + sellCount,
     buyCount,
     sellCount,
+    movedMessages: moved.length > 0 ? moved : undefined,
   };
 }

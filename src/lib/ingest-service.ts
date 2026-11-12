@@ -107,14 +107,36 @@ export function isPromotionalContent(content: string): boolean {
   });
 }
 
+/**
+ * 链接先挪出去，清洗完再换回来。
+ *
+ * 推广文案的清洗规则里有一条匹配 "prp" 加数字的模式，它会命中 URL 内部 ——
+ * "https://x.com/prp123" 里的 "prp123" 被吃掉，链接就变形了。
+ * 链接必须原样保留，所以清洗之前先挪成占位符。
+ */
+const URL_RE = /https?:\/\/[^\s<>"'，。！？；、）】]+/gi;
+const URL_PLACEHOLDER = "§url{}§";
+
 export function cleanPromotionalContent(content: string): string {
+  const urls: string[] = [];
+  const marked = content.replace(URL_RE, (match) => {
+    urls.push(match);
+    return URL_PLACEHOLDER.replace("{}", String(urls.length - 1));
+  });
+
   const normalized = stripFeishuPlaceholder(stripHtmlMarkup(
-    normalizeHtmlWhitespace(stripImagePlaceholderHtml(content)),
+    normalizeHtmlWhitespace(stripImagePlaceholderHtml(marked)),
   ));
-  return PROMO_PATTERNS.reduce((text, pattern) => {
+  const cleaned = PROMO_PATTERNS.reduce((text, pattern) => {
     pattern.lastIndex = 0;
     return text.replace(pattern, "");
-  }, normalized).trim();
+  }, normalized);
+
+  // 链接原样放回去；万一有占位符漏了，宁可少一个字也别把占位符存进库
+  return cleaned
+    .replace(/§url(\d+)§/g, (_, index) => urls[Number(index)] ?? "")
+    .replace(/§url\d+§/g, "")
+    .trim();
 }
 
 export function terminalFailureContentUpdate(

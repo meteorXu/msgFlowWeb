@@ -27,6 +27,8 @@ export interface ChannelDigest {
   points: string[];
   /** 判定为「其实不算」的消息 id —— 页面把它们标成噪音 */
   noiseIds: string[];
+  /** 判定为「确实是」的消息 id —— 模型只审了其中一部分，其余两个集合之外的算「未复核」 */
+  confirmedIds: string[];
   /** 参与汇总的原始条数 */
   sourceCount: number;
   model: string | null;
@@ -58,10 +60,12 @@ const PLAN_SYSTEM_PROMPT = [
   "1. 挑出**真正的次日计划**（说了打算买什么、卖什么、关注什么方向、什么价位、什么节奏）。",
   "2. 讨论、寒暄、复述行情、纯情绪表达 —— 这些不算计划，放进 noiseIds。",
   "3. 把有效计划拢成几句要点：同方向的合并，保留具体的票、方向、价位和操作。",
+  "4. **要点按频道分组输出**：每条要点以「频道名｜要点」开头，频道名用输入里给出的频道名（不要自创、不要缩写）。",
+  "   同一个频道有多条要点就写多行，频道名照抄；整体性的结论（不专属于某一个频道）才写不带「｜」的要点。",
   "严禁编造材料里没有的股票、价位或结论。",
   "只输出一个 JSON 对象：",
-  '{"headline":"一句话概括今天的计划基调","points":["要点1","要点2"],"noiseIds":["不算计划的消息id"]}',
-  "points 最多 8 条，每条不超过 40 字。noiseIds 只能来自输入里给出的 id。",
+  '{"headline":"一句话概括今天的计划基调","points":["频道名｜要点1","频道名｜要点2"],"confirmedIds":["确实是计划的消息id"],"noiseIds":["不算计划的消息id"]}',
+  "points 最多 8 条，每条不超过 40 字（频道名前缀另算，最多 12 字）。confirmedIds 和 noiseIds 只能来自输入里给出的 id，两者不要重叠。",
 ].join("\n");
 
 const INTRADAY_SYSTEM_PROMPT = [
@@ -73,8 +77,8 @@ const INTRADAY_SYSTEM_PROMPT = [
   "3. 把有效动作拢成几句要点：合并同一标的的重复动作，写清楚买还是卖、什么票。",
   "严禁编造材料里没有的股票或方向。",
   "只输出一个 JSON 对象：",
-  '{"headline":"一句话概括盘中的动作","points":["要点1","要点2"],"noiseIds":["不算交易动作的消息id"]}',
-  "points 最多 10 条，每条不超过 40 字。noiseIds 只能来自输入里给出的 id。",
+  '{"headline":"一句话概括盘中的动作","points":["要点1","要点2"],"confirmedIds":["确实是交易动作的消息id"],"noiseIds":["不算交易动作的消息id"]}',
+  "points 最多 10 条，每条不超过 40 字。confirmedIds 和 noiseIds 只能来自输入里给出的 id，两者不要重叠。",
 ].join("\n");
 
 function buildItems(items: DigestCandidate[]): string {
@@ -111,6 +115,12 @@ function parseDigest(
         .map((id) => id.trim())
         .filter((id) => realIds.has(id))
     : [];
+  const confirmedIds = Array.isArray(obj.confirmedIds)
+    ? obj.confirmedIds
+        .filter((id): id is string => typeof id === "string")
+        .map((id) => id.trim())
+        .filter((id) => realIds.has(id) && !noiseIds.includes(id))
+    : [];
 
   if (!headline && points.length === 0) return null;
 
@@ -120,6 +130,7 @@ function parseDigest(
     headline,
     points,
     noiseIds,
+    confirmedIds,
     sourceCount: candidates.length,
     model: null,
   };
@@ -165,7 +176,7 @@ async function refreshDigest(
 
 /** 盘前计划汇总：每小时一次。 */
 export async function refreshPlanDigest(now = new Date()): Promise<ChannelDigest | null> {
-  const result = await getPlanMessages(now);
+  const result = await getPlanMessages(null);
   const candidates: DigestCandidate[] = result.groups.flatMap((group) =>
     group.messages.map((message) => ({
       id: message.id,
@@ -179,7 +190,7 @@ export async function refreshPlanDigest(now = new Date()): Promise<ChannelDigest
 
 /** 盘中交易汇总：每 5 分钟一次，只在有信号时才跑。 */
 export async function refreshIntradayDigest(now = new Date()): Promise<ChannelDigest | null> {
-  const result = await getIntradaySignals(now);
+  const result = await getIntradaySignals(null);
   if (result.totalSignals === 0) return null;
 
   const candidates: DigestCandidate[] = result.channels.flatMap((channel) =>

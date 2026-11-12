@@ -1,7 +1,9 @@
 import { cachedJson } from "@/lib/cache";
+import { channelScopeWhere, getVisibleChannelIds } from "@/lib/subscription-scope";
 import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
+import { overrideVersionStamp, readOverrides } from "@/lib/signal-overrides";
 import { detectTradingSignals, isPlanAction } from "@/lib/trading-signal";
 import { planWindow, planWindowForTradingDate } from "@/lib/session-window";
 
@@ -24,6 +26,8 @@ export interface PlanMessage {
   kind: "plan" | "review";
   /** 命中的标记词，用来告诉读者「为什么算计划」 */
   matched: string[];
+  /** 管理员的人工改判（没有就是规则判的） */
+  override?: "plan" | "review" | "noise" | "buy" | "sell";
   hasImage: boolean;
 }
 
@@ -34,6 +38,24 @@ export interface PlanChannelGroup {
   messages: PlanMessage[];
 }
 
+/**
+ * 被人工改判移出盘前计划页的消息（只对管理员返回）。
+ *
+ * 管理员把一条判成噪音/买卖之后，它就不在盘前计划这一页了 ——
+ * 但他还得能把它改回去，所以这份名单单独给他看。
+ */
+export interface MovedPlanMessage {
+  id: string;
+  channelId: string;
+  channelName: string;
+  content: string;
+  createdAt: string;
+  /** 命中的标记词 */
+  matched: string[];
+  /** 人工改判成了什么 */
+  override: "plan" | "review" | "noise" | "buy" | "sell";
+}
+
 export interface PlanMessageResult {
   windowStart: string;
   windowEnd: string;
@@ -41,6 +63,8 @@ export interface PlanMessageResult {
   total: number;
   planCount: number;
   reviewCount: number;
+  /** 被人工改判移出本页的消息（只有管理员拿得到） */
+  movedMessages?: MovedPlanMessage[];
 }
 
 /** 单次最多取多少条候选消息（按时间倒序）。 */
@@ -48,7 +72,18 @@ const MAX_CANDIDATES = 2000;
 /** 每个频道最多保留多少条，避免一个话痨频道刷屏。 */
 const MAX_PER_CHANNEL = 12;
 
-export async function getPlanMessages(now = new Date()): Promise<PlanMessageResult> {
+/**
+ * 取盘前计划消息。
+ *
+ * @param userId 传 null 表示不限范围 —— 后台的 LLM 汇总用这个
+ *                （汇总是市场层面的，不按订阅切）；用户页面传自己的 id，
+ *                只看得到自己订阅的频道。
+ */
+export async function getPlanMessages(
+  userId: string | null,
+  isVip = false,
+  now = new Date(),
+): Promise<PlanMessageResult> {
   // 这个页面每次打开都要扫上千条消息 —— 缓存键带上「最新一条消息的时间」，
   // ingest 一落库键就变了，缓存立刻失效。安静时键不变，缓存继续复用。
   const latest = await prisma.message.findFirst({
@@ -57,7 +92,13 @@ export async function getPlanMessages(now = new Date()): Promise<PlanMessageResu
   });
   const stamp = latest?.createdAt.getTime() ?? 0;
   const bucket = Math.floor(stamp / 60_000);
-  return cachedJson(`plans:by-channel:${bucket}`, 300, () => loadPlanMessages(now));
+  // 改判一落库，缓存键也得变 —— 否则管理员改完看到的还是旧分类
+  const version = await overrideVersionStamp();
+  const scope = userId ? { userId, isVip } : null;
+  const cacheKey = scope
+    ? `plans:by-channel:${scope.userId}:${bucket}:${version}`
+    : `plans:by-channel:all:${bucket}:${version}`;
+  return cachedJson(cacheKey, 300, () => loadPlanMessages(now, scope));
 }
 
 /** 某个交易日的盘前计划（归档和历史回溯用）。 */
@@ -65,24 +106,31 @@ export async function getPlanMessagesForTradingDate(
   tradingDate: string,
 ): Promise<PlanMessageResult> {
   const { start, end } = await planWindowForTradingDate(tradingDate);
-  return loadPlanMessagesInWindow(start, end);
+  return loadPlanMessagesInWindow(start, end, null);
 }
 
-async function loadPlanMessages(now: Date): Promise<PlanMessageResult> {
+async function loadPlanMessages(
+  now: Date,
+  scope: { userId: string; isVip: boolean } | null,
+): Promise<PlanMessageResult> {
   const { start, end } = await planWindow(now);
-  return loadPlanMessagesInWindow(start, end);
+  return loadPlanMessagesInWindow(start, end, scope);
 }
 
 async function loadPlanMessagesInWindow(
   start: Date,
   end: Date,
+  scope: { userId: string; isVip: boolean } | null,
 ): Promise<PlanMessageResult> {
+  const channelIds = scope ? await getVisibleChannelIds(scope.userId, scope.isVip) : null;
 
   const rows = await prisma.message.findMany({
     where: {
       createdAt: { gte: start, lte: end },
       // 7×24 快讯是纯新闻推送频道，不参与 KOL 口径的统计
       channel: { isActive: true, isListed: true, ...excludeNewsRelation },
+      // 用户页面只看自己订阅的频道（管理员不限范围）
+      ...channelScopeWhere(channelIds),
     },
     orderBy: { createdAt: "desc" },
     take: MAX_CANDIDATES,
@@ -99,7 +147,10 @@ async function loadPlanMessagesInWindow(
     },
   });
 
+  const overrides = await readOverrides(rows.map((row) => row.id));
+
   const groups = new Map<string, PlanChannelGroup>();
+  const moved: MovedPlanMessage[] = [];
   let planCount = 0;
   let reviewCount = 0;
 
@@ -113,9 +164,29 @@ async function loadPlanMessagesInWindow(
     // 参考时间用消息自己的发送时间 —— 「11.10 策略」里的日期
     // 是不是即将到来的交易日，要相对这条消息发出的时候算。
     const signal = detectTradingSignals(content, { reference: row.createdAt });
-    if (!signal || !isPlanAction(signal.action)) continue;
 
-    const kind = signal.action === "review" ? "review" : "plan";
+    // 管理员的人工改判优先于规则：
+    //   标成噪音/买卖的 → 这条不属于盘前计划
+    //   标成计划/复盘的 → 规则没抓到也算
+    const override = overrides.get(row.id);
+    if (override === "noise" || override === "buy" || override === "sell") {
+      // 被改判移出这一页了 —— 管理员要能改回去，单独给他一份名单
+      // （页面只对管理员显示这份名单）
+      moved.push({
+        id: row.id,
+        channelId: row.channel.id,
+        channelName: row.channel.name,
+        content,
+        createdAt: row.createdAt.toISOString(),
+        matched: signal?.matched ?? [],
+        override,
+      });
+      continue;
+    }
+    const action = override ?? signal?.action ?? null;
+    if (!action || !isPlanAction(action)) continue;
+
+    const kind = action === "review" ? "review" : "plan";
     if (kind === "plan") planCount += 1;
     else reviewCount += 1;
 
@@ -134,7 +205,8 @@ async function loadPlanMessagesInWindow(
       content,
       createdAt: row.createdAt.toISOString(),
       kind,
-      matched: signal.matched,
+      matched: signal?.matched ?? [],
+      override,
       hasImage: Boolean(row.images),
     });
     groups.set(row.channel.id, group);
@@ -153,5 +225,6 @@ async function loadPlanMessagesInWindow(
     total: planCount + reviewCount,
     planCount,
     reviewCount,
+    movedMessages: moved.length > 0 ? moved : undefined,
   };
 }

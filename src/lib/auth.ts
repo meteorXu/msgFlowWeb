@@ -91,8 +91,10 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       ) {
         const fresh = await prisma.user.findUnique({
           where: { id: token.id as string },
-          select: { isActive: true, isVip: true, vipExpiresAt: true },
+          select: { isActive: true, isVip: true, vipExpiresAt: true, role: true },
         });
+        // role 也要跟着走 —— 应用内管理员（能改判信号分类）靠它判定
+        token.role = fresh?.role ?? "user";
         token.isActive = fresh?.isActive ?? false;
         token.isVip = isVipActive(fresh?.isVip, fresh?.vipExpiresAt);
         token.vipExpiresAt = fresh?.vipExpiresAt?.toISOString() ?? null;
@@ -123,6 +125,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         session.user.isActive = (token.isActive as boolean | undefined) ?? true;
         session.user.isVip = (token.isVip as boolean | undefined) ?? false;
         session.user.vipExpiresAt = (token.vipExpiresAt as string | null | undefined) ?? null;
+        session.user.role = (token.role as string | undefined) ?? "user";
       }
       return session;
     },

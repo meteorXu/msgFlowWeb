@@ -1,28 +1,31 @@
 "use client";
 
-import Link from "next/link";
-import { Check, ChevronDown, ChevronRight, Copy } from "lucide-react";
-import { LinkifiedText } from "@/components/linkified-text";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import {
   DigestBlock,
   EvidenceTable,
   GOLD,
-  NoiseBadge,
+  OverrideBadge,
+  OverrideMenu,
   SectionHead,
   TEAL,
   beijingDateTime,
   beijingHm,
+  clipText,
   type DigestView,
+  type EvidenceOverride,
   type EvidenceRow,
+  type OverrideKind,
 } from "@/components/report-kit";
-import { cn } from "@/lib/utils";
-import type { PlanChannelGroup, PlanMessage } from "@/lib/plan-messages";
+import type { MovedPlanMessage, PlanChannelGroup } from "@/lib/plan-messages";
 
 /**
  * 盘前计划卡片。
  *
  * 版式对齐「盘后复盘」：深青主色 + 金色点缀 + 编号章节
- *   01 计划要点（LLM 汇总）→ 02 频道原文（按频道）→ 03 证据（命中标记）
+ *   01 计划要点（LLM 汇总，按频道）→ 02 证据（按频道的命中标记与原文）
+ *
+ * 原文不再单独占一节 —— 它就在证据区里，点一行能跳回原消息。
  */
 
 interface PlanReportCardProps {
@@ -30,14 +33,22 @@ interface PlanReportCardProps {
   groups: PlanChannelGroup[];
   digest: DigestView | null;
   noiseIds: Set<string>;
-  evidenceRows: EvidenceRow[];
+  confirmedIds: Set<string>;
+  /** 被人工改判移出本页的消息（只有管理员拿得到） */
+  movedMessages: MovedPlanMessage[];
   windowLabel: string;
   planCount: number;
   reviewCount: number;
   collapsed: Set<string>;
   onToggle: (channelId: string) => void;
   copiedId: string | null;
-  onCopy: (message: PlanMessage) => void;
+  onCopyRow: (row: EvidenceRow) => void;
+  /** 管理员改判 —— 普通用户这一整块都不渲染 */
+  isAdmin: boolean;
+  overrideOptions: { kind: OverrideKind; label: string }[];
+  pendingOverride: string | null;
+  onOverride: (messageId: string, kind: OverrideKind) => void;
+  onRevertOverride: (messageId: string) => void;
 }
 
 export function PlanReportCard({
@@ -45,19 +56,47 @@ export function PlanReportCard({
   groups,
   digest,
   noiseIds,
-  evidenceRows,
+  confirmedIds,
+  movedMessages,
   windowLabel,
   planCount,
   reviewCount,
   collapsed,
   onToggle,
   copiedId,
-  onCopy,
+  onCopyRow,
+  isAdmin,
+  overrideOptions,
+  pendingOverride,
+  onOverride,
+  onRevertOverride,
 }: PlanReportCardProps) {
   // 章节编号跟着实际渲染的段落走 —— 没有汇总就不占 01。
-  const channelNo = digest ? "02" : "01";
-  const evidenceNo = digest ? "03" : "02";
+  const evidenceNo = digest ? "02" : "01";
   const shownCount = groups.reduce((n, group) => n + group.messages.length, 0);
+
+  /** 这一组的消息 → 证据行（原文截断 60 字，点开跳回原消息）。 */
+  const rowsOf = (group: PlanChannelGroup): EvidenceRow[] =>
+    group.messages.map((message) => ({
+      id: message.id,
+      time: beijingDateTime(message.createdAt),
+      channel: group.name,
+      channelId: group.channelId,
+      matched: message.matched,
+      content: clipText(message.content, 60),
+      noise: noiseIds.has(message.id),
+      confirmed: confirmedIds.has(message.id),
+      override: message.override ?? null,
+    }));
+
+  const override: EvidenceOverride | undefined = isAdmin
+    ? {
+        options: overrideOptions,
+        onSet: (row, kind) => onOverride(row.id, kind),
+        onClear: (row) => onRevertOverride(row.id),
+        pendingId: pendingOverride,
+      }
+    : undefined;
 
   return (
     <article
@@ -74,7 +113,7 @@ export function PlanReportCard({
         </h1>
         <p className="mt-2 max-w-3xl font-serif-cn text-[13px] leading-6 text-white/80">
           收盘后到次日开盘前，各频道发出来的次日计划与复盘。
-          原文呈现，不改写、不摘要 —— 命中的标记词会标出来。
+          上半是按频道拢好的要点，下半是命中的原文 —— 命中的标记词会标出来。
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-white/70">
           <span>窗口 {windowLabel}</span>
@@ -93,16 +132,16 @@ export function PlanReportCard({
               title="计划要点 · LLM 汇总"
               note={`更新于 ${beijingHm(digest.updatedAt)}`}
             />
-            <DigestBlock digest={digest} />
+            <DigestBlock digest={digest} grouped />
           </section>
         ) : null}
 
-        {/* 02 频道原文 */}
+        {/* 02 证据 */}
         <section>
           <SectionHead
-            no={channelNo}
-            title="频道原文 · 各家说了什么"
-            note={`${groups.length} 个频道 · 共 ${shownCount} 条`}
+            no={evidenceNo}
+            title="证据 · 命中标记与原文"
+            note={`${groups.length} 个频道 · 共 ${shownCount} 条 · 原文截断 60 字`}
           />
           {groups.length === 0 ? (
             <div className="rounded-lg border border-ink/10 bg-paper p-8 text-center text-sm text-ink-mute">
@@ -153,101 +192,56 @@ export function PlanReportCard({
                     </button>
 
                     {!isCollapsed && (
-                      <ul className="divide-y divide-ink/5">
-                        {group.messages.map((message) => {
-                          const isNoise = noiseIds.has(message.id);
-                          return (
-                            <li
-                              key={message.id}
-                              className={cn(
-                                "group flex gap-3 px-4 py-3 transition hover:bg-paper-tint",
-                                isNoise && "opacity-60",
-                              )}
-                            >
-                              <div className="flex w-16 flex-shrink-0 flex-col items-start gap-1 pt-0.5">
-                                <span className="font-mono text-[11px] tabular-nums text-ink-pale">
-                                  {beijingDateTime(message.createdAt)}
-                                </span>
-                                <span
-                                  className={cn(
-                                    "rounded px-1.5 py-0.5 text-[10px] font-medium",
-                                    message.kind === "plan"
-                                      ? "bg-indigo-50 text-indigo-700"
-                                      : "bg-slate-100 text-slate-600",
-                                  )}
-                                >
-                                  {message.kind === "plan" ? "盘前计划" : "复盘"}
-                                </span>
-                                {isNoise ? <NoiseBadge /> : null}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                {/* 原封不动 —— 不改写、不摘要 */}
-                                <LinkifiedText
-                                  text={message.content}
-                                  className="font-serif-cn text-[15px] leading-7 text-ink-soft"
-                                />
-                                {message.matched.length > 0 && (
-                                  <p className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-ink-pale">
-                                    <span>命中</span>
-                                    {message.matched.slice(0, 6).map((word) => (
-                                      <span
-                                        key={word}
-                                        className="rounded bg-paper-tint px-1 py-0.5 text-ink-mute"
-                                      >
-                                        {word}
-                                      </span>
-                                    ))}
-                                  </p>
-                                )}
-                              </div>
-                              <div className="flex flex-shrink-0 flex-col items-end gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => onCopy(message)}
-                                  title="复制原文"
-                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-ink/10 bg-white px-2 text-[11px] text-ink-mute opacity-0 transition hover:border-ink/20 hover:text-ink focus:opacity-100 group-hover:opacity-100"
-                                >
-                                  {copiedId === message.id ? (
-                                    <>
-                                      <Check className="h-3 w-3" />
-                                      已复制
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Copy className="h-3 w-3" />
-                                      复制
-                                    </>
-                                  )}
-                                </button>
-                                <Link
-                                  href={`/zhibojian?channelId=${group.channelId}&messageId=${message.id}`}
-                                  className="text-[11px] text-ink-pale transition hover:text-sky-700"
-                                >
-                                  在频道里看
-                                </Link>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
+                      <EvidenceTable
+                        rows={rowsOf(group)}
+                        showChannel={false}
+                        onCopy={onCopyRow}
+                        copiedId={copiedId}
+                        override={override}
+                      />
                     )}
                   </section>
                 );
               })}
             </div>
           )}
-        </section>
 
-        {/* 03 证据 */}
-        <section>
-          <SectionHead
-            no={evidenceNo}
-            title="证据 · 命中标记"
-            note={`共 ${evidenceRows.length} 条 · 原文截断 60 字`}
-          />
-          <div className="rounded-lg border border-ink/10 bg-paper">
-            <EvidenceTable rows={evidenceRows} />
-          </div>
+          {/* 管理员：被改判移出本页的消息 —— 撤销改判就能放回来 */}
+          {isAdmin && movedMessages.length > 0 ? (
+            <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-50/70 p-4">
+              <p className="text-[12px] font-semibold text-amber-900">
+                人工改判移出本页 · {movedMessages.length} 条
+              </p>
+              <p className="mt-1 text-[11px] leading-5 text-amber-800/80">
+                这些消息被改判成噪音/买卖之后就不在盘前计划里了 —— 撤销改判就放回来。
+              </p>
+              <ul className="mt-3 space-y-2">
+                {movedMessages.map((message) => (
+                  <li
+                    key={message.id}
+                    className="flex flex-wrap items-center gap-2 rounded-md bg-white/80 px-3 py-2"
+                  >
+                    <span className="font-mono text-[11px] tabular-nums text-ink-pale">
+                      {beijingDateTime(message.createdAt)}
+                    </span>
+                    <span className="text-[11px] text-ink-mute">{message.channelName}</span>
+                    <span className="min-w-0 flex-1 text-[12px] leading-5 text-ink-soft">
+                      {clipText(message.content, 80)}
+                    </span>
+                    <OverrideBadge kind={message.override} />
+                    <OverrideMenu
+                      messageId={message.id}
+                      current={message.override}
+                      options={overrideOptions}
+                      onSet={onOverride}
+                      onClear={onRevertOverride}
+                      disabled={pendingOverride === message.id}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </section>
       </div>
 
