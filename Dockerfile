@@ -21,7 +21,10 @@ RUN apt-get update \
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build
+# 失败重试一次：next/font/google 在构建时要联网拉字体（Noto Serif SC 的
+# 分片有几百个），偶尔会因为网络抖动拉不到，导致整个镜像构建失败。
+# 拉到的字体会缓存在 .next/cache 里，重试时能直接复用。
+RUN npm run build || (echo "构建失败，重试一次" && sleep 5 && npm run build)
 
 FROM node:24-bookworm-slim AS runner
 
