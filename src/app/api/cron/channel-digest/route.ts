@@ -22,14 +22,17 @@ async function handle(req: NextRequest) {
   const kind = req.nextUrl.searchParams.get("kind") === "plan" ? "plan" : "intraday";
 
   try {
-    const digest =
+    const result =
       kind === "plan" ? await refreshPlanDigest() : await refreshIntradayDigest();
+    const digest = result.digest;
     if (!digest) {
       const existing = await readDigest(kind);
       return NextResponse.json({
         ok: true,
         refreshed: false,
-        reason: "no_source",
+        // 区分开：没素材 / 模型调用失败 / 模型输出解析不了
+        reason: result.reason ?? "unknown",
+        detail: result.detail,
         kind,
         updatedAt: existing?.updatedAt ?? null,
       });

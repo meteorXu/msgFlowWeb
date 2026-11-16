@@ -10,7 +10,7 @@ import {
   SectionHead,
   TEAL,
   beijingDateTime,
-  beijingHm,
+  beijingStamp,
   clipText,
   type DigestView,
   type EvidenceOverride,
@@ -130,7 +130,7 @@ export function PlanReportCard({
             <SectionHead
               no="01"
               title="计划要点 · LLM 汇总"
-              note={`更新于 ${beijingHm(digest.updatedAt)}`}
+              note={`更新于 ${beijingStamp(digest.updatedAt)}`}
             />
             <DigestBlock digest={digest} grouped />
           </section>
@@ -219,24 +219,31 @@ export function PlanReportCard({
                 {movedMessages.map((message) => (
                   <li
                     key={message.id}
-                    className="flex flex-wrap items-center gap-2 rounded-md bg-white/80 px-3 py-2"
+                    className="flex flex-col gap-1 rounded-md bg-white/80 px-3 py-2 md:flex-row md:flex-wrap md:items-center md:gap-2"
                   >
-                    <span className="font-mono text-[11px] tabular-nums text-ink-pale">
-                      {beijingDateTime(message.createdAt)}
+                    {/* 时间 + 频道：窄屏一行，宽屏各自一列 */}
+                    <span className="flex items-center gap-2 md:contents">
+                      <span className="font-mono text-[11px] tabular-nums text-ink-pale">
+                        {beijingDateTime(message.createdAt)}
+                      </span>
+                      <span className="text-[11px] text-ink-mute">{message.channelName}</span>
                     </span>
-                    <span className="text-[11px] text-ink-mute">{message.channelName}</span>
-                    <span className="min-w-0 flex-1 text-[12px] leading-5 text-ink-soft">
+                    {/* 原文：窄屏独占一行 */}
+                    <span className="w-full min-w-0 text-[12px] leading-5 text-ink-soft md:w-auto md:flex-1">
                       {clipText(message.content, 80)}
                     </span>
-                    <OverrideBadge kind={message.override} />
-                    <OverrideMenu
-                      messageId={message.id}
-                      current={message.override}
-                      options={overrideOptions}
-                      onSet={onOverride}
-                      onClear={onRevertOverride}
-                      disabled={pendingOverride === message.id}
-                    />
+                    {/* 改判入口：窄屏行尾，宽屏右端 */}
+                    <span className="flex items-center justify-end gap-2 md:contents">
+                      <OverrideBadge kind={message.override} />
+                      <OverrideMenu
+                        messageId={message.id}
+                        current={message.override}
+                        options={overrideOptions}
+                        onSet={onOverride}
+                        onClear={onRevertOverride}
+                        disabled={pendingOverride === message.id}
+                      />
+                    </span>
                   </li>
                 ))}
               </ul>

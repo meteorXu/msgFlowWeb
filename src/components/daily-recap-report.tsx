@@ -1,3 +1,4 @@
+import { beijingStamp } from "@/components/report-kit";
 import type { DailyRecapReport } from "@/lib/daily-recap-types";
 import type { StockRankRow } from "@/lib/market-data";
 import { cn } from "@/lib/utils";
@@ -163,6 +164,7 @@ export function DailyRecapReportView({
             {data.date} · {data.weekday}
           </span>
           <span>收盘数据 15:00</span>
+          {data.asOf ? <span>更新于 {beijingStamp(data.asOf)}</span> : null}
           {data.messageCount > 0 && <span>聚合群讨论 {data.messageCount} 条</span>}
           {data.badges.map((badge) => (
             <span

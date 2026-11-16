@@ -13,7 +13,7 @@ import {
   OverrideMenu,
   SectionHead,
   TEAL,
-  beijingHm,
+  beijingStamp,
   clipText,
   type DigestView,
   type EvidenceRow,
@@ -96,26 +96,33 @@ export function IntradayReportCard({
         key={signal.id}
         data-msg-id={signal.id}
         className={cn(
-          "group flex gap-3 border-l-2 border-transparent px-4 py-2.5 transition hover:bg-paper-tint",
+          // 窄屏：图标+时间 一行 → 正文独占一行 → 改判/原消息 另起一行
+          // 宽屏：图标 | 时间 | 正文 | 操作 横排
+          "group flex flex-col gap-1 border-l-2 border-transparent px-4 py-2.5 transition hover:bg-paper-tint md:flex-row md:items-start md:gap-3",
           isNoise && "opacity-60",
         )}
       >
-        <span
-          className={cn(
-            "mt-0.5 inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded",
-            isBuy ? "bg-red-50 text-red-600" : "bg-emerald-50 text-emerald-600",
-          )}
-        >
-          {isBuy ? (
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          ) : (
-            <ArrowDownRight className="h-3.5 w-3.5" />
-          )}
+        {/* 图标 + 时间 —— 窄屏并成一行，宽屏各自一列 */}
+        <span className="flex items-center gap-2 md:contents">
+          <span
+            className={cn(
+              "inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded md:mt-0.5",
+              isBuy ? "bg-red-50 text-red-600" : "bg-emerald-50 text-emerald-600",
+            )}
+          >
+            {isBuy ? (
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            ) : (
+              <ArrowDownRight className="h-3.5 w-3.5" />
+            )}
+          </span>
+          <span className="font-mono text-[11px] tabular-nums text-ink-pale">
+            {signal.timeLabel}
+          </span>
         </span>
-        <span className="font-mono text-[11px] tabular-nums text-ink-pale">
-          {signal.timeLabel}
-        </span>
-        <span className="min-w-0 flex-1">
+
+        {/* 正文 —— 主角：窄屏独占一行、占满宽度 */}
+        <span className="w-full min-w-0 md:w-auto md:flex-1">
           <LinkifiedText
             text={signal.content}
             className="font-serif-cn text-[14px] leading-6 text-ink-soft"
@@ -143,7 +150,9 @@ export function IntradayReportCard({
             </span>
           ) : null}
         </span>
-        <span className="flex flex-shrink-0 flex-col items-end gap-1.5 self-start">
+
+        {/* 改判 / 原消息 —— 窄屏另起一行，不跟正文并排抢宽度 */}
+        <span className="flex flex-shrink-0 flex-wrap items-center justify-end gap-2 md:flex-col md:items-end md:gap-1.5 md:self-start">
           {isAdmin ? (
             <OverrideMenu
               messageId={signal.id}
@@ -156,7 +165,7 @@ export function IntradayReportCard({
           ) : null}
           <Link
             href={`/zhibojian?channelId=${signal.channelId}&messageId=${signal.id}`}
-            className="text-[11px] text-ink-pale opacity-0 transition hover:text-sky-700 focus:opacity-100 group-hover:opacity-100"
+            className="text-[11px] text-ink-pale opacity-100 transition hover:text-sky-700 focus:opacity-100 md:opacity-0 md:group-hover:opacity-100"
           >
             原消息
           </Link>
@@ -200,7 +209,7 @@ export function IntradayReportCard({
             <SectionHead
               no="01"
               title="盘中动作 · LLM 汇总"
-              note={`更新于 ${beijingHm(digest.updatedAt)}`}
+              note={`更新于 ${beijingStamp(digest.updatedAt)}`}
             />
             <DigestBlock digest={digest} />
           </section>
@@ -213,7 +222,7 @@ export function IntradayReportCard({
             title="交易证据 · 时间线"
             note={`${evidenceRows.length} 条 · 点一行跳到下面的频道明细`}
           />
-          <div className="max-h-[320px] overflow-y-auto rounded-lg border border-ink/10 bg-paper">
+          <div className="max-h-[420px] overflow-y-auto rounded-lg border border-ink/10 bg-paper md:max-h-[320px]">
             <EvidenceTimeline
               rows={evidenceRows}
               onSelect={onSelectEvidence}
@@ -234,24 +243,31 @@ export function IntradayReportCard({
                 {movedMessages.map((message) => (
                   <li
                     key={message.id}
-                    className="flex flex-wrap items-center gap-2 rounded-md bg-white/80 px-3 py-2"
+                    className="flex flex-col gap-1 rounded-md bg-white/80 px-3 py-2 md:flex-row md:flex-wrap md:items-center md:gap-2"
                   >
-                    <span className="font-mono text-[11px] tabular-nums text-ink-pale">
-                      {message.timeLabel}
+                    {/* 时间 + 频道：窄屏一行，宽屏各自一列 */}
+                    <span className="flex items-center gap-2 md:contents">
+                      <span className="font-mono text-[11px] tabular-nums text-ink-pale">
+                        {message.timeLabel}
+                      </span>
+                      <span className="text-[11px] text-ink-mute">{message.channelName}</span>
                     </span>
-                    <span className="text-[11px] text-ink-mute">{message.channelName}</span>
-                    <span className="min-w-0 flex-1 text-[12px] leading-5 text-ink-soft">
+                    {/* 原文：窄屏独占一行 */}
+                    <span className="w-full min-w-0 text-[12px] leading-5 text-ink-soft md:w-auto md:flex-1">
                       {clipText(message.content, 80)}
                     </span>
-                    <OverrideBadge kind={message.override} />
-                    <OverrideMenu
-                      messageId={message.id}
-                      current={message.override}
-                      options={overrideOptions}
-                      onSet={onOverride}
-                      onClear={onRevertOverride}
-                      disabled={pendingOverride === message.id}
-                    />
+                    {/* 改判入口：窄屏行尾，宽屏右端 */}
+                    <span className="flex items-center justify-end gap-2 md:contents">
+                      <OverrideBadge kind={message.override} />
+                      <OverrideMenu
+                        messageId={message.id}
+                        current={message.override}
+                        options={overrideOptions}
+                        onSet={onOverride}
+                        onClear={onRevertOverride}
+                        disabled={pendingOverride === message.id}
+                      />
+                    </span>
                   </li>
                 ))}
               </ul>

@@ -7,13 +7,16 @@ import { getPlanMessages } from "@/lib/plan-messages";
 /**
  * 盘前计划 / 盘中交易的 LLM 汇总。
  *
- * 规则判定出来的信号会有噪音：措辞像交易但其实是在讨论，
- * 或者反过来，话说得太短、规则没抓到但确实是交易。
- * 这个汇总干两件事：
- *   1. 把这一页的有效观点拢成几句要点
- *   2. 挑出「其实不算」的那几条，页面把它们标成噪音（不删，只是标）
+ * **按频道分开总结，再合并。**
  *
- * 汇总结果落在 SystemSettings，页面只读 —— 页面不因为 LLM 变慢。
+ * 为什么不是一把梭：
+ *   之前把所有频道的消息一次性丢给模型（80 条），让它逐条判断
+ *   confirmed/noise。M3.1 系列强制自适应思考，思考和正文共用 max_tokens，
+ *   4000 的预算被思考吃光 —— 模型只返回一个 thinking 块、没有正文，
+ *   整个汇总直接失败（content 为空）。
+ *
+ * 分频道之后：一次只处理十来个条，思考短得多，预算够用；
+ * 而且每个要点天然带着来源频道，页面能按频道分组。
  */
 
 export type DigestKind = "plan" | "intraday";
@@ -23,7 +26,7 @@ export interface ChannelDigest {
   updatedAt: string;
   /** 一句话概括 */
   headline: string;
-  /** 分条要点 */
+  /** 分条要点，形如「频道名｜要点」 */
   points: string[];
   /** 判定为「其实不算」的消息 id —— 页面把它们标成噪音 */
   noiseIds: string[];
@@ -41,10 +44,16 @@ const SETTING_KEYS: Record<DigestKind, string> = {
 
 /** 喂给模型的单条内容长度上限。 */
 const ITEM_CLIP = 220;
-/** 一次最多喂多少条。 */
-const MAX_ITEMS = 80;
-/** 输出预算。 */
-const MAX_OUTPUT_TOKENS = 4000;
+/** 一个频道最多取几条消息。 */
+const PER_CHANNEL_MAX = 12;
+/** 一次最多总结几个频道。 */
+const MAX_CHANNELS = 14;
+/** 几个频道并发总结。 */
+const CHANNEL_CONCURRENCY = 4;
+/** 单频道摘要的输出预算。 */
+const CHANNEL_MAX_OUTPUT_TOKENS = 6000;
+/** 合并摘要的输出预算。 */
+const MERGE_MAX_OUTPUT_TOKENS = 4000;
 
 interface DigestCandidate {
   id: string;
@@ -53,32 +62,44 @@ interface DigestCandidate {
   content: string;
 }
 
-const PLAN_SYSTEM_PROMPT = [
-  "你在整理一个 A 股内容平台的「盘前计划」汇总。",
-  "输入是各频道在收盘后到次日开盘前发布的计划类消息（规则已经筛过一轮）。",
+const PLAN_CHANNEL_PROMPT = [
+  "你在整理一个 A 股内容平台的「盘前计划」摘要。",
+  "下面这些消息**全部来自同一个频道**，是收盘后到次日开盘前发的计划类内容。",
   "你的任务：",
   "1. 挑出**真正的次日计划**（说了打算买什么、卖什么、关注什么方向、什么价位、什么节奏）。",
   "2. 讨论、寒暄、复述行情、纯情绪表达 —— 这些不算计划，放进 noiseIds。",
-  "3. 把有效计划拢成几句要点：同方向的合并，保留具体的票、方向、价位和操作。",
-  "4. **要点按频道分组输出**：每条要点以「频道名｜要点」开头，频道名用输入里给出的频道名（不要自创、不要缩写）。",
-  "   同一个频道有多条要点就写多行，频道名照抄；整体性的结论（不专属于某一个频道）才写不带「｜」的要点。",
+  "3. 把有效计划拢成几句要点，同方向的合并，保留具体的票、方向、价位和操作。",
+  "4. 要点里**不要写频道名**（合并的时候统一加）。",
   "严禁编造材料里没有的股票、价位或结论。",
   "只输出一个 JSON 对象：",
-  '{"headline":"一句话概括今天的计划基调","points":["频道名｜要点1","频道名｜要点2"],"confirmedIds":["确实是计划的消息id"],"noiseIds":["不算计划的消息id"]}',
-  "points 最多 8 条，每条不超过 40 字（频道名前缀另算，最多 12 字）。confirmedIds 和 noiseIds 只能来自输入里给出的 id，两者不要重叠。",
+  '{"summary":"这个频道的一句话基调","points":["要点1","要点2"],"confirmedIds":["确实是计划的消息id"],"noiseIds":["不算计划的消息id"]}',
+  "points 最多 5 条，每条不超过 40 字。confirmedIds 和 noiseIds 只能来自输入里给出的 id，两者不要重叠。",
 ].join("\n");
 
-const INTRADAY_SYSTEM_PROMPT = [
-  "你在整理一个 A 股内容平台的「盘中交易」汇总。",
-  "输入是各频道在交易时段内发出的、规则判定为买入/卖出的消息。",
+const INTRADAY_CHANNEL_PROMPT = [
+  "你在整理一个 A 股内容平台的「盘中交易」摘要。",
+  "下面这些消息**全部来自同一个频道**，是交易时段内发出的、规则判定为买入/卖出的消息。",
   "你的任务：",
   "1. 挑出**真的发生了交易动作**的：明确说了买/卖/加/减/清仓，并且指向某个标的。",
   "2. 只是复述、讨论、假设、反驳、问别人 —— 这些不算交易动作，放进 noiseIds。",
-  "3. 把有效动作拢成几句要点：合并同一标的的重复动作，写清楚买还是卖、什么票。",
+  "3. 把有效动作拢成几句要点，合并同一标的的重复动作，写清楚买还是卖、什么票。",
+  "4. 要点里**不要写频道名**（合并的时候统一加）。",
   "严禁编造材料里没有的股票或方向。",
   "只输出一个 JSON 对象：",
-  '{"headline":"一句话概括盘中的动作","points":["要点1","要点2"],"confirmedIds":["确实是交易动作的消息id"],"noiseIds":["不算交易动作的消息id"]}',
-  "points 最多 10 条，每条不超过 40 字。confirmedIds 和 noiseIds 只能来自输入里给出的 id，两者不要重叠。",
+  '{"summary":"这个频道的一句话基调","points":["要点1","要点2"],"confirmedIds":["确实是交易动作的消息id"],"noiseIds":["不算交易动作的消息id"]}',
+  "points 最多 5 条，每条不超过 40 字。confirmedIds 和 noiseIds 只能来自输入里给出的 id，两者不要重叠。",
+].join("\n");
+
+const MERGE_PROMPT = [
+  "下面是若干个频道各自的摘要。请合并成一份整体摘要。",
+  "要求：",
+  "1. headline 写一句话概括整体基调（市场层面的，不要专指某一个频道）。",
+  "2. points 保留各频道的要点，**每条前面加上「频道名｜」**，频道名照抄输入里给的。",
+  "   整体性的结论（不专属于某一个频道）才写不带「｜」的要点。",
+  "3. 不要编造输入里没有的内容。",
+  "只输出一个 JSON 对象：",
+  '{"headline":"一句话概括","points":["频道名｜要点1","要点2"]}',
+  "points 最多 12 条，每条不超过 44 字（频道名前缀另算）。",
 ].join("\n");
 
 function buildItems(items: DigestCandidate[]): string {
@@ -90,80 +111,169 @@ function buildItems(items: DigestCandidate[]): string {
     .join("\n");
 }
 
-function parseDigest(
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((v): v is string => typeof v === "string")
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
+interface ChannelSummary {
+  channel: string;
+  summary: string;
+  points: string[];
+  confirmedIds: string[];
+  noiseIds: string[];
+}
+
+/** 总结一个频道。返回 null 表示这个频道没总结出来。 */
+async function summarizeChannel(
   kind: DigestKind,
-  raw: string,
-  candidates: DigestCandidate[],
-): ChannelDigest | null {
-  const obj = extractJsonObject(raw);
+  channel: string,
+  items: DigestCandidate[],
+): Promise<ChannelSummary | null> {
+  const llm = await callLLM({
+    messages: [
+      {
+        role: "system",
+        content:
+          kind === "plan" ? PLAN_CHANNEL_PROMPT : INTRADAY_CHANNEL_PROMPT,
+      },
+      {
+        role: "user",
+        content: `以下是 ${items.length} 条消息，每行开头方括号里是消息 id：\n\n${buildItems(items)}`,
+      },
+    ],
+    purpose: `channel_digest_${kind}_channel`,
+    maxTokens: CHANNEL_MAX_OUTPUT_TOKENS,
+    temperature: 0.2,
+    timeoutMs: 90_000,
+  });
+  if (!llm.ok) return null;
+
+  const obj = extractJsonObject(llm.content);
   if (!obj) return null;
 
-  const headline = typeof obj.headline === "string" ? obj.headline.trim() : "";
-  const points = Array.isArray(obj.points)
-    ? obj.points
-        .filter((p): p is string => typeof p === "string")
-        .map((p) => p.trim())
-        .filter(Boolean)
-        .slice(0, 10)
-    : [];
-
-  // 模型可能编 id —— 只认输入里真实存在的
-  const realIds = new Set(candidates.map((c) => c.id));
-  const noiseIds = Array.isArray(obj.noiseIds)
-    ? obj.noiseIds
-        .filter((id): id is string => typeof id === "string")
-        .map((id) => id.trim())
-        .filter((id) => realIds.has(id))
-    : [];
-  const confirmedIds = Array.isArray(obj.confirmedIds)
-    ? obj.confirmedIds
-        .filter((id): id is string => typeof id === "string")
-        .map((id) => id.trim())
-        .filter((id) => realIds.has(id) && !noiseIds.includes(id))
-    : [];
-
-  if (!headline && points.length === 0) return null;
+  const realIds = new Set(items.map((i) => i.id));
+  const noiseIds = asStringArray(obj.noiseIds).filter((id) => realIds.has(id));
+  const confirmedIds = asStringArray(obj.confirmedIds).filter(
+    (id) => realIds.has(id) && !noiseIds.includes(id),
+  );
 
   return {
-    kind,
-    updatedAt: new Date().toISOString(),
-    headline,
-    points,
-    noiseIds,
+    channel,
+    summary: typeof obj.summary === "string" ? obj.summary.trim() : "",
+    points: asStringArray(obj.points).slice(0, 5),
     confirmedIds,
-    sourceCount: candidates.length,
-    model: null,
+    noiseIds,
   };
+}
+
+/** 把各频道的摘要合成一份（输入很小，预算充足）。 */
+async function mergeSummaries(
+  kind: DigestKind,
+  summaries: ChannelSummary[],
+): Promise<{ headline: string; points: string[] }> {
+  const fallback = {
+    headline: summaries[0]?.summary ?? "",
+    points: summaries.flatMap((s) => s.points.map((p) => `${s.channel}｜${p}`)),
+  };
+  if (summaries.length === 0) return fallback;
+
+  const llm = await callLLM({
+    messages: [
+      { role: "system", content: MERGE_PROMPT },
+      {
+        role: "user",
+        content: summaries
+          .map((s) => `【${s.channel}】${s.summary}\n${s.points.map((p) => `- ${p}`).join("\n")}`)
+          .join("\n\n"),
+      },
+    ],
+    purpose: `channel_digest_${kind}_merge`,
+    maxTokens: MERGE_MAX_OUTPUT_TOKENS,
+    temperature: 0.2,
+    timeoutMs: 60_000,
+  });
+  if (!llm.ok) return fallback;
+
+  const obj = extractJsonObject(llm.content);
+  if (!obj) return fallback;
+  const headline = typeof obj.headline === "string" ? obj.headline.trim() : fallback.headline;
+  const points = asStringArray(obj.points).slice(0, 12);
+  return { headline: headline || fallback.headline, points: points.length > 0 ? points : fallback.points };
+}
+
+/** 并发跑，但别一次开太多。 */
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) return;
+      results.push(await worker(items[index]));
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+export type DigestSkipReason = "no_source" | "llm_failed" | "unparsable";
+
+export interface DigestResult {
+  digest: ChannelDigest | null;
+  /** 没做成的话，原因是什么 —— cron 日志里要能一眼看出来是哪一种 */
+  reason?: DigestSkipReason;
+  detail?: string;
 }
 
 async function refreshDigest(
   kind: DigestKind,
   candidates: DigestCandidate[],
-): Promise<ChannelDigest | null> {
-  if (candidates.length === 0) return null;
+): Promise<DigestResult> {
+  if (candidates.length === 0) return { digest: null, reason: "no_source" };
 
-  const llm = await callLLM({
-    messages: [
-      {
-        role: "system",
-        content: kind === "plan" ? PLAN_SYSTEM_PROMPT : INTRADAY_SYSTEM_PROMPT,
-      },
-      {
-        role: "user",
-        content:
-          `以下是 ${candidates.length} 条消息，每行开头方括号里是消息 id：\n\n${buildItems(candidates)}`,
-      },
-    ],
-    purpose: `channel_digest_${kind}`,
-    maxTokens: MAX_OUTPUT_TOKENS,
-    temperature: 0.2,
-    timeoutMs: 120_000,
-  });
+  // 按频道分组
+  const byChannel = new Map<string, DigestCandidate[]>();
+  for (const item of candidates) {
+    const list = byChannel.get(item.channel) ?? [];
+    if (list.length < PER_CHANNEL_MAX) list.push(item);
+    byChannel.set(item.channel, list);
+  }
+  const groups = Array.from(byChannel.entries()).slice(0, MAX_CHANNELS);
 
-  if (!llm.ok) return null;
-  const digest = parseDigest(kind, llm.content, candidates);
-  if (!digest) return null;
-  digest.model = llm.model;
+  const summaries = (
+    await mapWithConcurrency(groups, CHANNEL_CONCURRENCY, async ([channel, items]) =>
+      summarizeChannel(kind, channel, items),
+    )
+  ).filter((s): s is ChannelSummary => s !== null);
+
+  if (summaries.length === 0) {
+    return { digest: null, reason: "llm_failed", detail: "所有频道的摘要都失败了" };
+  }
+
+  const merged = await mergeSummaries(kind, summaries);
+
+  const confirmedIds = summaries.flatMap((s) => s.confirmedIds);
+  const noiseIds = summaries.flatMap((s) => s.noiseIds);
+
+  const digest: ChannelDigest = {
+    kind,
+    updatedAt: new Date().toISOString(),
+    headline: merged.headline,
+    points: merged.points,
+    confirmedIds: Array.from(new Set(confirmedIds)),
+    noiseIds: Array.from(new Set(noiseIds)),
+    sourceCount: candidates.length,
+    model: null,
+  };
 
   const key = SETTING_KEYS[kind];
   await prisma.systemSettings.upsert({
@@ -171,11 +281,11 @@ async function refreshDigest(
     update: { value: JSON.stringify(digest), description: `${kind} 汇总` },
     create: { key, value: JSON.stringify(digest), description: `${kind} 汇总` },
   });
-  return digest;
+  return { digest };
 }
 
 /** 盘前计划汇总：每小时一次。 */
-export async function refreshPlanDigest(now = new Date()): Promise<ChannelDigest | null> {
+export async function refreshPlanDigest(now = new Date()): Promise<DigestResult> {
   const result = await getPlanMessages(null);
   const candidates: DigestCandidate[] = result.groups.flatMap((group) =>
     group.messages.map((message) => ({
@@ -185,13 +295,13 @@ export async function refreshPlanDigest(now = new Date()): Promise<ChannelDigest
       content: message.content,
     })),
   );
-  return refreshDigest("plan", candidates.slice(0, MAX_ITEMS));
+  return refreshDigest("plan", candidates);
 }
 
-/** 盘中交易汇总：每 5 分钟一次，只在有信号时才跑。 */
-export async function refreshIntradayDigest(now = new Date()): Promise<ChannelDigest | null> {
+/** 盘中交易汇总：每 5 分钟一次。 */
+export async function refreshIntradayDigest(now = new Date()): Promise<DigestResult> {
   const result = await getIntradaySignals(null);
-  if (result.totalSignals === 0) return null;
+  if (result.totalSignals === 0) return { digest: null, reason: "no_source" };
 
   const candidates: DigestCandidate[] = result.channels.flatMap((channel) =>
     [...channel.buys, ...channel.sells].map((signal) => ({
@@ -201,7 +311,7 @@ export async function refreshIntradayDigest(now = new Date()): Promise<ChannelDi
       content: signal.content,
     })),
   );
-  return refreshDigest("intraday", candidates.slice(0, MAX_ITEMS));
+  return refreshDigest("intraday", candidates);
 }
 
 export async function readDigest(kind: DigestKind): Promise<ChannelDigest | null> {

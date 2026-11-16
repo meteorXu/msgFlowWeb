@@ -64,17 +64,20 @@ export function SectionHead({
   note?: string;
 }) {
   return (
-    <div className="mb-3 flex items-end justify-between gap-3">
-      <h2 className="flex items-baseline gap-2 text-[15px] font-bold text-ink">
+    // 窄屏：标题一行、备注另起一行 —— 长标题（「交易证据 · 时间线」）不跟备注挤。
+    <div className="mb-3 flex flex-col items-start gap-1 md:flex-row md:items-end md:justify-between md:gap-3">
+      <h2 className="flex min-w-0 items-baseline gap-2 text-[15px] font-bold text-ink">
         <span
-          className="inline-flex h-5 w-5 items-center justify-center rounded-[3px] font-mono text-[11px] font-bold text-white"
+          className="inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-[3px] font-mono text-[11px] font-bold text-white"
           style={{ background: TEAL }}
         >
           {no}
         </span>
-        {title}
+        <span className="min-w-0">{title}</span>
       </h2>
-      {note ? <span className="shrink-0 text-[11px] text-ink-mute">{note}</span> : null}
+      {note ? (
+        <span className="text-[11px] text-ink-mute md:shrink-0">{note}</span>
+      ) : null}
     </div>
   );
 }
@@ -308,7 +311,12 @@ export function OverrideMenu({
       value={current ?? ""}
       disabled={disabled || busy}
       aria-label="改判分类"
+      // 证据行整行可点（跳到原消息）—— 下拉里的操作不能冒泡上去，
+      // 否则点一下「改判」会顺带把整行跳走。
+      onClick={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
       onChange={(event) => {
+        event.stopPropagation();
         const value = event.target.value;
         if (!value) return;
         void run(value);
@@ -394,9 +402,11 @@ export function EvidenceTable({
     );
   }
   return (
+    // 窄屏：一行一块卡片（时间 + 原文），不再横向滚动；
+    // 宽屏：完整表格（时间 | 频道 | 命中标记 | 原文 | 操作）。
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[620px] text-sm">
-        <thead>
+      <table className="block w-full text-sm md:table md:min-w-[620px]">
+        <thead className="hidden md:table-header-group">
           <tr className="border-b border-ink/10 text-left text-[11px] uppercase tracking-wider text-ink-mute">
             <th className="px-4 py-2 font-normal">时间</th>
             {showChannel ? <th className="px-2 py-2 font-normal">频道</th> : null}
@@ -405,7 +415,7 @@ export function EvidenceTable({
             {hasActions ? <th className="px-4 py-2 font-normal">操作</th> : null}
           </tr>
         </thead>
-        <tbody>
+        <tbody className="block md:table-row-group">
           {rows.map((row) => (
             <tr
               key={row.id}
@@ -413,15 +423,17 @@ export function EvidenceTable({
                 router.push(`/zhibojian?channelId=${row.channelId}&messageId=${row.id}`)
               }
               className={cn(
-                "cursor-pointer border-b border-ink/5 align-top transition last:border-0 hover:bg-paper-tint",
+                "block cursor-pointer border-b border-ink/5 px-4 py-3 align-top transition last:border-0 hover:bg-paper-tint md:table-row md:px-0 md:py-0",
                 row.noise && "opacity-60",
               )}
             >
-              <td className="whitespace-nowrap px-4 py-2 font-mono text-xs text-ink-mute">
+              {/* 时间 —— 窄屏是卡片头上一行小字 */}
+              <td className="block font-mono text-[11px] tabular-nums text-ink-mute md:table-cell md:whitespace-nowrap md:px-4 md:py-2 md:text-xs">
                 {row.time}
               </td>
+              {/* 频道 —— 窄屏收起（分组标题上已经有了） */}
               {showChannel ? (
-                <td className="whitespace-nowrap px-2 py-2 text-xs">
+                <td className="hidden md:table-cell md:whitespace-nowrap md:px-2 md:py-2 md:text-xs">
                   <Link
                     href={`/zhibojian?channelId=${row.channelId}`}
                     onClick={(event) => event.stopPropagation()}
@@ -431,7 +443,8 @@ export function EvidenceTable({
                   </Link>
                 </td>
               ) : null}
-              <td className="px-2 py-2">
+              {/* 命中标记 —— 窄屏收起 */}
+              <td className="hidden md:table-cell md:px-2 md:py-2">
                 {row.matched.length === 0 ? (
                   <span className="text-xs text-ink-pale">—</span>
                 ) : (
@@ -447,7 +460,8 @@ export function EvidenceTable({
                   </span>
                 )}
               </td>
-              <td className="px-4 py-2 text-[13px] leading-6">
+              {/* 原文 —— 窄屏的主角：整行占满宽度，正常换行 */}
+              <td className="mt-1.5 block break-words text-[13px] leading-6 md:table-cell md:mt-0 md:px-4 md:py-2">
                 <Link
                   href={`/zhibojian?channelId=${row.channelId}&messageId=${row.id}`}
                   onClick={(event) => event.stopPropagation()}
@@ -461,8 +475,9 @@ export function EvidenceTable({
                   {row.override ? <OverrideBadge kind={row.override} /> : null}
                 </span>
               </td>
+              {/* 操作 —— 窄屏收起 */}
               {hasActions ? (
-                <td className="whitespace-nowrap px-4 py-2">
+                <td className="hidden md:table-cell md:whitespace-nowrap md:px-4 md:py-2">
                   <span className="flex items-center gap-1.5">
                     {onCopy ? (
                       <button
@@ -522,17 +537,34 @@ export function EvidenceTimeline({
             type="button"
             onClick={() => onSelect?.(row)}
             className={cn(
-              "flex w-full items-start gap-3 px-4 py-2 text-left transition hover:bg-paper-tint",
+              // 窄屏：时间/渠道 一行 → 原文独占一行 → 命中标记另起一行
+              // 宽屏：时间 | 渠道 | 命中标记 | 原文 | 徽标 横排
+              "flex w-full flex-col gap-1 px-4 py-2 text-left transition hover:bg-paper-tint md:flex-row md:items-start md:gap-3",
               row.noise && "opacity-60",
             )}
           >
-            <span className="w-12 shrink-0 pt-0.5 font-mono text-[11px] tabular-nums text-ink-pale">
-              {row.time}
+            {/* 时间 / 渠道 / 徽标 —— 窄屏并成一行，宽屏摊回各自的列 */}
+            <span className="flex items-center gap-2 md:contents">
+              <span className="order-1 w-12 shrink-0 font-mono text-[11px] tabular-nums text-ink-pale md:pt-0.5">
+                {row.time}
+              </span>
+              <span className="order-2 min-w-0 truncate text-[11px] text-ink-mute md:w-24 md:shrink-0 md:pt-0.5">
+                {row.channel}
+              </span>
+              <span className="order-5 ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1 md:ml-0 md:pt-0.5">
+                {row.noise ? <NoiseBadge /> : null}
+                {row.confirmed ? <ConfirmedBadge /> : null}
+                {row.override ? <OverrideBadge kind={row.override} /> : null}
+              </span>
             </span>
-            <span className="w-24 shrink-0 truncate pt-0.5 text-[11px] text-ink-mute">
-              {row.channel}
+
+            {/* 原文 —— 主角：窄屏独占一行、占满宽度 */}
+            <span className="order-2 w-full min-w-0 text-[14px] leading-6 text-ink-soft md:order-4 md:w-auto md:flex-1 md:text-[13px]">
+              {row.content}
             </span>
-            <span className="hidden w-24 shrink-0 flex-wrap gap-1 pt-0.5 sm:flex">
+
+            {/* 命中标记 —— 窄屏收成一行小标签，不跟正文抢宽度 */}
+            <span className="order-3 flex flex-wrap gap-1 md:w-24 md:shrink-0 md:pt-0.5">
               {row.matched.slice(0, 3).map((word) => (
                 <span
                   key={word}
@@ -541,14 +573,6 @@ export function EvidenceTimeline({
                   {word}
                 </span>
               ))}
-            </span>
-            <span className="min-w-0 flex-1 text-[13px] leading-6 text-ink-soft">
-              {row.content}
-            </span>
-            <span className="flex shrink-0 flex-wrap items-center justify-end gap-1 pt-0.5">
-              {row.noise ? <NoiseBadge /> : null}
-              {row.confirmed ? <ConfirmedBadge /> : null}
-              {row.override ? <OverrideBadge kind={row.override} /> : null}
             </span>
           </button>
         </li>
@@ -561,6 +585,17 @@ export function EvidenceTimeline({
 export function beijingHm(iso: string): string {
   const bj = new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString();
   return bj.slice(11, 16);
+}
+
+/**
+ * 北京时间 YYYY-MM-DD HH:mm。
+ *
+ * 汇总的「更新于」要用这个 —— 只写 HH:mm 看不出是哪一天的，
+ * 跨天的时候（比如凌晨跑的那次）会认成今天。
+ */
+export function beijingStamp(iso: string): string {
+  const bj = new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString();
+  return `${bj.slice(0, 10)} ${bj.slice(11, 16)}`;
 }
 
 /** 北京时间 MM/DD HH:mm。 */
