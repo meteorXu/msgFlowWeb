@@ -224,6 +224,33 @@ export async function intradayWindow(now: Date): Promise<{
   return intradayWindowFrom(days, now, todayIsTrading);
 }
 
+/**
+ * 盘中交易时段：09:00–15:00（北京时间）。
+ *
+ * 只有这段时间才该跑盘中交易的汇总 —— 收盘后各群聊的是「明天怎么办」，
+ * 那是盘前计划的事，不该混进盘中的动作里。
+ */
+export function inIntradayWindow(now: Date = new Date()): boolean {
+  const hour = beijingHourOf(now);
+  return hour >= 9 && hour < 15;
+}
+
+/**
+ * 盘前计划时段：15:00（收盘）→ 次日 09:00（开盘前）。
+ *
+ * 这段时间各群发的是「明天怎么打算」—— 盘前计划的汇总只该在这段时间跑。
+ */
+export function inPlanWindow(now: Date = new Date()): boolean {
+  const hour = beijingHourOf(now);
+  return hour >= 15 || hour < 9;
+}
+
+/** 北京时间的「小时数」（含小数，用来卡边界）。 */
+function beijingHourOf(now: Date): number {
+  const bj = new Date(now.getTime() + 8 * 3600_000);
+  return bj.getUTCHours() + bj.getUTCMinutes() / 60;
+}
+
 /** 北京日期标签（YYYY-MM-DD）。 */
 export function beijingDateLabel(date: Date): string {
   return new Date(date.getTime() + 8 * 3600_000).toISOString().slice(0, 10);

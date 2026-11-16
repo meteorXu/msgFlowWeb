@@ -3,6 +3,8 @@ import { callLLM } from "@/lib/llm";
 import { extractJsonObject } from "@/lib/json-extract";
 import { getIntradaySignals } from "@/lib/intraday-signals";
 import { getPlanMessages } from "@/lib/plan-messages";
+import { getVisibleChannelNames } from "@/lib/subscription-scope";
+import { inIntradayWindow, inPlanWindow } from "@/lib/session-window";
 
 /**
  * 盘前计划 / 盘中交易的 LLM 汇总。
@@ -42,12 +44,31 @@ const SETTING_KEYS: Record<DigestKind, string> = {
   intraday: "channel_digest_intraday",
 };
 
+/**
+ * 每个频道单独存一份汇总。
+ *
+ * 汇总的价值在于「按频道看」—— 频道是付费内容，
+ * 所以每个用户看到的汇总只能是**他订阅的频道**那些。
+ * 把每个频道的摘要单独存下来，页面按订阅组装即可 ——
+ * 同一份摘要多个用户共用，不用重复调模型。
+ */
+const CHANNEL_KEY_PREFIX = "channel_digest_channel";
+
+function channelDigestKey(kind: DigestKind, channel: string): string {
+  return `${CHANNEL_KEY_PREFIX}:${kind}:${channel}`;
+}
+
 /** 喂给模型的单条内容长度上限。 */
 const ITEM_CLIP = 220;
 /** 一个频道最多取几条消息。 */
 const PER_CHANNEL_MAX = 12;
-/** 一次最多总结几个频道。 */
-const MAX_CHANNELS = 14;
+/**
+ * 一次最多总结几个频道。
+ *
+ * 频道级的摘要要存下来给用户按订阅取用 —— 用户的订阅频道
+ * 可能在列表的任意位置，所以要覆盖足够多。
+ */
+const MAX_CHANNELS = 40;
 /** 几个频道并发总结。 */
 const CHANNEL_CONCURRENCY = 4;
 /** 单频道摘要的输出预算。 */
@@ -125,6 +146,8 @@ interface ChannelSummary {
   points: string[];
   confirmedIds: string[];
   noiseIds: string[];
+  /** 这一档用的模型 */
+  model: string;
 }
 
 /** 总结一个频道。返回 null 表示这个频道没总结出来。 */
@@ -167,6 +190,7 @@ async function summarizeChannel(
     points: asStringArray(obj.points).slice(0, 5),
     confirmedIds,
     noiseIds,
+    model: llm.model,
   };
 }
 
@@ -225,7 +249,11 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-export type DigestSkipReason = "no_source" | "llm_failed" | "unparsable";
+export type DigestSkipReason =
+  | "no_source"
+  | "llm_failed"
+  | "unparsable"
+  | "outside_window";
 
 export interface DigestResult {
   digest: ChannelDigest | null;
@@ -259,6 +287,25 @@ async function refreshDigest(
     return { digest: null, reason: "llm_failed", detail: "所有频道的摘要都失败了" };
   }
 
+  // 每个频道单独存一份 —— 页面按用户的订阅组装
+  for (const summary of summaries) {
+    const key = channelDigestKey(kind, summary.channel);
+    const payload = {
+      channel: summary.channel,
+      summary: summary.summary,
+      points: summary.points,
+      confirmedIds: summary.confirmedIds,
+      noiseIds: summary.noiseIds,
+      model: summary.model,
+      updatedAt: new Date().toISOString(),
+    };
+    await prisma.systemSettings.upsert({
+      where: { key },
+      update: { value: JSON.stringify(payload), description: `${kind} 单频道汇总` },
+      create: { key, value: JSON.stringify(payload), description: `${kind} 单频道汇总` },
+    });
+  }
+
   const merged = await mergeSummaries(kind, summaries);
 
   const confirmedIds = summaries.flatMap((s) => s.confirmedIds);
@@ -272,7 +319,8 @@ async function refreshDigest(
     confirmedIds: Array.from(new Set(confirmedIds)),
     noiseIds: Array.from(new Set(noiseIds)),
     sourceCount: candidates.length,
-    model: null,
+    // 各频道用的模型可能不一样（模型池轮换），取第一个当代表
+    model: summaries[0]?.model ?? null,
   };
 
   const key = SETTING_KEYS[kind];
@@ -286,6 +334,11 @@ async function refreshDigest(
 
 /** 盘前计划汇总：每小时一次。 */
 export async function refreshPlanDigest(now = new Date()): Promise<DigestResult> {
+  // 盘前计划的汇总只在该跑的时间跑：收盘后到次日开盘前。
+  // 盘中（09:00-15:00）各群聊的是当天，那属于盘中交易。
+  if (!inPlanWindow(now)) {
+    return { digest: null, reason: "outside_window", detail: "不是盘前计划时段" };
+  }
   const result = await getPlanMessages(null);
   const candidates: DigestCandidate[] = result.groups.flatMap((group) =>
     group.messages.map((message) => ({
@@ -300,6 +353,11 @@ export async function refreshPlanDigest(now = new Date()): Promise<DigestResult>
 
 /** 盘中交易汇总：每 5 分钟一次。 */
 export async function refreshIntradayDigest(now = new Date()): Promise<DigestResult> {
+  // 盘中交易的汇总只在 09:00-15:00 跑。
+  // 收盘后到开盘前那段时间，属于盘前计划，不该在这里做汇总。
+  if (!inIntradayWindow(now)) {
+    return { digest: null, reason: "outside_window", detail: "不是盘中交易时段" };
+  }
   const result = await getIntradaySignals(null);
   if (result.totalSignals === 0) return { digest: null, reason: "no_source" };
 
@@ -325,4 +383,69 @@ export async function readDigest(kind: DigestKind): Promise<ChannelDigest | null
   } catch {
     return null;
   }
+}
+
+interface ChannelDigestRecord {
+  channel: string;
+  summary: string;
+  points: string[];
+  confirmedIds: string[];
+  noiseIds: string[];
+  model: string;
+  updatedAt: string;
+}
+
+/**
+ * 按用户订阅的频道组装汇总。
+ *
+ * 频道是付费内容 —— 汇总里也不能出现用户没订阅的频道。
+ * 每个频道的摘要单独存着，这里按订阅取出来拼成一份。
+ */
+export async function readDigestForUser(
+  kind: DigestKind,
+  userId: string,
+  isVip: boolean,
+): Promise<ChannelDigest | null> {
+  const names = await getVisibleChannelNames(userId, isVip);
+  if (!names || names.size === 0) return null;
+
+  const keys = Array.from(names).map((name) => channelDigestKey(kind, name));
+  const rows = await prisma.systemSettings.findMany({
+    where: { key: { in: keys } },
+    select: { key: true, value: true },
+  });
+  if (rows.length === 0) return null;
+
+  const records: ChannelDigestRecord[] = [];
+  for (const row of rows) {
+    try {
+      records.push(JSON.parse(row.value) as ChannelDigestRecord);
+    } catch {
+      // 跳过坏行
+    }
+  }
+  if (records.length === 0) return null;
+
+  // 要点最多的频道当代表（它的基调最能代表这一批）
+  const lead = records.slice().sort((a, b) => b.points.length - a.points.length)[0];
+  const points = records.flatMap((record) =>
+    record.points.map((point) => `${record.channel}｜${point}`),
+  );
+  const confirmedIds = records.flatMap((record) => record.confirmedIds);
+  const noiseIds = records.flatMap((record) => record.noiseIds);
+  const updatedAt = records
+    .map((record) => record.updatedAt)
+    .sort()
+    .at(-1) ?? new Date().toISOString();
+
+  return {
+    kind,
+    updatedAt,
+    headline: lead.summary,
+    points: points.slice(0, 12),
+    confirmedIds: Array.from(new Set(confirmedIds)),
+    noiseIds: Array.from(new Set(noiseIds)),
+    sourceCount: 0,
+    model: lead.model,
+  };
 }

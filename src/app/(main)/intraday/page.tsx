@@ -1,7 +1,6 @@
 import { listArchivedDates, readArchivedIntraday } from "@/lib/channel-archive";
 import { auth } from "@/lib/auth";
-import { readDigest } from "@/lib/channel-digest";
-import { filterDigestPoints } from "@/lib/digest-scope";
+import { readDigestForUser } from "@/lib/channel-digest";
 import { getIntradaySignals } from "@/lib/intraday-signals";
 import { getVisibleChannelNames } from "@/lib/subscription-scope";
 import { beijingDateLabel } from "@/lib/session-window";
@@ -36,15 +35,15 @@ export default async function IntradayPage({
         )
       : getIntradaySignals(userId, isVip),
     // LLM 汇总是当前这一份，历史日期不配它。
-    isToday ? readDigest("intraday").catch(() => null) : Promise.resolve(null),
+    isToday && userId
+      ? readDigestForUser("intraday", userId, isVip).catch(() => null)
+      : Promise.resolve(null),
     listArchivedDates(12).catch(() => []),
     // 汇总要点里带频道名的行只留用户看得见的频道 —— 汇总是全局算的，
     // 频道内容却是按订阅卖的。
     userId ? getVisibleChannelNames(userId, isVip) : Promise.resolve(new Set<string>()),
   ]);
-  const scopedDigest = digest
-    ? { ...digest, points: filterDigestPoints(digest.points, visibleChannelNames) }
-    : null;
+  const scopedDigest = digest;
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-5 px-1 py-2 sm:px-2 sm:py-4">

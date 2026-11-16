@@ -18,18 +18,14 @@ export function isAdminUser(user: { role?: string | null } | null | undefined): 
 /**
  * 用户的可见频道 id。
  *
- * 返回 null 表示「不限制范围」（管理员）。
+ * 返回 null 表示「不限制范围」—— 只在内部跑（后台汇总）时才会这样。
+ * 用户页面一律按订阅过滤，管理员也一样：
+ * 管理员的优势是能改判分类，不是能看到别人买的频道。
  */
 export async function getVisibleChannelIds(
   userId: string,
   isVip: boolean,
 ): Promise<string[] | null> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { role: true },
-  });
-  if (isAdminUser(user)) return null;
-
   const subscriptions = await prisma.subscription.findMany({
     where: {
       userId,
@@ -63,18 +59,12 @@ export function channelScopeWhere(
 /**
  * 用户可见的频道名（用来过滤 LLM 汇总里的频道级要点）。
  *
- * 返回 null 表示不限范围（管理员）。
+ * 返回 null 表示不限范围 —— 只在内部跑（后台汇总）时才会这样。
  */
 export async function getVisibleChannelNames(
   userId: string,
   isVip: boolean,
 ): Promise<Set<string> | null> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { role: true },
-  });
-  if (isAdminUser(user)) return null;
-
   const rows = await prisma.subscription.findMany({
     where: {
       userId,

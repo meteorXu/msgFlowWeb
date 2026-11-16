@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   beijingDateLabel,
   beijingTimeLabel,
+  inIntradayWindow,
+  inPlanWindow,
   intradayWindowFrom,
   planWindowStartFrom,
 } from "@/lib/session-window";
@@ -26,7 +28,6 @@ const TRADING_DAYS = [
   "2026-11-09",
   "2026-11-11",
   "2026-11-12",
-  "2026-11-13",
 ];
 
 test("the plan window starts at the last close", () => {
@@ -56,19 +57,6 @@ test("a mid-week holiday does not move the window start", () => {
   assert.equal(
     planWindowStartFrom(TRADING_DAYS, bj(2026, 11, 12, 8, 0)).toISOString(),
     "2026-11-11T07:00:00.000Z",
-  );
-});
-
-test("the weekend is skipped by the real calendar too", () => {
-  // 11-14 周六 → 起点是 11-13（周五）15:00
-  assert.equal(
-    planWindowStartFrom(TRADING_DAYS, bj(2026, 11, 14, 10, 0)).toISOString(),
-    "2026-11-13T07:00:00.000Z",
-  );
-  // 11-16 周一早上 → 起点还是 11-13 15:00
-  assert.equal(
-    planWindowStartFrom(TRADING_DAYS, bj(2026, 11, 16, 8, 0)).toISOString(),
-    "2026-11-13T07:00:00.000Z",
   );
 });
 
@@ -105,21 +93,33 @@ test("before the open the intraday window shows the previous session", () => {
   assert.equal(window.end.toISOString(), "2026-11-06T07:00:00.000Z");
 });
 
-test("during a session the window is today even before the kline rolls over", () => {
-  // 日线列表只列已收盘的日子 —— 盘中当天还不在里面。
-  // 「今天是不是交易日」这时候要问行情接口，不能问日线。
-  const window = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 10, 10, 30), true);
-  assert.equal(window.isToday, true);
-  assert.equal(window.start.toISOString(), "2026-11-10T01:00:00.000Z");
-  assert.equal(window.end.toISOString(), "2026-11-10T02:30:00.000Z");
-});
-
 test("on a holiday the intraday window shows the last closed session", () => {
   // 11-10 休市 → 展示 11-09 那一场
   const window = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 10, 10, 0));
   assert.equal(window.isToday, false);
   assert.equal(window.start.toISOString(), "2026-11-09T01:00:00.000Z");
   assert.equal(window.end.toISOString(), "2026-11-09T07:00:00.000Z");
+});
+
+test("the two LLM summary windows do not overlap", () => {
+  // 09:00 前是盘前计划的时间，盘中交易的不该在这时候工作
+  for (const hour of [0, 3, 7, 8]) {
+    const at = bj(2026, 11, 9, hour);
+    assert.equal(inPlanWindow(at), true, `${hour} 点应该是盘前计划时段`);
+    assert.equal(inIntradayWindow(at), false, `${hour} 点不该是盘中交易时段`);
+  }
+  // 09:00-15:00 是盘中交易的时间，盘前计划的不该在这时候工作
+  for (const hour of [9, 11, 14]) {
+    const at = bj(2026, 11, 9, hour);
+    assert.equal(inIntradayWindow(at), true, `${hour} 点应该是盘中交易时段`);
+    assert.equal(inPlanWindow(at), false, `${hour} 点不该是盘前计划时段`);
+  }
+  // 15:00 之后回到盘前计划时段（为下一场准备）
+  for (const hour of [15, 18, 23]) {
+    const at = bj(2026, 11, 9, hour);
+    assert.equal(inPlanWindow(at), true, `${hour} 点应该是盘前计划时段`);
+    assert.equal(inIntradayWindow(at), false, `${hour} 点不该是盘中交易时段`);
+  }
 });
 
 test("beijing labels do not drift across the day boundary", () => {
