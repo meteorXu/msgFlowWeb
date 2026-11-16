@@ -469,7 +469,7 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
   // Try fallbacks in priority order.
   let fallbacks: ResolvedProviderConfig[] = [];
   try {
-    fallbacks = resolveFallbackConfigs(opts);
+    fallbacks = resolveFallbackConfigs();
     for (const fallback of fallbacks) assertAllowedEndpoint(fallback, "fallback");
   } catch (error) {
     logError("llm", "fallback_config_resolution_failed", error, {

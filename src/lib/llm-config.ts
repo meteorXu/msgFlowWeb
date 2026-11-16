@@ -9,15 +9,6 @@ import type { CallLLMOptions, LLMProvider, ResolvedProviderConfig } from "@/lib/
 export const DEFAULT_PRIMARY_PROVIDER = "anthropic" as const;
 export const DEFAULT_PRIMARY_MODEL = "MiniMax-Text-01";
 
-// 备用:原主路的 gpt-5.4,主路失败时接管
-const DEFAULT_SECONDARY_FALLBACK_PROVIDER = "openai" as const;
-const DEFAULT_SECONDARY_FALLBACK_ENDPOINT = "https://anytokens.cc/v1/responses";
-const DEFAULT_SECONDARY_FALLBACK_MODEL = "gpt-5.4";
-
-const DEFAULT_THIRD_FALLBACK_PROVIDER = "off" as const;
-const DEFAULT_THIRD_FALLBACK_ENDPOINT = "";
-const DEFAULT_THIRD_FALLBACK_MODEL = "";
-
 function firstNonEmpty(names: readonly string[]): string | null {
   for (const name of names) {
     const value = process.env[name]?.trim();
@@ -166,140 +157,23 @@ function resolveOpenAIConfig(input: {
   };
 }
 
-function sameProviderConfig(a: ResolvedProviderConfig, b: ResolvedProviderConfig): boolean {
-  return a.provider === b.provider && a.endpoint === b.endpoint && a.model === b.model;
-}
-
-function pushConfiguredFallback(fallbacks: ResolvedProviderConfig[], config: ResolvedProviderConfig): void {
-  if (!config.apiKey) return;
-  if (!fallbacks.some((existing) => sameProviderConfig(existing, config))) {
-    fallbacks.push(config);
-  }
-}
-
-export function resolveFallbackConfigs(opts: CallLLMOptions): ResolvedProviderConfig[] {
-  const firstEnvProvider = (
-    envStr("LLM_FIRST_FALLBACK_PROVIDER")?.toLowerCase()
-    ?? envStr("CRON_CURRENT_CONVERSATION_LLM_PROVIDER")?.toLowerCase()
-    ?? "openai"
+export function resolveFallbackConfigs(): ResolvedProviderConfig[] {
+  const provider = (
+    envStr("LLM_FIRST_FALLBACK_PROVIDER")?.toLowerCase() ?? "openai"
   ) as LLMProvider | "none" | "off";
-  const secondEnvProvider = (
-    opts.fallbackProvider
-    ?? envStr("LLM_FALLBACK_PROVIDER")?.toLowerCase()
-    ?? DEFAULT_SECONDARY_FALLBACK_PROVIDER
-  ) as LLMProvider | "none" | "off";
-  const thirdEnvProvider = (
-    opts.thirdFallbackProvider
-    ?? envStr("LLM_THIRD_FALLBACK_PROVIDER")?.toLowerCase()
-    ?? DEFAULT_THIRD_FALLBACK_PROVIDER
-  ) as LLMProvider | "none" | "off";
+  if (provider === "none" || provider === "off") return [];
 
-  const fallbacks: ResolvedProviderConfig[] = [];
+  const endpoint = normalizeOptionalEndpoint(envStr("LLM_FIRST_FALLBACK_ENDPOINT"));
+  if (!endpoint) return [];
 
-  if (firstEnvProvider !== "none" && firstEnvProvider !== "off") {
-    const endpoint = normalizeOptionalEndpoint(
-      envStr("LLM_FIRST_FALLBACK_ENDPOINT")
-      ?? envStr("CRON_CURRENT_CONVERSATION_LLM_ENDPOINT"),
-    );
-    if (endpoint) {
-      pushConfiguredFallback(
-        fallbacks,
-        resolveOpenAIConfig({
-          provider: firstEnvProvider,
-          endpoint,
-          model: envStr("LLM_FIRST_FALLBACK_MODEL")
-            ?? envStr("CRON_CURRENT_CONVERSATION_LLM_MODEL")
-            ?? DEFAULT_PRIMARY_MODEL,
-          apiKey: envStr("LLM_FIRST_FALLBACK_API_KEY")
-            ?? envStr("CRON_CURRENT_CONVERSATION_LLM_API_KEY")
-            ?? "",
-          modelPool: parseModelPool(
-            envStr("LLM_FIRST_FALLBACK_MODEL_POOL")
-            ?? envStr("CRON_CURRENT_CONVERSATION_LLM_MODEL_POOL"),
-          ),
-        }),
-      );
-    }
-  }
-
-  if (secondEnvProvider !== "none" && secondEnvProvider !== "off") {
-    const endpoint = normalizeOptionalEndpoint(
-      opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT") ?? DEFAULT_SECONDARY_FALLBACK_ENDPOINT,
-    );
-    if (endpoint) {
-      pushConfiguredFallback(
-        fallbacks,
-        resolveOpenAIConfig({
-          provider: secondEnvProvider,
-          endpoint,
-          model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_SECONDARY_FALLBACK_MODEL,
-          apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY") ?? "",
-          modelPool: parseModelPool(envStr("LLM_FALLBACK_MODEL_POOL")),
-        }),
-      );
-    }
-  }
-
-  if (thirdEnvProvider !== "none" && thirdEnvProvider !== "off") {
-    pushConfiguredFallback(
-      fallbacks,
-      resolveOpenAIConfig({
-        provider: thirdEnvProvider,
-        endpoint: opts.thirdFallbackEndpoint
-          ?? envStr("LLM_THIRD_FALLBACK_ENDPOINT")
-          ?? DEFAULT_THIRD_FALLBACK_ENDPOINT,
-        model: opts.thirdFallbackModel
-          ?? envStr("LLM_THIRD_FALLBACK_MODEL")
-          ?? DEFAULT_THIRD_FALLBACK_MODEL,
-        apiKey: opts.thirdFallbackApiKey
-          ?? envStr("LLM_THIRD_FALLBACK_API_KEY")
-          ?? "",
-        modelPool: parseModelPool(envStr("LLM_THIRD_FALLBACK_MODEL_POOL")),
-      }),
-    );
-  }
-
-  return fallbacks;
-}
-
-export function resolveFallbackConfig(opts: CallLLMOptions): ResolvedProviderConfig | null {
-  const envProvider = (opts.fallbackProvider ?? envStr("LLM_FALLBACK_PROVIDER")?.toLowerCase()) || null;
-  if (envProvider === "none" || envProvider === "off") return null;
-
-  const provider = (envProvider || DEFAULT_SECONDARY_FALLBACK_PROVIDER) as LLMProvider;
-
-  if (provider === "minimax") {
-    const endpoint = normalizeOptionalEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT"));
-    if (!endpoint) return null;
-    return {
-      provider,
-      endpoint,
-      model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_SECONDARY_FALLBACK_MODEL,
-      apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY")
-        ?? firstNonEmpty(["MINIMAX_API_KEY", "MiniMax_API_KEY"])
-        ?? "",
-    };
-  }
-
-  if (provider === "anthropic") {
-    const endpoint = normalizeOptionalEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT"));
-    if (!endpoint) return null;
-    return {
-      provider,
-      endpoint,
-      model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
-      apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY") ?? "",
-    };
-  }
-
-  const endpoint = normalizeOptionalEndpoint(opts.fallbackEndpoint ?? envStr("LLM_FALLBACK_ENDPOINT"));
-  if (!endpoint) return null;
-  return {
-    provider: "openai",
-    endpoint: normalizeProviderEndpoint("openai", endpoint),
-    model: opts.fallbackModel ?? envStr("LLM_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
-    apiKey: opts.fallbackApiKey ?? envStr("LLM_FALLBACK_API_KEY") ?? envStr("OPENAI_API_KEY") ?? "",
-  };
+  const config = resolveOpenAIConfig({
+    provider,
+    endpoint,
+    model: envStr("LLM_FIRST_FALLBACK_MODEL") ?? DEFAULT_PRIMARY_MODEL,
+    apiKey: envStr("LLM_FIRST_FALLBACK_API_KEY") ?? "",
+    modelPool: parseModelPool(envStr("LLM_FIRST_FALLBACK_MODEL_POOL")),
+  });
+  return config.apiKey ? [config] : [];
 }
 
 export const DEFAULT_TIMEOUT_MS = 60_000;

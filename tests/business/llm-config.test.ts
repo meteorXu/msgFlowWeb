@@ -23,6 +23,11 @@ const ENV_KEYS = [
   "LLM_FALLBACK_MODEL",
   "LLM_FALLBACK_MODEL_POOL",
   "LLM_FALLBACK_API_KEY",
+  "LLM_THIRD_FALLBACK_PROVIDER",
+  "LLM_THIRD_FALLBACK_ENDPOINT",
+  "LLM_THIRD_FALLBACK_MODEL",
+  "LLM_THIRD_FALLBACK_MODEL_POOL",
+  "LLM_THIRD_FALLBACK_API_KEY",
   "OPENAI_API_KEY",
 ] as const;
 
@@ -123,8 +128,9 @@ test("resolvePrimaryConfig parses model pool from JSON array", () => {
   });
 });
 
-test("resolveFallbackConfigs orders current conversation LLM before legacy fallback", () => {
+test("resolveFallbackConfigs uses only the supported first fallback settings", () => {
   withCleanEnv(() => {
+    process.env.LLM_FIRST_FALLBACK_PROVIDER = "openai";
     process.env.LLM_FIRST_FALLBACK_ENDPOINT = "https://new.sharedchat.cc/codex/v1/responses";
     process.env.LLM_FIRST_FALLBACK_MODEL = "gpt-current";
     process.env.LLM_FIRST_FALLBACK_API_KEY = "current-key";
@@ -133,21 +139,19 @@ test("resolveFallbackConfigs orders current conversation LLM before legacy fallb
     process.env.LLM_FALLBACK_MODEL = "gpt-legacy";
     process.env.LLM_FALLBACK_API_KEY = "legacy-key";
 
-    const fallbacks = resolveFallbackConfigs({ messages: [] });
+    const fallbacks = resolveFallbackConfigs();
 
-    assert.equal(fallbacks.length, 2);
+    assert.equal(fallbacks.length, 1);
     assert.equal(fallbacks[0].provider, "openai");
     assert.equal(fallbacks[0].endpoint, "https://new.sharedchat.cc/codex/v1/responses");
     assert.equal(fallbacks[0].model, "gpt-current");
     assert.equal(fallbacks[0].apiKey, "current-key");
-    assert.equal(fallbacks[1].endpoint, "https://legacy.example/v1/responses");
-    assert.equal(fallbacks[1].model, "gpt-legacy");
-    assert.equal(fallbacks[1].apiKey, "legacy-key");
   });
 });
 
-test("resolveFallbackConfigs keeps legacy fallback as second fallback when cron aliases are used", () => {
+test("resolveFallbackConfigs ignores legacy fallback settings", () => {
   withCleanEnv(() => {
+    process.env.CRON_CURRENT_CONVERSATION_LLM_PROVIDER = "openai";
     process.env.CRON_CURRENT_CONVERSATION_LLM_ENDPOINT = "https://new.sharedchat.cc/codex/v1/responses";
     process.env.CRON_CURRENT_CONVERSATION_LLM_MODEL = "gpt-current";
     process.env.CRON_CURRENT_CONVERSATION_LLM_API_KEY = "current-key";
@@ -155,14 +159,14 @@ test("resolveFallbackConfigs keeps legacy fallback as second fallback when cron 
     process.env.LLM_FALLBACK_ENDPOINT = "https://legacy.example/v1/responses";
     process.env.LLM_FALLBACK_MODEL = "gpt-legacy";
     process.env.LLM_FALLBACK_API_KEY = "legacy-key";
+    process.env.LLM_THIRD_FALLBACK_PROVIDER = "openai";
+    process.env.LLM_THIRD_FALLBACK_ENDPOINT = "https://third.example/v1/responses";
+    process.env.LLM_THIRD_FALLBACK_MODEL = "gpt-third";
+    process.env.LLM_THIRD_FALLBACK_API_KEY = "third-key";
 
-    const fallbacks = resolveFallbackConfigs({ messages: [] });
+    const fallbacks = resolveFallbackConfigs();
 
-    assert.equal(fallbacks.length, 2);
-    assert.equal(fallbacks[0].endpoint, "https://new.sharedchat.cc/codex/v1/responses");
-    assert.equal(fallbacks[0].model, "gpt-current");
-    assert.equal(fallbacks[1].endpoint, "https://legacy.example/v1/responses");
-    assert.equal(fallbacks[1].model, "gpt-legacy");
+    assert.deepEqual(fallbacks, []);
   });
 });
 
@@ -173,12 +177,9 @@ test("resolveFallbackConfigs skips first fallback when it has no api key", () =>
     process.env.LLM_FALLBACK_PROVIDER = "openai";
     process.env.LLM_FALLBACK_ENDPOINT = "https://legacy.example/v1/responses";
     process.env.LLM_FALLBACK_MODEL = "gpt-legacy";
-    process.env.LLM_FALLBACK_API_KEY = "legacy-key";
 
-    const fallbacks = resolveFallbackConfigs({ messages: [] });
+    const fallbacks = resolveFallbackConfigs();
 
-    assert.equal(fallbacks.length, 1);
-    assert.equal(fallbacks[0].endpoint, "https://legacy.example/v1/responses");
-    assert.equal(fallbacks[0].model, "gpt-legacy");
+    assert.deepEqual(fallbacks, []);
   });
 });
