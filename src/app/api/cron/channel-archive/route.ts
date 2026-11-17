@@ -1,16 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAnyBearerSecret } from "@/lib/bearer-auth";
-import { archiveLatestSessions, listArchivedDates } from "@/lib/channel-archive";
+import {
+  archiveIntradaySession,
+  archivePlanSession,
+  listArchivedDates,
+} from "@/lib/channel-archive";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 /**
- * GET/POST /api/cron/channel-archive
+ * GET/POST /api/cron/channel-archive?kind=plan|intraday|all
  *
- * 每个交易日 09:00 把两个交易区间的证据复制入表：
- *   - 盘前计划/复盘：上一场收盘 → 此刻，归到即将开盘那一天名下
- *   - 盘中交易信号：刚结束那一场的时段，归到刚结束那一天名下
+ * 把交易区间的证据复制入表，好按日期回溯：
+ *   - kind=plan    每个交易日 09:00 调：上一场收盘 → 09:00 的盘前计划，
+ *                  归到即将开盘那一天名下
+ *   - kind=intraday 每个交易日 15:05 调：刚结束那一场的盘中交易，
+ *                  归到刚结束那一天名下
+ *   - kind=all     两个都做（手动补数据用）
  */
 async function handle(req: NextRequest) {
   const authError = requireAnyBearerSecret(req, [
@@ -20,14 +27,18 @@ async function handle(req: NextRequest) {
   ]);
   if (authError) return authError;
 
+  const kind = req.nextUrl.searchParams.get("kind") ?? "all";
+
   try {
-    const result = await archiveLatestSessions();
+    const plan = kind === "intraday" ? null : await archivePlanSession();
+    const intraday = kind === "plan" ? null : await archiveIntradaySession();
     return NextResponse.json({
       ok: true,
-      planDate: result.planDate,
-      intradayDate: result.intradayDate,
-      planCount: result.planCount,
-      intradayCount: result.intradayCount,
+      kind,
+      planDate: plan?.tradingDate ?? null,
+      planCount: plan?.count ?? null,
+      intradayDate: intraday?.tradingDate ?? null,
+      intradayCount: intraday?.count ?? null,
       archivedDates: (await listArchivedDates(10)).length,
       finishedAt: new Date().toISOString(),
     });

@@ -67,10 +67,12 @@ CRON_TZ=Asia/Shanghai
 # 窗口之外(盘中)或没有新讨论时,接口直接返回 skipped,不调模型。
 0 */3 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap-refresh"' >> /var/log/msgflow-cron.log 2>&1
 
-# 交易区间证据归档:每个交易日 09:00,把两个区间的证据复制入表。
-#   - 盘前计划/复盘:上一场收盘 -> 此刻,归到即将开盘那一天名下
-#   - 盘中交易信号:刚结束那一场的时段,归到刚结束那一天名下
-0 9 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 300 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive"' >> /var/log/msgflow-cron.log 2>&1
+# 交易区间证据归档:每个交易日两次,好按日期回溯。
+#   09:00 kind=plan   上一场收盘 -> 今天 09:00 的盘前计划,归到今天名下
+#   15:05 kind=intraday 刚结束那一场的盘中交易,归到刚结束那一天名下
+# 收盘后就落库,当天晚上就能回看,不用等到第二天早上。
+0 9 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 300 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
+5 15 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 300 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
 
 # 盘前计划汇总:一天两次 —— 凌晨 0 点和早上 8 点。
 # 计划内容收盘后到次日开盘前陆续发布,这两次就能覆盖住;

@@ -47,35 +47,40 @@ async function upsertArchive(
 }
 
 /**
- * 归档最近结束的交易日，以及即将开盘那一天的盘前计划。
+ * 归档「即将开盘那一天」的盘前计划。
+ *
+ * 窗口是「上一场收盘 → 今天 09:00」—— 收盘后到开盘前各群发的
+ * 「明天怎么打算」，都属于这一场。
  *
  * 由 cron 在每个交易日 09:00 调用。
  */
-export async function archiveLatestSessions(now = new Date()): Promise<{
-  planDate: string;
-  intradayDate: string;
-  planCount: number;
-  intradayCount: number;
+export async function archivePlanSession(now = new Date()): Promise<{
+  tradingDate: string;
+  count: number;
 }> {
-  const today = beijingDateLabel(now);
+  const tradingDate = beijingDateLabel(now);
+  const plan = await getPlanMessagesForTradingDate(tradingDate);
+  await upsertArchive("plan", tradingDate, plan);
+  return { tradingDate, count: plan.total };
+}
 
+/**
+ * 归档「刚结束那一场」的盘中交易。
+ *
+ * 由 cron 在每个交易日 15:05 调用 —— 收盘后马上落库，
+ * 这样当天的盘中明细当天就能回看，不用等到第二天早上。
+ */
+export async function archiveIntradaySession(now = new Date()): Promise<{
+  tradingDate: string;
+  count: number;
+}> {
   // 刚结束的那一场 —— 最后一个「收盘已过」的交易日
   const lastClosed = await lastClosedSessionUtc(now);
-  const intradayDate = lastClosed ?? today;
+  const tradingDate = lastClosed ?? beijingDateLabel(now);
 
-  const intraday = await getIntradaySignalsForTradingDate(intradayDate);
-  await upsertArchive("intraday", intradayDate, intraday);
-
-  // 即将开盘的那一天：上一场收盘 → 今天 09:00
-  const plan = await getPlanMessagesForTradingDate(today);
-  await upsertArchive("plan", today, plan);
-
-  return {
-    planDate: today,
-    intradayDate,
-    planCount: plan.total,
-    intradayCount: intraday.totalSignals,
-  };
+  const intraday = await getIntradaySignalsForTradingDate(tradingDate);
+  await upsertArchive("intraday", tradingDate, intraday);
+  return { tradingDate, count: intraday.totalSignals };
 }
 
 export async function readArchivedPlan(

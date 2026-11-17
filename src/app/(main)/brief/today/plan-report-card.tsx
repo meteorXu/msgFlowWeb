@@ -111,10 +111,6 @@ export function PlanReportCard({
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
           明日计划与复盘
         </h1>
-        <p className="mt-2 max-w-3xl font-serif-cn text-[13px] leading-6 text-white/80">
-          收盘后到次日开盘前，各频道发出来的次日计划与复盘。
-          上半是按频道拢好的要点，下半是命中的原文 —— 命中的标记词会标出来。
-        </p>
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-white/70">
           <span>窗口 {windowLabel}</span>
           <span>盘前计划 {planCount}</span>

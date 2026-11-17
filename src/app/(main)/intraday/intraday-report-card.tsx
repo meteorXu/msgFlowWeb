@@ -187,10 +187,6 @@ export function IntradayReportCard({
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
           当日买卖明细
         </h1>
-        <p className="mt-2 max-w-3xl font-serif-cn text-[13px] leading-6 text-white/80">
-          各频道当天实际发生的买卖 —— 和「盘后复盘」对标，
-          一个看谁动了手，一个看收盘后怎么复盘。
-        </p>
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-white/70">
           <span>
             {isToday ? "当日时段" : "上一场"} · {windowLabel}

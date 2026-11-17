@@ -27,11 +27,17 @@ export default async function BriefTodayPage({
   const userId = session?.user?.id ?? null;
   const isVip = session?.user?.isVip === true;
   const [result, digest, archivedDates] = await Promise.all([
-    // 历史日期读归档快照；没有归档就退回实时数据。
+    // 历史日期只读归档快照；没有归档就明确说没有（以前是静默退回实时数据）。
     requested && !isToday
-      ? readArchivedPlan(requested).then(
-          (archived) => archived ?? getPlanMessages(userId, isVip),
-        )
+      ? readArchivedPlan(requested).then((archived) => archived ?? {
+          date: requested,
+          windowStart: "",
+          windowEnd: "",
+          groups: [],
+          total: 0,
+          planCount: 0,
+          reviewCount: 0,
+        })
       : getPlanMessages(userId, isVip),
     // LLM 汇总由定时任务写进 SystemSettings，页面只读 —— 没有就整块不显示。
     // 历史日期不配当前这一份汇总（那是今天的，不是那天的）。
@@ -46,11 +52,11 @@ export default async function BriefTodayPage({
     <div className="mx-auto w-full max-w-5xl space-y-5 px-1 py-2 sm:px-2 sm:py-4">
       <div className="text-center">
         <h1 className="text-xl font-bold text-ink">盘前计划</h1>
-        <p className="mt-1 text-sm text-ink-mute">
-          {isToday
-            ? "收盘后到次日开盘前，各频道发出来的次日计划与复盘"
-            : `${requested} 那一交易日的盘前计划与复盘（归档快照）`}
-        </p>
+        {!isToday ? (
+          <p className="mt-1 text-sm text-ink-mute">
+            {requested} 那一交易日的盘前计划与复盘（归档快照）
+          </p>
+        ) : null}
         <div className="mt-3">
           <TradingDatePicker today={today} archivedDates={archivedDates} />
         </div>
