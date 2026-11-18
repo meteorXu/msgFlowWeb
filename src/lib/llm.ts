@@ -300,14 +300,19 @@ async function callProvider(
           attempt === 0 &&
           currentBudget < EMPTY_CONTENT_RETRY_MAX_TOKENS
         ) {
-          requestMaxTokens = EMPTY_CONTENT_RETRY_MAX_TOKENS;
+          // 翻倍再试 —— 只比原来多一点点没有意义，
+          // 思考吃掉 8000 的情况下给 8192 还是会被吃光。
+          requestMaxTokens = Math.max(
+            currentBudget * 2,
+            EMPTY_CONTENT_RETRY_MAX_TOKENS,
+          );
           logWarn("llm", "provider_call_empty_content_retry_with_more_tokens", {
             reqId,
             provider: config.provider,
             model: config.model,
             purpose: opts.purpose ?? "unspecified",
             fromMaxTokens: currentBudget,
-            toMaxTokens: EMPTY_CONTENT_RETRY_MAX_TOKENS,
+            toMaxTokens: requestMaxTokens,
             latencyMs: Date.now() - start,
           });
           continue;
