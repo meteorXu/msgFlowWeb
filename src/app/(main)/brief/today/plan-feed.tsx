@@ -183,9 +183,44 @@ export function PlanFeed({ result, digest, isAdmin }: PlanFeedProps) {
 
   return (
     <div className="space-y-4">
-      {/* 工具条 */}
+      <ShareableCardView
+        renderCard={({ cardId }) => (
+          <PlanReportCard
+            cardId={cardId}
+            groups={filtered}
+            digest={digest}
+            noiseIds={noiseIds}
+            confirmedIds={confirmedIds}
+            movedMessages={result.movedMessages ?? []}
+            windowLabel={windowLabel}
+            planCount={result.planCount}
+            reviewCount={result.reviewCount}
+            collapsed={collapsed}
+            onToggle={toggle}
+            copiedId={copiedId}
+            onCopyRow={copyRow}
+            isAdmin={isAdmin}
+            overrideOptions={OVERRIDE_OPTIONS}
+            pendingOverride={pendingOverride}
+            onOverride={applyOverride}
+            onRevertOverride={revertOverride}
+          />
+        )}
+        shareFilename={`${shareDate}-盘前计划.png`}
+      />
+
+      {/* 工具条整块挪到主要内容下方 —— 搜索仍在这个框框里 */}
       <div className="rounded-xl border border-ink/10 bg-paper p-3 shadow-sm">
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-pale" />
+            <input
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              placeholder="搜频道名或内容…"
+              className="w-full rounded-lg border border-ink/10 bg-white py-2 pl-8 pr-3 text-sm text-ink outline-none transition focus:border-teal-900 focus:ring-2 focus:ring-teal-900/10"
+            />
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 rounded-lg border border-ink/10 bg-white p-0.5">
               <Filter className="ml-1.5 h-3.5 w-3.5 text-ink-pale" />
@@ -268,41 +303,6 @@ export function PlanFeed({ result, digest, isAdmin }: PlanFeedProps) {
         </p>
       </div>
 
-      <ShareableCardView
-        renderCard={({ cardId }) => (
-          <PlanReportCard
-            cardId={cardId}
-            groups={filtered}
-            digest={digest}
-            noiseIds={noiseIds}
-            confirmedIds={confirmedIds}
-            movedMessages={result.movedMessages ?? []}
-            windowLabel={windowLabel}
-            planCount={result.planCount}
-            reviewCount={result.reviewCount}
-            collapsed={collapsed}
-            onToggle={toggle}
-            copiedId={copiedId}
-            onCopyRow={copyRow}
-            isAdmin={isAdmin}
-            overrideOptions={OVERRIDE_OPTIONS}
-            pendingOverride={pendingOverride}
-            onOverride={applyOverride}
-            onRevertOverride={revertOverride}
-          />
-        )}
-        shareFilename={`${shareDate}-盘前计划.png`}
-      />
-      {/* 搜索放在内容下方 —— 顶部的位置让给主要内容了 */}
-      <div className="relative min-w-0">
-        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-pale" />
-        <input
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-          placeholder="搜频道名或内容…"
-          className="w-full rounded-lg border border-ink/10 bg-white py-2 pl-8 pr-3 text-sm text-ink outline-none transition focus:border-teal-900 focus:ring-2 focus:ring-teal-900/10"
-        />
-      </div>
     </div>
   );
 }
