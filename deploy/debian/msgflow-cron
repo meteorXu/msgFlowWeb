@@ -33,8 +33,13 @@ CRON_TZ=Asia/Shanghai
 # 也没有"隔夜内容不全"的窗口问题。接口还在，想恢复把下面这行取消注释即可。
 # 0,30 8-9 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/brief?force=1"' >> /var/log/msgflow-cron.log 2>&1
 
-# Research digest: every 6 hours; app uses latest 24h research-channel window.
-0 */6 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/research-digest"' >> /var/log/msgflow-cron.log 2>&1
+# Research digest: 每天两次 —— 0 点和 12 点（北京时间）。
+#
+# 原来每 6 小时一次（0/6/12/18 点）。一次全量要跑 30 分钟、
+# 13 万输出 token —— 一天四次太贵，而窗口是「最近 24 小时」，
+# 早晚各一次已经够用：0 点那轮是全量（当天第一轮），
+# 12 点那轮只处理新增消息。
+0 0,12 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/research-digest"' >> /var/log/msgflow-cron.log 2>&1
 
 # Research hot-table archive: keep recent research messages fast, move older rows to MessageHistory.
 20 3 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/archive-messages?retentionDays=7&batchSize=1000"' >> /var/log/msgflow-cron.log 2>&1
