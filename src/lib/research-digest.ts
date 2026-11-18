@@ -192,7 +192,10 @@ export async function getOrGenerateResearchDigest(
     // 还得给思考留出余量 —— 给到 8000 才稳。
     maxChunkTokens: 8000,
     chunkConcurrency: 4,
-    timeoutMs: 100_000,
+    // 超时给足：M3.1 带思考的一次分块要跑 50~110 秒，
+    // 原来卡在 100 秒 —— 慢一点的分块直接被 Abort，
+    // 重试一次还是超时，整份摘要就废了（实测 16 个分块里有 3 个超时）。
+    timeoutMs: 240_000,
   });
 
   if (!llmRes.ok || !llmRes.content.trim()) {
@@ -237,7 +240,8 @@ export async function getOrGenerateResearchDigest(
   if (incremental && existing) {
     const mergeRes = await mergeIncrementalResearchDigestBySection({
       llmOverrides: withCronConversationFallback({}),
-      timeoutMs: 100_000,
+      // 同上：带思考的增量合并也要跑很久，别卡在 100 秒
+      timeoutMs: 240_000,
       purpose: "research_digest:incremental_merge",
       window,
       existingContent: existing.content,
