@@ -75,8 +75,9 @@ const CONTENT_CLIP = 320;
 const LINK_CLIP = 220;
 const AUDIO_CLIP = 260;
 const CHUNK_MAX_CHARS = 9_000;
-const MAX_CHUNK_TOKENS = 1_400;
-const MAX_MERGE_TOKENS = 2_600;
+// 给足预算：M3.1 的思考和正文共用 max_tokens，给小了正文会被挤没。
+const MAX_CHUNK_TOKENS = 8_000;
+const MAX_MERGE_TOKENS = 8_000;
 const LLM_TIMEOUT_MS = 120_000;
 const SUMMARY_DISCLAIMER =
   "本页仅聚合呈现频道当日公开观点与线索，不构成任何投资建议。高频渠道口径、图片 OCR 与外链提取内容仍需结合原始材料交叉验证。";

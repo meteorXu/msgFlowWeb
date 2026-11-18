@@ -23,12 +23,20 @@ interface SectionMergeConfig {
   maxTokens: number;
 }
 
+/**
+ * 各栏目合并时的输出预算。
+ *
+ * **别再给小了** —— 之前是 3200~4600，而主模型 M3.1 强制自适应思考，
+ * 思考和正文共用 max_tokens：预算被思考吃光，正文就是空的，
+ * 整个研报摘要就废了（2026-11-12 之后连着 24 次失败）。
+ * 现在每栏都给到 8000 以上，给思考留够余量。
+ */
 const SECTION_MERGE_CONFIGS: SectionMergeConfig[] = [
-  { id: "mainlines", title: "今日主线", maxTokens: 3200 },
-  { id: "catalysts", title: "机会与催化", maxTokens: 4600 },
-  { id: "risks", title: "分歧与风险", maxTokens: 3400 },
-  { id: "channels", title: "分频道摘要", maxTokens: 4200 },
-  { id: "watchlist", title: "跟踪清单", maxTokens: 3400 },
+  { id: "mainlines", title: "今日主线", maxTokens: 8000 },
+  { id: "catalysts", title: "机会与催化", maxTokens: 12000 },
+  { id: "risks", title: "分歧与风险", maxTokens: 8000 },
+  { id: "channels", title: "分频道摘要", maxTokens: 10000 },
+  { id: "watchlist", title: "跟踪清单", maxTokens: 8000 },
 ];
 
 const EMPTY_SECTION_TEXT = "暂无足够材料。";

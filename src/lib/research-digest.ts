@@ -182,7 +182,15 @@ export async function getOrGenerateResearchDigest(
     window,
     blocks,
     chunkMaxChars: 18_000,
-    maxChunkTokens: 2600,
+    // 分块摘要的输出预算。
+    //
+    // **别再给小了** —— 之前是 2600，而主模型 M3.1 强制自适应思考，
+    // 思考和正文共用 max_tokens：预算被思考吃光，正文就是空的，
+    // 于是「empty LLM content」→ 整个研报摘要连续 24 次失败
+    // （2026-11-12 之后一份都没生成出来）。
+    // 分块要输出固定 5 个章节的中文摘要，正文本身就不小，
+    // 还得给思考留出余量 —— 给到 8000 才稳。
+    maxChunkTokens: 8000,
     chunkConcurrency: 4,
     timeoutMs: 100_000,
   });

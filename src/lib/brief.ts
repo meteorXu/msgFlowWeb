@@ -158,8 +158,9 @@ async function generateBriefContent(
     mergePrompt: buildBriefMergePrompt(data),
     blocks: buildBriefMaterialBlocks(data),
     chunkMaxChars: BRIEF_CHUNK_MAX_CHARS,
-    maxChunkTokens: 2200,
-    maxMergeTokens: 5000,
+    // 给足预算：M3.1 的思考和正文共用 max_tokens，给小了正文会被挤没。
+    maxChunkTokens: 8000,
+    maxMergeTokens: 8000,
     chunkConcurrency: 3,
     temperature: 0.3,
     timeoutMs: 90_000,

@@ -11,7 +11,7 @@
 import { assertAllowedEndpoint, DEFAULT_PRIMARY_MODEL, DEFAULT_PRIMARY_PROVIDER, DEFAULT_TIMEOUT_MS, resolveFallbackConfigs, resolvePrimaryConfig } from "@/lib/llm-config";
 import { getRedisClient } from "@/lib/cache";
 import { shouldFallback } from "@/lib/llm-fallback";
-import { buildAnthropicBody, buildMinimaxBody, buildOpenAIResponsesBody, isResponsesEndpoint, minimaxBusinessError, parseAnthropicResponse, parseMinimaxResponse, parseOpenAIResponse } from "@/lib/llm-protocol";
+import { buildAnthropicBody, buildMinimaxBody, buildOpenAIResponsesBody, isResponsesEndpoint, minimaxBusinessError, parseAnthropicResponse, parseMinimaxResponse, parseOpenAIResponse, responseHasThinkingOnly } from "@/lib/llm-protocol";
 import { logError, logInfo, logWarn, requestId } from "@/lib/server-log";
 import { estimateCost, recordUsage } from "@/lib/llm-usage";
 import type { CallLLMOptions, LLMProvider, LLMResult, ResolvedProviderConfig } from "@/lib/llm-types";
@@ -23,6 +23,14 @@ const DEFAULT_ANTHROPIC_MAX_TOKENS = 4096;
 const MODEL_POOL_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const MODEL_POOL_DISABLE_MS = 365 * 24 * 60 * 60 * 1000;
 const MODEL_POOL_DISABLE_REDIS_PREFIX = "llm:model_disabled:";
+
+/**
+ * 思考吃光预算时，重试用的输出预算。
+ *
+ * 模型只返回了 thinking 块、正文是空的 —— 这说明 max_tokens 不够，
+ * 不是模型坏了。加预算重试一次，比直接失败划算。
+ */
+const EMPTY_CONTENT_RETRY_MAX_TOKENS = 8192;
 
 const modelCooldownUntil = new Map<string, number>();
 
@@ -172,6 +180,8 @@ async function callProvider(
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const explicitMaxTokens = normalizeExplicitMaxTokens(opts.maxTokens);
   const maxTokens = resolveRequestMaxTokens(config, explicitMaxTokens);
+  // 每次尝试实际用的预算 —— 思考吃光预算时会临时调大再试一次。
+  let requestMaxTokens = maxTokens;
   const temperature = opts.temperature ?? 0.3;
   let lastErr = "";
 
@@ -187,7 +197,7 @@ async function callProvider(
         endpoint: config.endpoint,
         purpose: opts.purpose ?? "unspecified",
         messageCount: opts.messages.length,
-        maxTokens: maxTokens ?? "provider_default",
+        maxTokens: requestMaxTokens ?? "provider_default",
         timeoutMs,
       });
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -197,23 +207,23 @@ async function callProvider(
         headers["x-api-key"] = config.apiKey;
         headers["anthropic-version"] = "2023-06-01";
         body = JSON.stringify(
-          buildAnthropicBody(config.model, opts.messages, maxTokens ?? DEFAULT_ANTHROPIC_MAX_TOKENS, temperature),
+          buildAnthropicBody(config.model, opts.messages, requestMaxTokens ?? DEFAULT_ANTHROPIC_MAX_TOKENS, temperature),
         );
       } else if (config.provider === "minimax") {
         headers["Authorization"] = `Bearer ${config.apiKey}`;
         body = JSON.stringify(
-          buildMinimaxBody(config.model, opts.messages, maxTokens ?? DEFAULT_NON_RESPONSES_MAX_TOKENS, temperature),
+          buildMinimaxBody(config.model, opts.messages, requestMaxTokens ?? DEFAULT_NON_RESPONSES_MAX_TOKENS, temperature),
         );
       } else {
         // OpenAI-compatible fallback. Supports both Responses API and Chat Completions.
         headers["Authorization"] = `Bearer ${config.apiKey}`;
         body = JSON.stringify(
           isResponsesEndpoint(config.endpoint)
-            ? buildOpenAIResponsesBody(config.model, opts.messages, maxTokens, temperature)
+            ? buildOpenAIResponsesBody(config.model, opts.messages, requestMaxTokens, temperature)
             : {
                 model: config.model,
                 messages: opts.messages,
-                ...(typeof maxTokens === "number" ? { max_tokens: maxTokens } : {}),
+                ...(typeof requestMaxTokens === "number" ? { max_tokens: requestMaxTokens } : {}),
                 temperature,
               },
         );
@@ -279,12 +289,36 @@ async function callProvider(
           : parseMinimaxResponse(data);
       if (!parsed.content.trim()) {
         lastErr = "empty LLM content";
+        // 响应里只有思考、没有正文 —— 预算被思考吃光了。
+        // M3.1 这类强制自适应思考的模型，思考和正文共用 max_tokens，
+        // 预算给小了正文就是空的（智库研报摘要连着 24 次死在这儿）。
+        // 加预算再试一次，别让整个调用就这么废了。
+        const thinkingOnly = responseHasThinkingOnly(data, config.provider);
+        const currentBudget = requestMaxTokens ?? DEFAULT_ANTHROPIC_MAX_TOKENS;
+        if (
+          thinkingOnly &&
+          attempt === 0 &&
+          currentBudget < EMPTY_CONTENT_RETRY_MAX_TOKENS
+        ) {
+          requestMaxTokens = EMPTY_CONTENT_RETRY_MAX_TOKENS;
+          logWarn("llm", "provider_call_empty_content_retry_with_more_tokens", {
+            reqId,
+            provider: config.provider,
+            model: config.model,
+            purpose: opts.purpose ?? "unspecified",
+            fromMaxTokens: currentBudget,
+            toMaxTokens: EMPTY_CONTENT_RETRY_MAX_TOKENS,
+            latencyMs: Date.now() - start,
+          });
+          continue;
+        }
         logWarn("llm", "provider_call_empty_content", {
           reqId,
           attempt: attempt + 1,
           provider: config.provider,
           model: config.model,
           purpose: opts.purpose ?? "unspecified",
+          thinkingOnly,
           responsePreview: JSON.stringify(data).slice(0, 320),
           latencyMs: Date.now() - start,
         });

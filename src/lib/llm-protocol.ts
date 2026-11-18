@@ -159,3 +159,67 @@ export function minimaxBusinessError(data: Record<string, unknown>): string | nu
   const statusMsg = typeof baseResp.status_msg === "string" ? baseResp.status_msg : "unknown";
   return `MiniMax business status ${statusCode}: ${statusMsg}`;
 }
+
+/**
+ * 响应里只有思考、没有正文 —— 也就是「预算被思考吃光了」。
+ *
+ * M3.1 这类强制自适应思考的模型，思考和正文共用 max_tokens。
+ * 预算给小了，模型把额度全花在 thinking 上，正文就是空的，
+ * 解析出来 content 为空 → 报 "empty LLM content"。
+ * （智库研报摘要 2026-11-12 之后连续 24 次死在这儿。）
+ *
+ * 三种响应形状都认：
+ *   - Anthropic 兼容：content 里有 type=thinking / redacted_thinking 的块
+ *   - OpenAI chat 兼容：message.reasoning_content / message.reasoning
+ *   - Responses：output 里有 type=reasoning 的项
+ */
+export function responseHasThinkingOnly(
+  data: Record<string, unknown>,
+  provider: string,
+): boolean {
+  if (provider === "anthropic") {
+    const blocks = Array.isArray(data.content) ? data.content : [];
+    const hasThinking = blocks.some((block) => {
+      const type = (block as Record<string, unknown> | undefined)?.type;
+      return type === "thinking" || type === "redacted_thinking";
+    });
+    const hasText = blocks.some((block) => {
+      const entry = block as Record<string, unknown> | undefined;
+      return entry?.type === "text" && typeof entry.text === "string" && entry.text.trim().length > 0;
+    });
+    return hasThinking && !hasText;
+  }
+
+  const choices = Array.isArray(data.choices) ? data.choices : [];
+  const hasReasoning = choices.some((choice) => {
+    const message = (choice as Record<string, unknown> | undefined)?.message as
+      | Record<string, unknown>
+      | undefined;
+    if (!message) return false;
+    const reasoning = message.reasoning_content ?? message.reasoning;
+    return typeof reasoning === "string" && reasoning.trim().length > 0;
+  });
+  const hasChatText = choices.some((choice) => {
+    const message = (choice as Record<string, unknown> | undefined)?.message as
+      | Record<string, unknown>
+      | undefined;
+    return typeof message?.content === "string" && message.content.trim().length > 0;
+  });
+  if (hasReasoning) return !hasChatText;
+
+  const output = Array.isArray(data.output) ? data.output : [];
+  const hasReasoningItem = output.some(
+    (item) => (item as Record<string, unknown> | undefined)?.type === "reasoning",
+  );
+  const hasOutputText = output.some((item) => {
+    const entry = item as Record<string, unknown> | undefined;
+    if (!entry) return false;
+    if (typeof entry.text === "string" && entry.text.trim()) return true;
+    if (typeof entry.output_text === "string" && entry.output_text.trim()) return true;
+    return Array.isArray(entry.content) && entry.content.some(
+      (block) => typeof (block as Record<string, unknown> | undefined)?.text === "string"
+        && String((block as Record<string, unknown>).text).trim().length > 0,
+    );
+  });
+  return hasReasoningItem && !hasOutputText;
+}
