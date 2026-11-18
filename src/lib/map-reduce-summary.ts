@@ -121,7 +121,7 @@ export async function runChunkedSummary(input: {
       // 默认给足预算 —— M3.1 的思考和正文共用 max_tokens，
       // 给小了正文会被思考挤没（见 llm.ts 的 thinking-only 重试）。
       maxTokens: input.maxChunkTokens ?? 8000,
-      timeoutMs: input.timeoutMs ?? 90_000,
+      timeoutMs: input.timeoutMs ?? 240_000,
       purpose: `${input.purpose}:chunk`,
     });
     if (!result.ok) {
@@ -224,7 +224,7 @@ export async function runMapReduceSummary(input: {
     ],
     temperature: input.temperature ?? 0.25,
     maxTokens: input.maxMergeTokens ?? 8000,
-    timeoutMs: input.timeoutMs ?? 90_000,
+    timeoutMs: input.timeoutMs ?? 240_000,
     purpose: `${input.purpose}:merge`,
   });
 

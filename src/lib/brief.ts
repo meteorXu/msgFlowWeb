@@ -133,7 +133,7 @@ async function generateBriefContent(
       messages,
       temperature: 0.3,
       maxTokens: 4096,
-      timeoutMs: 90_000,
+      timeoutMs: 240_000,
       purpose: "brief_today",
     });
     return {
@@ -163,7 +163,8 @@ async function generateBriefContent(
     maxMergeTokens: 8000,
     chunkConcurrency: 3,
     temperature: 0.3,
-    timeoutMs: 90_000,
+    // 带思考的 M3.1 一次分块要 50~110 秒，90 秒会打到一半被掐断
+    timeoutMs: 240_000,
   });
 }
 

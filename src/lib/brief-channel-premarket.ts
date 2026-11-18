@@ -206,11 +206,12 @@ export async function generatePremarketChannelSummaries(data: BriefData): Promis
       mergePrompt: buildMergePrompt(channel.channelName, windowLabel),
       blocks,
       chunkMaxChars: CHANNEL_BLOCK_MAX_CHARS,
-      maxChunkTokens: 1_200,
-      maxMergeTokens: 1_600,
+      // 给足预算：M3.1 的思考和正文共用 max_tokens，给小了正文会被挤没
+      maxChunkTokens: 8_000,
+      maxMergeTokens: 8_000,
       chunkConcurrency: 2,
       temperature: 0.25,
-      timeoutMs: 90_000,
+      timeoutMs: 240_000,
     });
 
     usage.inputTokens += result.inputTokens;

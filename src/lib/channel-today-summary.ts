@@ -78,7 +78,8 @@ const CHUNK_MAX_CHARS = 9_000;
 // 给足预算：M3.1 的思考和正文共用 max_tokens，给小了正文会被挤没。
 const MAX_CHUNK_TOKENS = 8_000;
 const MAX_MERGE_TOKENS = 8_000;
-const LLM_TIMEOUT_MS = 120_000;
+// 带思考的 M3.1 一次分块要 50~110 秒，120 秒会打到一半被掐断
+const LLM_TIMEOUT_MS = 240_000;
 const SUMMARY_DISCLAIMER =
   "本页仅聚合呈现频道当日公开观点与线索，不构成任何投资建议。高频渠道口径、图片 OCR 与外链提取内容仍需结合原始材料交叉验证。";
 
