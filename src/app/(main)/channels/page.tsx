@@ -187,7 +187,7 @@ export default function ChannelsPage() {
   }
 
   function isSubscribed(channelId: string) {
-    return subscriptions.some((s) => s.channelId === channelId);
+    return subscribedIds.has(channelId);
   }
 
   function getMembershipLabel(channelId: string) {
@@ -207,9 +207,15 @@ export default function ChannelsPage() {
 
   const subscribedCount = subscriptions.length;
 
+  // 已订阅的频道 id —— 过滤「仅看未订阅」要用。
+  const subscribedIds = useMemo(
+    () => new Set(subscriptions.map((s) => s.channelId)),
+    [subscriptions],
+  );
+
   const featured = useMemo(() => {
-    return channels.find((c) => isSubscribed(c.id)) || channels[0];
-  }, [channels, subscriptions]);
+    return channels.find((c) => subscribedIds.has(c.id)) || channels[0];
+  }, [channels, subscribedIds]);
 
   // 频道名搜索：纯客户端过滤（频道列表已在内存中），输入即出结果。
   const [channelQuery, setChannelQuery] = useState("");
@@ -217,15 +223,43 @@ export default function ChannelsPage() {
     () => createChannelNameMatcher(channelQuery),
     [channelQuery],
   );
+  /**
+   * 「仅看未订阅」开关。
+   *
+   * 开着的时候只留没订阅的频道 —— 用来看看还有什么是自己没订的。
+   * 置顶那张大卡片是已订阅的频道，所以开关一开它也一起收起来，
+   * 否则页面顶上摆着一个已订阅的频道，跟「仅看未订阅」自相矛盾。
+   */
+  const [onlyUnsubscribed, setOnlyUnsubscribed] = useState(false);
   const restChannels = useMemo(
     () => channels.filter((c) => c.id !== featured?.id),
     [channels, featured?.id],
   );
+  const unsubscribedCount = useMemo(
+    () => restChannels.filter((c) => !subscribedIds.has(c.id)).length,
+    [restChannels, subscribedIds],
+  );
+  // 全部频道里还没订阅的数量 —— 开关旁边那个数字用这个
+  // （置顶那张大卡片也算在内，虽然它不在下面的列表里）
+  const unsubscribedTotal = useMemo(
+    () => channels.filter((c) => !subscribedIds.has(c.id)).length,
+    [channels, subscribedIds],
+  );
   const visibleChannels = useMemo(
-    () => restChannels.filter((c) => matchChannelName(c.name, c.investmentStyle)),
-    [restChannels, matchChannelName],
+    () =>
+      restChannels.filter(
+        (c) =>
+          matchChannelName(c.name, c.investmentStyle) &&
+          (!onlyUnsubscribed || !subscribedIds.has(c.id)),
+      ),
+    [restChannels, matchChannelName, onlyUnsubscribed, subscribedIds],
   );
   const isFilteringChannels = channelQuery.trim().length > 0;
+  // 分母跟着过滤条件走：开着「仅看未订阅」时，分母就是未订阅的总数
+  const poolCount = onlyUnsubscribed ? unsubscribedCount : restChannels.length;
+  const showCount = isFilteringChannels || onlyUnsubscribed;
+  const showFeatured =
+    Boolean(featured) && !(onlyUnsubscribed && featured && subscribedIds.has(featured.id));
 
   // Hero carousel: cross-fades through 3 value-prop slides. Pauses on
   // hover/focus so the user can read. Respects prefers-reduced-motion
@@ -353,7 +387,7 @@ export default function ChannelsPage() {
       )}
 
       {/* ============ FEATURED (subscribed or first) ============ */}
-      {featured && (
+      {showFeatured && featured && (
         <FeaturedCard
           channel={featured}
           subscribed={isSubscribed(featured.id)}
@@ -371,18 +405,34 @@ export default function ChannelsPage() {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-1">
             <p className="text-xs uppercase tracking-widest text-muted-foreground">
               更多策略信源
-              {isFilteringChannels && (
+              {showCount && (
                 <span className="ml-2 normal-case tracking-normal tabular-nums">
-                  {visibleChannels.length}/{restChannels.length}
+                  {visibleChannels.length}/{poolCount}
                 </span>
               )}
             </p>
-            <ChannelNameSearch
-              value={channelQuery}
-              onChange={setChannelQuery}
-              placeholder="搜索频道"
-              className="w-full sm:w-64"
-            />
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              <ChannelNameSearch
+                value={channelQuery}
+                onChange={setChannelQuery}
+                placeholder="搜索频道"
+                className="w-full sm:w-56"
+              />
+              {/* 仅看未订阅 —— 看看还有哪些是自己没订的 */}
+              <label
+                title={`共 ${unsubscribedTotal} 个频道还没订阅`}
+                className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-medium text-muted-foreground transition hover:border-foreground/25 hover:text-foreground"
+              >
+                <input
+                  type="checkbox"
+                  checked={onlyUnsubscribed}
+                  onChange={(event) => setOnlyUnsubscribed(event.target.checked)}
+                  className="h-3.5 w-3.5 accent-primary"
+                />
+                仅看未订阅
+                <span className="tabular-nums opacity-70">{unsubscribedTotal}</span>
+              </label>
+            </div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {visibleChannels.map((channel) => {
@@ -470,14 +520,19 @@ export default function ChannelsPage() {
             <div className="rounded-2xl border border-border bg-muted/30 px-6 py-12 text-center">
               <Search className="mx-auto mb-3 h-6 w-6 text-muted-foreground" />
               <p className="text-sm text-foreground">
-                没有找到包含「{channelQuery.trim()}」的频道
+                {isFilteringChannels
+                  ? `没有找到包含「${channelQuery.trim()}」的频道`
+                  : "没有未订阅的频道了"}
               </p>
               <button
                 type="button"
-                onClick={() => setChannelQuery("")}
+                onClick={() => {
+                  setChannelQuery("");
+                  setOnlyUnsubscribed(false);
+                }}
                 className="mt-2 text-sm text-primary hover:underline"
               >
-                清空搜索
+                {isFilteringChannels ? "清空搜索" : "显示全部频道"}
               </button>
             </div>
           )}
