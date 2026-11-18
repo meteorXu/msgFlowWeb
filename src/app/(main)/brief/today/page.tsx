@@ -1,7 +1,9 @@
 import { auth } from "@/lib/auth";
-import { listArchivedDates, readArchivedPlan } from "@/lib/channel-archive";
+import { loadArchivedOrLive } from "@/lib/archive-view";
+import { listArchivedDates, readArchivedPlanFor } from "@/lib/channel-archive";
 import { readDigestForUser } from "@/lib/channel-digest";
 import { getPlanMessages } from "@/lib/plan-messages";
+import { getVisibleChannelIds } from "@/lib/subscription-scope";
 import { beijingDateLabel } from "@/lib/session-window";
 import { TradingDatePicker } from "@/components/trading-date-picker";
 import { PlanFeed } from "./plan-feed";
@@ -26,19 +28,25 @@ export default async function BriefTodayPage({
   const isAdmin = session?.user?.role === "admin";
   const userId = session?.user?.id ?? null;
   const isVip = session?.user?.isVip === true;
-  const [result, digest, archivedDates] = await Promise.all([
-    // 历史日期只读归档快照；没有归档就明确说没有（以前是静默退回实时数据）。
-    requested && !isToday
-      ? readArchivedPlan(requested).then((archived) => archived ?? {
-          date: requested,
-          windowStart: "",
-          windowEnd: "",
-          groups: [],
-          total: 0,
-          planCount: 0,
-          reviewCount: 0,
-        })
-      : getPlanMessages(userId, isVip),
+  // 归档是全局落的库，读的时候按订阅过滤 —— 频道内容是按订阅卖的
+  const visibleChannelIds = userId ? await getVisibleChannelIds(userId, isVip) : null;
+  // 历史日期只读归档快照；没有归档就明确说没有（以前是静默退回实时数据）。
+  const lookup = await loadArchivedOrLive(
+    requested,
+    isToday,
+    (date) => readArchivedPlanFor(date, visibleChannelIds),
+    () => getPlanMessages(userId, isVip),
+  );
+  const missingArchive = lookup.source === "missing";
+  const result = lookup.payload ?? {
+    windowStart: "",
+    windowEnd: "",
+    groups: [],
+    total: 0,
+    planCount: 0,
+    reviewCount: 0,
+  };
+  const [digest, archivedDates] = await Promise.all([
     // LLM 汇总由定时任务写进 SystemSettings，页面只读 —— 没有就整块不显示。
     // 历史日期不配当前这一份汇总（那是今天的，不是那天的）。
     isToday && userId
@@ -57,9 +65,6 @@ export default async function BriefTodayPage({
             {requested} 那一交易日的盘前计划与复盘（归档快照）
           </p>
         ) : null}
-        <div className="mt-3">
-          <TradingDatePicker today={today} archivedDates={archivedDates} />
-        </div>
       </div>
 
       {session?.user?.id ? null : (
@@ -68,7 +73,21 @@ export default async function BriefTodayPage({
         </p>
       )}
 
+      {missingArchive ? (
+        <p className="rounded-xl border border-amber-200/70 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {requested} 这一天没有盘前计划的归档。
+          <span className="ml-1 text-amber-800/80">
+            归档是在每个交易日 09:00 落库的，更早的日期没有留档。
+          </span>
+        </p>
+      ) : null}
+
       <PlanFeed result={result} digest={scopedDigest} isAdmin={isAdmin} />
+
+      {/* 回看放在内容下方 —— 顶部的位置让给主要内容了 */}
+      <div className="mt-3">
+        <TradingDatePicker today={today} archivedDates={archivedDates} />
+      </div>
     </div>
   );
 }

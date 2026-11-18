@@ -113,6 +113,80 @@ export async function readArchivedIntraday(
   }
 }
 
+/**
+ * 归档是**全局**落的库（所有频道一起算），所以读的时候必须按订阅过滤 ——
+ * 频道内容是按订阅卖的，归档也不能把别人买的频道漏出去。
+ *
+ * channelIds 为 null 表示不限范围（内部用）。
+ */
+export function filterArchivedPlan(
+  payload: PlanMessageResult,
+  channelIds: string[] | null,
+): PlanMessageResult {
+  if (!channelIds) return payload;
+  const allowed = new Set(channelIds);
+  const groups = payload.groups
+    .filter((group) => allowed.has(group.channelId))
+    .map((group) => ({
+      ...group,
+      messages: group.messages.filter((message) => allowed.has(message.channelId)),
+    }))
+    .filter((group) => group.messages.length > 0);
+  return {
+    ...payload,
+    groups,
+    total: groups.reduce((sum, group) => sum + group.messages.length, 0),
+    planCount: groups.reduce(
+      (sum, group) => sum + group.messages.filter((m) => m.kind === "plan").length,
+      0,
+    ),
+    reviewCount: groups.reduce(
+      (sum, group) => sum + group.messages.filter((m) => m.kind === "review").length,
+      0,
+    ),
+  };
+}
+
+export function filterArchivedIntraday(
+  payload: IntradayResult,
+  channelIds: string[] | null,
+): IntradayResult {
+  if (!channelIds) return payload;
+  const allowed = new Set(channelIds);
+  const channels = payload.channels.filter((channel) => allowed.has(channel.channelId));
+  const buyCount = channels.reduce((sum, c) => sum + c.buys.length, 0);
+  const sellCount = channels.reduce((sum, c) => sum + c.sells.length, 0);
+  return {
+    ...payload,
+    channels,
+    buyCount,
+    sellCount,
+    totalSignals: buyCount + sellCount,
+  };
+}
+
+/**
+ * 按订阅读某一天的归档。
+ *
+ * 查不到就返回 null —— **不要退回实时数据**：历史日期回看拿实时数据顶上，
+ * 等于显示的是别的日期的内容，看着就像回看坏了。
+ */
+export async function readArchivedPlanFor(
+  tradingDate: string,
+  channelIds: string[] | null,
+): Promise<PlanMessageResult | null> {
+  const payload = await readArchivedPlan(tradingDate);
+  return payload ? filterArchivedPlan(payload, channelIds) : null;
+}
+
+export async function readArchivedIntradayFor(
+  tradingDate: string,
+  channelIds: string[] | null,
+): Promise<IntradayResult | null> {
+  const payload = await readArchivedIntraday(tradingDate);
+  return payload ? filterArchivedIntraday(payload, channelIds) : null;
+}
+
 /** 有归档的日期列表（倒序）。 */
 export async function listArchivedDates(limit = 60): Promise<string[]> {
   const rows = await prisma.channelSessionArchive.findMany({

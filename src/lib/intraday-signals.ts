@@ -73,7 +73,25 @@ export interface IntradayResult {
 }
 
 const MAX_CANDIDATES = 2000;
+/**
+ * 页面上每个频道最多留多少条。
+ *
+ * 页面要的是「当下在动的」—— 最新十几条就够看了。
+ * 但**汇总**要覆盖整个时段（当天早些时候的信号也得进汇总），
+ * 所以它会调高这个上限。
+ */
 const MAX_PER_CHANNEL = 12;
+/**
+ * 汇总用的每频道上限：**不限**。
+ *
+ * 汇总是按频道做的，一个频道一天的交易信号数量本来就有限，
+ * 不存在上下文不够的问题 —— 不该在这里截断。
+ * 截断了就会漏掉当天早些时候的信号，
+ * 下一个整点的汇总就只剩最后一小时的内容。
+ */
+export const DIGEST_PER_CHANNEL_LIMIT = 100000;
+/** 汇总用的总条数上限（防一次拉爆）。 */
+export const DIGEST_MAX_CANDIDATES = 5000;
 
 /** 时间标签：同一天只显示时分，跨天补上日期。 */
 function signalTimeLabel(createdAt: Date, now: Date): string {
@@ -92,6 +110,7 @@ export async function getIntradaySignals(
   userId: string | null,
   isVip = false,
   now = new Date(),
+  opts: { perChannelLimit?: number; maxCandidates?: number } = {},
 ): Promise<IntradayResult> {
   // 盘中信号要快，所以缓存不能按固定时长算 ——
   // 缓存键带上「最新一条消息的时间」，ingest 一落库键就变了，缓存立刻失效，
@@ -105,10 +124,16 @@ export async function getIntradaySignals(
   // 改判一落库，缓存键也得变 —— 否则管理员改完看到的还是旧分类
   const version = await overrideVersionStamp();
   const scope = userId ? { userId, isVip } : null;
+  const limit = opts.perChannelLimit ?? MAX_PER_CHANNEL;
+  const maxCandidates = opts.maxCandidates ?? MAX_CANDIDATES;
   const cacheKey = scope
-    ? `intraday:signals:${scope.userId}:${bucket}:${version}`
-    : `intraday:signals:all:${bucket}:${version}`;
-  return cachedJson(cacheKey, 300, () => loadIntradaySignals(now, scope));
+    ? `intraday:signals:${scope.userId}:${bucket}:${version}:${limit}:${maxCandidates}`
+    : `intraday:signals:all:${bucket}:${version}:${limit}:${maxCandidates}`;
+  return cachedJson(
+    cacheKey,
+    300,
+    () => loadIntradaySignals(now, scope, limit, maxCandidates),
+  );
 }
 
 /** 某个交易日的盘中信号（归档和历史回溯用）。 */
@@ -116,12 +141,21 @@ export async function getIntradaySignalsForTradingDate(
   tradingDate: string,
 ): Promise<IntradayResult> {
   const window = intradayWindowForTradingDate(tradingDate);
-  return loadIntradaySignalsInWindow(window.start, window.end, tradingDate, null);
+  return loadIntradaySignalsInWindow(
+    window.start,
+    window.end,
+    tradingDate,
+    null,
+    MAX_PER_CHANNEL,
+    MAX_CANDIDATES,
+  );
 }
 
 async function loadIntradaySignals(
   now: Date,
   scope: { userId: string; isVip: boolean } | null,
+  perChannelLimit: number,
+  maxCandidates: number,
 ): Promise<IntradayResult> {
   const window = await intradayWindow(now);
   return loadIntradaySignalsInWindow(
@@ -129,6 +163,8 @@ async function loadIntradaySignals(
     window.end,
     beijingDateLabel(window.end),
     scope,
+    perChannelLimit,
+    maxCandidates,
   );
 }
 
@@ -137,6 +173,8 @@ async function loadIntradaySignalsInWindow(
   end: Date,
   dateLabel: string,
   scope: { userId: string; isVip: boolean } | null,
+  perChannelLimit: number,
+  maxCandidates: number,
 ): Promise<IntradayResult> {
   const channelIds = scope ? await getVisibleChannelIds(scope.userId, scope.isVip) : null;
 
@@ -149,7 +187,7 @@ async function loadIntradaySignalsInWindow(
       ...channelScopeWhere(channelIds),
     },
     orderBy: { createdAt: "desc" },
-    take: MAX_CANDIDATES,
+    take: maxCandidates,
     select: {
       id: true,
       content: true,
@@ -209,7 +247,7 @@ async function loadIntradaySignalsInWindow(
       sells: [],
       total: 0,
     };
-    if (channel.buys.length + channel.sells.length >= MAX_PER_CHANNEL) continue;
+    if (channel.buys.length + channel.sells.length >= perChannelLimit) continue;
 
     const item: IntradaySignal = {
       id: row.id,

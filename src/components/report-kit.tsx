@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { buildDigestEntries } from "@/lib/digest-points";
 import { cn } from "@/lib/utils";
 
 /**
@@ -82,55 +83,12 @@ export function SectionHead({
   );
 }
 
-/** 要点里的频道分隔符（全角竖线）。 */
-const CHANNEL_SEP = "｜";
-
-/** 按频道分组后的要点。 */
-export interface DigestChannelGroup {
-  /** 频道名；没有频道前缀的点归到 null（整体） */
-  channel: string | null;
-  points: string[];
-}
-
-/**
- * 把要点按频道分组。
- *
- * 模型按「频道名｜要点」的格式输出（见 @/lib/channel-digest 的提示词），
- * 这里按第一个「｜」切开 —— 取不到前缀就整条平铺，
- * 老汇总（没有频道前缀）也能正常显示。
- */
-export function groupDigestPoints(points: string[]): DigestChannelGroup[] {
-  const groups: DigestChannelGroup[] = [];
-  const index = new Map<string, DigestChannelGroup>();
-
-  for (const raw of points) {
-    const point = (raw ?? "").trim();
-    if (!point) continue;
-    const at = point.indexOf(CHANNEL_SEP);
-    const head = at > 0 ? point.slice(0, at).trim() : "";
-    const body = at > 0 ? point.slice(at + 1).trim() : point;
-    // 前缀太长说明模型把正文写进了频道名 —— 当成普通要点处理
-    const channel = head && head.length <= 24 ? head : null;
-    const text = channel ? body : point;
-    if (!text) continue;
-
-    const key = channel ?? "";
-    let group = index.get(key);
-    if (!group) {
-      group = { channel, points: [] };
-      index.set(key, group);
-      groups.push(group);
-    }
-    group.points.push(text);
-  }
-
-  return groups;
-}
-
 /**
  * LLM 汇总块：headline + 分条要点。
  *
- * grouped = true 时按「频道名｜要点」的频道前缀分组展示；
+ * grouped = true 时按「频道名｜要点」的频道前缀归并，
+ * **一个频道一个序号** —— 该频道的要点合并成一段，
+ * 不再是「1. 盘面说｜… 2. 盘面说｜…」这种一拆几的排法。
  * 模型没给频道前缀就退回平铺。
  */
 export function DigestBlock({
@@ -140,10 +98,9 @@ export function DigestBlock({
   digest: DigestView;
   grouped?: boolean;
 }) {
-  const groups = grouped ? groupDigestPoints(digest.points) : [];
-  const channelGroups = groups.filter((group) => group.channel !== null);
-  const looseGroups = groups.filter((group) => group.channel === null);
-  const useGroups = channelGroups.length > 0;
+  const entries = grouped ? buildDigestEntries(digest.points) : [];
+  // 全是整体性结论（没有频道前缀）的时候别硬套频道名
+  const useEntries = entries.some((entry) => entry.channel !== null);
 
   return (
     <div className="rounded-lg border border-ink/10 bg-paper-tint p-5">
@@ -153,44 +110,21 @@ export function DigestBlock({
         </h3>
       ) : null}
 
-      {useGroups ? (
-        <div className="mt-4 space-y-4">
-          {channelGroups.map((group) => (
-            <div key={group.channel}>
-              <p
-                className="text-[11px] font-semibold uppercase tracking-[0.16em]"
-                style={{ color: TEAL }}
-              >
-                {group.channel}
-              </p>
-              <ol className="mt-1.5 space-y-1.5">
-                {group.points.map((point, i) => (
-                  <li key={i} className="flex gap-2 text-[13px] leading-6 text-ink-soft">
-                    <span className="shrink-0 font-mono text-xs text-ink-mute">{i + 1}.</span>
-                    <span>{point}</span>
-                  </li>
-                ))}
-              </ol>
-            </div>
+      {useEntries ? (
+        <ol className="mt-4 space-y-2">
+          {entries.map((entry, i) => (
+            <li key={`${entry.channel ?? "all"}-${i}`} className="flex gap-2 text-[13px] leading-6 text-ink-soft">
+              <span className="shrink-0 pt-0.5 font-mono text-xs text-ink-mute">{i + 1}.</span>
+              <span className="min-w-0">
+                <span className="font-semibold" style={{ color: TEAL }}>
+                  {entry.channel ?? "整体"}
+                </span>
+                <span className="mx-1.5 text-ink-pale">·</span>
+                <span>{entry.text}</span>
+              </span>
+            </li>
           ))}
-          {looseGroups.length > 0 ? (
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-mute">
-                其他
-              </p>
-              <ol className="mt-1.5 space-y-1.5">
-                {looseGroups.flatMap((group) =>
-                  group.points.map((point, i) => (
-                    <li key={i} className="flex gap-2 text-[13px] leading-6 text-ink-soft">
-                      <span className="shrink-0 font-mono text-xs text-ink-mute">{i + 1}.</span>
-                      <span>{point}</span>
-                    </li>
-                  )),
-                )}
-              </ol>
-            </div>
-          ) : null}
-        </div>
+        </ol>
       ) : digest.points.length > 0 ? (
         <ol className="mt-3 space-y-2">
           {digest.points.map((point, i) => (

@@ -1,7 +1,9 @@
-import { listArchivedDates, readArchivedIntraday } from "@/lib/channel-archive";
+import { loadArchivedOrLive } from "@/lib/archive-view";
+import { listArchivedDates, readArchivedIntradayFor } from "@/lib/channel-archive";
 import { auth } from "@/lib/auth";
 import { readDigestForUser } from "@/lib/channel-digest";
 import { getIntradaySignals } from "@/lib/intraday-signals";
+import { getVisibleChannelIds } from "@/lib/subscription-scope";
 import { beijingDateLabel } from "@/lib/session-window";
 import { TradingDatePicker } from "@/components/trading-date-picker";
 import { IntradayFeed } from "./intraday-feed";
@@ -29,34 +31,27 @@ export default async function IntradayPage({
   // 历史日期只读归档快照。
   // **没有归档就明确说没有** —— 以前是静默退回实时数据，
   // 于是你选哪天看到的都是别的日期的东西，回看等于坏了。
-  const archived = requested && !isToday ? await readArchivedIntraday(requested) : null;
-  const missingArchive = Boolean(requested && !isToday && !archived);
-  const [result, digest, archivedDates] = await Promise.all([
-    missingArchive
-      ? Promise.resolve({
-          date: requested as string,
-          windowStart: "",
-          windowEnd: "",
-          isToday: false,
-          channels: [],
-          totalSignals: 0,
-          buyCount: 0,
-          sellCount: 0,
-        })
-      : requested && !isToday
-        ? Promise.resolve(
-            archived ?? {
-              date: requested as string,
-              windowStart: "",
-              windowEnd: "",
-              isToday: false,
-              channels: [],
-              totalSignals: 0,
-              buyCount: 0,
-              sellCount: 0,
-            },
-          )
-        : getIntradaySignals(userId, isVip),
+  // 归档是全局落的库，读的时候按订阅过滤 —— 频道内容是按订阅卖的
+  const visibleChannelIds = userId ? await getVisibleChannelIds(userId, isVip) : null;
+  // 历史日期只读归档；查不到就明确说没有，不拿实时数据顶
+  const lookup = await loadArchivedOrLive(
+    requested,
+    isToday,
+    (date) => readArchivedIntradayFor(date, visibleChannelIds),
+    () => getIntradaySignals(userId, isVip),
+  );
+  const missingArchive = lookup.source === "missing";
+  const result = lookup.payload ?? {
+    date: (requested ?? today) as string,
+    windowStart: "",
+    windowEnd: "",
+    isToday: false,
+    channels: [],
+    totalSignals: 0,
+    buyCount: 0,
+    sellCount: 0,
+  };
+  const [digest, archivedDates] = await Promise.all([
     // LLM 汇总是当前这一份，历史日期不配它。
     isToday && userId
       ? readDigestForUser("intraday", userId, isVip).catch(() => null)
@@ -74,9 +69,6 @@ export default async function IntradayPage({
             {requested} 那一交易日的盘中买卖（归档快照）
           </p>
         ) : null}
-        <div className="mt-3">
-          <TradingDatePicker today={today} archivedDates={archivedDates} />
-        </div>
       </div>
 
       {missingArchive ? (
@@ -88,7 +80,17 @@ export default async function IntradayPage({
         </p>
       ) : null}
 
-      <IntradayFeed result={result} digest={scopedDigest} isAdmin={isAdmin} />
+      <IntradayFeed
+        result={result}
+        digest={scopedDigest}
+        isAdmin={isAdmin}
+        isHistorical={!isToday}
+      />
+
+      {/* 回看放在内容下方 —— 顶部的位置让给主要内容了 */}
+      <div className="mt-3">
+        <TradingDatePicker today={today} archivedDates={archivedDates} />
+      </div>
     </div>
   );
 }

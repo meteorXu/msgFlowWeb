@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Filter, RefreshCw, Search } from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
+import { shouldPollLive } from "@/lib/archive-view";
 import {
   beijingClock,
   beijingDateTime,
@@ -34,6 +35,13 @@ type SideFilter = "all" | "buy" | "sell";
 
 interface IntradayFeedProps {
   result: IntradayResult;
+  /**
+   * 看的是历史归档快照。
+   *
+   * 归档是死的，不会变 —— 轮询实时数据只会把**当天**的内容塞进来，
+   * 于是「回看 11-13」看到的是今天的数据。所以历史模式下不轮询。
+   */
+  isHistorical?: boolean;
   digest: DigestView | null;
   /** 管理员才能改判分类 —— 普通用户连入口都看不到 */
   isAdmin: boolean;
@@ -77,7 +85,7 @@ function findVisibleMessage(messageId: string): HTMLElement | null {
   return visible ?? nodes[0] ?? null;
 }
 
-export function IntradayFeed({ result, digest, isAdmin }: IntradayFeedProps) {
+export function IntradayFeed({ result, digest, isAdmin, isHistorical = false }: IntradayFeedProps) {
   const [data, setData] = useState(result);
   const [keyword, setKeyword] = useState("");
   const [side, setSide] = useState<SideFilter>("all");
@@ -186,7 +194,13 @@ export function IntradayFeed({ result, digest, isAdmin }: IntradayFeedProps) {
     if (pollingRef.current) return;
     pollingRef.current = true;
     try {
-      const res = await fetch("/api/intraday/signals", { cache: "no-store" });
+      // 历史模式带着日期问 —— 否则接口给的是**当天**的实时数据，
+      // 一刷新就把归档换掉了（自动刷新在历史模式下是关的，
+      // 但手点「刷新」还是会走到这里）。
+      const url = isHistorical
+        ? `/api/intraday/signals?date=${encodeURIComponent(result.date)}`
+        : "/api/intraday/signals";
+      const res = await fetch(url, { cache: "no-store" });
       if (res.status === 401) {
         setPollError("登录已过期，自动刷新已停");
         setAutoRefresh(false);
@@ -206,17 +220,18 @@ export function IntradayFeed({ result, digest, isAdmin }: IntradayFeedProps) {
     } finally {
       pollingRef.current = false;
     }
-  }, []);
+  }, [isHistorical, result.date]);
 
   useEffect(() => {
-    if (!autoRefresh) return;
+    // 历史归档不会变，轮询实时数据只会把当天的内容塞进来
+    if (!shouldPollLive(isHistorical, autoRefresh)) return;
     const timer = window.setInterval(() => {
       void poll();
     }, POLL_INTERVAL_MS);
     return () => {
       window.clearInterval(timer);
     };
-  }, [autoRefresh, poll]);
+  }, [autoRefresh, poll, isHistorical]);
 
   /** 管理员改判一条消息的分类。 */
   const applyOverride = async (messageId: string, nextKind: OverrideKind) => {
@@ -263,16 +278,7 @@ export function IntradayFeed({ result, digest, isAdmin }: IntradayFeedProps) {
     <div className="space-y-4">
       {/* 工具条 */}
       <div className="rounded-xl border border-ink/10 bg-paper p-3 shadow-sm">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-pale" />
-            <input
-              value={keyword}
-              onChange={(event) => setKeyword(event.target.value)}
-              placeholder="搜频道名或内容…"
-              className="w-full rounded-lg border border-ink/10 bg-white py-2 pl-8 pr-3 text-sm text-ink outline-none transition focus:border-teal-900 focus:ring-2 focus:ring-teal-900/10"
-            />
-          </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 rounded-lg border border-ink/10 bg-white p-0.5">
               <Filter className="ml-1.5 h-3.5 w-3.5 text-ink-pale" />
@@ -325,11 +331,15 @@ export function IntradayFeed({ result, digest, isAdmin }: IntradayFeedProps) {
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-ink/10 bg-white px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:text-ink">
               <input
                 type="checkbox"
-                checked={autoRefresh}
+                checked={autoRefresh && !isHistorical}
+                disabled={isHistorical}
                 onChange={(event) => setAutoRefresh(event.target.checked)}
-                className="h-3.5 w-3.5 accent-[#0f4c4e]"
+                className="h-3.5 w-3.5 accent-[#0f4c4e] disabled:opacity-40"
               />
               自动刷新
+              {isHistorical ? (
+                <span className="text-[10px] text-ink-pale">（历史归档不变）</span>
+              ) : null}
             </label>
 
             <button
@@ -383,6 +393,16 @@ export function IntradayFeed({ result, digest, isAdmin }: IntradayFeedProps) {
         )}
         shareFilename={`${shareDate}-盘中交易.png`}
       />
+      {/* 搜索放在内容下方 —— 顶部的位置让给主要内容了 */}
+      <div className="relative min-w-0">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-pale" />
+        <input
+          value={keyword}
+          onChange={(event) => setKeyword(event.target.value)}
+          placeholder="搜频道名或内容…"
+          className="w-full rounded-lg border border-ink/10 bg-white py-2 pl-8 pr-3 text-sm text-ink outline-none transition focus:border-teal-900 focus:ring-2 focus:ring-teal-900/10"
+        />
+      </div>
     </div>
   );
 }

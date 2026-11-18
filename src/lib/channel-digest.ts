@@ -1,8 +1,16 @@
 import { prisma } from "@/lib/db";
 import { callLLM } from "@/lib/llm";
 import { extractJsonObject } from "@/lib/json-extract";
-import { getIntradaySignals } from "@/lib/intraday-signals";
-import { getPlanMessages } from "@/lib/plan-messages";
+import {
+  DIGEST_MAX_CANDIDATES as INTRADAY_DIGEST_MAX,
+  DIGEST_PER_CHANNEL_LIMIT as INTRADAY_DIGEST_LIMIT,
+  getIntradaySignals,
+} from "@/lib/intraday-signals";
+import {
+  DIGEST_MAX_CANDIDATES as PLAN_DIGEST_MAX,
+  DIGEST_PER_CHANNEL_LIMIT as PLAN_DIGEST_LIMIT,
+  getPlanMessages,
+} from "@/lib/plan-messages";
 import { getVisibleChannelNames } from "@/lib/subscription-scope";
 import { inIntradayWindow, inPlanWindow } from "@/lib/session-window";
 
@@ -71,8 +79,14 @@ const PER_CHANNEL_MAX = 12;
 const MAX_CHANNELS = 40;
 /** 几个频道并发总结。 */
 const CHANNEL_CONCURRENCY = 4;
-/** 单频道摘要的输出预算。 */
-const CHANNEL_MAX_OUTPUT_TOKENS = 6000;
+/**
+ * 单频道摘要的输出预算。
+ *
+ * 汇总是按频道做的，一个频道一天的交易信号可能几十上百条 ——
+ * 模型要逐条判断 confirmed/noise，思考不短。预算给小了它只返回
+ * thinking 块、没有正文，整个汇总就废了（2026-11-16 踩过）。
+ */
+const CHANNEL_MAX_OUTPUT_TOKENS = 16000;
 /** 合并摘要的输出预算。 */
 const MERGE_MAX_OUTPUT_TOKENS = 4000;
 
@@ -339,7 +353,12 @@ export async function refreshPlanDigest(now = new Date()): Promise<DigestResult>
   if (!inPlanWindow(now)) {
     return { digest: null, reason: "outside_window", detail: "不是盘前计划时段" };
   }
-  const result = await getPlanMessages(null);
+  // 汇总要覆盖**整个时段** —— 当天早些时候的信号也得进汇总，
+  // 不能只看每个频道最新的十几条（页面上的限制对汇总不适用）。
+  const result = await getPlanMessages(null, false, now, {
+    perChannelLimit: PLAN_DIGEST_LIMIT,
+    maxCandidates: PLAN_DIGEST_MAX,
+  });
   const candidates: DigestCandidate[] = result.groups.flatMap((group) =>
     group.messages.map((message) => ({
       id: message.id,
@@ -358,7 +377,11 @@ export async function refreshIntradayDigest(now = new Date()): Promise<DigestRes
   if (!inIntradayWindow(now)) {
     return { digest: null, reason: "outside_window", detail: "不是盘中交易时段" };
   }
-  const result = await getIntradaySignals(null);
+  // 同上：覆盖当天整个交易时段，而不是每个频道最新的十几条
+  const result = await getIntradaySignals(null, false, now, {
+    perChannelLimit: INTRADAY_DIGEST_LIMIT,
+    maxCandidates: INTRADAY_DIGEST_MAX,
+  });
   if (result.totalSignals === 0) return { digest: null, reason: "no_source" };
 
   const candidates: DigestCandidate[] = result.channels.flatMap((channel) =>
@@ -395,6 +418,9 @@ interface ChannelDigestRecord {
   updatedAt: string;
 }
 
+/** 每个频道在汇总里最多带几条要点。 */
+const POINTS_PER_CHANNEL = 3;
+
 /**
  * 按用户订阅的频道组装汇总。
  *
@@ -428,8 +454,13 @@ export async function readDigestForUser(
 
   // 要点最多的频道当代表（它的基调最能代表这一批）
   const lead = records.slice().sort((a, b) => b.points.length - a.points.length)[0];
+  // 每个频道最多带 3 条要点，但**频道一个都不能少** ——
+  // 以前这里一刀切 12 条，频道一多，后面的频道整段消失，
+  // 页面上就少了几个频道的动静。频道数由订阅决定，不会失控。
   const points = records.flatMap((record) =>
-    record.points.map((point) => `${record.channel}｜${point}`),
+    record.points
+      .slice(0, POINTS_PER_CHANNEL)
+      .map((point) => `${record.channel}｜${point}`),
   );
   const confirmedIds = records.flatMap((record) => record.confirmedIds);
   const noiseIds = records.flatMap((record) => record.noiseIds);
@@ -442,7 +473,7 @@ export async function readDigestForUser(
     kind,
     updatedAt,
     headline: lead.summary,
-    points: points.slice(0, 12),
+    points,
     confirmedIds: Array.from(new Set(confirmedIds)),
     noiseIds: Array.from(new Set(noiseIds)),
     sourceCount: 0,

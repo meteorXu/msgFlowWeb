@@ -70,7 +70,22 @@ export interface PlanMessageResult {
 /** 单次最多取多少条候选消息（按时间倒序）。 */
 const MAX_CANDIDATES = 2000;
 /** 每个频道最多保留多少条，避免一个话痨频道刷屏。 */
+/**
+ * 页面上每个频道最多留多少条。
+ *
+ * 页面要的是「当下在动的」；汇总要覆盖整个时段（当天早些时候的也要进汇总），
+ * 所以它会调高这个上限。
+ */
 const MAX_PER_CHANNEL = 12;
+/**
+ * 汇总用的每频道上限：**不限**。
+ *
+ * 汇总是按频道做的，一个频道一天的盘前计划本来就有限，
+ * 不该在这里截断 —— 截断了就只剩最后发布的那几条。
+ */
+export const DIGEST_PER_CHANNEL_LIMIT = 100000;
+/** 汇总用的总条数上限（防一次拉爆）。 */
+export const DIGEST_MAX_CANDIDATES = 5000;
 
 /**
  * 取盘前计划消息。
@@ -83,6 +98,7 @@ export async function getPlanMessages(
   userId: string | null,
   isVip = false,
   now = new Date(),
+  opts: { perChannelLimit?: number; maxCandidates?: number } = {},
 ): Promise<PlanMessageResult> {
   // 这个页面每次打开都要扫上千条消息 —— 缓存键带上「最新一条消息的时间」，
   // ingest 一落库键就变了，缓存立刻失效。安静时键不变，缓存继续复用。
@@ -95,10 +111,16 @@ export async function getPlanMessages(
   // 改判一落库，缓存键也得变 —— 否则管理员改完看到的还是旧分类
   const version = await overrideVersionStamp();
   const scope = userId ? { userId, isVip } : null;
+  const limit = opts.perChannelLimit ?? MAX_PER_CHANNEL;
+  const maxCandidates = opts.maxCandidates ?? MAX_CANDIDATES;
   const cacheKey = scope
-    ? `plans:by-channel:${scope.userId}:${bucket}:${version}`
-    : `plans:by-channel:all:${bucket}:${version}`;
-  return cachedJson(cacheKey, 300, () => loadPlanMessages(now, scope));
+    ? `plans:by-channel:${scope.userId}:${bucket}:${version}:${limit}:${maxCandidates}`
+    : `plans:by-channel:all:${bucket}:${version}:${limit}:${maxCandidates}`;
+  return cachedJson(
+    cacheKey,
+    300,
+    () => loadPlanMessages(now, scope, limit, maxCandidates),
+  );
 }
 
 /** 某个交易日的盘前计划（归档和历史回溯用）。 */
@@ -106,21 +128,25 @@ export async function getPlanMessagesForTradingDate(
   tradingDate: string,
 ): Promise<PlanMessageResult> {
   const { start, end } = await planWindowForTradingDate(tradingDate);
-  return loadPlanMessagesInWindow(start, end, null);
+  return loadPlanMessagesInWindow(start, end, null, MAX_PER_CHANNEL, MAX_CANDIDATES);
 }
 
 async function loadPlanMessages(
   now: Date,
   scope: { userId: string; isVip: boolean } | null,
+  perChannelLimit: number,
+  maxCandidates: number,
 ): Promise<PlanMessageResult> {
   const { start, end } = await planWindow(now);
-  return loadPlanMessagesInWindow(start, end, scope);
+  return loadPlanMessagesInWindow(start, end, scope, perChannelLimit, maxCandidates);
 }
 
 async function loadPlanMessagesInWindow(
   start: Date,
   end: Date,
   scope: { userId: string; isVip: boolean } | null,
+  perChannelLimit: number,
+  maxCandidates: number,
 ): Promise<PlanMessageResult> {
   const channelIds = scope ? await getVisibleChannelIds(scope.userId, scope.isVip) : null;
 
@@ -133,7 +159,7 @@ async function loadPlanMessagesInWindow(
       ...channelScopeWhere(channelIds),
     },
     orderBy: { createdAt: "desc" },
-    take: MAX_CANDIDATES,
+    take: maxCandidates,
     select: {
       id: true,
       content: true,
@@ -196,7 +222,7 @@ async function loadPlanMessagesInWindow(
       icon: row.channel.icon,
       messages: [],
     };
-    if (group.messages.length >= MAX_PER_CHANNEL) continue;
+    if (group.messages.length >= perChannelLimit) continue;
     group.messages.push({
       id: row.id,
       channelId: row.channel.id,

@@ -207,7 +207,8 @@ export function IntradayReportCard({
               title="盘中动作 · LLM 汇总"
               note={`更新于 ${beijingStamp(digest.updatedAt)}`}
             />
-            <DigestBlock digest={digest} />
+            {/* grouped：一个频道一个序号，同频道的要点合成一段 */}
+            <DigestBlock digest={digest} grouped />
           </section>
         ) : null}
 
