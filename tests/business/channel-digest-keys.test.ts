@@ -49,3 +49,18 @@ test("另一种类型的记录不受影响（plan 不动 intraday）", () => {
     channelDigestKey("plan", "甲"),
   ]);
 });
+
+test("这一场有动静但摘要失败的频道，记录要留着", () => {
+  // 2026-11-19：大成路 10:30 的汇总里有，11:30 那轮摘要失败就被抹掉了。
+  // 清理的口径必须是「这一场完全没动静的频道」，不是「这一轮没写成功的频道」。
+  const existing = [
+    channelDigestKey("intraday", "大成路"),
+    channelDigestKey("intraday", "盘面说"),
+  ];
+  // 这一场有动静的频道（哪怕它的摘要这轮失败了）
+  const active = [
+    channelDigestKey("intraday", "大成路"),
+    channelDigestKey("intraday", "盘面说"),
+  ];
+  assert.deepEqual(staleChannelDigestKeys(existing, active), []);
+});

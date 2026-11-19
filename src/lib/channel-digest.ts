@@ -14,7 +14,7 @@ import {
 import { getVisibleChannelNames } from "@/lib/subscription-scope";
 import { staleChannelDigestKeys } from "@/lib/channel-digest-keys";
 import { logInfo } from "@/lib/server-log";
-import { inIntradayWindow, inPlanWindow } from "@/lib/session-window";
+import { beijingDateLabel, inIntradayWindow, inPlanWindow } from "@/lib/session-window";
 
 /**
  * 盘前计划 / 盘中交易的 LLM 汇总。
@@ -316,6 +316,7 @@ export interface DigestResult {
 async function refreshDigest(
   kind: DigestKind,
   candidates: DigestCandidate[],
+  sessionDate: string | null = null,
 ): Promise<DigestResult> {
   if (candidates.length === 0) return { digest: null, reason: "no_source" };
 
@@ -349,6 +350,7 @@ async function refreshDigest(
       noiseIds: summary.noiseIds,
       model: summary.model,
       updatedAt: new Date().toISOString(),
+      sessionDate,
     };
     await prisma.systemSettings.upsert({
       where: { key },
@@ -357,11 +359,16 @@ async function refreshDigest(
     });
   }
 
-  // 这一轮没有信号的频道，旧记录删掉 ——
+  // 这一场完全没有动静的频道，旧记录删掉 ——
   // 否则它们会带着前几天的要点继续出现在汇总里。
+  //
+  // 注意：按**有动静的频道**来删，不是按「摘要成功的频道」。
+  // 某个频道这一轮的摘要调用失败了（超时/限流），它的旧记录要留着 ——
+  // 2026-11-19 就因为按成功集合删，导致大成路在 10:30 的汇总里还有，
+  // 11:30 那轮摘要失败就被抹掉了，用户眼睁睁看着频道从汇总里消失。
   await pruneStaleChannelDigests(
     kind,
-    summaries.map((summary) => summary.channel),
+    Array.from(byChannel.keys()),
   );
 
   const merged = await mergeSummaries(kind, summaries);
@@ -411,7 +418,12 @@ export async function refreshPlanDigest(now = new Date()): Promise<DigestResult>
       content: message.content,
     })),
   );
-  return refreshDigest("plan", candidates);
+  // 这一场 = 计划窗口终点那天（收盘后到次日开盘前发的，为下一场准备）
+  return refreshDigest(
+    "plan",
+    candidates,
+    beijingDateLabel(new Date(result.windowEnd)),
+  );
 }
 
 /**
@@ -444,7 +456,8 @@ export async function refreshIntradayDigest(
       content: signal.content,
     })),
   );
-  return refreshDigest("intraday", candidates);
+  // 这一场 = 盘中窗口终点那天
+  return refreshDigest("intraday", candidates, result.date);
 }
 
 export async function readDigest(kind: DigestKind): Promise<ChannelDigest | null> {
@@ -468,6 +481,14 @@ export interface ChannelDigestRecord {
   noiseIds: string[];
   model: string;
   updatedAt: string;
+  /**
+   * 这一份覆盖的是哪一场（交易日 YYYY-MM-DD）。
+   *
+   * 用来判断它是不是上一场的陈货 —— 频道今天有动静、但这一轮
+   * 它的摘要调用失败时，它那份记录还留着（不能把频道从汇总里抹掉），
+   * 但如果它是昨天的，就不该拿今天的汇总里显示。
+   */
+  sessionDate?: string | null;
 }
 
 /**
@@ -570,10 +591,18 @@ export async function readChannelDigestSnapshot(kind: DigestKind): Promise<{
   return { updatedAt, headline: merged?.headline ?? null, channels };
 }
 
+/**
+ * 按用户订阅组装汇总。
+ *
+ * sessionDate 传了就只取「这一场」的记录 ——
+ * 某频道这一轮摘要失败时它那份还留着（不能把频道从汇总里抹掉），
+ * 但如果是上一场的陈货，就不该混进这一场的汇总。
+ */
 export async function readDigestForUser(
   kind: DigestKind,
   userId: string,
   isVip: boolean,
+  sessionDate?: string | null,
 ): Promise<ChannelDigest | null> {
   const names = await getVisibleChannelNames(userId, isVip);
   if (!names || names.size === 0) return null;
@@ -588,7 +617,16 @@ export async function readDigestForUser(
   const records: ChannelDigestRecord[] = [];
   for (const row of rows) {
     try {
-      records.push(JSON.parse(row.value) as ChannelDigestRecord);
+      const record = JSON.parse(row.value) as ChannelDigestRecord;
+      // 老记录没有 sessionDate —— 先留着，靠清理逻辑兜底
+      if (
+        sessionDate &&
+        record.sessionDate &&
+        record.sessionDate !== sessionDate
+      ) {
+        continue;
+      }
+      records.push(record);
     } catch {
       // 跳过坏行
     }

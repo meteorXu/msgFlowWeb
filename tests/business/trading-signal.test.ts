@@ -314,3 +314,18 @@ test("链接里的 s 不算卖出", () => {
 test("没有股票指代的 s 不算卖出", () => {
   assert.equal(detectTradingSignals("今天就 s 了"), null);
 });
+
+test("翘跌停是买入（跌停价买进去）", () => {
+  // 2026-11-19 10:21「跌停翘了浙文影业」—— 跌停撬开就是跌停价买入
+  const signal = detectTradingSignals("【老师】跌停翘了浙文影业。");
+  assert.ok(signal);
+  assert.equal(signal?.action, "buy");
+  assert.ok(signal?.matched.some((w) => w.includes("跌停翘")));
+});
+
+test("翘跌停的各种写法都算买入", () => {
+  for (const text of ["翘跌停的核心是九阳", "浙文跌停翘了", "已经翘了跌停", "跌停撬开了"]) {
+    const signal = detectTradingSignals(text);
+    assert.equal(signal?.action, "buy", text);
+  }
+});

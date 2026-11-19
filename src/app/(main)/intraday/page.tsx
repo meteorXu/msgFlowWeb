@@ -80,7 +80,10 @@ export default async function IntradayPage({
       );
       digestNote = digest ? `${requested} 收盘归档` : null;
     } else if (result.isToday) {
-      digest = await readDigestForUser("intraday", userId, isVip).catch(() => null);
+      // 按场次过滤 —— 上一场的陈货不该混进这一场
+      digest = await readDigestForUser("intraday", userId, isVip, result.date).catch(
+        () => null,
+      );
     } else {
       const lastClosed = await lastClosedSessionUtc(new Date());
       archivedSessionDate = lastClosed;
