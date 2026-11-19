@@ -2,6 +2,7 @@ import { cachedJson } from "@/lib/cache";
 import { channelScopeWhere, getVisibleChannelIds } from "@/lib/subscription-scope";
 import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
+import { fetchWindowMessages } from "@/lib/window-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { overrideVersionStamp, readOverrides } from "@/lib/signal-overrides";
 import { detectTradingSignals, isPlanAction } from "@/lib/trading-signal";
@@ -61,6 +62,16 @@ export interface MovedPlanMessage {
   override: "plan" | "review" | "noise" | "buy" | "sell";
 }
 
+/** 计划窗口里取出来的一条消息。 */
+interface PlanWindowRow {
+  id: string;
+  content: string;
+  createdAt: Date;
+  images: string | null;
+  channel: { id: string; name: string; icon: string | null };
+  imagesList: { ocrText: string | null }[];
+}
+
 export interface PlanMessageResult {
   windowStart: string;
   windowEnd: string;
@@ -73,7 +84,14 @@ export interface PlanMessageResult {
 }
 
 /** 单次最多取多少条候选消息（按时间倒序）。 */
-const MAX_CANDIDATES = 2000;
+/**
+ * 一个窗口里最多取多少条消息。
+ *
+ * 以前是 2000 + 一条 `take` —— 取的是**最新**那 2000 条，
+ * 窗口一大，早盘发的那截就被挤掉了。
+ * 现在按窗口实际条数分页取全（见 fetchWindowMessages），这个数只是天花板。
+ */
+const MAX_CANDIDATES = 12000;
 /** 每个频道最多保留多少条，避免一个话痨频道刷屏。 */
 /**
  * 页面上每个频道最多留多少条。
@@ -81,7 +99,13 @@ const MAX_CANDIDATES = 2000;
  * 页面要的是「当下在动的」；汇总要覆盖整个时段（当天早些时候的也要进汇总），
  * 所以它会调高这个上限。
  */
-const MAX_PER_CHANNEL = 12;
+/**
+ * 每个频道最多保留多少条。
+ *
+ * 以前是 12，超出的被静默丢掉。页面按频道折叠展示，不怕长 ——
+ * 真要防刷屏用均匀抽样，不砍前 N 条。
+ */
+const MAX_PER_CHANNEL = 30;
 /**
  * 汇总用的每频道上限：**不限**。
  *
@@ -231,18 +255,11 @@ async function loadPlanMessagesInWindow(
     },
   } as const;
 
-  const rows = await prisma.message.findMany({
-    where: {
-      createdAt: { gte: start, lte: end },
-      // 7×24 快讯是纯新闻推送频道，不参与 KOL 口径的统计
-      channel: { isActive: true, isListed: true, ...excludeNewsRelation },
-      // 用户页面只看自己订阅的频道（管理员不限范围）
-      ...channelScopeWhere(channelIds),
-    },
-    orderBy: { createdAt: "desc" },
-    take: maxCandidates,
+  const rows = await fetchWindowMessages<PlanWindowRow>(
+    { start, end, channelIds },
+    maxCandidates,
     select,
-  });
+  );
 
   // 人工改判成「盘前计划/复盘」的消息，一也要回到这一页。
   //
@@ -265,6 +282,9 @@ async function loadPlanMessagesInWindow(
   let planCount = 0;
   let reviewCount = 0;
 
+  /** 每个频道最近几条消息 —— 「低吸了」这种省略标的的说法靠它认标的。 */
+  const recentByChannel = new Map<string, string[]>();
+
   for (const row of rows) {
     const content = appendUniqueOcrText(
       row.content,
@@ -274,7 +294,11 @@ async function loadPlanMessagesInWindow(
 
     // 参考时间用消息自己的发送时间 —— 「11.10 策略」里的日期
     // 是不是即将到来的交易日，要相对这条消息发出的时候算。
-    const signal = detectTradingSignals(content, { reference: row.createdAt });
+    const context = (recentByChannel.get(row.channel.id) ?? []).join("\n");
+    const signal = detectTradingSignals(content, {
+      reference: row.createdAt,
+      context,
+    });
 
     // 管理员的人工改判优先于规则：
     //   标成噪音/买卖的 → 这条不属于盘前计划
@@ -321,6 +345,12 @@ async function loadPlanMessagesInWindow(
       hasImage: Boolean(row.images),
     });
     groups.set(row.channel.id, group);
+
+    // 记进上下文（下一条消息的「前文」）
+    const recent = recentByChannel.get(row.channel.id) ?? [];
+    recent.unshift(content);
+    if (recent.length > 3) recent.pop();
+    recentByChannel.set(row.channel.id, recent);
   }
 
   const list = Array.from(groups.values()).sort((a, b) => {

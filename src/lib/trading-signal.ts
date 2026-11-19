@@ -1,4 +1,4 @@
-import stockNames from "../../stock_names.json";
+import { findStockInText, hasStockReference } from "@/lib/stock-names";
 import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
 
 /**
@@ -90,6 +90,8 @@ export const TERM_WEIGHTS: Record<string, number> = {
   下车: 1, 兑现: 1, 落袋: 1, 止盈: 1, 解套: 1, 减掉: 1, 减一点: 1, 卖掉一半: 1,
   // 减一半 —— "乐鑫科技减一半"（2026-11-10 09:33）
   减一半: 1, 减了一半: 1,
+  // 卖出口语（2026-11-19 审计：这些说法在盘前计划里大量出现）
+  割肉: 1, 割了: 1, 出掉: 1, 清了: 1, 清掉: 1, 走了: 1,
   // 取关 = 全部卖出（这个说法只在"清仓"时用）
   取关: 1, 取关走人: 1,
   // 吸了 / 回补 —— 建仓的另外几种说法（2026-11-10 09:50「吸了一点点隧原科技」）
@@ -123,8 +125,10 @@ export const TERM_ACTIONS: Record<string, TradingAction> = {
   半路: "buy", 半路买入: "buy", 半路加仓: "buy",
   卖出: "sell", 卖掉: "sell", 卖了: "sell", 再卖: "sell", 减仓: "sell", 清仓: "sell",
   出手: "sell", 离场: "sell", 下车: "sell", 兑现: "sell", 落袋: "sell", 止盈: "sell",
-  解套: "sell", 减掉: "sell", 减一点: "sell", 卖掉一半: "sell",
+  解套: "position", 减掉: "sell", 减一点: "sell", 卖掉一半: "sell",
   减一半: "sell", 减了一半: "sell",
+  // 卖出口语
+  割肉: "sell", 割了: "sell", 出掉: "sell", 清了: "sell", 清掉: "sell", 走了: "sell",
   // 取关 = 全部卖出（这个说法只在清仓时用）
   取关: "sell", 取关走人: "sell",
   // 吸了 / 回补 / 买点 / 短线关注 —— 买入方向
@@ -257,7 +261,10 @@ export function detectResearchReport(
   if (bracket) matched.push(bracket);
   else if (broker) matched.push(broker);
 
-  const tier1 = RESEARCH_TIER1_TERMS.filter((term) => text.includes(term));
+  const tier1 = [
+    ...RESEARCH_TIER1_TERMS.filter((term) => text.includes(term)),
+    ...RESEARCH_COLUMN_MARKERS.filter((term) => text.includes(term)),
+  ];
   const tier2 = RESEARCH_TIER2_TERMS.filter((term) => text.includes(term));
   matched.push(...tier1, ...tier2);
 
@@ -304,6 +311,14 @@ export const REVIEW_TERMS: Record<string, number> = {
  * 混在一起高亮会让人误以为已经成交。
  */
 export const PLAN_TERMS: Record<string, number> = {
+  // 标题式写法（2026-11-19 审计：这些在盘前窗里大量出现但一个都没认出来）
+  补充策略: 1,
+  早盘预案: 1,
+  开盘前思路: 1,
+  早评: 1,
+  午评: 1,
+  盘前热点: 1,
+  晚间思路: 1,
   明日思路: 1,
   明日计划: 1,
   明天思路: 1,
@@ -368,8 +383,16 @@ const CONTEXT_RADIUS = 12;
  * 周一三五/周X 都有。单独一个「周二」说明不了什么（「周二有人发帖」也带），
  * 所以必须紧跟一个计划/复盘词。
  */
-const WEEKDAY_PLAN_RE = /周[一二三四五六日天末][\s]*(?:的)?[\s]*(思路|计划|打法|策略|标的)/g;
-const WEEKDAY_REVIEW_RE = /周[一二三四五六日天末][\s]*(?:的)?[\s]*(复盘|回顾|总结)/g;
+/**
+ * 周X + 计划词 —— 中间允许夹词。
+ *
+ * 「周三 晚间思路」「周三早盘预案」「周三 的 复盘思路」都要认出来。
+ * 之前只允许空格和「的」，夹一个词就整条丢了
+ * （2026-11-19 审计：盘前计划召回只有 2%）。
+ */
+const WEEKDAY_PLAN_RE =
+  /周[一二三四五六日天末][^\n]{0,8}?(思路|计划|打法|策略|预案|早评|午评|标的|预期)/g;
+const WEEKDAY_REVIEW_RE = /周[一二三四五六日天末][^\n]{0,8}?(复盘|回顾|总结)/g;
 
 /**
  * 日期 + 计划词 → 盘前计划。
@@ -432,6 +455,109 @@ const FUTURE_MARKERS = [
   "明天", "明日", "次日", "后天", "隔夜", "盘前", "今晚", "晚间", "明日竞价", "明早",
 ];
 
+/**
+ * 研报里的**评级短语** —— 里面的买卖词不是交易动作。
+ *
+ * 「维持买入评级」「给予增持评级」「首次覆盖」是券商的评级语，
+ * 不是「他买了」。这些短语所占的字位要先占住，
+ * 里面的「买入」「增持」就不能再当买卖信号。
+ */
+const RATING_PHRASES = [
+  "买入评级", "卖出评级", "增持评级", "减持评级", "中性评级", "投资评级",
+  "审慎增持", "推荐买入", "推荐增持", "维持买入", "维持卖出", "维持增持",
+  "维持减持", "给予买入", "给予增持", "给予卖出", "首次覆盖", "首次给予",
+];
+
+/**
+ * 研报栏目标题 —— 公众号/财联社的固定栏目名。
+ *
+ * 「星大派每日热点（1119）」「【电报解读】」「【付费微博】」这类，
+ * 都是研报/资讯，不是本人交易动作。
+ */
+const RESEARCH_COLUMN_MARKERS = [
+  "每日热点", "电报解读", "付费微博", "付费内容", "深度解读", "早间速览", "晚间速览",
+];
+
+/**
+ * 券商界面 / 行情截图里的表头和盘口 —— 出现这些就不是「成交」。
+ *
+ * 「买入 卖出 撤单 持仓 查询」是菜单栏，「买1 13.51」是五档盘口，
+ * 都不是交易动作（2026-11-19 审计：约 23 条）。
+ */
+const BROKER_UI_MARKERS = [
+  "委托时间", "委托数量", "委托价格", "委托金额", "成交数量", "成交均价",
+  "成交时间", "成交金额", "撤销数量", "逐笔成交", "五档", "十档",
+  "买1", "卖1", "买2", "卖2", "买三", "卖三", "卖四", "买四",
+];
+
+/**
+ * 券商 App 的菜单栏 —— 「买入 / 卖出 / 撤单 / 持仓 / 查询」。
+ *
+ * 这些词要**成组**出现才算界面截图：
+ * 单说「持仓」是持仓备注，单说「成交」是聊天。
+ */
+const BROKER_MENU_WORDS = ["买入", "卖出", "撤单", "持仓", "查询", "委托", "可撤"];
+
+/**
+ * 非 A 股的标的 —— 出现这些、又没有 A 股字样，就不是 A 股买卖。
+ */
+const NON_A_SHARE_MARKERS = [
+  "沪金", "伦敦金", "金价", "银价", "原油", "期货", "纳指", "纳斯达克",
+  "标普", "道琼斯", "道指", "美股", "港股", "恒指", "恒生", "日经",
+  "比特币", "以太坊", "原油宝", "美元指数",
+];
+
+/** 出现这些就说明说的是 A 股 —— 那就不受上一条的约束。 */
+const A_SHARE_MARKERS = [
+  "A股", "沪深", "创业板", "科创板", "北交所", "人民币", "两市",
+  "沪指", "深成指", "上证", "自选股",
+];
+
+/**
+ * 「兑现」的业绩义 —— 这些词跟着「兑现」，说的不是卖出。
+ *
+ * 「业绩兑现」「兑现业绩指引」「逻辑兑现」都是好消息，
+ * 判成卖出是错的（2026-11-19 审计：17 条里 10 条是业绩义）。
+ */
+const FULFILLMENT_NON_SELL = [
+  "业绩", "指引", "预期", "逻辑", "目标", "营收", "净利", "利润预期", "超预期",
+];
+
+/**
+ * 互动类前缀：标签 + 昵称 + 时间。
+ *
+ * 「【互动】潜伏的学徒 11:36 张明敏」—— 「潜伏」是昵称，不是买卖。
+ * 这段前缀不参与判定（2026-11-19 审计：约 10 条）。
+ */
+const INTERACTION_PREFIX_RE =
+  /^\s*(?:【互动】|【群主】|【提问】|【回复】|【问答】)\s*[^\n]{0,24}?\d{1,2}:\d{2}(?::\d{2})?\s*/;
+
+/** 签名/广告 —— 里面的话不是交易信号。 */
+const SIGNATURE_MARKERS = [
+  "加好友", "微信号", "交流号", "免费领", "扫码", "广告", "推广",
+];
+
+/** 退群类 —— 「我准备退群了，选择离场」不是卖出。 */
+const QUIT_GROUP_MARKERS = ["退群", "退圈", "不玩了", "不做了", "被踢"];
+
+/**
+ * 过去时 —— 说的是已经发生完的事，属于复盘，不是当日的买卖。
+ *
+ * 「买了新易盛，第二天跑了」—— 那是昨天的交易。
+ */
+const PAST_DAY_MARKERS = ["昨天", "昨日", "前天", "昨晚", "前晚", "第二天", "上周"];
+
+/** 第三人称的买卖 —— 「他不买，他买了就能拉红」说的不是他自己。 */
+const THIRD_PERSON_MARKERS = ["他", "她", "它", "人家", "别人", "他们"];
+
+/**
+ * 「盘前」的前一个字不能是「收」——
+ * 「收盘前就已经积极入场」说的是今天，不是明天（2026-11-19 审计）。
+ */
+const FUTURE_MARKER_BLOCKED_PREFIX: Record<string, string> = {
+  盘前: "收",
+};
+
 /** 未来指向词与动作词之间允许隔多少个字符。 */
 const FUTURE_WINDOW = 14;
 
@@ -449,6 +575,7 @@ const NEGATIONS = [
   "没买", "没卖", "没加", "没减", "没进", "没上",
   "不加", "不减", "不追", "别追", "别买", "别卖", "勿追", "勿买", "勿加", "勿减",
   "不是买", "不是卖", "没必要买", "没必要卖",
+  "不建议", "不推荐", "不宜", "不用", "无需", "没必要", "不能追",
 ];
 
 const NEGATION_WINDOW = 6;
@@ -465,37 +592,107 @@ const BUY_SELL_NEGATION_PREFIXES = [
   "不", "没", "别", "勿", "未",
 ];
 
-const STOCK_NAMES = new Set(stockNames.names ?? []);
-const CODE_RE = /\d{6}/;
-
-/** 文本里是否提到过某只股票（6 位代码或股票名）。 */
-function mentionsStock(text: string): boolean {
-  if (CODE_RE.test(text)) return true;
-  for (let len = 4; len >= 2; len -= 1) {
-    for (let i = 0; i + len <= text.length; i += 1) {
-      if (STOCK_NAMES.has(text.slice(i, i + len))) return true;
-    }
-  }
-  return false;
+/**
+ * 计划词是不是这条消息的**标题**。
+ *
+ * 「全天思路：低吸 600519」—— 标题后面带冒号，整条按计划算。
+ * 「【补充策略】今天减仓了华胜」—— 标签后面直接跟动作，按动作算。
+ */
+function isPlanHeading(text: string, at: number, term: string): boolean {
+  const after = text.slice(at + term.length, at + term.length + 4).trimStart();
+  return after.startsWith("：") || after.startsWith(":");
 }
 
-/** 某处附近有没有股票指代。 */
+/**
+ * 某处附近有没有股票指代。
+ *
+ * 认得出的写法：6 位代码、股票全称、唯一的简称、
+ * 「中文前缀 + 拼音首字母」（新华cm）。
+ */
 function hasStockNear(text: string, index: number, radius = 16): boolean {
   const from = Math.max(0, index - radius);
   const to = Math.min(text.length, index + radius);
-  return mentionsStock(text.slice(from, to));
+  return findStockInText(text.slice(from, to)) !== null;
 }
 
 /** 这个位置前面有没有否定词。 */
-function isNegated(text: string, index: number, action: TradingAction): boolean {
+/**
+ * 否定词与动作词之间允许夹的「垫词」。
+ *
+ * 「不建议**去**抄底」—— 不和建议是修饰「抄底」的，
+ * 中间隔了一个「去」。这些垫词要跳过再判断否定。
+ */
+const NEGATION_FILLERS = [
+  "考虑", "轻易", "盲目", "随意", "随便",
+  "去", "要", "会", "能", "可以", "再", "先", "急着", "打算",
+];
+
+/**
+ * 这个位置是不是被否定了。
+ *
+ * **前后都看**（2026-11-19 审计）：
+ *   - 「不建议去抄底」—— 否定在前面，中间隔着垫词
+ *   - 「减仓？不减，继续拿」—— 否定在后面
+ */
+function isNegated(
+  text: string,
+  index: number,
+  action: TradingAction,
+  termEnd: number,
+): boolean {
   const from = Math.max(0, index - NEGATION_WINDOW);
   const window = text.slice(from, index);
-  if (NEGATIONS.some((neg) => window.endsWith(neg))) return true;
+  const stripped = stripNegationFillers(window);
+  if (NEGATIONS.some((neg) => stripped.endsWith(neg))) return true;
   if (action === "buy" || action === "sell") {
-    if (BUY_SELL_NEGATION_PREFIXES.some((neg) => window.endsWith(neg))) return true;
+    if (BUY_SELL_NEGATION_PREFIXES.some((neg) => stripped.endsWith(neg))) return true;
+  }
+
+  // 后向否定：「减仓？不减」「买入？不要」
+  // 从**这个词的后面**开始看 —— 「减仓？」的后缀在词之后。
+  const to = Math.min(text.length, termEnd + NEGATION_WINDOW);
+  const after = text.slice(termEnd, to);
+  const forward = after.match(NEGATION_FORWARD_RE);
+  if (forward) {
+    const verb = forward[1];
+    // 没带动词（「不要」「不买」）一律算否定
+    if (!verb) return true;
+    // 后面的否定词要否定的是同一个动作
+    if ((ACTION_NEGATION_VERBS[action] ?? []).includes(verb)) return true;
   }
   return false;
 }
+
+/** 去掉窗口尾部可能夹着的垫词（「不建议去」→ 「不建议」）。 */
+function stripNegationFillers(window: string): string {
+  let out = window;
+  for (;;) {
+    const next = out.replace(
+      new RegExp(`(${NEGATION_FILLERS.join("|")})$`),
+      "",
+    );
+    if (next === out) return out;
+    out = next;
+  }
+}
+
+/**
+ * 后向否定：「？不减」「，不要买」。
+ *
+ * 只认紧跟在标点后的否定（中间不能隔别的词）——
+ * 「减仓了，明天买回来」里的「买」不是否定。
+ */
+const NEGATION_FORWARD_RE = /^[\s？?！!，,、。；;：:]{0,2}不\s*(买|卖|加|减|清|出|割|平)?/;
+
+/**
+ * 后向否定里的动词属于哪一类动作。
+ *
+ * 「减仓？不减」—— 减是卖出动作，「不减」否定的就是它 ✓
+ */
+const ACTION_NEGATION_VERBS: Record<string, string[]> = {
+  buy: ["买", "加", "进", "补"],
+  sell: ["卖", "减", "清", "出", "割", "平"],
+};
 
 interface TermHit {
   start: number;
@@ -571,14 +768,27 @@ function hasFutureMarkerNear(text: string, index: number, radius: number): boole
   const from = Math.max(0, index - radius);
   const to = Math.min(text.length, index + radius);
   const window = text.slice(from, to);
-  return FUTURE_MARKERS.some((marker) => window.includes(marker));
+  return FUTURE_MARKERS.some((marker) => {
+    const at = window.indexOf(marker);
+    if (at < 0) return false;
+    // 「收盘前」里的「盘前」不算未来指向
+    const blocked = FUTURE_MARKER_BLOCKED_PREFIX[marker];
+    if (blocked && window[at - 1] === blocked) return false;
+    return true;
+  });
 }
 
 /** 动作词前面不远处有没有未来指向词（「明日清仓」）。 */
 function futureScopeBefore(text: string, index: number): boolean {
   const from = Math.max(0, index - FUTURE_WINDOW);
   const window = text.slice(from, index);
-  return FUTURE_MARKERS.some((marker) => window.includes(marker));
+  return FUTURE_MARKERS.some((marker) => {
+    const at = window.indexOf(marker);
+    if (at < 0) return false;
+    const blocked = FUTURE_MARKER_BLOCKED_PREFIX[marker];
+    if (blocked && window[at - 1] === blocked) return false;
+    return true;
+  });
 }
 
 /**
@@ -723,7 +933,19 @@ function findPatternHits(text: string, reference: Date): TermHit[] {
  * 找出文本里所有交易信号词。
  * 长词优先，避免「加仓」被拆成「加」。
  */
-function findTermHits(text: string, reference: Date): TermHit[] {
+function findTermHits(
+  text: string,
+  reference: Date,
+  context?: string,
+): TermHit[] {
+  /**
+   * 这一条（连同前文）有没有标的依据。
+   *
+   * 强动作（买入/卖出）必须有 —— 2026-11-19 审计：
+   * 盘中判出的买卖里 69% 全文没有代码也没有股票名，
+   * 「他不买，他买了就能拉红」这种被当成真买卖。
+   */
+  const stockEvidence = hasStockReference(text, context);
   const terms: Array<{
     action: TradingAction;
     term: string;
@@ -767,6 +989,17 @@ function findTermHits(text: string, reference: Date): TermHit[] {
   const taken = new Array<boolean>(text.length).fill(false);
   const hits: TermHit[] = [];
 
+  // 评级短语先占位 ——「维持买入评级」里的「买入」不是交易动作。
+  for (const phrase of RATING_PHRASES) {
+    let from = 0;
+    for (;;) {
+      const at = text.indexOf(phrase, from);
+      if (at === -1) break;
+      from = at + 1;
+      for (let i = at; i < at + phrase.length; i += 1) taken[i] = true;
+    }
+  }
+
   // 模式匹配先跑 —— 更具体的写法优先占位，通用词表不能让它们拆开。
   for (const hit of findPatternHits(text, reference)) {
     let free = true;
@@ -796,7 +1029,7 @@ function findTermHits(text: string, reference: Date): TermHit[] {
         }
       }
       if (!free) continue;
-      if (isNegated(text, at, action)) continue;
+      if (isNegated(text, at, action, at + term.length)) continue;
       if (!strong) {
         if (context) {
           // 上下文词：附近必须有计划/复盘类的词
@@ -817,6 +1050,10 @@ function findTermHits(text: string, reference: Date): TermHit[] {
           ? { action: "plan" as TradingAction, weight: 1 }
           : { action, weight };
 
+      // 强动作（买入/卖出）要有标的依据 —— 同句或前文里有股票才行。
+      // 判完之后再看：「明日竞价买入」已经改判成计划了，不受这条约束。
+      const isTrade = rescoped.action === "buy" || rescoped.action === "sell";
+      if (strong && isTrade && !stockEvidence) continue;
       hits.push({
         start: at,
         end: at + term.length,
@@ -828,13 +1065,64 @@ function findTermHits(text: string, reference: Date): TermHit[] {
     }
   }
 
-  return hits.sort((a, b) => a.start - b.start);
+  return suppressNoiseHits(text, hits).sort((a, b) => a.start - b.start);
+}
+
+/**
+ * 把明显不是「本人交易动作」的命中剔掉。
+ *
+ * 盘中买卖最容易出这几种噪音（2026-11-19 审计）：
+ *   - 券商界面截图（菜单栏「买入 卖出 撤单」、盘口「买1 13.51」）
+ *   - 非 A 股标的（黄金、纳指、港股、期货）
+ *   - 「兑现」的业绩义（「兑现业绩指引」不是卖出）
+ *   - 第三人称（「他不买，他买了就能拉红」说的不是他自己）
+ *   - 过去时（说的是昨天的事，归复盘，不归当日的买卖）
+ */
+function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
+  const brokerUi =
+    BROKER_UI_MARKERS.some((marker) => text.includes(marker)) ||
+    BROKER_MENU_WORDS.filter((word) => text.includes(word)).length >= 2;
+  const nonAShare =
+    NON_A_SHARE_MARKERS.some((marker) => text.includes(marker)) &&
+    !A_SHARE_MARKERS.some((marker) => text.includes(marker));
+  const pastDay = PAST_DAY_MARKERS.some((marker) => text.includes(marker));
+  const fulfillmentIsResult = FULFILLMENT_NON_SELL.some((marker) =>
+    text.includes(marker),
+  );
+  const hasPlanOrReview = hits.some(
+    (hit) => hit.action === "plan" || hit.action === "review",
+  );
+
+  return hits.filter((hit) => {
+    if (hit.action !== "buy" && hit.action !== "sell") return true;
+    // 券商界面/盘口截图
+    if (brokerUi) return false;
+    // 不是 A 股
+    if (nonAShare) return false;
+    // 「兑现业绩指引」不是卖出
+    if (hit.term === "兑现" && fulfillmentIsResult) return false;
+    // 第三人称的动作不是本人的
+    const before = text[hit.start - 1];
+    if (before && THIRD_PERSON_MARKERS.includes(before)) return false;
+    // 说的是过去的事 → 归复盘。
+    // 但消息本身带计划/复盘词（「早盘预案」「开盘前思路」）的不要改 ——
+    // 「2026年11月19日早盘预案 / 指数：昨日收+0.09%」是计划，不是复盘。
+    if (pastDay && !hasPlanOrReview) hit.action = "review";
+    return true;
+  });
 }
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
   /** 参考时间，默认取当前时间。传消息的发送时间更准。 */
   reference?: Date;
+  /**
+   * 前文 —— 同一频道前面几条消息。
+   *
+   * 「低吸了」「买了」这种省略标的的说法，标的往往在上一句里；
+   * 判断「这条消息有没有标的依据」时要看它。
+   */
+  context?: string;
 }
 
 /**
@@ -845,23 +1133,36 @@ export function detectTradingSignals(
   rawText: string,
   ctx: SignalContext = {},
 ): TradingSignal | null {
-  const text = normalizeHtmlWhitespace(rawText ?? "");
-  if (!text) return null;
+  const raw = normalizeHtmlWhitespace(rawText ?? "");
+  if (!raw) return null;
 
-  // 研报优先 —— 研报里也会写「买入评级」「目标价」「维持买入」，
-  // 但它是一份文档，不是交易动作，更不是盘前计划。
-  // 认出是研报就直接归研报，不再往下判买卖/计划。
+  // 互动/回复类消息的前缀（标签 + 昵称 + 时间）不参与判定 ——
+  // 「【互动】潜伏的学徒 11:36 张明敏」里的「潜伏」是昵称，不是买卖。
+  const text = raw.replace(INTERACTION_PREFIX_RE, "").trim() || raw;
+
   const research = detectResearchReport(text);
-  if (research) {
-    return {
-      action: "research",
-      matched: research.matched,
-      confidence: research.confidence,
-    };
-  }
 
-  const hits = findTermHits(text, ctx.reference ?? new Date());
-  if (hits.length === 0) return null;
+  // 签名/广告、退群发言 —— 不是交易动作。
+  // 只压买卖：研报末尾带个「加微信」不该把整篇研报判没了。
+  const isSignature = SIGNATURE_MARKERS.some((marker) => text.includes(marker));
+  const isQuitGroup = QUIT_GROUP_MARKERS.some((marker) => text.includes(marker));
+
+  const hits = findTermHits(text, ctx.reference ?? new Date(), ctx.context).filter((hit) => {
+    // 签名/广告、退群发言 —— 里面的话不是交易动作（研报不受影响）
+    if (isSignature || isQuitGroup) return false;
+    return true;
+  });
+  if (hits.length === 0) {
+    // 没有动作命中，但可能是研报
+    if (research) {
+      return {
+        action: "research",
+        matched: research.matched,
+        confidence: research.confidence,
+      };
+    }
+    return null;
+  }
 
   const scores = new Map<TradingAction, number>();
   const matchedByAction = new Map<TradingAction, string[]>();
@@ -873,13 +1174,24 @@ export function detectTradingSignals(
     matchedByAction.set(hit.action, list);
   }
 
+
   // 复盘 / 盘前计划压过盘中买卖动作。
   //
   // 「明日思路：明天低吸 600519」说的是计划，不是今天的操作 ——
   // 判成买入会让人以为已经成交。所以这一类一旦命中就优先。
   const reviewScore = scores.get("review") ?? 0;
   const planScore = scores.get("plan") ?? 0;
-  if (reviewScore + planScore > 0) {
+  // 计划/复盘只有在「它是这条消息的标题」时才压过买卖动作 ——
+  // 「全天思路：低吸 600519」是计划；「【补充策略】今天减仓了华胜」是卖出。
+  const planIsHeading = [...hits].some(
+    (hit) =>
+      (hit.action === "plan" || hit.action === "review") &&
+      isPlanHeading(text, hit.start, hit.term),
+  );
+
+  // 计划/复盘作为**标题**时压过买卖动作 ——
+  // 「全天思路：低吸 600519」说的是计划，不是今天的操作。
+  if (reviewScore + planScore > 0 && planIsHeading) {
     const action: TradingAction = reviewScore >= planScore ? "review" : "plan";
     const total = reviewScore + planScore;
     return {
@@ -887,6 +1199,43 @@ export function detectTradingSignals(
       matched: matchedByAction.get(action) ?? [],
       confidence: Math.round(Math.min(1, total / 1.6) * 100) / 100,
     };
+  }
+
+  // 买卖动作压过研报 ——「【补充策略】今天减仓了华胜」是卖出，不是研报。
+  // （但评级短语里的买卖词已经被压制，「维持买入评级」不会走到这里。）
+  const tradeScore = (scores.get("buy") ?? 0) + (scores.get("sell") ?? 0);
+  if (tradeScore > 0) {
+    const action: TradingAction = (scores.get("buy") ?? 0) >= (scores.get("sell") ?? 0)
+      ? "buy"
+      : "sell";
+    return {
+      action,
+      matched: matchedByAction.get(action) ?? [],
+      confidence: Math.round(Math.min(1, tradeScore / 1.6) * 100) / 100,
+    };
+  }
+
+  // 研报压过复盘/盘前计划 —— 研报不进盘前计划页。
+  if (research) {
+    return {
+      action: "research",
+      matched: research.matched,
+      confidence: research.confidence,
+    };
+  }
+
+  // 没有标题、又没有买卖动作的纯计划消息，照样归计划
+  if (reviewScore + planScore > 0 && !planIsHeading) {
+    const action: TradingAction = reviewScore >= planScore ? "review" : "plan";
+    const total = reviewScore + planScore;
+    const tradeScore = (scores.get("buy") ?? 0) + (scores.get("sell") ?? 0);
+    if (tradeScore === 0) {
+      return {
+        action,
+        matched: matchedByAction.get(action) ?? [],
+        confidence: Math.round(Math.min(1, total / 1.6) * 100) / 100,
+      };
+    }
   }
 
   let best: TradingAction | null = null;

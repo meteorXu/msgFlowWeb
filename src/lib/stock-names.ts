@@ -1,0 +1,183 @@
+import stockTable from "../../stock_names.json";
+
+/**
+ * 股票名索引 —— 代码 / 全称 / 拼音首字母。
+ *
+ * 群里写股票的方式五花八门：
+ *   - 光洋股份     → 全称
+ *   - 光洋         → 简称（要唯一）
+ *   - 新华cm       → 中文前缀 + 剩余部分的拼音首字母
+ *   - 600519       → 代码
+ *
+ * 匹配规则（2026-11-20 用户定）：
+ *   - 「中文前缀 + 首字母」在**段内**匹配（段内去掉空格）
+ *   - 裸简称要**唯一**；歧义时宁可不填标的，也不要硬认成某一只票
+ */
+
+export interface StockHit {
+  code: string;
+  name: string;
+  pinyin: string;
+}
+
+interface StockRow {
+  code: string;
+  name: string;
+  pinyin: string;
+}
+
+const STOCKS: StockRow[] = ((stockTable as { stocks?: StockRow[] }).stocks ?? []) as StockRow[];
+
+/**
+ * 常用词停用表。
+ *
+ * 两字简称很容易撞上常用词：「今天」→ 今天国际、「中国」→ 中国国贸……
+ * 这些词在消息里出现得太频繁，当成股票会让噪音信号混进来。
+ * 词表是从真实语料里数出来的（出现 150 次以上就算常用词）。
+ */
+const COMMON_TOKENS = new Set(
+  ((stockTable as { commonTokens?: string[] }).commonTokens ?? []) as string[],
+);
+
+const BY_CODE = new Map<string, StockRow>();
+/** 全称 → 股票 */
+const BY_NAME = new Map<string, StockRow>();
+/** 中文前缀（2~4 字）→ 候选股票 */
+const BY_PREFIX = new Map<string, StockRow[]>();
+
+for (const row of STOCKS) {
+  if (!row?.code || !row?.name) continue;
+  // 可转债（11xxxx / 12xxxx）不是股票 ——
+  // 「华胜」既指华胜天成（600410）又指它的可转债（华胜-KY），
+  // 算进歧义就永远认不出「华胜」了。
+  if (row.code.startsWith("11") || row.code.startsWith("12")) continue;
+  BY_CODE.set(row.code, row);
+  BY_NAME.set(row.name, row);
+  const pinyin = (row.pinyin ?? "").toUpperCase();
+  for (let len = 2; len <= Math.min(4, row.name.length); len += 1) {
+    const prefix = row.name.slice(0, len);
+    const bucket = BY_PREFIX.get(prefix);
+    if (bucket) bucket.push(row);
+    else BY_PREFIX.set(prefix, [row]);
+  }
+}
+
+/** 代码 */
+const CODE_RE = /\d{6}/;
+/** 「中文前缀 + 拼音首字母」 */
+const SEGMENT_RE = /([一-龥]{1,4})([A-Za-z]{1,6})/;
+/** 段内可能出现的股票名（2~4 个汉字） */
+const NAME_TOKEN_RE = /[一-龥]{2,4}/g;
+
+/** 全量股票名（词云、其它模块用）。 */
+export function allStockNames(): string[] {
+  return STOCKS.map((row) => row.name);
+}
+
+/**
+ * 这段文字里有没有提到某只股票。
+ *
+ * 命中才算 —— 歧义的（能对上多只）不算，
+ * 因为「硬认成某一只票」比「不填标的」更糟。
+ */
+export function findStockInSegment(segment: string): StockHit | null {
+  const text = segment.replace(/\s+/g, "");
+  if (!text) return null;
+
+  // 代码
+  const code = text.match(CODE_RE)?.[0];
+  if (code) {
+    const hit = BY_CODE.get(code);
+    if (hit) return hit;
+  }
+
+  // 全称
+  const exact = BY_NAME.get(text);
+  if (exact) return exact;
+
+  // 「中文前缀 + 拼音首字母」：新华cm → 新华传媒
+  const seg = text.match(SEGMENT_RE);
+  if (seg) {
+    const prefix = seg[1];
+    const letters = seg[2].toUpperCase();
+    const candidates = BY_PREFIX.get(prefix) ?? [];
+    const matched = candidates.filter(
+      (row) => (row.pinyin ?? "").toUpperCase().slice(prefix.length) === letters,
+    );
+    if (matched.length === 1) return matched[0];
+    // 多只对得上 → 歧义，不认
+    return null;
+  }
+
+  // 裸中文（简称）：唯一才算，且不是常用词
+  if (text.length >= 2 && text.length <= 4 && /^[一-龥]+$/.test(text)) {
+    if (COMMON_TOKENS.has(text)) return null;
+    const candidates = BY_PREFIX.get(text) ?? [];
+    if (candidates.length === 1) return candidates[0];
+  }
+
+  return null;
+}
+
+/**
+ * 整段文字里有没有股票指代。
+ *
+ * context 是「前文」（同一频道前面几条消息）——
+ * 「低吸了」这种省略标的的说法，靠上下文认。
+ */
+export function hasStockReference(text: string, context?: string): boolean {
+  if (text && findStockInText(text)) return true;
+  if (context && findStockInText(context)) return true;
+  return false;
+}
+
+/** 文字里出现过的股票（取第一个命中的）。 */
+export function findStockInText(text: string): StockHit | null {
+  if (!text) return null;
+  // 先按标点切段（「新华 cm」「新华,cm」这种段内匹配）
+  const segments = text.split(/[\s，,。；;！!？?、（）()【】\[\]「」"'`\n\r]+/);
+  for (const segment of segments) {
+    const hit = findStockInSegment(segment);
+    if (hit) return hit;
+  }
+  // 再扫一遍名字（长句里没有标点的情况）——
+  // 中文没有词边界，只能把所有子串都试一遍。
+  // 只认 3 字以上：2 字的太容易撞上常用词
+  // （「今天就 s 了」里的「今天」会撞上「今天国际」）。
+  for (const run of text.match(/[一-龥]{3,}/g) ?? []) {
+    for (let len = Math.min(4, run.length); len >= 3; len -= 1) {
+      for (let i = 0; i + len <= run.length; i += 1) {
+        const token = run.slice(i, i + len);
+        const candidates = BY_PREFIX.get(token) ?? [];
+        if (candidates.length === 1) return candidates[0];
+      }
+    }
+    // 两字的简称也认（「沐曦减了一半」里的「沐曦」），
+    // 但常用词不算（「今天」→ 今天国际 这种撞车太常见了）。
+    if (run.length >= 2) {
+      for (let i = 0; i + 2 <= run.length; i += 1) {
+        const token = run.slice(i, i + 2);
+        if (COMMON_TOKENS.has(token)) continue;
+        const candidates = BY_PREFIX.get(token) ?? [];
+        if (candidates.length === 1) return candidates[0];
+      }
+    }
+  }
+  return null;
+}
+
+/** 这段文字里出现过的所有股票。 */
+export function findStocksInText(text: string): StockHit[] {
+  const out: StockHit[] = [];
+  const seen = new Set<string>();
+  const segments = text.split(/[\s，,。；;！!？?、（）()【】\[\]「」"'`\n\r]+/);
+  const tokens = segments.flatMap((segment) => segment.match(NAME_TOKEN_RE) ?? []);
+  for (const token of tokens) {
+    const hit = findStockInSegment(token);
+    if (hit && !seen.has(hit.code)) {
+      seen.add(hit.code);
+      out.push(hit);
+    }
+  }
+  return out;
+}

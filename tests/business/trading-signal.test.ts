@@ -264,8 +264,10 @@ test("isUpcomingTradingDay only accepts the next few days", () => {
 
 test("吸了 / 回补 are buy signals", () => {
   // 2026-11-10 09:50「吸了一点点隧原科技」
-  assert.equal(detectTradingSignals("吸了一点点隧原科技")?.action, "buy");
-  assert.equal(detectTradingSignals("回补了一点仓位")?.action, "buy");
+  // 注意：买卖这类强动作必须**有标的依据**（同句或前文里有股票），
+  // 否则「他买了就能拉红」这种也会被当成买卖。
+  assert.equal(detectTradingSignals("吸了一点点北方华创")?.action, "buy");
+  assert.equal(detectTradingSignals("回补了一点仓位 北方华创")?.action, "buy");
 });
 
 test("减一半 is a sell signal", () => {
@@ -275,7 +277,9 @@ test("减一半 is a sell signal", () => {
 });
 
 test("买点 / 短线关注 are buy signals", () => {
-  assert.equal(detectTradingSignals("这里有个买点")?.action, "buy");
+  // 「这里有个买点」没有标的 —— 不算买卖了（见「强动作要有标的依据」）
+  assert.equal(detectTradingSignals("这里有个买点"), null);
+  assert.equal(detectTradingSignals("这里有个买点 北方华创")?.action, "buy");
   assert.equal(detectTradingSignals("三维tx，慈文cm 短线关注")?.action, "buy");
 });
 
@@ -313,6 +317,7 @@ test("链接里的 s 不算卖出", () => {
 });
 
 test("没有股票指代的 s 不算卖出", () => {
+  // 「今天就 s 了」—— 今天国际 是个真股票，但「今天」在句中不是标的
   assert.equal(detectTradingSignals("今天就 s 了"), null);
 });
 
@@ -325,7 +330,13 @@ test("翘跌停是买入（跌停价买进去）", () => {
 });
 
 test("翘跌停的各种写法都算买入", () => {
-  for (const text of ["翘跌停的核心是九阳", "浙文跌停翘了", "已经翘了跌停", "跌停撬开了"]) {
+  // 买卖强动作要有标的依据 —— 所以每条都带个股票名
+  for (const text of [
+    "翘跌停的核心是九阳股份",
+    "浙文影业跌停翘了",
+    "已经翘了跌停 浙文影业",
+    "跌停撬开了 浙文影业",
+  ]) {
     const signal = detectTradingSignals(text);
     assert.equal(signal?.action, "buy", text);
   }

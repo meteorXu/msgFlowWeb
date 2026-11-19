@@ -262,13 +262,15 @@ export function IntradayReportCard({
           </div>
 
           {/* 管理员：被改判移出本页的消息 —— 撤销改判就能放回来 */}
-          {isAdmin && movedMessages.length > 0 ? (
+          {movedMessages.length > 0 ? (
             <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-50/70 p-4">
               <p className="text-[12px] font-semibold text-amber-900">
-                人工改判移出本页 · {movedMessages.length} 条
+                这一段里的计划 / 复盘 · {movedMessages.length} 条
               </p>
               <p className="mt-1 text-[11px] leading-5 text-amber-800/80">
-                这些消息被改判成噪音/计划之后就不在盘中交易里了 —— 撤销改判就放回来。
+                这些消息不是当场的买卖，所以不在上面的盘中动作里 ——
+                但它们确实发在这个时段里，放出来免得看着像丢了。
+                {isAdmin ? "被人工改判成噪音的也在里面，撤销改判就放回来。" : ""}
               </p>
               <ul className="mt-3 space-y-2">
                 {movedMessages.map((message) => (
@@ -287,17 +289,24 @@ export function IntradayReportCard({
                     <span className="w-full min-w-0 text-[12px] leading-5 text-ink-soft md:w-auto md:flex-1">
                       {clipText(message.content, 80)}
                     </span>
-                    {/* 改判入口：窄屏行尾，宽屏右端 */}
+                    {/* 改判入口：只有管理员有 */}
                     <span className="flex items-center justify-end gap-2 md:contents">
-                      <OverrideBadge kind={message.override} />
-                      <OverrideMenu
-                        messageId={message.id}
-                        current={message.override}
-                        options={overrideOptions}
-                        onSet={onOverride}
-                        onClear={onRevertOverride}
-                        disabled={pendingOverride === message.id}
-                      />
+                      {message.override ? <OverrideBadge kind={message.override} /> : null}
+                      {message.kind ? (
+                        <span className="rounded border border-ink/15 bg-paper-tint px-1.5 py-0.5 text-[10px] font-medium text-ink-mute">
+                          {message.kind === "plan" ? "盘前计划" : "复盘"}
+                        </span>
+                      ) : null}
+                      {isAdmin ? (
+                        <OverrideMenu
+                          messageId={message.id}
+                          current={message.override}
+                          options={overrideOptions}
+                          onSet={onOverride}
+                          onClear={onRevertOverride}
+                          disabled={pendingOverride === message.id}
+                        />
+                      ) : null}
                     </span>
                   </li>
                 ))}

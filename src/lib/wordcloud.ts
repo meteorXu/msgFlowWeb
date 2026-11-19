@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import stockNamesData from "../../stock_names.json";
+import { allStockNames } from "@/lib/stock-names";
 
 export const WORD_CLOUD_LIMIT = 50;
 export const WORD_CLOUD_CACHE_TTL_MS = 60 * 1000;
@@ -81,7 +81,7 @@ const FINANCIAL_WHITELIST = new Set([
   "龙头", "主线", "分歧", "一致", "背离", "跷跷板",
   "金叉", "死叉",
   "美联储", "央行", "关税", "贸易战", "通胀", "降息", "加息",
-  ...(stockNamesData.names || []),
+  ...allStockNames(),
 ]);
 
 const BLOCKLIST = new Set([

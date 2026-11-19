@@ -35,7 +35,14 @@ async function loadStockNames(): Promise<{ names: string[]; regex: RegExp }> {
   if (_namesCache) return _namesCache;
   const raw = await fs.readFile(STOCK_NAMES_PATH, "utf-8");
   const obj = JSON.parse(raw);
-  const names: string[] = Array.isArray(obj) ? obj : Array.isArray(obj?.names) ? obj.names : [];
+  // 新结构：{ stocks: [{code, name, pinyin}] }；老结构：{ names: [...] }
+  const names: string[] = Array.isArray(obj)
+    ? obj
+    : Array.isArray(obj?.stocks)
+      ? obj.stocks.map((row: { name: string }) => row.name)
+      : Array.isArray(obj?.names)
+        ? obj.names
+        : [];
   // 去重 + 按字符长度倒序(防止"中际"匹配"中际旭创"前先吃掉)
   const unique = Array.from(new Set(names)).sort((a, b) => b.length - a.length);
   // 转义 regex 特殊字符

@@ -3,6 +3,10 @@ import { overrideVersionStamp, readOverrides } from "@/lib/signal-overrides";
 import { channelScopeWhere, getVisibleChannelIds } from "@/lib/subscription-scope";
 import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
+import {
+  fetchWindowMessages,
+  type WindowMessageRow,
+} from "@/lib/window-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { detectTradingSignals, isTradeAction } from "@/lib/trading-signal";
 import {
@@ -54,8 +58,10 @@ export interface MovedIntradaySignal {
   timeLabel: string;
   /** 命中的标记词 */
   matched: string[];
-  /** 人工改判成了什么 */
-  override: "plan" | "review" | "buy" | "sell" | "noise";
+  /** 人工改判成了什么；没有改判、只是规则判成计划/复盘的就没有 */
+  override?: "plan" | "review" | "buy" | "sell" | "noise";
+  /** 规则把它判成了什么（没被改判时用） */
+  kind?: "plan" | "review";
 }
 
 export interface IntradayResult {
@@ -72,7 +78,17 @@ export interface IntradayResult {
   movedMessages?: MovedIntradaySignal[];
 }
 
-const MAX_CANDIDATES = 2000;
+/**
+ * 一个窗口里最多取多少条消息。
+ *
+ * 以前是 2000，而且是一条 `take` —— 取的是**最新**那 2000 条。
+ * 窗口一大，早盘那一截就被挤掉了（2026-11-19 审计：盘中窗 3157 条
+ * 只取到最新 2000 条，丢了 09:00:40–10:42:45 这整段，其中买卖 130 条）。
+ *
+ * 现在改成**按窗口实际条数分页取全**（见 fetchWindowMessages），
+ * 这个数只是兜底的天花板。
+ */
+const MAX_CANDIDATES = 12000;
 /**
  * 页面上每个频道最多留多少条。
  *
@@ -80,7 +96,14 @@ const MAX_CANDIDATES = 2000;
  * 但**汇总**要覆盖整个时段（当天早些时候的信号也得进汇总），
  * 所以它会调高这个上限。
  */
-const MAX_PER_CHANNEL = 12;
+/**
+ * 每个频道最多保留多少条信号。
+ *
+ * 以前是 12，同频道超出的被静默丢掉（扶摇直上九千点 18 条只剩 12 条）。
+ * 现在放宽到 30 —— 页面按频道折叠展示，不怕长；
+ * 真要防刷屏，用均匀抽样而不是砍前 N 条。
+ */
+const MAX_PER_CHANNEL = 30;
 /**
  * 汇总用的每频道上限：**不限**。
  *
@@ -189,18 +212,11 @@ async function loadIntradaySignalsInWindow(
     },
   } as const;
 
-  const rows = await prisma.message.findMany({
-    where: {
-      createdAt: { gte: start, lte: end },
-      // 7×24 快讯是纯新闻推送频道，不参与 KOL 口径的统计
-      channel: { isActive: true, isListed: true, ...excludeNewsRelation },
-      // 用户页面只看自己订阅的频道（管理员不限范围）
-      ...channelScopeWhere(channelIds),
-    },
-    orderBy: { createdAt: "desc" },
-    take: maxCandidates,
+  const rows = await fetchWindowMessages<WindowMessageRow>(
+    { start, end, channelIds },
+    maxCandidates,
     select,
-  });
+  );
 
   /**
    * 人工改判成「买入/卖出」的消息，一也要回到这一页。
@@ -238,6 +254,13 @@ async function loadIntradaySignalsInWindow(
   let buyCount = 0;
   let sellCount = 0;
 
+  /**
+   * 每个频道最近几条消息 —— 「低吸了」这种省略标的的说法靠它认标的。
+   *
+   * 消息按时间正序处理（分页取数就是正序），所以上一条就是前文。
+   */
+  const recentByChannel = new Map<string, string[]>();
+
   for (const row of rows) {
     const content = appendUniqueOcrText(
       row.content,
@@ -245,7 +268,11 @@ async function loadIntradaySignalsInWindow(
     );
     if (!content.trim()) continue;
 
-    const signal = detectTradingSignals(content, { reference: row.createdAt });
+    const context = (recentByChannel.get(row.channel.id) ?? []).join("\n");
+    const signal = detectTradingSignals(content, {
+      reference: row.createdAt,
+      context,
+    });
 
     // 管理员的人工改判优先于规则
     const override = overrides.get(row.id);
@@ -265,7 +292,24 @@ async function loadIntradaySignalsInWindow(
       continue;
     }
     const action = override ?? signal?.action ?? null;
-    if (action !== "buy" && action !== "sell") continue;
+    if (action !== "buy" && action !== "sell") {
+      // 规则判成计划/复盘的，盘中页不显示买卖 ——
+      // 但也不该悄悄丢掉：放进「计划 / 复盘」那一栏，用户自己能看到
+      // （2026-11-19 审计：这类消息两页都看不到，像丢了）。
+      if (action === "plan" || action === "review") {
+        moved.push({
+          id: row.id,
+          channelId: row.channel.id,
+          channelName: row.channel.name,
+          content,
+          createdAt: row.createdAt.toISOString(),
+          timeLabel: signalTimeLabel(row.createdAt, end),
+          matched: signal?.matched ?? [],
+          kind: action,
+        });
+      }
+      continue;
+    }
 
     if (action === "buy") buyCount += 1;
     else sellCount += 1;
@@ -294,6 +338,12 @@ async function loadIntradaySignalsInWindow(
     if (action === "buy") channel.buys.push(item);
     else channel.sells.push(item);
     channels.set(row.channel.id, channel);
+
+    // 记进上下文（下一条消息的「前文」）
+    const recent = recentByChannel.get(row.channel.id) ?? [];
+    recent.unshift(content);
+    if (recent.length > 3) recent.pop();
+    recentByChannel.set(row.channel.id, recent);
   }
 
   const list = Array.from(channels.values()).sort((a, b) => b.total - a.total);
