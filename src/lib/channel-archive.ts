@@ -226,18 +226,25 @@ export function filterArchivedIntraday(
   payload: IntradayResult,
   channelIds: string[] | null,
 ): IntradayResult {
-  if (!channelIds) return payload;
+  // 归档载荷里带着那一场的 LLM 汇总（每频道一份）。
+  // **汇总必须整个拿掉** —— 它是全局的，没按订阅过滤，
+  // 留在这里就等于把别人买的频道的要点发给用户了。
+  // 汇总有单独的读法：readArchivedIntradayDigestFor，按订阅过滤后再组装。
+  const { digest: _digest, ...signals } = payload as ArchivedIntradayPayload;
+  if (!channelIds) return signals as IntradayResult;
   const allowed = new Set(channelIds);
-  const channels = payload.channels.filter((channel) => allowed.has(channel.channelId));
+  const channels = signals.channels.filter((channel) =>
+    allowed.has(channel.channelId),
+  );
   const buyCount = channels.reduce((sum, c) => sum + c.buys.length, 0);
   const sellCount = channels.reduce((sum, c) => sum + c.sells.length, 0);
   return {
-    ...payload,
+    ...signals,
     channels,
     buyCount,
     sellCount,
     totalSignals: buyCount + sellCount,
-  };
+  } as IntradayResult;
 }
 
 /**

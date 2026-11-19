@@ -152,3 +152,25 @@ test("订阅里没有的频道会被全部滤掉", () => {
   assert.equal(filtered.groups.length, 0);
   assert.equal(filtered.total, 0);
 });
+
+test("归档读出来时汇总整个拿掉（汇总是全局的，不能漏给别的订阅）", () => {
+  // 归档载荷里带着那一场的 LLM 汇总（每频道一份）——
+  // 它没有按订阅过滤，留在载荷里就等于把别人买的频道的要点发出去。
+  const payload = {
+    ...INTRADAY_PAYLOAD,
+    digest: {
+      updatedAt: "2026-11-18T06:14:02.000Z",
+      headline: "整体基调",
+      channels: {
+        "别人的频道": { channel: "别人的频道", summary: "x", points: ["要点"], confirmedIds: [], noiseIds: [], model: "m", updatedAt: "2026-11-18T06:14:02.000Z" },
+      },
+    },
+  } as unknown as Parameters<typeof filterArchivedIntraday>[0];
+
+  const filtered = filterArchivedIntraday(payload, ["ch-a"]);
+  assert.equal((filtered as Record<string, unknown>).digest, undefined);
+
+  // 不限范围时也不能带出去 —— 归档是全局的，汇总要走单独的读法
+  const unfiltered = filterArchivedIntraday(payload, null);
+  assert.equal((unfiltered as Record<string, unknown>).digest, undefined);
+});
