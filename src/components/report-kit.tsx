@@ -517,8 +517,23 @@ export function EvidenceTimeline({
 
 /** 北京时间 HH:mm。 */
 export function beijingHm(iso: string): string {
-  const bj = new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString();
+  const bj = beijingShifted(iso);
+  if (!bj) return "—";
   return bj.slice(11, 16);
+}
+
+/**
+ * 把时间戳挪到北京时区（返回 ISO 字符串）。
+ *
+ * **空值/坏值要挡住** —— `new Date("").toISOString()` 会抛
+ * `RangeError: Invalid time value`，整个页面直接崩掉
+ * （2026-11-19：不在交易时段时窗口是空的，页面 500）。
+ */
+function beijingShifted(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return null;
+  return new Date(t + 8 * 3600_000).toISOString();
 }
 
 /**
@@ -528,13 +543,15 @@ export function beijingHm(iso: string): string {
  * 跨天的时候（比如凌晨跑的那次）会认成今天。
  */
 export function beijingStamp(iso: string): string {
-  const bj = new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString();
+  const bj = beijingShifted(iso);
+  if (!bj) return "—";
   return `${bj.slice(0, 10)} ${bj.slice(11, 16)}`;
 }
 
 /** 北京时间 MM/DD HH:mm。 */
 export function beijingDateTime(iso: string): string {
-  const bj = new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString();
+  const bj = beijingShifted(iso);
+  if (!bj) return "—";
   return `${bj.slice(5, 10).replace("-", "/")} ${bj.slice(11, 16)}`;
 }
 

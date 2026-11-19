@@ -282,10 +282,14 @@ function beijingHourOf(now: Date): number {
 
 /** 北京日期标签（YYYY-MM-DD）。 */
 export function beijingDateLabel(date: Date): string {
-  return new Date(date.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
+  const t = date.getTime();
+  if (!Number.isFinite(t)) return "";
+  return new Date(t + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
 /** 人类可读的北京时间标签。 */
 export function beijingTimeLabel(date: Date): string {
-  return new Date(date.getTime() + 8 * 3600_000).toISOString().slice(11, 16);
+  const t = date.getTime();
+  if (!Number.isFinite(t)) return "";
+  return new Date(t + 8 * 3600_000).toISOString().slice(11, 16);
 }
