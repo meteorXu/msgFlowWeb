@@ -205,8 +205,9 @@ async function loadIntradaySignalsInWindow(
   /**
    * 人工改判成「买入/卖出」的消息，一也要回到这一页。
    *
-   * 窗口是「今天 09:00 → 现在」，管理员改判的可能是窗口外的 ——
-   * 管理员说它是买卖动作，那它就该出现在盘中交易里。
+   * 但要按**它属于哪一场**来分：窗口是「今天 09:00 → 现在」，
+   * 昨天收盘后发的那条买卖消息属于昨天那一场，不该出现在今天 ——
+   * 回看昨天那一场时它才会出现。
    */
   const manualTradeIds = (
     await prisma.signalOverride.findMany({
@@ -220,6 +221,8 @@ async function loadIntradaySignalsInWindow(
     const outsideRows = await prisma.message.findMany({
       where: {
         id: { in: outsideIds },
+        // 属于这一场的时间范围
+        createdAt: { gte: start, lte: end },
         channel: { isActive: true, isListed: true, ...excludeNewsRelation },
         ...channelScopeWhere(channelIds),
       },

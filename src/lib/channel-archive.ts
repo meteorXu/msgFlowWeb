@@ -6,7 +6,13 @@ import {
   type ChannelDigest,
 } from "@/lib/channel-digest";
 import { getIntradaySignalsForTradingDate } from "@/lib/intraday-signals";
-import { getPlanMessagesForTradingDate } from "@/lib/plan-messages";
+import {
+  getPlanMessagesForTradingDate,
+  loadOverriddenPlanMessages,
+  planSessionWindowEnd,
+} from "@/lib/plan-messages";
+import { appendUniqueOcrText } from "@/lib/text-normalize";
+import { readOverrides } from "@/lib/signal-overrides";
 import { beijingDateLabel, planWindowForTradingDate } from "@/lib/session-window";
 import { lastClosedSessionUtc } from "@/lib/trading-calendar";
 import type { IntradayResult } from "@/lib/intraday-signals";
@@ -306,7 +312,86 @@ export async function readArchivedPlanFor(
   channelIds: string[] | null,
 ): Promise<PlanMessageResult | null> {
   const payload = await readArchivedPlan(tradingDate);
-  return payload ? filterArchivedPlan(payload, channelIds) : null;
+  if (!payload) return null;
+  const filtered = filterArchivedPlan(payload, channelIds);
+
+  /**
+   * 把人工改判成盘前计划的消息补回去。
+   *
+   * 归档是那一天 09:00 的快照，而改判可能发生在快照之后 ——
+   * 管理员说它是那一场的计划，它就该出现在那一页，
+   * 不能因为快照早了一步就丢在那里。
+   *
+   * 按**它属于哪一场**来补：11-16 23:07 那条属于 11-17 那一场，
+   * 补进 11-17，不补进别的日子。
+   */
+  const window = await planWindowForTradingDate(tradingDate);
+  const overridden = await loadOverriddenPlanMessages(
+    window.start,
+    planSessionWindowEnd(window.end),
+    channelIds,
+  );
+  if (overridden.length === 0) return filtered;
+
+  const known = new Set(
+    filtered.groups.flatMap((group) => group.messages.map((m) => m.id)),
+  );
+  const extra = overridden.filter((row) => !known.has(row.id));
+  if (extra.length === 0) return filtered;
+
+  const overrides = await readOverrides(extra.map((row) => row.id));
+  const groups = new Map(
+    filtered.groups.map((group) => [
+      group.channelId,
+      { ...group, messages: [...group.messages] },
+    ]),
+  );
+  let planCount = filtered.planCount;
+  let reviewCount = filtered.reviewCount;
+  for (const row of extra) {
+    const content = appendUniqueOcrText(
+      row.content,
+      row.imagesList
+        .map((image) => image.ocrText)
+        .filter((text): text is string => Boolean(text)),
+    );
+    if (!content.trim()) continue;
+    const override = overrides.get(row.id);
+    const kind = override === "review" ? "review" : "plan";
+    if (kind === "plan") planCount += 1;
+    else reviewCount += 1;
+    const group = groups.get(row.channel.id) ?? {
+      channelId: row.channel.id,
+      name: row.channel.name,
+      icon: row.channel.icon,
+      messages: [],
+    };
+    group.messages.push({
+      id: row.id,
+      channelId: row.channel.id,
+      channelName: row.channel.name,
+      channelIcon: row.channel.icon,
+      content,
+      createdAt: row.createdAt.toISOString(),
+      kind,
+      matched: [],
+      override: override ?? "plan",
+      hasImage: Boolean(row.images),
+    });
+    groups.set(row.channel.id, group);
+  }
+  const list = Array.from(groups.values()).sort((a, b) => {
+    const lastA = a.messages[0]?.createdAt ?? "";
+    const lastB = b.messages[0]?.createdAt ?? "";
+    return lastB.localeCompare(lastA);
+  });
+  return {
+    ...filtered,
+    groups: list,
+    total: planCount + reviewCount,
+    planCount,
+    reviewCount,
+  };
 }
 
 export async function readArchivedIntradayFor(

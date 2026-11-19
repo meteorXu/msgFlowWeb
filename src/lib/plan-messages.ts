@@ -5,7 +5,12 @@ import { prisma } from "@/lib/db";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { overrideVersionStamp, readOverrides } from "@/lib/signal-overrides";
 import { detectTradingSignals, isPlanAction } from "@/lib/trading-signal";
-import { planWindow, planWindowForTradingDate } from "@/lib/session-window";
+import {
+  beijingDateLabel,
+  planWindow,
+  planWindowForTradingDate,
+} from "@/lib/session-window";
+import { beijingCloseUtcFor } from "@/lib/trading-calendar";
 
 /**
  * 盘前计划 / 复盘的消息。
@@ -141,6 +146,70 @@ async function loadPlanMessages(
   return loadPlanMessagesInWindow(start, end, scope, perChannelLimit, maxCandidates);
 }
 
+/**
+ * 这一场盘前计划的材料窗口，到**这一场收盘**为止。
+ *
+ * 盘前计划从上一场收盘开始发，到开盘前为止 ——
+ * 但偶尔有发得晚的（09:14 发的「昨晚思路」，内容还是这一场的计划）。
+ * 管理员把它改判成计划之后，它就该在这一页里。
+ *
+ * 窗口延到收盘：这样 09:14 那种收得进来，
+ * 而 11-16 23:07 那条（属于 11-17 那一场）不会跑到今天来。
+ */
+export function planSessionWindowEnd(sessionEnd: Date): Date {
+  const close = beijingCloseUtcFor(beijingDateLabel(sessionEnd));
+  if (close && close.getTime() > sessionEnd.getTime()) return close;
+  return sessionEnd;
+}
+
+/**
+ * 人工改判成「盘前计划/复盘」、且落在这一场窗口里的消息。
+ *
+ * 归档是某一时刻的快照，而改判可能发生在快照之后 ——
+ * 所以回看历史时也得把这些消息补回去（它们属于那一场）。
+ */
+export async function loadOverriddenPlanMessages(
+  windowStart: Date,
+  windowEnd: Date,
+  channelIds: string[] | null,
+): Promise<
+  Array<{
+    id: string;
+    content: string;
+    createdAt: Date;
+    images: string | null;
+    channel: { id: string; name: string; icon: string | null };
+    imagesList: { ocrText: string | null }[];
+  }>
+> {
+  const manualIds = (
+    await prisma.signalOverride.findMany({
+      where: { kind: { in: ["plan", "review"] } },
+      select: { messageId: true },
+    })
+  ).map((row) => row.messageId);
+  if (manualIds.length === 0) return [];
+  return prisma.message.findMany({
+    where: {
+      id: { in: manualIds },
+      createdAt: { gte: windowStart, lte: windowEnd },
+      channel: { isActive: true, isListed: true, ...excludeNewsRelation },
+      ...channelScopeWhere(channelIds),
+    },
+    select: {
+      id: true,
+      content: true,
+      createdAt: true,
+      images: true,
+      channel: { select: { id: true, name: true, icon: true } },
+      imagesList: {
+        where: { ocrStatus: "success" },
+        select: { ocrText: true },
+      },
+    },
+  });
+}
+
 async function loadPlanMessagesInWindow(
   start: Date,
   end: Date,
@@ -175,32 +244,19 @@ async function loadPlanMessagesInWindow(
     select,
   });
 
-  /**
-   * 人工改判成「盘前计划/复盘」的消息，一也要回到这一页。
-   *
-   * 窗口是「上一场收盘 → 今天 09:00」，而管理员改判的可能是窗口外的 ——
-   * 比如 09:14 发的「11.18 周三 晚间思路」（内容是盘前计划，只是发得晚）。
-   * 管理员说它是计划，那它就该在这一页里，不能因为发得晚就被窗口挡掉。
-   */
-  const manualPlanIds = (
-    await prisma.signalOverride.findMany({
-      where: { kind: { in: ["plan", "review"] } },
-      select: { messageId: true },
-    })
-  ).map((row) => row.messageId);
+  // 人工改判成「盘前计划/复盘」的消息，一也要回到这一页。
+  //
+  // 但要按**它属于哪一场**来分：
+  //   - 09:14 发的「11.18 周三 晚间思路」—— 属于当天这一场（窗口到开盘就截断了）
+  //   - 11-16 23:07 发的计划 —— 属于 11-17 那一场，不该跑到今天来
+  // 窗口延到「这一场收盘」就分得开了。
+  const overridden = await loadOverriddenPlanMessages(
+    start,
+    planSessionWindowEnd(end),
+    channelIds,
+  );
   const windowIds = new Set(rows.map((row) => row.id));
-  const outsideIds = manualPlanIds.filter((id) => !windowIds.has(id));
-  if (outsideIds.length > 0) {
-    const outsideRows = await prisma.message.findMany({
-      where: {
-        id: { in: outsideIds },
-        channel: { isActive: true, isListed: true, ...excludeNewsRelation },
-        ...channelScopeWhere(channelIds),
-      },
-      select,
-    });
-    rows.push(...outsideRows);
-  }
+  rows.push(...overridden.filter((row) => !windowIds.has(row.id)));
 
   const overrides = await readOverrides(rows.map((row) => row.id));
 

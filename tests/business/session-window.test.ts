@@ -10,6 +10,7 @@ import {
   nextPlanDigestRunLabel,
   planWindowStartFrom,
 } from "@/lib/session-window";
+import { planSessionWindowEnd } from "@/lib/plan-messages";
 
 /** 北京时间 yyyy-mm-dd hh:mm 对应的 UTC 时刻。 */
 function bj(year: number, month: number, day: number, hour: number, minute = 0): Date {
@@ -156,4 +157,16 @@ test("下一次盘前汇总的触发时间：早上 8 点 / 凌晨 0 点", () =>
   assert.equal(at("2026-11-19T08:00:00.000Z"), "00:00"); // 北京 16:00
   assert.equal(at("2026-11-19T00:30:00.000Z"), "00:00"); // 北京 08:30（刚跑过）
   assert.equal(at("2026-11-19T07:00:00.000Z"), "00:00"); // 北京 15:00（收盘后）
+});
+
+test("盘前计划的材料窗口延到这一场收盘", () => {
+  // 09:14 发的「昨晚思路」属于当天这一场（窗口到开盘就截断了）→ 要能收进来
+  const duringSession = planSessionWindowEnd(new Date("2026-11-19T01:00:00.000Z")); // 北京 09:00
+  assert.equal(duringSession.toISOString(), "2026-11-19T07:00:00.000Z"); // 北京 15:00
+  // 收盘后：窗口终点本来就是「现在」，不能被截短
+  const afterClose = planSessionWindowEnd(new Date("2026-11-19T14:00:00.000Z")); // 北京 22:00
+  assert.equal(afterClose.toISOString(), "2026-11-19T14:00:00.000Z");
+  // 开盘前：同样延到当天收盘
+  const beforeOpen = planSessionWindowEnd(new Date("2026-11-18T21:00:00.000Z")); // 北京 11-19 05:00
+  assert.equal(beforeOpen.toISOString(), "2026-11-19T07:00:00.000Z"); // 北京 11-19 15:00
 });
