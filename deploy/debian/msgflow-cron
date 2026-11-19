@@ -77,18 +77,22 @@ CRON_TZ=Asia/Shanghai
 #   15:05 kind=intraday 刚结束那一场的盘中交易,归到刚结束那一天名下
 # 收盘后就落库,当天晚上就能回看,不用等到第二天早上。
 0 9 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 300 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
-5 15 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 300 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
+# 超时给到 30 分钟：归档前会先把这一场的汇总补齐（收盘那半小时的动静
+# 盘中汇总最后一次是 14:30，没覆盖到）—— 加上补齐本身要七八分钟。
+5 15 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 1800 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
 
 # 盘前计划汇总:一天两次 —— 凌晨 0 点和早上 8 点。
 # 计划内容收盘后到次日开盘前陆续发布,这两次就能覆盖住;
 # 调得再勤也只是把同一批内容重新总结一遍。
-0 0,8 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 240 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
+# 超时给到 15 分钟：一次要跑三四十个频道（每频道一次模型调用），
+# 实测 3~7 分钟 —— 240 秒会把它掐在半路上。
+0 0,8 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
 
 # 盘中交易汇总:交易时段每小时一次,半点触发。
 # 9:30 / 10:30 / 11:30 / 12:30 / 13:30 / 14:30。
 # 信号本身是实时的(ingest 落库就失效缓存),慢的是这份汇总 ——
 # 它做的是噪音剔除,不需要更频繁地重跑。
-30 9-14 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 240 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
+30 9-14 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
 
 # Word cloud: every 5 minutes.
 */5 * * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud"' >> /var/log/msgflow-cron.log 2>&1

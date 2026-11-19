@@ -1,4 +1,10 @@
 import { prisma } from "@/lib/db";
+import {
+  assembleDigestFromRecords,
+  readChannelDigestSnapshot,
+  refreshIntradayDigest,
+  type ChannelDigest,
+} from "@/lib/channel-digest";
 import { getIntradaySignalsForTradingDate } from "@/lib/intraday-signals";
 import { getPlanMessagesForTradingDate } from "@/lib/plan-messages";
 import { beijingDateLabel, planWindowForTradingDate } from "@/lib/session-window";
@@ -79,8 +85,77 @@ export async function archiveIntradaySession(now = new Date()): Promise<{
   const tradingDate = lastClosed ?? beijingDateLabel(now);
 
   const intraday = await getIntradaySignalsForTradingDate(tradingDate);
-  await upsertArchive("intraday", tradingDate, intraday);
+
+  // 收盘归档前先把这一场的汇总补齐 —— 盘中汇总最后一次是 14:30，
+  // 收盘那半小时（尾盘）的动静不在里面。归档的信号和汇总要对得上。
+  // 只在「刚收盘的当天」补：休市日重跑一遍只是浪费。
+  if (tradingDate === beijingDateLabel(now)) {
+    await refreshIntradayDigest(now, { force: true }).catch(() => null);
+  }
+  const digest = await readChannelDigestSnapshot("intraday");
+  await upsertArchive("intraday", tradingDate, { ...intraday, digest });
   return { tradingDate, count: intraday.totalSignals };
+}
+
+/** 归档里的 LLM 汇总（每频道一份，读的时候按订阅过滤）。 */
+export interface ArchivedDigest {
+  updatedAt: string;
+  headline: string | null;
+  channels: Record<
+    string,
+    {
+      channel: string;
+      summary: string;
+      points: string[];
+      confirmedIds: string[];
+      noiseIds: string[];
+      model: string;
+      updatedAt: string;
+    }
+  >;
+}
+
+/** 盘中交易的归档载荷 = 信号 + 那一场的 LLM 汇总。 */
+export interface ArchivedIntradayPayload extends IntradayResult {
+  digest?: ArchivedDigest | null;
+}
+
+async function readArchivedIntradayPayload(
+  tradingDate: string,
+): Promise<ArchivedIntradayPayload | null> {
+  const row = await prisma.channelSessionArchive.findUnique({
+    where: { tradingDate_kind: { tradingDate, kind: "intraday" } },
+    select: { payload: true },
+  });
+  if (!row) return null;
+  try {
+    return JSON.parse(row.payload) as ArchivedIntradayPayload;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 读某个交易日的**归档汇总**，按订阅过滤。
+ *
+ * 第二天开盘前打开页面，看到的就是上一场收盘时的汇总 ——
+ * 不是实时那一份（那时候已经被下一场的汇总覆盖了）。
+ */
+export async function readArchivedIntradayDigestFor(
+  tradingDate: string,
+  channelNames: string[] | Set<string> | null,
+): Promise<ChannelDigest | null> {
+  const payload = await readArchivedIntradayPayload(tradingDate);
+  const snapshot = payload?.digest;
+  if (!snapshot) return null;
+  const allowed = channelNames ? new Set(channelNames) : null;
+  const records = Object.values(snapshot.channels).filter(
+    (record) => !allowed || allowed.has(record.channel),
+  );
+  return assembleDigestFromRecords("intraday", records, {
+    headline: snapshot.headline,
+    updatedAt: snapshot.updatedAt,
+  });
 }
 
 export async function readArchivedPlan(

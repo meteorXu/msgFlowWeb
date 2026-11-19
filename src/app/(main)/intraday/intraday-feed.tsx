@@ -43,6 +43,8 @@ interface IntradayFeedProps {
    */
   isHistorical?: boolean;
   digest: DigestView | null;
+  /** 汇总的来源说明（归档那份要标明是哪一天的收盘归档） */
+  digestNote?: string | null;
   /** 管理员才能改判分类 —— 普通用户连入口都看不到 */
   isAdmin: boolean;
 }
@@ -85,7 +87,13 @@ function findVisibleMessage(messageId: string): HTMLElement | null {
   return visible ?? nodes[0] ?? null;
 }
 
-export function IntradayFeed({ result, digest, isAdmin, isHistorical = false }: IntradayFeedProps) {
+export function IntradayFeed({
+  result,
+  digest,
+  digestNote,
+  isAdmin,
+  isHistorical = false,
+}: IntradayFeedProps) {
   const [data, setData] = useState(result);
   const [keyword, setKeyword] = useState("");
   const [side, setSide] = useState<SideFilter>("all");
@@ -282,6 +290,7 @@ export function IntradayFeed({ result, digest, isAdmin, isHistorical = false }: 
             cardId={cardId}
             channels={filtered}
             digest={digest}
+            digestNote={digestNote}
             noiseIds={noiseIds}
             confirmedIds={confirmedIds}
             evidenceRows={evidenceRows}
@@ -307,6 +316,7 @@ export function IntradayFeed({ result, digest, isAdmin, isHistorical = false }: 
             cardId={cardId}
             channels={filtered}
             digest={digest}
+            digestNote={digestNote}
             noiseIds={noiseIds}
             confirmedIds={confirmedIds}
             evidenceRows={evidenceRows}

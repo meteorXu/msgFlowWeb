@@ -34,6 +34,13 @@ interface IntradayReportCardProps {
   cardId?: string;
   channels: IntradayChannel[];
   digest: DigestView | null;
+  /**
+   * 汇总的来源说明。
+   *
+   * 实时那份写「更新于 …」；归档那份要说明是哪一天的收盘归档 ——
+   * 不然用户分不清看到的是今天的还是上一场的。
+   */
+  digestNote?: string | null;
   noiseIds: Set<string>;
   confirmedIds: Set<string>;
   /** 交易证据：按时间线排 */
@@ -68,6 +75,7 @@ export function IntradayReportCard({
   cardId,
   channels,
   digest,
+  digestNote,
   noiseIds,
   confirmedIds,
   evidenceRows,
@@ -213,7 +221,7 @@ export function IntradayReportCard({
             <SectionHead
               no="01"
               title="盘中动作 · LLM 汇总"
-              note={`更新于 ${beijingStamp(digest.updatedAt)}`}
+              note={digestNote ?? `更新于 ${beijingStamp(digest.updatedAt)}`}
             />
             {/* grouped：一个频道一个序号，同频道的要点合成一段 */}
             <DigestBlock digest={digest} grouped />

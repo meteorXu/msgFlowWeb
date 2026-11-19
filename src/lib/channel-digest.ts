@@ -108,8 +108,12 @@ const PER_CHANNEL_MAX = 12;
  *
  * 频道级的摘要要存下来给用户按订阅取用 —— 用户的订阅频道
  * 可能在列表的任意位置，所以要覆盖足够多。
+ *
+ * **这个数不能太小** —— 超出的频道这一轮不会被总结，
+ * 它的旧记录又会被清掉，于是这个频道就彻底从汇总里消失了
+ * （2026-11-18：一个交易日有 39 个频道有信号，已经贴着 40 的边）。
  */
-const MAX_CHANNELS = 40;
+const MAX_CHANNELS = 150;
 /** 几个频道并发总结。 */
 const CHANNEL_CONCURRENCY = 4;
 /**
@@ -410,11 +414,19 @@ export async function refreshPlanDigest(now = new Date()): Promise<DigestResult>
   return refreshDigest("plan", candidates);
 }
 
-/** 盘中交易汇总：每 5 分钟一次。 */
-export async function refreshIntradayDigest(now = new Date()): Promise<DigestResult> {
+/**
+ * 盘中交易汇总：交易时段每小时一次（半点触发）。
+ *
+ * force = true 时无视时段限制 —— 收盘归档前要把这一场补齐，
+ * 那时候已经过了 15:00，但窗口仍然是今天这一场（09:00–15:00）。
+ */
+export async function refreshIntradayDigest(
+  now = new Date(),
+  opts: { force?: boolean } = {},
+): Promise<DigestResult> {
   // 盘中交易的汇总只在 09:00-15:00 跑。
   // 收盘后到开盘前那段时间，属于盘前计划，不该在这里做汇总。
-  if (!inIntradayWindow(now)) {
+  if (!opts.force && !inIntradayWindow(now)) {
     return { digest: null, reason: "outside_window", detail: "不是盘中交易时段" };
   }
   // 同上：覆盖当天整个交易时段，而不是每个频道最新的十几条
@@ -448,7 +460,7 @@ export async function readDigest(kind: DigestKind): Promise<ChannelDigest | null
   }
 }
 
-interface ChannelDigestRecord {
+export interface ChannelDigestRecord {
   channel: string;
   summary: string;
   points: string[];
@@ -458,8 +470,13 @@ interface ChannelDigestRecord {
   updatedAt: string;
 }
 
-/** 每个频道在汇总里最多带几条要点。 */
-const POINTS_PER_CHANNEL = 3;
+/**
+ * 每个频道在汇总里最多带几条要点。
+ *
+ * 单频道的摘要最多 5 条（提示词里限死的）—— 页面要**全展示**，
+ * 截掉的就是用户没看到的信息。
+ */
+const POINTS_PER_CHANNEL = 5;
 
 /**
  * 按用户订阅的频道组装汇总。
@@ -467,6 +484,92 @@ const POINTS_PER_CHANNEL = 3;
  * 频道是付费内容 —— 汇总里也不能出现用户没订阅的频道。
  * 每个频道的摘要单独存着，这里按订阅取出来拼成一份。
  */
+/**
+ * 把「每频道一份」的记录组装成一份汇总。
+ *
+ * 实时（readDigestForUser）和归档（readArchivedIntradayDigestFor）走同一套，
+ * 这样「盘中看到的」和「第二天早上回看的」是同一个口径。
+ */
+export function assembleDigestFromRecords(
+  kind: DigestKind,
+  records: ChannelDigestRecord[],
+  options: { headline?: string | null; updatedAt?: string | null } = {},
+): ChannelDigest | null {
+  if (records.length === 0) return null;
+
+  // 要点最多的频道当代表（它的基调最能代表这一批）
+  const lead = records.slice().sort((a, b) => b.points.length - a.points.length)[0];
+  // 每个频道的要点全带上，但**频道一个都不能少** ——
+  // 以前这里一刀切 12 条，频道一多，后面的频道整段消失，
+  // 页面上就少了几个频道的动静。
+  const points = records.flatMap((record) =>
+    record.points
+      .slice(0, POINTS_PER_CHANNEL)
+      .map((point) => `${record.channel}｜${point}`),
+  );
+  const confirmedIds = records.flatMap((record) => record.confirmedIds);
+  const noiseIds = records.flatMap((record) => record.noiseIds);
+  const updatedAt =
+    options.updatedAt ??
+    records
+      .map((record) => record.updatedAt)
+      .sort()
+      .at(-1) ??
+    new Date().toISOString();
+
+  return {
+    kind,
+    updatedAt,
+    headline: options.headline || lead.summary,
+    points,
+    confirmedIds: Array.from(new Set(confirmedIds)),
+    noiseIds: Array.from(new Set(noiseIds)),
+    sourceCount: 0,
+    model: lead.model,
+  };
+}
+
+/**
+ * 每频道的汇总记录全量（归档用）。
+ *
+ * 归档存的是**全局**的每频道记录，读的时候再按订阅过滤 ——
+ * 频道内容是按订阅卖的。
+ */
+export async function readChannelDigestSnapshot(kind: DigestKind): Promise<{
+  updatedAt: string;
+  headline: string | null;
+  channels: Record<string, ChannelDigestRecord>;
+} | null> {
+  const prefix = `${CHANNEL_KEY_PREFIX}:${kind}:`;
+  const rows = await prisma.systemSettings.findMany({
+    where: { key: { startsWith: prefix } },
+    select: { key: true, value: true },
+  });
+  if (rows.length === 0) return null;
+
+  const channels: Record<string, ChannelDigestRecord> = {};
+  for (const row of rows) {
+    try {
+      const record = JSON.parse(row.value) as ChannelDigestRecord;
+      if (!record?.channel) continue;
+      channels[record.channel] = record;
+    } catch {
+      // 跳过坏行
+    }
+  }
+  if (Object.keys(channels).length === 0) return null;
+
+  const merged = await readDigest(kind);
+  const updatedAt =
+    merged?.updatedAt ??
+    Object.values(channels)
+      .map((record) => record.updatedAt)
+      .sort()
+      .at(-1) ??
+    new Date().toISOString();
+  return { updatedAt, headline: merged?.headline ?? null, channels };
+}
+
 export async function readDigestForUser(
   kind: DigestKind,
   userId: string,
@@ -490,33 +593,5 @@ export async function readDigestForUser(
       // 跳过坏行
     }
   }
-  if (records.length === 0) return null;
-
-  // 要点最多的频道当代表（它的基调最能代表这一批）
-  const lead = records.slice().sort((a, b) => b.points.length - a.points.length)[0];
-  // 每个频道最多带 3 条要点，但**频道一个都不能少** ——
-  // 以前这里一刀切 12 条，频道一多，后面的频道整段消失，
-  // 页面上就少了几个频道的动静。频道数由订阅决定，不会失控。
-  const points = records.flatMap((record) =>
-    record.points
-      .slice(0, POINTS_PER_CHANNEL)
-      .map((point) => `${record.channel}｜${point}`),
-  );
-  const confirmedIds = records.flatMap((record) => record.confirmedIds);
-  const noiseIds = records.flatMap((record) => record.noiseIds);
-  const updatedAt = records
-    .map((record) => record.updatedAt)
-    .sort()
-    .at(-1) ?? new Date().toISOString();
-
-  return {
-    kind,
-    updatedAt,
-    headline: lead.summary,
-    points,
-    confirmedIds: Array.from(new Set(confirmedIds)),
-    noiseIds: Array.from(new Set(noiseIds)),
-    sourceCount: 0,
-    model: lead.model,
-  };
+  return assembleDigestFromRecords(kind, records);
 }
