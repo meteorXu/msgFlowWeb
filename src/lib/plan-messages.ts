@@ -150,6 +150,18 @@ async function loadPlanMessagesInWindow(
 ): Promise<PlanMessageResult> {
   const channelIds = scope ? await getVisibleChannelIds(scope.userId, scope.isVip) : null;
 
+  const select = {
+    id: true,
+    content: true,
+    createdAt: true,
+    images: true,
+    channel: { select: { id: true, name: true, icon: true } },
+    imagesList: {
+      where: { ocrStatus: "success" },
+      select: { ocrText: true },
+    },
+  } as const;
+
   const rows = await prisma.message.findMany({
     where: {
       createdAt: { gte: start, lte: end },
@@ -160,18 +172,35 @@ async function loadPlanMessagesInWindow(
     },
     orderBy: { createdAt: "desc" },
     take: maxCandidates,
-    select: {
-      id: true,
-      content: true,
-      createdAt: true,
-      images: true,
-      channel: { select: { id: true, name: true, icon: true } },
-      imagesList: {
-        where: { ocrStatus: "success" },
-        select: { ocrText: true },
-      },
-    },
+    select,
   });
+
+  /**
+   * 人工改判成「盘前计划/复盘」的消息，一也要回到这一页。
+   *
+   * 窗口是「上一场收盘 → 今天 09:00」，而管理员改判的可能是窗口外的 ——
+   * 比如 09:14 发的「11.18 周三 晚间思路」（内容是盘前计划，只是发得晚）。
+   * 管理员说它是计划，那它就该在这一页里，不能因为发得晚就被窗口挡掉。
+   */
+  const manualPlanIds = (
+    await prisma.signalOverride.findMany({
+      where: { kind: { in: ["plan", "review"] } },
+      select: { messageId: true },
+    })
+  ).map((row) => row.messageId);
+  const windowIds = new Set(rows.map((row) => row.id));
+  const outsideIds = manualPlanIds.filter((id) => !windowIds.has(id));
+  if (outsideIds.length > 0) {
+    const outsideRows = await prisma.message.findMany({
+      where: {
+        id: { in: outsideIds },
+        channel: { isActive: true, isListed: true, ...excludeNewsRelation },
+        ...channelScopeWhere(channelIds),
+      },
+      select,
+    });
+    rows.push(...outsideRows);
+  }
 
   const overrides = await readOverrides(rows.map((row) => row.id));
 

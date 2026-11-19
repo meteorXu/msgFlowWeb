@@ -5,6 +5,7 @@ import {
   TERM_WEIGHTS,
   detectTradingSignals,
   findTradingHighlightRanges,
+  isPlanAction,
   isTradeAction,
   isUpcomingTradingDay,
 } from "@/lib/trading-signal";
@@ -328,4 +329,34 @@ test("翘跌停的各种写法都算买入", () => {
     const signal = detectTradingSignals(text);
     assert.equal(signal?.action, "buy", text);
   }
+});
+
+test("研报类消息被认出来（不进盘前计划/盘中交易/盘后复盘）", () => {
+  // 用户给的例子（2026-11-19）
+  const samples = [
+    "【天风医药杨松团队】和黄医药：索乐匹尼布双适应症获批，HMPL-A830临床前疗效突出\n事件：11月19日，公司索乐匹尼布获国家药监局批准上市",
+    "【中信证券互联网&新零售】满帮集团（YMM.N）2026Q3业绩速览\n核心财务：2026Q3，公司实现营收35.86亿元（yoy 6.8%）",
+    "🔥【国金商社】弱市下韧性十足，继续推荐酒店板块\n📈我们继续看好推荐酒店，预计酒店是明年增长确定性最高的板块之一。",
+    "【国泰海通计算机】广立：助力国产芯片自立自强",
+    "兔宝宝深度报告： 板材龙头穿越周期，高质量经营再现长期价值",
+    "#拼多多26Q3业绩速览：国际业务增长与商业化兑现的再平衡",
+  ];
+  for (const text of samples) {
+    const signal = detectTradingSignals(text);
+    assert.equal(signal?.action, "research", text.slice(0, 24));
+  }
+});
+
+test("研报不是买卖信号也不是盘前计划", () => {
+  // 研报里写「买入评级」「目标价」—— 那不是交易动作
+  const signal = detectTradingSignals("【天风证券】某某：维持买入评级，目标价 30 元，盈利预测上调");
+  assert.equal(signal?.action, "research");
+  assert.equal(isTradeAction(signal!.action), false);
+  assert.equal(isPlanAction(signal!.action), false);
+});
+
+test("日常聊天里的「等研报出来」不算研报", () => {
+  // 二档词单独出现有歧义，要两个才认
+  assert.equal(detectTradingSignals("等研报出来再看吧"), null);
+  assert.equal(detectTradingSignals("这只票评级很高啊"), null);
 });

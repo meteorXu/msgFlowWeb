@@ -8,7 +8,15 @@ export interface TextHighlight {
   start: number;
   end: number;
   /** 语义类别，决定配色 */
-  tone?: "buy" | "sell" | "watch" | "position" | "board" | "plan" | "review";
+  tone?:
+    | "buy"
+    | "sell"
+    | "watch"
+    | "position"
+    | "board"
+    | "plan"
+    | "review"
+    | "research";
 }
 
 interface LinkifiedTextProps {
@@ -28,6 +36,8 @@ const HIGHLIGHT_TONES: Record<NonNullable<TextHighlight["tone"]>, string> = {
   // 和买卖的红绿一眼能分开，不会在消息流里看串。
   plan: "bg-indigo-50 text-indigo-700 decoration-indigo-300",
   review: "bg-slate-100 text-slate-700 decoration-slate-300",
+  // 研报用棕色（一份文档），和买卖的红绿、计划的靛蓝都分得开
+  research: "bg-amber-50 text-amber-900 decoration-amber-300",
 };
 
 const URL_RE = /(https?:\/\/[^\s<>"'，。！？；；、]+|www\.[^\s<>"'，。！？；；、]+)/gi;

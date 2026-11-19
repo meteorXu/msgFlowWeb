@@ -54,6 +54,7 @@ const SIGNAL_BADGE_CLASSES: Partial<Record<TradingAction, string>> = {
   board: "bg-violet-50 text-violet-700",
   plan: "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200",
   review: "bg-slate-100 text-slate-600 ring-1 ring-slate-300",
+  research: "bg-amber-50 text-amber-900 ring-1 ring-amber-200",
 };
 
 /**

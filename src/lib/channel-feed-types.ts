@@ -31,7 +31,15 @@ export interface ChannelFeedMessage {
   links?: { id: string; url: string; urlType: string; fetchStatus: string }[];
   /** 这条消息里的交易信号（买卖/关注/仓位/板异动/复盘/盘前计划），服务端算好 */
   tradingSignal?: {
-    action: "buy" | "sell" | "watch" | "position" | "board" | "plan" | "review";
+    action:
+      | "buy"
+      | "sell"
+      | "watch"
+      | "position"
+      | "board"
+      | "plan"
+      | "review"
+      | "research";
     matched: string[];
     confidence: number;
   } | null;
@@ -39,7 +47,15 @@ export interface ChannelFeedMessage {
   tradingHighlights?: {
     start: number;
     end: number;
-    tone: "buy" | "sell" | "watch" | "position" | "board" | "plan" | "review";
+    tone:
+      | "buy"
+      | "sell"
+      | "watch"
+      | "position"
+      | "board"
+      | "plan"
+      | "review"
+      | "research";
   }[];
 }
 

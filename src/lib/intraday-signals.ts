@@ -178,6 +178,17 @@ async function loadIntradaySignalsInWindow(
 ): Promise<IntradayResult> {
   const channelIds = scope ? await getVisibleChannelIds(scope.userId, scope.isVip) : null;
 
+  const select = {
+    id: true,
+    content: true,
+    createdAt: true,
+    channel: { select: { id: true, name: true, icon: true } },
+    imagesList: {
+      where: { ocrStatus: "success" },
+      select: { ocrText: true },
+    },
+  } as const;
+
   const rows = await prisma.message.findMany({
     where: {
       createdAt: { gte: start, lte: end },
@@ -188,17 +199,34 @@ async function loadIntradaySignalsInWindow(
     },
     orderBy: { createdAt: "desc" },
     take: maxCandidates,
-    select: {
-      id: true,
-      content: true,
-      createdAt: true,
-      channel: { select: { id: true, name: true, icon: true } },
-      imagesList: {
-        where: { ocrStatus: "success" },
-        select: { ocrText: true },
-      },
-    },
+    select,
   });
+
+  /**
+   * 人工改判成「买入/卖出」的消息，一也要回到这一页。
+   *
+   * 窗口是「今天 09:00 → 现在」，管理员改判的可能是窗口外的 ——
+   * 管理员说它是买卖动作，那它就该出现在盘中交易里。
+   */
+  const manualTradeIds = (
+    await prisma.signalOverride.findMany({
+      where: { kind: { in: ["buy", "sell"] } },
+      select: { messageId: true },
+    })
+  ).map((row) => row.messageId);
+  const windowIds = new Set(rows.map((row) => row.id));
+  const outsideIds = manualTradeIds.filter((id) => !windowIds.has(id));
+  if (outsideIds.length > 0) {
+    const outsideRows = await prisma.message.findMany({
+      where: {
+        id: { in: outsideIds },
+        channel: { isActive: true, isListed: true, ...excludeNewsRelation },
+        ...channelScopeWhere(channelIds),
+      },
+      select,
+    });
+    rows.push(...outsideRows);
+  }
 
   const overrides = await readOverrides(rows.map((row) => row.id));
 

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { detectResearchReport } from "@/lib/trading-signal";
 import { prisma } from "@/lib/db";
 import { cachedJson } from "@/lib/cache";
 import { callLLM } from "@/lib/llm";
@@ -210,6 +211,10 @@ async function gatherChannelMaterial(
         row.content,
         row.imagesList.map((image) => image.ocrText).filter((text): text is string => Boolean(text)),
       ).trim();
+      // 研报不进复盘 —— 研报是一份文档，不是群里的观点。
+      // 复盘要的是「谁在说什么」，把研报塞进去只会稀释掉群里的判断。
+      if (detectResearchReport(content)) continue;
+
       selection = appendKolSourceMessage(
         selection,
         {

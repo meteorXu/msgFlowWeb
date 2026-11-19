@@ -30,7 +30,9 @@ export type TradingAction =
   | "position"
   | "board"
   | "review"
-  | "plan";
+  | "plan"
+  /** 研报 —— 是一份文档，不是一个动作 */
+  | "research";
 
 export const TRADING_ACTION_LABELS: Record<TradingAction, string> = {
   buy: "买入",
@@ -40,6 +42,7 @@ export const TRADING_ACTION_LABELS: Record<TradingAction, string> = {
   board: "板异动",
   review: "复盘",
   plan: "盘前计划",
+  research: "研报",
 };
 
 /** 复盘 / 盘前计划 —— 这两类说的是「回头看」和「往前看」，不是盘中操作。 */
@@ -137,6 +140,133 @@ export const TERM_ACTIONS: Record<string, TradingAction> = {
   // 翘跌停 = 跌停价买入
   翘跌停: "buy", 跌停翘: "buy", 翘了跌停: "buy", 跌停撬开: "buy", 撬跌停: "buy",
 };
+
+/**
+ * 研报类消息的识别词。
+ *
+ * 研报是**文档**，不是动作 —— 认出它是为了把它从盘前计划、盘中交易、
+ * 盘后复盘里剔出去（研报里也会写「买入评级」「目标价」，那不是交易动作）。
+ *
+ * 一档：命中一个就算 —— 都是研报的行话，日常聊天里基本不出现。
+ * 二档：命中两个才算 —— 单独出现有歧义（「等研报出来」「这只票评级很高」）。
+ *
+ * 词是从实际内容里数出来的（2026-11-19，统计了 20 天）：
+ * 财联社脱水研报 / 机构信息 / 2030FY 这三个频道里的高频词，
+ * 以及它们在其它频道里的分布。
+ */
+const RESEARCH_TIER1_TERMS = [
+  // 券商/研究机构的专栏与格式词
+  "VIP专栏",
+  "首次覆盖",
+  "盈利预测",
+  "目标价",
+  "买入评级",
+  "增持评级",
+  "中性评级",
+  "投资评级",
+  "投资建议",
+  "维持买入",
+  "深度报告",
+  "业绩速览",
+  "近况跟踪",
+  "交流纪要",
+  "专家交流",
+  "电话会",
+  "路演",
+  "调研纪要",
+  "机构调研",
+  "调研更新",
+  "调研快报",
+  "卖方研报",
+  "券商研报",
+  // 研报里的口吻
+  "我们看好",
+  "继续看好",
+  "我们认为",
+  "我们预计",
+  "建议关注",
+  // 研报的固定段落
+  "事件：",
+  "【事件】",
+  "核心财务",
+  "与市场观点的不同",
+];
+
+const RESEARCH_TIER2_TERMS = [
+  "研报",
+  "评级",
+  "点评",
+  "纪要",
+  "调研",
+  "上修",
+  "下修",
+  "卖方",
+  "基金调研",
+  "预期差",
+  "深度",
+  "机构",
+  "券商",
+];
+
+/**
+ * 券商/研究机构的简称。
+ *
+ * 研报消息最明显的特征是开头那个【】——
+ * 【天风医药杨松团队】【中信证券互联网&新零售】【国金商社】【国泰海通计算机】。
+ * 这些名字本身不出现「证券」两个字，只能按简称认。
+ */
+const BROKER_NAMES = [
+  "天风", "中信", "国金", "国泰", "海通", "华泰", "中金", "招商", "广发",
+  "兴业", "东方", "申万", "国盛", "民生", "光大", "长江", "浙商", "东吴",
+  "国信", "太平洋", "开源", "西南", "中泰", "东北", "华安", "长城", "东兴",
+  "财通", "华西", "山西", "国元", "德邦", "安信", "首创", "银河", "国海",
+  "西部", "浙金", "中银", "齐鲁", "华宝", "国盛", "国投", "川财", "华源",
+  "高盛", "摩根", "花旗", "瑞银", "瑞信", "美银", "野村", "汇丰", "渣打",
+  "麦银", "惠理", "富达", "贝莱德",
+];
+
+/**
+ * 开头的【券商/团队名】—— 研报消息最稳的特征。
+ *
+ * 【天风医药杨松团队】这种：括号里是券商简称或者「团队/研究所」这类字眼。
+ */
+const RESEARCH_BRACKET_RE =
+  /【[^】]{0,24}(?:证券|研究所|研究院|团队|工作室|分析师|投研|组|商学社|纺服|医药|计算机|互联网|新零售|通信|电子|食品|机械|化工|军工|地产|农业|银行|非银|传媒|有色|煤炭|汽车|家电|零售|电子|社服|纺服|电新|新能源|宏观|策略)】/;
+
+/** 券商简称出现在【】里。 */
+const RESEARCH_BROKER_RE = new RegExp(
+  `【[^】]{0,24}(?:${BROKER_NAMES.join("|")})[^】]{0,24}】`,
+);
+
+/**
+ * 这条消息是不是一份研报。
+ *
+ * 返回 null 表示不是。
+ */
+export function detectResearchReport(
+  rawText: string,
+): { matched: string[]; confidence: number } | null {
+  const text = normalizeHtmlWhitespace(rawText ?? "");
+  if (!text) return null;
+
+  const matched: string[] = [];
+
+  // 特征一：开头的【券商/团队名】
+  const bracket = text.match(RESEARCH_BRACKET_RE)?.[0];
+  const broker = text.match(RESEARCH_BROKER_RE)?.[0];
+  if (bracket) matched.push(bracket);
+  else if (broker) matched.push(broker);
+
+  const tier1 = RESEARCH_TIER1_TERMS.filter((term) => text.includes(term));
+  const tier2 = RESEARCH_TIER2_TERMS.filter((term) => text.includes(term));
+  matched.push(...tier1, ...tier2);
+
+  const hasStructure = Boolean(bracket || broker);
+  if (!hasStructure && tier1.length === 0 && tier2.length < 2) return null;
+  // 一个结构特征或一个一档词就够确信；两个二档词次之
+  const confidence = hasStructure || tier1.length > 0 ? 1 : 0.7;
+  return { matched: Array.from(new Set(matched)), confidence };
+}
 
 /** 弱信号：单字，必须附近有股票指代才算数。 */
 const WEAK_TERMS: Array<[TradingAction, string]> = [
@@ -717,6 +847,18 @@ export function detectTradingSignals(
 ): TradingSignal | null {
   const text = normalizeHtmlWhitespace(rawText ?? "");
   if (!text) return null;
+
+  // 研报优先 —— 研报里也会写「买入评级」「目标价」「维持买入」，
+  // 但它是一份文档，不是交易动作，更不是盘前计划。
+  // 认出是研报就直接归研报，不再往下判买卖/计划。
+  const research = detectResearchReport(text);
+  if (research) {
+    return {
+      action: "research",
+      matched: research.matched,
+      confidence: research.confidence,
+    };
+  }
 
   const hits = findTermHits(text, ctx.reference ?? new Date());
   if (hits.length === 0) return null;
