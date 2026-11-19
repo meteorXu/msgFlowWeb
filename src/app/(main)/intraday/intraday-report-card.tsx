@@ -41,6 +41,13 @@ interface IntradayReportCardProps {
    * 不然用户分不清看到的是今天的还是上一场的。
    */
   digestNote?: string | null;
+  /**
+   * 汇总还没生成时的提示（例如「今日尚未开盘，盘中汇总将在 09:30 首次生成」）。
+   *
+   * 不在交易时段时这一页是空的，但汇总那一节要说明白什么时候有 ——
+   * 不然用户以为功能坏了。
+   */
+  digestPending?: string | null;
   noiseIds: Set<string>;
   confirmedIds: Set<string>;
   /** 交易证据：按时间线排 */
@@ -76,6 +83,7 @@ export function IntradayReportCard({
   channels,
   digest,
   digestNote,
+  digestPending,
   noiseIds,
   confirmedIds,
   evidenceRows,
@@ -96,8 +104,8 @@ export function IntradayReportCard({
   exportOnly = false,
 }: IntradayReportCardProps) {
   // 章节编号跟着实际渲染的段落走 —— 没有汇总就不占 01。
-  const evidenceNo = digest ? "02" : "01";
-  const channelNo = digest ? "03" : "02";
+  const evidenceNo = digest || digestPending ? "02" : "01";
+  const channelNo = digest || digestPending ? "03" : "02";
   const shownCount = channels.reduce(
     (n, channel) => n + channel.buys.length + channel.sells.length,
     0,
@@ -225,6 +233,13 @@ export function IntradayReportCard({
             />
             {/* grouped：一个频道一个序号，同频道的要点合成一段 */}
             <DigestBlock digest={digest} grouped />
+          </section>
+        ) : digestPending ? (
+          <section>
+            <SectionHead no="01" title="盘中动作 · LLM 汇总" note="尚未生成" />
+            <div className="rounded-lg border border-dashed border-ink/15 bg-paper px-5 py-6 text-center text-[13px] leading-6 text-ink-mute">
+              {digestPending}
+            </div>
           </section>
         ) : null}
 

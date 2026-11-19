@@ -50,7 +50,7 @@ export default async function IntradayPage({
     () => getIntradaySignals(userId, isVip),
   );
   const missingArchive = lookup.source === "missing";
-  const result = lookup.payload ?? {
+  const liveResult = lookup.payload ?? {
     date: (requested ?? today) as string,
     windowStart: "",
     windowEnd: "",
@@ -62,45 +62,53 @@ export default async function IntradayPage({
   };
 
   /**
-   * LLM 汇总的来源分三种：
-   *   - 历史日期  → 那一交易日的归档汇总
-   *   - 盘中时段  → 实时汇总（随盘中信号滚动更新）
-   *   - 开盘前/休市 → 上一场收盘时的归档汇总
+   * 当前是不是**今天这一场**。
    *
-   * 开盘前不能拿实时那份：它会被下一场的汇总覆盖，
-   * 页面上就会出现「昨天的要点配今天的数据」。
+   * 开盘前（和休市日），实时取数给的是**上一场**的信号 ——
+   * 那一场已经落进历史表了，不该再摆在这一页上冒充「今天」。
+   * 这段时间这一页就该是空的 + 一句提示，回看走下面的日期选择器。
+   */
+  const outsideSession = isToday && !liveResult.isToday;
+  const result = outsideSession
+    ? {
+        date: today,
+        windowStart: "",
+        windowEnd: "",
+        isToday: false,
+        channels: [],
+        totalSignals: 0,
+        buyCount: 0,
+        sellCount: 0,
+      }
+    : liveResult;
+
+  /**
+   * LLM 汇总的来源：
+   *   - 历史日期 → 那一交易日的归档汇总
+   *   - 今天这一场 → 实时汇总（随盘中信号滚动更新）
+   *   - 开盘前/休市 → 不给（上一场的汇总在归档里，不在这一页）
    */
   let digest: ChannelDigest | null = null;
   let digestNote: string | null = null;
-  let archivedSessionDate: string | null = null;
+  let digestPending: string | null = null;
   if (userId) {
     if (!isToday && requested) {
       digest = await readArchivedIntradayDigestFor(requested, visibleChannelNames).catch(
         () => null,
       );
       digestNote = digest ? `${requested} 收盘归档` : null;
-    } else if (result.isToday) {
+    } else if (!outsideSession) {
       // 按场次过滤 —— 上一场的陈货不该混进这一场
       digest = await readDigestForUser("intraday", userId, isVip, result.date).catch(
         () => null,
       );
     } else {
-      const lastClosed = await lastClosedSessionUtc(new Date());
-      archivedSessionDate = lastClosed;
-      if (archivedSessionDate) {
-        digest = await readArchivedIntradayDigestFor(
-          archivedSessionDate,
-          visibleChannelNames,
-        ).catch(() => null);
-        digestNote = digest ? `${archivedSessionDate} 收盘归档` : null;
-      }
+      digestPending = "今日尚未开盘，盘中汇总将在 09:30 首次生成";
     }
   }
 
   const [archivedDates] = await Promise.all([listArchivedDates(12).catch(() => [])]);
   const scopedDigest = digest;
-  // 开盘前/休市时，页面整体展示的是上一场的归档
-  const outsideSession = isToday && !result.isToday;
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-5 px-1 py-2 sm:px-2 sm:py-4">
@@ -115,11 +123,10 @@ export default async function IntradayPage({
 
       {outsideSession ? (
         <p className="rounded-xl border border-ink/10 bg-paper-tint px-4 py-3 text-sm text-ink-mute">
-          当前不在交易时段（09:00–15:00），页面呈现的是上一场
-          {archivedSessionDate ? `（${archivedSessionDate}）` : ""}
-          收盘时的归档快照。
+          当前不在交易时段（09:00–15:00），今日盘中还没有内容。
           <span className="ml-1 text-ink-pale">
-            开盘后汇总会随盘中信号滚动更新（09:30 / 10:30 / … / 14:30）。
+            上一场的记录已归档，可在下方「回看」按日期查看；今日开盘后
+            汇总会随盘中信号滚动更新（09:30 / 10:30 / … / 14:30）。
           </span>
         </p>
       ) : null}
@@ -137,6 +144,7 @@ export default async function IntradayPage({
         result={result}
         digest={scopedDigest}
         digestNote={digestNote}
+        digestPending={digestPending}
         isAdmin={isAdmin}
         isHistorical={!isToday}
       />

@@ -45,6 +45,8 @@ interface IntradayFeedProps {
   digest: DigestView | null;
   /** 汇总的来源说明（归档那份要标明是哪一天的收盘归档） */
   digestNote?: string | null;
+  /** 汇总还没生成时的提示 */
+  digestPending?: string | null;
   /** 管理员才能改判分类 —— 普通用户连入口都看不到 */
   isAdmin: boolean;
 }
@@ -91,6 +93,7 @@ export function IntradayFeed({
   result,
   digest,
   digestNote,
+  digestPending,
   isAdmin,
   isHistorical = false,
 }: IntradayFeedProps) {
@@ -291,6 +294,7 @@ export function IntradayFeed({
             channels={filtered}
             digest={digest}
             digestNote={digestNote}
+            digestPending={digestPending}
             noiseIds={noiseIds}
             confirmedIds={confirmedIds}
             evidenceRows={evidenceRows}
@@ -317,6 +321,7 @@ export function IntradayFeed({
             channels={filtered}
             digest={digest}
             digestNote={digestNote}
+            digestPending={digestPending}
             noiseIds={noiseIds}
             confirmedIds={confirmedIds}
             evidenceRows={evidenceRows}
