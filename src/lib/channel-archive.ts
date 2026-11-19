@@ -66,7 +66,10 @@ export async function archivePlanSession(now = new Date()): Promise<{
 }> {
   const tradingDate = beijingDateLabel(now);
   const plan = await getPlanMessagesForTradingDate(tradingDate);
-  await upsertArchive("plan", tradingDate, plan);
+  // 汇总一起归档 —— 盘前计划的汇总是这一场的结论，
+  // 收盘后页面就切到下一场了，这一份得留在历史里。
+  const digest = await readChannelDigestSnapshot("plan");
+  await upsertArchive("plan", tradingDate, { ...plan, digest });
   return { tradingDate, count: plan.total };
 }
 
@@ -118,6 +121,48 @@ export interface ArchivedDigest {
 /** 盘中交易的归档载荷 = 信号 + 那一场的 LLM 汇总。 */
 export interface ArchivedIntradayPayload extends IntradayResult {
   digest?: ArchivedDigest | null;
+}
+
+/** 盘前计划的归档载荷 = 信号 + 那一场的 LLM 汇总。 */
+export interface ArchivedPlanPayload extends PlanMessageResult {
+  digest?: ArchivedDigest | null;
+}
+
+async function readArchivedPlanPayload(
+  tradingDate: string,
+): Promise<ArchivedPlanPayload | null> {
+  const row = await prisma.channelSessionArchive.findUnique({
+    where: { tradingDate_kind: { tradingDate, kind: "plan" } },
+    select: { payload: true },
+  });
+  if (!row) return null;
+  try {
+    return JSON.parse(row.payload) as ArchivedPlanPayload;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 读某个交易日的**归档汇总**（盘前计划），按订阅过滤。
+ *
+ * 收盘后页面就切到下一场了 —— 这一场的结论得从归档里翻出来看。
+ */
+export async function readArchivedPlanDigestFor(
+  tradingDate: string,
+  channelNames: string[] | Set<string> | null,
+): Promise<ChannelDigest | null> {
+  const payload = await readArchivedPlanPayload(tradingDate);
+  const snapshot = payload?.digest;
+  if (!snapshot) return null;
+  const allowed = channelNames ? new Set(channelNames) : null;
+  const records = Object.values(snapshot.channels).filter(
+    (record) => !allowed || allowed.has(record.channel),
+  );
+  return assembleDigestFromRecords("plan", records, {
+    headline: snapshot.headline,
+    updatedAt: snapshot.updatedAt,
+  });
 }
 
 async function readArchivedIntradayPayload(
@@ -198,9 +243,12 @@ export function filterArchivedPlan(
   payload: PlanMessageResult,
   channelIds: string[] | null,
 ): PlanMessageResult {
-  if (!channelIds) return payload;
+  // 汇总是全局的，没按订阅过滤 —— 留在这里就等于把别人买的频道
+  // 的要点发给用户了。汇总有单独的读法：readArchivedPlanDigestFor。
+  const { digest: _digest, ...signals } = payload as ArchivedPlanPayload;
+  if (!channelIds) return signals as PlanMessageResult;
   const allowed = new Set(channelIds);
-  const groups = payload.groups
+  const groups = signals.groups
     .filter((group) => allowed.has(group.channelId))
     .map((group) => ({
       ...group,
@@ -208,7 +256,7 @@ export function filterArchivedPlan(
     }))
     .filter((group) => group.messages.length > 0);
   return {
-    ...payload,
+    ...signals,
     groups,
     total: groups.reduce((sum, group) => sum + group.messages.length, 0),
     planCount: groups.reduce(

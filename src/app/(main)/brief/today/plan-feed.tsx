@@ -34,6 +34,8 @@ type KindFilter = "all" | "plan" | "review";
 interface PlanFeedProps {
   result: PlanMessageResult;
   digest: DigestView | null;
+  /** 汇总还没生成时的提示（例如「盘前计划汇预计在 00:00 更新」） */
+  digestPending?: string | null;
   /** 管理员才能改判分类 —— 普通用户连入口都看不到 */
   isAdmin: boolean;
 }
@@ -47,7 +49,12 @@ const OVERRIDE_OPTIONS: { kind: OverrideKind; label: string }[] = [
   { kind: "sell", label: "卖出" },
 ];
 
-export function PlanFeed({ result, digest, isAdmin }: PlanFeedProps) {
+export function PlanFeed({
+  result,
+  digest,
+  digestPending,
+  isAdmin,
+}: PlanFeedProps) {
   const router = useRouter();
   const [keyword, setKeyword] = useState("");
   const [kind, setKind] = useState<KindFilter>("all");
@@ -189,6 +196,7 @@ export function PlanFeed({ result, digest, isAdmin }: PlanFeedProps) {
             cardId={cardId}
             groups={filtered}
             digest={digest}
+            digestPending={digestPending}
             noiseIds={noiseIds}
             confirmedIds={confirmedIds}
             movedMessages={result.movedMessages ?? []}
@@ -212,6 +220,7 @@ export function PlanFeed({ result, digest, isAdmin }: PlanFeedProps) {
             cardId={cardId}
             groups={filtered}
             digest={digest}
+            digestPending={digestPending}
             noiseIds={noiseIds}
             confirmedIds={confirmedIds}
             movedMessages={[]}

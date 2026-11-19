@@ -245,6 +245,35 @@ export function inPlanWindow(now: Date = new Date()): boolean {
   return hour >= 15 || hour < 9;
 }
 
+/**
+ * 这份汇总是不是当前这一场的。
+ *
+ * 收盘之后窗口就切到下一场了，而下一场的汇总要到凌晨才跑出来 ——
+ * 这时候手上那份是**刚收完那一场**的，拿它顶替就是错的。
+ * 判断办法：汇总的生成时间要在这一场窗口开始之后。
+ */
+export function digestCoversWindow(
+  updatedAt: string,
+  windowStart: string,
+): boolean {
+  const start = new Date(windowStart).getTime();
+  const at = new Date(updatedAt).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(at)) return false;
+  return at >= start;
+}
+
+/**
+ * 盘前计划汇总的下一次触发时间（北京时间 HH:mm）。
+ *
+ * 汇总一天两次：凌晨 0 点和早上 8 点。
+ * 收盘后到凌晨之间没有新的汇总 —— 这段时间要告诉用户
+ * 「汇预计在几点出」，而不是白着一块。
+ */
+export function nextPlanDigestRunLabel(now: Date = new Date()): string {
+  const hour = beijingHourOf(now);
+  return hour < 8 ? "08:00" : "00:00";
+}
+
 /** 北京时间的「小时数」（含小数，用来卡边界）。 */
 function beijingHourOf(now: Date): number {
   const bj = new Date(now.getTime() + 8 * 3600_000);

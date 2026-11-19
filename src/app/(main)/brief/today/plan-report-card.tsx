@@ -32,6 +32,13 @@ interface PlanReportCardProps {
   cardId?: string;
   groups: PlanChannelGroup[];
   digest: DigestView | null;
+  /**
+   * 汇总还没生成时的提示（例如「盘前计划汇预计在 00:00 更新」）。
+   *
+   * 收盘后页面就切到下一场了，而下一场的汇总要到凌晨才跑出来 ——
+   * 这段时间不能白着一块，得说清楚什么时候有。
+   */
+  digestPending?: string | null;
   noiseIds: Set<string>;
   confirmedIds: Set<string>;
   /** 被人工改判移出本页的消息（只有管理员拿得到） */
@@ -62,6 +69,7 @@ export function PlanReportCard({
   cardId,
   groups,
   digest,
+  digestPending,
   noiseIds,
   confirmedIds,
   movedMessages,
@@ -80,7 +88,7 @@ export function PlanReportCard({
   exportOnly = false,
 }: PlanReportCardProps) {
   // 章节编号跟着实际渲染的段落走 —— 没有汇总就不占 01。
-  const evidenceNo = digest ? "02" : "01";
+  const evidenceNo = digest || digestPending ? "02" : "01";
   const shownCount = groups.reduce((n, group) => n + group.messages.length, 0);
 
   /** 这一组的消息 → 证据行（原文截断 60 字，点开跳回原消息）。 */
@@ -137,6 +145,13 @@ export function PlanReportCard({
               note={`更新于 ${beijingStamp(digest.updatedAt)}`}
             />
             <DigestBlock digest={digest} grouped />
+          </section>
+        ) : digestPending ? (
+          <section>
+            <SectionHead no="01" title="计划要点 · LLM 汇总" note="尚未生成" />
+            <div className="rounded-lg border border-dashed border-ink/15 bg-paper px-5 py-6 text-center text-[13px] leading-6 text-ink-mute">
+              {digestPending}
+            </div>
           </section>
         ) : null}
 

@@ -3,9 +3,11 @@ import test from "node:test";
 import {
   beijingDateLabel,
   beijingTimeLabel,
+  digestCoversWindow,
   inIntradayWindow,
   inPlanWindow,
   intradayWindowFrom,
+  nextPlanDigestRunLabel,
   planWindowStartFrom,
 } from "@/lib/session-window";
 
@@ -129,4 +131,29 @@ test("beijing labels do not drift across the day boundary", () => {
   // 2026-11-10 00:30 北京 = 16:30 UTC，已经翻到 11-10
   assert.equal(beijingDateLabel(bj(2026, 11, 10, 0, 30)), "2026-11-10");
   assert.equal(beijingTimeLabel(bj(2026, 11, 10, 0, 30)), "00:30");
+});
+
+test("汇总是不是当前这一场的，看生成时间有没有落在窗口开始之后", () => {
+  // 窗口：上一场收盘 → 现在
+  const windowStart = "2026-11-19T07:00:00.000Z"; // 北京 15:00
+  // 凌晨 0 点那轮汇总 —— 是下一场的，窗口开始之后
+  assert.equal(
+    digestCoversWindow("2026-11-19T16:05:00.000Z", windowStart),
+    true,
+  );
+  // 早上 8 点那轮 —— 是刚收完那一场的，落在窗口开始之前
+  assert.equal(
+    digestCoversWindow("2026-11-19T00:00:00.000Z", windowStart),
+    false,
+  );
+});
+
+test("下一次盘前汇总的触发时间：早上 8 点 / 凌晨 0 点", () => {
+  const at = (iso: string) => nextPlanDigestRunLabel(new Date(iso));
+  // 汇总一天两次：凌晨 0 点、早上 8 点 —— 下一次跑的是还没跑的那一次
+  assert.equal(at("2026-11-19T23:30:00.000Z"), "08:00"); // 北京 11-20 07:30
+  assert.equal(at("2026-11-19T16:00:00.000Z"), "08:00"); // 北京 11-20 00:00（刚跑过）
+  assert.equal(at("2026-11-19T08:00:00.000Z"), "00:00"); // 北京 16:00
+  assert.equal(at("2026-11-19T00:30:00.000Z"), "00:00"); // 北京 08:30（刚跑过）
+  assert.equal(at("2026-11-19T07:00:00.000Z"), "00:00"); // 北京 15:00（收盘后）
 });

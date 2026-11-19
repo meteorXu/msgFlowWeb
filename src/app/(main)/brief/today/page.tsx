@@ -1,10 +1,18 @@
 import { auth } from "@/lib/auth";
 import { loadArchivedOrLive } from "@/lib/archive-view";
-import { listArchivedDates, readArchivedPlanFor } from "@/lib/channel-archive";
-import { readDigestForUser } from "@/lib/channel-digest";
+import {
+  listArchivedDates,
+  readArchivedPlanDigestFor,
+  readArchivedPlanFor,
+} from "@/lib/channel-archive";
+import { readDigestForUser, type ChannelDigest } from "@/lib/channel-digest";
 import { getPlanMessages } from "@/lib/plan-messages";
-import { getVisibleChannelIds } from "@/lib/subscription-scope";
-import { beijingDateLabel } from "@/lib/session-window";
+import { getVisibleChannelIds, getVisibleChannelNames } from "@/lib/subscription-scope";
+import {
+  beijingDateLabel,
+  digestCoversWindow,
+  nextPlanDigestRunLabel,
+} from "@/lib/session-window";
 import { BackToTop } from "@/components/back-to-top";
 import { TradingDatePicker } from "@/components/trading-date-picker";
 import { PlanFeed } from "./plan-feed";
@@ -30,7 +38,10 @@ export default async function BriefTodayPage({
   const userId = session?.user?.id ?? null;
   const isVip = session?.user?.isVip === true;
   // 归档是全局落的库，读的时候按订阅过滤 —— 频道内容是按订阅卖的
-  const visibleChannelIds = userId ? await getVisibleChannelIds(userId, isVip) : null;
+  const [visibleChannelIds, visibleChannelNames] = await Promise.all([
+    userId ? getVisibleChannelIds(userId, isVip) : Promise.resolve(null),
+    userId ? getVisibleChannelNames(userId, isVip) : Promise.resolve(null),
+  ]);
   // 历史日期只读归档快照；没有归档就明确说没有（以前是静默退回实时数据）。
   const lookup = await loadArchivedOrLive(
     requested,
@@ -47,14 +58,37 @@ export default async function BriefTodayPage({
     planCount: 0,
     reviewCount: 0,
   };
-  const [digest, archivedDates] = await Promise.all([
-    // LLM 汇总由定时任务写进 SystemSettings，页面只读 —— 没有就整块不显示。
-    // 历史日期不配当前这一份汇总（那是今天的，不是那天的）。
-    isToday && userId
-      ? readDigestForUser("plan", userId, isVip).catch(() => null)
-      : Promise.resolve(null),
-    listArchivedDates(12).catch(() => []),
-  ]);
+  /**
+   * LLM 汇总的来源：
+   *   - 历史日期 → 那一交易日的归档汇总
+   *   - 今天     → 实时汇总，但要确认它是**当前这一场**的
+   *
+   * 收盘之后，页面的计划窗口已经切到下一场了，而下一场的汇总
+   * 要到凌晨 0 点才跑出来 —— 这段时间实时那份是**刚收完那一场**的，
+   * 拿它顶替下一场就是错的。这段时间不给汇总，改成一句
+   * 「盘前计划汇预计在 00:00 更新」。
+   */
+  let digest: ChannelDigest | null = null;
+  let digestPending: string | null = null;
+  if (userId) {
+    if (!isToday && requested) {
+      digest = await readArchivedPlanDigestFor(requested, visibleChannelNames).catch(
+        () => null,
+      );
+    } else {
+      const live = await readDigestForUser("plan", userId, isVip).catch(() => null);
+      // 汇总的生成时间要在这一场窗口开始之后 —— 否则是上一场的陈货
+      const fresh = Boolean(
+        live && digestCoversWindow(live.updatedAt, result.windowStart),
+      );
+      if (fresh) {
+        digest = live;
+      } else {
+        digestPending = `盘前计划汇预计在 ${nextPlanDigestRunLabel()} 更新`;
+      }
+    }
+  }
+  const archivedDates = await listArchivedDates(12).catch(() => []);
   const scopedDigest = digest;
 
   return (
@@ -83,7 +117,12 @@ export default async function BriefTodayPage({
         </p>
       ) : null}
 
-      <PlanFeed result={result} digest={scopedDigest} isAdmin={isAdmin} />
+      <PlanFeed
+        result={result}
+        digest={scopedDigest}
+        digestPending={digestPending}
+        isAdmin={isAdmin}
+      />
 
       {/* 回看放在内容下方 —— 顶部的位置让给主要内容了 */}
       <div className="mt-3">
