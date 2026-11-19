@@ -271,6 +271,23 @@ const ENTER_POSITION_RE = /进\s*(?:[0-9]{1,3}|[一二三四五六七八九十�
 const TARGET_COLON_RE = /标的\s*[:：]/g;
 
 /**
+ * 单独一个「s」= 卖。
+ *
+ * 群里有人只发「龙江交通，5.12 s」这种 —— 股票 + 价格 + s，
+ * s 就是 sell，属于确定信号（2026-11-18 11:15）。
+ *
+ * 误伤要挡干净：
+ *   - 必须独立成词：前后不能挨着字母/数字/汉字
+ *     （「3s」「ST」「RS」「5G」都不算）
+ *   - 不能落在链接里（「https://x.com/s」里的 s 不是卖出）
+ *   - 附近得有股票指代（跟弱信号一个规矩）
+ */
+const SHORT_SELL_RE = /(?<![0-9A-Za-z一-龥])[sS](?![0-9A-Za-z一-龥])/g;
+
+/** 链接片段 —— 里面的字符不算信号。 */
+const URL_SPAN_RE = /https?:\/\/[^\s，。；、）)]+/gi;
+
+/**
  * 未来指向词：这些词后面的买卖动作说的是「打算」，不是「已经做了」。
  *
  * 「明日清仓即可」「明天买入 600519」—— 都是计划。
@@ -534,6 +551,32 @@ function findPatternHits(text: string, reference: Date): TermHit[] {
         term: "标的",
         strong: true,
         weight: 0.95,
+      });
+    }
+  }
+
+  // 单独一个「s」= 卖 ——「龙江交通，5.12 s」
+  {
+    const urlSpans: Array<[number, number]> = [];
+    URL_SPAN_RE.lastIndex = 0;
+    for (const match of text.matchAll(URL_SPAN_RE)) {
+      const at = match.index ?? 0;
+      urlSpans.push([at, at + match[0].length]);
+    }
+    SHORT_SELL_RE.lastIndex = 0;
+    for (const match of text.matchAll(SHORT_SELL_RE)) {
+      const at = match.index ?? 0;
+      // 链接里的 s 不算
+      if (urlSpans.some(([start, end]) => at >= start && at < end)) continue;
+      // 附近得有股票指代
+      if (!hasStockNear(text, at)) continue;
+      hits.push({
+        start: at,
+        end: at + 1,
+        action: "sell",
+        term: "s",
+        strong: true,
+        weight: 1,
       });
     }
   }

@@ -12,6 +12,8 @@ import {
   getPlanMessages,
 } from "@/lib/plan-messages";
 import { getVisibleChannelNames } from "@/lib/subscription-scope";
+import { staleChannelDigestKeys } from "@/lib/channel-digest-keys";
+import { logInfo } from "@/lib/server-log";
 import { inIntradayWindow, inPlanWindow } from "@/lib/session-window";
 
 /**
@@ -64,6 +66,37 @@ const CHANNEL_KEY_PREFIX = "channel_digest_channel";
 
 function channelDigestKey(kind: DigestKind, channel: string): string {
   return `${CHANNEL_KEY_PREFIX}:${kind}:${channel}`;
+}
+
+/**
+ * 删掉这一轮没有信号的频道留下的旧记录。
+ *
+ * 不删的话，它会带着前几天的要点继续出现在汇总里 ——
+ * 2026-11-18 就出现过「BS小圈」11-17 的要点混进 11-18 的汇总
+ * （那个频道当天没有命中信号，这一轮压根没写它那份，旧的就一直躺着）。
+ */
+async function pruneStaleChannelDigests(
+  kind: DigestKind,
+  currentChannels: string[],
+): Promise<void> {
+  const prefix = `${CHANNEL_KEY_PREFIX}:${kind}:`;
+  const current = new Set(
+    currentChannels.map((channel) => channelDigestKey(kind, channel)),
+  );
+  const rows = await prisma.systemSettings.findMany({
+    where: { key: { startsWith: prefix } },
+    select: { key: true },
+  });
+  const stale = staleChannelDigestKeys(
+    rows.map((row) => row.key),
+    Array.from(current),
+  );
+  if (stale.length === 0) return;
+  await prisma.systemSettings.deleteMany({ where: { key: { in: stale } } });
+  logInfo("research_digest", "stale_channel_digests_pruned", {
+    kind,
+    pruned: stale.length,
+  });
 }
 
 /** 喂给模型的单条内容长度上限。 */
@@ -319,6 +352,13 @@ async function refreshDigest(
       create: { key, value: JSON.stringify(payload), description: `${kind} 单频道汇总` },
     });
   }
+
+  // 这一轮没有信号的频道，旧记录删掉 ——
+  // 否则它们会带着前几天的要点继续出现在汇总里。
+  await pruneStaleChannelDigests(
+    kind,
+    summaries.map((summary) => summary.channel),
+  );
 
   const merged = await mergeSummaries(kind, summaries);
 

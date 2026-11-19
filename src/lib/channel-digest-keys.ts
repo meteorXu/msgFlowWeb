@@ -1,0 +1,33 @@
+/**
+ * 每个频道的 LLM 汇总单独存一份，键的规则和「哪些该删」在这里。
+ *
+ * 单独成文件是因为这两件事是纯逻辑 —— 不牵扯 prisma，能直接写回归测试。
+ */
+
+/** 所有单频道汇总的键前缀。 */
+export const CHANNEL_KEY_PREFIX = "channel_digest_channel";
+
+/** 某个频道某类汇总的键。 */
+export function channelDigestKey(kind: string, channel: string): string {
+  return `${CHANNEL_KEY_PREFIX}:${kind}:${channel}`;
+}
+
+/**
+ * 这一轮没有信号的频道，旧的记录要删掉 —— 返回要删的键。
+ *
+ * **不删会出什么问题**（2026-11-18 真实发生过）：
+ * 每个频道的汇总单独存着，页面按用户订阅把它们拼起来。
+ * 某个频道今天没有命中信号 → 这一轮根本不会给它写记录 →
+ * 它前几天的那份就一直躺在库里，被当成今天的要点显示出来
+ * （「BS小圈｜4.40元低吸龙江交通」就是 11-17 11:00 写的那份）。
+ *
+ * @param existingKeys 库里现有的单频道汇总键
+ * @param currentKeys 这一轮真正写了的键
+ */
+export function staleChannelDigestKeys(
+  existingKeys: string[],
+  currentKeys: string[],
+): string[] {
+  const current = new Set(currentKeys);
+  return existingKeys.filter((key) => !current.has(key));
+}

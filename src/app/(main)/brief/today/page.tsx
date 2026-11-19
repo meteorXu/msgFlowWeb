@@ -5,6 +5,7 @@ import { readDigestForUser } from "@/lib/channel-digest";
 import { getPlanMessages } from "@/lib/plan-messages";
 import { getVisibleChannelIds } from "@/lib/subscription-scope";
 import { beijingDateLabel } from "@/lib/session-window";
+import { BackToTop } from "@/components/back-to-top";
 import { TradingDatePicker } from "@/components/trading-date-picker";
 import { PlanFeed } from "./plan-feed";
 
@@ -88,6 +89,9 @@ export default async function BriefTodayPage({
       <div className="mt-3">
         <TradingDatePicker today={today} archivedDates={archivedDates} />
       </div>
+
+      {/* 滚过一屏才出现的「回到顶部」小浮标 */}
+      <BackToTop />
     </div>
   );
 }

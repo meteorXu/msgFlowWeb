@@ -207,6 +207,29 @@ export function PlanFeed({ result, digest, isAdmin }: PlanFeedProps) {
           />
         )}
         shareFilename={`${shareDate}-盘前计划.png`}
+        renderExportCard={({ cardId }) => (
+          <PlanReportCard
+            cardId={cardId}
+            groups={filtered}
+            digest={digest}
+            noiseIds={noiseIds}
+            confirmedIds={confirmedIds}
+            movedMessages={[]}
+            windowLabel={windowLabel}
+            planCount={result.planCount}
+            reviewCount={result.reviewCount}
+            collapsed={collapsed}
+            onToggle={toggle}
+            copiedId={copiedId}
+            onCopyRow={copyRow}
+            isAdmin={isAdmin}
+            overrideOptions={OVERRIDE_OPTIONS}
+            pendingOverride={pendingOverride}
+            onOverride={applyOverride}
+            onRevertOverride={revertOverride}
+            exportOnly
+          />
+        )}
       />
 
       {/* 工具条整块挪到主要内容下方 —— 搜索仍在这个框框里 */}

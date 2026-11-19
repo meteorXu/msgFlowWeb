@@ -288,3 +288,29 @@ test("加到 and 进 only count when a position follows", () => {
   assert.equal(detectTradingSignals("加到微信聊"), null);
   assert.equal(detectTradingSignals("今天进步很大"), null);
 });
+
+test("单独一个 s 是卖出（龙江交通，5.12 s）", () => {
+  // 2026-11-18 11:15：群里只发「龙江交通，5.12 s」，s = sell，属于确定信号
+  const signal = detectTradingSignals("龙江交通，5.12 s");
+  assert.ok(signal);
+  assert.equal(signal?.action, "sell");
+  assert.ok(signal?.matched.includes("s"));
+});
+
+test("s 必须独立成词：3s / ST / RS 不算卖出", () => {
+  assert.equal(detectTradingSignals("北方华创 002371，3s"), null);
+  assert.equal(detectTradingSignals("北方华创 002371，ST板块"), null);
+  assert.equal(detectTradingSignals("北方华创 002371，RS排名靠前"), null);
+});
+
+test("链接里的 s 不算卖出", () => {
+  // 平台对链接最敏感 —— 链接里的 s 不能被当成卖出信号
+  assert.equal(
+    detectTradingSignals("北方华创 002371，详情看 https://x.com/s 这个页面"),
+    null,
+  );
+});
+
+test("没有股票指代的 s 不算卖出", () => {
+  assert.equal(detectTradingSignals("今天就 s 了"), null);
+});

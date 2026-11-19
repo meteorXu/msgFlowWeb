@@ -49,6 +49,13 @@ interface PlanReportCardProps {
   pendingOverride: string | null;
   onOverride: (messageId: string, kind: OverrideKind) => void;
   onRevertOverride: (messageId: string) => void;
+  /**
+   * 导出图只要 LLM 汇总那部分。
+   *
+   * 证据区（每个频道的原文）太长，生成的分享图没法看 ——
+   * 导出时把证据那节收起来，只留标题 + 汇总 + 落款。
+   */
+  exportOnly?: boolean;
 }
 
 export function PlanReportCard({
@@ -70,6 +77,7 @@ export function PlanReportCard({
   pendingOverride,
   onOverride,
   onRevertOverride,
+  exportOnly = false,
 }: PlanReportCardProps) {
   // 章节编号跟着实际渲染的段落走 —— 没有汇总就不占 01。
   const evidenceNo = digest ? "02" : "01";
@@ -132,6 +140,9 @@ export function PlanReportCard({
           </section>
         ) : null}
 
+        {/* 导出图只要 01 汇总那节 */}
+        {exportOnly ? null : (
+        <>
         {/* 02 证据 */}
         <section>
           <SectionHead
@@ -246,6 +257,8 @@ export function PlanReportCard({
             </div>
           ) : null}
         </section>
+        </>
+      )}
       </div>
 
       {/* 页脚 */}

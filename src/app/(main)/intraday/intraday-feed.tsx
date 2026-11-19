@@ -302,6 +302,31 @@ export function IntradayFeed({ result, digest, isAdmin, isHistorical = false }: 
           />
         )}
         shareFilename={`${shareDate}-盘中交易.png`}
+        renderExportCard={({ cardId }) => (
+          <IntradayReportCard
+            cardId={cardId}
+            channels={filtered}
+            digest={digest}
+            noiseIds={noiseIds}
+            confirmedIds={confirmedIds}
+            evidenceRows={evidenceRows}
+            movedMessages={[]}
+            windowLabel={windowLabel}
+            isToday={data.isToday}
+            buyCount={data.buyCount}
+            sellCount={data.sellCount}
+            totalSignals={data.totalSignals}
+            collapsed={collapsed}
+            onToggle={toggle}
+            onSelectEvidence={jumpToSignal}
+            isAdmin={isAdmin}
+            overrideOptions={OVERRIDE_OPTIONS}
+            pendingOverride={pendingOverride}
+            onOverride={applyOverride}
+            onRevertOverride={revertOverride}
+            exportOnly
+          />
+        )}
       />
 
       {/* 工具条整块挪到主要内容下方 —— 搜索仍在这个框框里 */}
