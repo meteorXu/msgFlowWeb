@@ -168,9 +168,9 @@ test("归档读出来时汇总整个拿掉（汇总是全局的，不能漏给�
   } as unknown as Parameters<typeof filterArchivedIntraday>[0];
 
   const filtered = filterArchivedIntraday(payload, ["ch-a"]);
-  assert.equal((filtered as Record<string, unknown>).digest, undefined);
+  assert.equal((filtered as unknown as Record<string, unknown>).digest, undefined);
 
   // 不限范围时也不能带出去 —— 归档是全局的，汇总要走单独的读法
   const unfiltered = filterArchivedIntraday(payload, null);
-  assert.equal((unfiltered as Record<string, unknown>).digest, undefined);
+  assert.equal((unfiltered as unknown as Record<string, unknown>).digest, undefined);
 });
