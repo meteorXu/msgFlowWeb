@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import {
   fetchWindowMessages,
   type WindowMessageRow,
+  contentFingerprint,
 } from "@/lib/window-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { detectTradingSignals, isTradeAction } from "@/lib/trading-signal";
@@ -261,12 +262,20 @@ async function loadIntradaySignalsInWindow(
    */
   const recentByChannel = new Map<string, string[]>();
 
+  /** 已经入账的内容指纹 —— 重复的消息只留最早的一条。 */
+  const seenFingerprints = new Set<string>();
+
   for (const row of rows) {
     const content = appendUniqueOcrText(
       row.content,
       row.imagesList.map((image) => image.ocrText),
     );
     if (!content.trim()) continue;
+
+    // 重复消息只留最早的一条（相邻两秒发两次的那种）
+    const fingerprint = contentFingerprint(content);
+    if (seenFingerprints.has(fingerprint)) continue;
+    seenFingerprints.add(fingerprint);
 
     const context = (recentByChannel.get(row.channel.id) ?? []).join("\n");
     const signal = detectTradingSignals(content, {

@@ -2,7 +2,10 @@ import { cachedJson } from "@/lib/cache";
 import { channelScopeWhere, getVisibleChannelIds } from "@/lib/subscription-scope";
 import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
-import { fetchWindowMessages } from "@/lib/window-messages";
+import {
+  contentFingerprint,
+  fetchWindowMessages,
+} from "@/lib/window-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { overrideVersionStamp, readOverrides } from "@/lib/signal-overrides";
 import { detectTradingSignals, isPlanAction } from "@/lib/trading-signal";
@@ -285,12 +288,20 @@ async function loadPlanMessagesInWindow(
   /** 每个频道最近几条消息 —— 「低吸了」这种省略标的的说法靠它认标的。 */
   const recentByChannel = new Map<string, string[]>();
 
+  /** 已经入账的内容指纹 —— 重复的消息只留最早的一条。 */
+  const seenFingerprints = new Set<string>();
+
   for (const row of rows) {
     const content = appendUniqueOcrText(
       row.content,
       row.imagesList.map((image) => image.ocrText),
     );
     if (!content.trim()) continue;
+
+    // 重复消息只留最早的一条（相邻两秒发两次的那种）
+    const fingerprint = contentFingerprint(content);
+    if (seenFingerprints.has(fingerprint)) continue;
+    seenFingerprints.add(fingerprint);
 
     // 参考时间用消息自己的发送时间 —— 「11.10 策略」里的日期
     // 是不是即将到来的交易日，要相对这条消息发出的时候算。

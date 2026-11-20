@@ -18,6 +18,14 @@ import {
 
 const OPEN_HOUR_UTC = 1; // 09:00 北京
 const CLOSE_HOUR_UTC = 7; // 15:00 北京
+/**
+ * 盘前计划的截止时刻：09:30 北京（集合竞价的尾声）。
+ *
+ * 之前是 09:00 —— 09:00~09:30 这半小时（集合竞价）发的计划
+ * 落在窗口外，汇总里也没有，信号和结论对不上。
+ * 窗口、汇总、归档三处一起挪到 09:30。
+ */
+const PLAN_END_HOUR_UTC = 1.5; // 09:30 北京
 const DAY_MS = 24 * 3600_000;
 
 function beijingDayStartUtc(now: Date): number {
@@ -156,7 +164,9 @@ export async function planWindowForTradingDate(
 ): Promise<{ start: Date; end: Date }> {
   const days = await fetchRecentTradingDays();
   const midnight = dayLabelToUtcMidnight(tradingDate);
-  const end = new Date((midnight ?? beijingDayStartUtc(new Date())) + OPEN_HOUR_UTC * 3600_000);
+  const end = new Date(
+    (midnight ?? beijingDayStartUtc(new Date())) + PLAN_END_HOUR_UTC * 3600_000,
+  );
 
   // 上一场收盘：优先用交易日历里的前一个交易日
   let prevMidnight: number | null = null;
@@ -207,8 +217,8 @@ export async function planWindow(now: Date): Promise<{ start: Date; end: Date }>
 
   const start = planWindowStartFrom(days, now);
   if (isTradingToday && now.getTime() >= openToday) {
-    // 盘中：只保留开盘前发布的那些
-    return { start, end: new Date(openToday) };
+    // 盘中：只保留开盘前（09:30 前）发布的那些
+    return { start, end: new Date(dayStart + PLAN_END_HOUR_UTC * 3600_000) };
   }
   return { start, end: now };
 }
@@ -242,7 +252,8 @@ export function inIntradayWindow(now: Date = new Date()): boolean {
  */
 export function inPlanWindow(now: Date = new Date()): boolean {
   const hour = beijingHourOf(now);
-  return hour >= 15 || hour < 9;
+  // 盘前时段：15:00 → 09:30（和计划窗口的截止时刻一致）
+  return hour >= 15 || hour < 9.5;
 }
 
 /**

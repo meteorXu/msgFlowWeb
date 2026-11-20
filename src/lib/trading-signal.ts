@@ -476,6 +476,7 @@ const RATING_PHRASES = [
  */
 const RESEARCH_COLUMN_MARKERS = [
   "每日热点", "电报解读", "付费微博", "付费内容", "深度解读", "早间速览", "晚间速览",
+  "早盘新闻", "早间新闻", "盘前新闻", "风险汇报", "研报解读", "每日早报", "新闻速览",
 ];
 
 /**
@@ -604,6 +605,32 @@ function isPlanHeading(text: string, at: number, term: string): boolean {
 }
 
 /**
+ * 计划标题能有多长（字）。
+ *
+ * 「11月19日（周四）开盘前思路」这种标题有 14 个字，
+ * 再长就分不清是标题还是正文了。
+ */
+const PLAN_TITLE_MAX_CHARS = 16;
+
+/**
+ * 多长的消息算「长文」（研报/新闻）。
+ *
+ * 短消息里的买卖词是本人说的动作；长文里的买卖词是文章在讲的。
+ */
+const LONG_FORM_CHARS = 80;
+
+/**
+ * 意图词 —— 后面接买卖动作，是「打算做」，不是「已经做了」。
+ *
+ * 「起码要减仓的思路」「如果站不稳就要减仓」这类，
+ * 判成卖出会让人以为已经成交了（它们其实是盘前/盘中思路）。
+ */
+const INTENT_MARKERS = [
+  "要", "打算", "准备", "考虑", "想", "计划", "若", "如果", "万一", "预计", "预计要",
+  "打算要", "准备要", "看情况", "看盘", "再说", "视情况",
+];
+
+/**
  * 某处附近有没有股票指代。
  *
  * 认得出的写法：6 位代码、股票全称、唯一的简称、
@@ -626,6 +653,15 @@ const NEGATION_FILLERS = [
   "考虑", "轻易", "盲目", "随意", "随便",
   "去", "要", "会", "能", "可以", "再", "先", "急着", "打算",
 ];
+
+/**
+ * 这个动作词前面有没有意图词（要/打算/如果…）。
+ */
+function hasIntentMarkerBefore(text: string, index: number): boolean {
+  const from = Math.max(0, index - 6);
+  const window = text.slice(from, index);
+  return INTENT_MARKERS.some((marker) => window.endsWith(marker));
+}
 
 /**
  * 这个位置是不是被否定了。
@@ -1030,6 +1066,22 @@ function findTermHits(
       }
       if (!free) continue;
       if (isNegated(text, at, action, at + term.length)) continue;
+      // 意图词后面的买卖动作 → 改判成计划（「要减仓的思路」不是卖出）
+      if (
+        (action === "buy" || action === "sell") &&
+        hasIntentMarkerBefore(text, at)
+      ) {
+        hits.push({
+          start: at,
+          end: at + term.length,
+          action: "plan",
+          term,
+          strong,
+          weight: 1,
+        });
+        for (let i = at; i < at + term.length; i += 1) taken[i] = true;
+        continue;
+      }
       if (!strong) {
         if (context) {
           // 上下文词：附近必须有计划/复盘类的词
@@ -1181,13 +1233,26 @@ export function detectTradingSignals(
   // 判成买入会让人以为已经成交。所以这一类一旦命中就优先。
   const reviewScore = scores.get("review") ?? 0;
   const planScore = scores.get("plan") ?? 0;
-  // 计划/复盘只有在「它是这条消息的标题」时才压过买卖动作 ——
-  // 「全天思路：低吸 600519」是计划；「【补充策略】今天减仓了华胜」是卖出。
-  const planIsHeading = [...hits].some(
-    (hit) =>
-      (hit.action === "plan" || hit.action === "review") &&
-      isPlanHeading(text, hit.start, hit.term),
-  );
+  /**
+   * 计划/复盘什么时候压过买卖动作。
+   *
+   * 三种写法：
+   *   - 「全天思路：低吸 600519」—— 标题带冒号 → 计划
+   *   - 「【补充策略】今天减仓了华胜」—— 标签后面紧跟动作 → 卖出
+   *   - 「11月19日（周四）开盘前思路 / 一、情绪与位置 …减仓…」——
+   *     标题在开头、动作在正文里（隔得远）→ 整条是计划
+   */
+  const planIsHeading = [...hits].some((hit) => {
+    if (hit.action !== "plan" && hit.action !== "review") return false;
+    if (isPlanHeading(text, hit.start, hit.term)) return true;
+    // 标题在开头、动作隔得远 → 整条按计划算
+    if (hit.start > PLAN_TITLE_MAX_CHARS) return false;
+    const firstTrade = hits.find(
+      (other) => other.action === "buy" || other.action === "sell",
+    );
+    if (!firstTrade) return true;
+    return firstTrade.start - hit.start > PLAN_TITLE_MAX_CHARS;
+  });
 
   // 计划/复盘作为**标题**时压过买卖动作 ——
   // 「全天思路：低吸 600519」说的是计划，不是今天的操作。
@@ -1204,7 +1269,11 @@ export function detectTradingSignals(
   // 买卖动作压过研报 ——「【补充策略】今天减仓了华胜」是卖出，不是研报。
   // （但评级短语里的买卖词已经被压制，「维持买入评级」不会走到这里。）
   const tradeScore = (scores.get("buy") ?? 0) + (scores.get("sell") ?? 0);
-  if (tradeScore > 0) {
+  // 例外：**长文**。研报/新闻这类长文里出现的股票名和动作词，
+  // 说的是文章内容，不是本人实盘 —— 2026-11-19 审计：
+  // 财联社脱水研报、复盘哥的产业新闻都被当成了实盘买卖。
+  const longForm = text.length >= LONG_FORM_CHARS;
+  if (tradeScore > 0 && !(research && longForm)) {
     const action: TradingAction = (scores.get("buy") ?? 0) >= (scores.get("sell") ?? 0)
       ? "buy"
       : "sell";

@@ -62,3 +62,14 @@ export async function fetchWindowMessages<T extends { id: string; createdAt: Dat
 
   return rows;
 }
+
+/**
+ * 内容指纹 —— 用来去掉重复消息。
+ *
+ * 同一条内容被连着发两次（相邻两秒）不该记两笔：
+ * 2026-11-19 审计：「科创ETF也爆量了…」两秒内各一次，多记一条买卖。
+ * 归一化：去掉所有空白 + 转小写（只有排版差异的算同一条）。
+ */
+export function contentFingerprint(text: string): string {
+  return text.replace(/\s+/g, "").toLowerCase();
+}

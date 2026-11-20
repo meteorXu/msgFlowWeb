@@ -111,8 +111,13 @@ test("the two LLM summary windows do not overlap", () => {
     assert.equal(inPlanWindow(at), true, `${hour} 点应该是盘前计划时段`);
     assert.equal(inIntradayWindow(at), false, `${hour} 点不该是盘中交易时段`);
   }
-  // 09:00-15:00 是盘中交易的时间，盘前计划的不该在这时候工作
-  for (const hour of [9, 11, 14]) {
+  // 09:30 之前，盘前计划的窗口还开着（汇总要跑到 09:30 才收口）
+  for (const hour of [9]) {
+    const at = bj(2026, 11, 9, hour);
+    assert.equal(inPlanWindow(at), true, `${hour} 点盘前计划窗口应该还开着`);
+  }
+  // 09:30 之后是盘中交易的时间，盘前计划的不该在这时候工作
+  for (const hour of [10, 11, 14]) {
     const at = bj(2026, 11, 9, hour);
     assert.equal(inIntradayWindow(at), true, `${hour} 点应该是盘中交易时段`);
     assert.equal(inPlanWindow(at), false, `${hour} 点不该是盘前计划时段`);

@@ -65,7 +65,7 @@ for (const row of STOCKS) {
 /** 代码 */
 const CODE_RE = /\d{6}/;
 /** 「中文前缀 + 拼音首字母」 */
-const SEGMENT_RE = /([一-龥]{1,4})([A-Za-z]{1,6})/;
+const SEGMENT_RE = /([一-龥]{1,6})([A-Za-z]{1,8})/g;
 /** 段内可能出现的股票名（2~4 个汉字） */
 const NAME_TOKEN_RE = /[一-龥]{2,4}/g;
 
@@ -96,17 +96,21 @@ export function findStockInSegment(segment: string): StockHit | null {
   if (exact) return exact;
 
   // 「中文前缀 + 拼音首字母」：新华cm → 新华传媒
-  const seg = text.match(SEGMENT_RE);
-  if (seg) {
-    const prefix = seg[1];
+  //
+  // 前缀长度要逐个试：段里可能还带着别的字（「核心参考新华cm」），
+  // 只取最长的一段中文会失配 —— 命中的是「参考新华」，不是「新华」。
+  for (const seg of text.matchAll(SEGMENT_RE)) {
+    const chinese = seg[1];
     const letters = seg[2].toUpperCase();
-    const candidates = BY_PREFIX.get(prefix) ?? [];
-    const matched = candidates.filter(
-      (row) => (row.pinyin ?? "").toUpperCase().slice(prefix.length) === letters,
-    );
-    if (matched.length === 1) return matched[0];
-    // 多只对得上 → 歧义，不认
-    return null;
+    for (let len = Math.min(4, chinese.length); len >= 2; len -= 1) {
+      const prefix = chinese.slice(-len);
+      const candidates = BY_PREFIX.get(prefix) ?? [];
+      const matched = candidates.filter(
+        (row) => (row.pinyin ?? "").toUpperCase().slice(prefix.length) === letters,
+      );
+      if (matched.length === 1) return matched[0];
+    }
+    // 这一段对不上或对多只 → 试下一段
   }
 
   // 裸中文（简称）：唯一才算，且不是常用词
@@ -135,7 +139,8 @@ export function hasStockReference(text: string, context?: string): boolean {
 export function findStockInText(text: string): StockHit | null {
   if (!text) return null;
   // 先按标点切段（「新华 cm」「新华,cm」这种段内匹配）
-  const segments = text.split(/[\s，,。；;！!？?、（）()【】\[\]「」"'`\n\r]+/);
+  // 注意：**不按空格切** ——「新华 cm」这种写法要求中文和字母在同一段里。
+  const segments = text.split(/[，,。；;！!？?、（）()【】\[\]「」"'`\n\r]+/);
   for (const segment of segments) {
     const hit = findStockInSegment(segment);
     if (hit) return hit;
@@ -170,13 +175,31 @@ export function findStockInText(text: string): StockHit | null {
 export function findStocksInText(text: string): StockHit[] {
   const out: StockHit[] = [];
   const seen = new Set<string>();
-  const segments = text.split(/[\s，,。；;！!？?、（）()【】\[\]「」"'`\n\r]+/);
-  const tokens = segments.flatMap((segment) => segment.match(NAME_TOKEN_RE) ?? []);
-  for (const token of tokens) {
-    const hit = findStockInSegment(token);
-    if (hit && !seen.has(hit.code)) {
-      seen.add(hit.code);
-      out.push(hit);
+  // 注意：**不按空格切** ——「新华 cm」这种写法要求中文和字母在同一段里。
+  const segments = text.split(/[，,。；;！!？?、（）()【】\[\]「」"'`\n\r]+/);
+  for (const segment of segments) {
+    // 整段先试（「新华 cm」「三维tx」这种带字母的写法）
+    const direct = findStockInSegment(segment);
+    if (direct && !seen.has(direct.code)) {
+      seen.add(direct.code);
+      out.push(direct);
+      continue;
+    }
+    // 再扫段里的中文子串（「买了新易盛」这种没有字母的）
+    for (const run of segment.match(/[一-龥]{2,}/g) ?? []) {
+      for (let len = Math.min(4, run.length); len >= 2; len -= 1) {
+        for (let i = 0; i + len <= run.length; i += 1) {
+          const token = run.slice(i, i + len);
+          const candidates = BY_PREFIX.get(token) ?? [];
+          if (candidates.length !== 1) continue;
+          const hit = candidates[0];
+          if (!seen.has(hit.code)) {
+            seen.add(hit.code);
+            out.push(hit);
+          }
+          break;
+        }
+      }
     }
   }
   return out;
