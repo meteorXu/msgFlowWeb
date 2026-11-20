@@ -10,6 +10,8 @@ import { getIntradaySignals } from "@/lib/intraday-signals";
 import { getVisibleChannelIds, getVisibleChannelNames } from "@/lib/subscription-scope";
 import {
   beijingDateLabel,
+  digestCoversWindow,
+  intradayDigestStarted,
   intradayWindowForTradingDate,
 } from "@/lib/session-window";
 import { BackToTop } from "@/components/back-to-top";
@@ -102,13 +104,24 @@ export default async function IntradayPage({
         () => null,
       );
       digestNote = digest ? `${requested} 收盘归档` : null;
+    } else if (!outsideSession && !intradayDigestStarted()) {
+      // 09:00-09:30 是集合竞价：信号在收，但今天第一次汇总要 09:30 才生成。
+      // 这段时间库里可能还躺着上一场收盘时写的那份 —— 直接读就会
+      // 把它当成今天的汇总显示出来。所以这里先挡住，不去读。
+      digestPending = "今日尚未开盘，盘中汇总将在 09:30 首次生成";
     } else if (!outsideSession) {
-      // 按场次过滤 —— 上一场的陈货不该混进这一场
-      digest = await readDigestForUser("intraday", userId, isVip, result.date).catch(
+      // 按场次过滤 —— 上一场的陈货不该混进这一场。
+      // 期次之外再加一道时间闸：汇总的生成时间必须落在这一场窗口之后。
+      const live = await readDigestForUser("intraday", userId, isVip, result.date).catch(
         () => null,
       );
+      if (live && digestCoversWindow(live.updatedAt, result.windowStart)) {
+        digest = live;
+      } else {
+        digestPending = "今日盘中汇总尚未生成，下一次在 10:30 更新";
+      }
     } else {
-      digestPending = "今日尚未开盘，盘中汇总将在 09:30 首次生成";
+      digestPending = "当前不在交易时段，盘中汇总将在下一个交易日 09:30 生成";
     }
   }
 

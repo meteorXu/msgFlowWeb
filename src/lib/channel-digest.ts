@@ -12,7 +12,7 @@ import {
   getPlanMessages,
 } from "@/lib/plan-messages";
 import { getVisibleChannelNames } from "@/lib/subscription-scope";
-import { staleChannelDigestKeys } from "@/lib/channel-digest-keys";
+import { staleChannelDigestKeys, filterDigestRecordsForSession } from "@/lib/channel-digest-keys";
 import { logInfo } from "@/lib/server-log";
 import { beijingDateLabel, inIntradayWindow, inPlanWindow } from "@/lib/session-window";
 
@@ -397,7 +397,15 @@ async function refreshDigest(
   return { digest };
 }
 
-/** 盘前计划汇总：每小时一次。 */
+/**
+ * 盘前计划汇总：一天两次。
+ *
+ * 真实调度见 /etc/cron.d/msgflow-cron：
+ *   `0 0 * * *`   凌晨 0 点（全量）
+ *   `30 9 * * *`  早上 9:30（收口到集合竞价尾声，早 8 点跑会漏掉 08:00-09:30）
+ * 之前这里的注释写的是「每小时一次」，和 cron 不符，容易让人以为
+ * 汇总可以随时重跑 —— 实际上多跑只是把同一批内容重新总结一遍。
+ */
 export async function refreshPlanDigest(now = new Date()): Promise<DigestResult> {
   // 盘前计划的汇总只在该跑的时间跑：收盘后到次日开盘前。
   // 盘中（09:00-15:00）各群聊的是当天，那属于盘中交易。
@@ -618,18 +626,19 @@ export async function readDigestForUser(
   for (const row of rows) {
     try {
       const record = JSON.parse(row.value) as ChannelDigestRecord;
-      // 老记录没有 sessionDate —— 先留着，靠清理逻辑兜底
-      if (
-        sessionDate &&
-        record.sessionDate &&
-        record.sessionDate !== sessionDate
-      ) {
-        continue;
-      }
+      // 传了 sessionDate 就**严格**只取这一场。
+      //
+      // 以前是「老记录没有 sessionDate 就先留着，靠清理逻辑兜底」。
+      // 问题是清理逻辑只在**下一轮汇总写成功**时才跑，而 09:00-09:30
+      // 那半小时还没有任何一轮汇总 —— 只要库里有一条缺期戳的旧记录，
+      // 它就会被当成这一场的内容显示出来。缺期戳本身就是坏数据，
+      // 宁可少显示一个频道，也不能把上一场的结论冒充这一场。
       records.push(record);
     } catch {
       // 跳过坏行
     }
   }
-  return assembleDigestFromRecords(kind, records);
+  // 严格期次过滤：缺 sessionDate 的旧记录一律剔除，宁可少一个频道，
+  // 也不能把上一场的结论冒充这一场（09:00-09:30 尚无新汇总时尤其致命）。
+  return assembleDigestFromRecords(kind, filterDigestRecordsForSession(records, sessionDate));
 }

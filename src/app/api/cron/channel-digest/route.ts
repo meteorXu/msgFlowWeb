@@ -8,7 +8,7 @@ export const maxDuration = 300;
 /**
  * GET/POST /api/cron/channel-digest?kind=plan|intraday
  *
- * 盘前计划每小时汇总一次，盘中交易每 5 分钟汇总一次。
+ * 调度看 deploy/debian/msgflow-cron（不要在这里另写一份时间表）：
  * 汇总结果落在 SystemSettings，页面直接读 —— 页面不因为 LLM 变慢。
  */
 async function handle(req: NextRequest) {

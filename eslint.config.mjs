@@ -26,6 +26,9 @@ const eslintConfig = defineConfig([
     "*.cjs",
     "tmp_*.js",
     "tmp_inspect_*.js",
+    // 本地诊断脚本（.gitignore 里有 .tmp_probe_*.ts）。它们不进仓库，
+    // 但留在工作区里会被 eslint 捡到，让本地 npm run lint 变成假红。
+    ".tmp_probe_*.ts",
   ]),
 ]);
 

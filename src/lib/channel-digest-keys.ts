@@ -31,3 +31,37 @@ export function staleChannelDigestKeys(
   const current = new Set(currentKeys);
   return existingKeys.filter((key) => !current.has(key));
 }
+
+/**
+ * 归档时要清掉的「实时快照」键。
+ *
+ * 单频道汇总是**实时**的那份 —— 归档已经把它复制进
+ * ChannelSessionArchive 的归档载荷里了。归档之后还留着实时那份，
+ * 下一个交易日的 09:00-09:30 就会被页面当成「今天的汇总」读出来。
+ *
+ * 只清单频道记录，不动合并结果 channel_digest_intraday：
+ * 后者只在 readChannelDigestSnapshot 里用作 updatedAt/headline 的来源。
+ *
+ * @param kind 汇总类型
+ * @param keys 库里现有的单频道汇总键
+ */
+export function realtimeSnapshotKeysAfterArchive(
+  kind: string,
+  keys: string[],
+): string[] {
+  const prefix = `${CHANNEL_KEY_PREFIX}:${kind}:`;
+  return keys.filter((key) => key.startsWith(prefix));
+}
+
+/**
+ * 只留下「这一场」的记录。
+ *
+ * 传了 sessionDate 就是严格匹配：缺期戳的记录一律不要。
+ * 不传就是不过滤。
+ */
+export function filterDigestRecordsForSession<
+  T extends { sessionDate?: string | null },
+>(records: T[], sessionDate?: string | null): T[] {
+  if (!sessionDate) return records;
+  return records.filter((record) => record.sessionDate === sessionDate);
+}

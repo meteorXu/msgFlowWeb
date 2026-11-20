@@ -26,6 +26,14 @@ const CLOSE_HOUR_UTC = 7; // 15:00 北京
  * 窗口、汇总、归档三处一起挪到 09:30。
  */
 const PLAN_END_HOUR_UTC = 1.5; // 09:30 北京
+/**
+ * 盘中汇总的第一次触发时刻：09:30 北京（cron 30 9-14 * * 1-5）。
+ *
+ * 09:00-09:30 是集合竞价，信号照样收（窗口仍从 09:00 起），
+ * 但汇总不该在这半小时里有内容 —— 那段时间库里还躺着
+ * 上一场 15:06 写下的那份，读出来就是「上一场的快照冒充今天」。
+ */
+const INTRADAY_FIRST_DIGEST_HOUR = 9.5;
 const DAY_MS = 24 * 3600_000;
 
 function beijingDayStartUtc(now: Date): number {
@@ -235,14 +243,31 @@ export async function intradayWindow(now: Date): Promise<{
 }
 
 /**
- * 盘中交易时段：09:00–15:00（北京时间）。
+ * 盘中交易汇总时段：09:30-15:00（北京时间）。
+ *
+ * 下界是 09:30 而不是 09:00 —— 和 cron 的首次触发（30 9-14 * * 1-5）对齐。
+ * 09:00-09:30 这半小时里库里还是上一场收盘时写下的那份汇总，
+ * 这时候重跑一遍既没有新信号，又会让旧内容被盖上今天的时间戳。
+ *
+ * 注意：信号的采集窗口仍然是 09:00 起（intradayWindowFrom 用 OPEN_HOUR_UTC），
+ * 这里卡的只是汇总。
  *
  * 只有这段时间才该跑盘中交易的汇总 —— 收盘后各群聊的是「明天怎么办」，
  * 那是盘前计划的事，不该混进盘中的动作里。
  */
 export function inIntradayWindow(now: Date = new Date()): boolean {
   const hour = beijingHourOf(now);
-  return hour >= 9 && hour < 15;
+  return hour >= INTRADAY_FIRST_DIGEST_HOUR && hour < 15;
+}
+
+/**
+ * 今天第一份盘中汇总是否已经到点（09:30 之后）。
+ *
+ * 页面用它做一道显式闸门：没到点就不给汇总，
+ * 而不是去库里碰运气读上一场剩下的那份。
+ */
+export function intradayDigestStarted(now: Date = new Date()): boolean {
+  return beijingHourOf(now) >= INTRADAY_FIRST_DIGEST_HOUR;
 }
 
 /**

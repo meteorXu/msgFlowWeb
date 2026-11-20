@@ -6,6 +6,7 @@ import {
   digestCoversWindow,
   inIntradayWindow,
   inPlanWindow,
+  intradayDigestStarted,
   intradayWindowFrom,
   nextPlanDigestRunLabel,
   planWindowStartFrom,
@@ -174,4 +175,26 @@ test("盘前计划的材料窗口延到这一场收盘", () => {
   // 开盘前：同样延到当天收盘
   const beforeOpen = planSessionWindowEnd(new Date("2026-11-18T21:00:00.000Z")); // 北京 11-19 05:00
   assert.equal(beforeOpen.toISOString(), "2026-11-19T07:00:00.000Z"); // 北京 11-19 15:00
+});
+
+test("盘中汇总在 09:30 之前没有内容（集合竞价不生成汇总）", () => {
+  // 09:00 开盘、09:30 才第一次汇总 —— 中间这半小时是集合竞价。
+  // 这段时间库里可能还留着上一场收盘时写的那份汇总，
+  // 页面直接读它就会把昨天的内容当成今天的显示出来。
+  assert.equal(inIntradayWindow(bj(2026, 11, 9, 9, 0)), false, "09:00 不该有盘中汇总");
+  assert.equal(inIntradayWindow(bj(2026, 11, 9, 9, 29)), false, "09:29 不该有盘中汇总");
+  assert.equal(inIntradayWindow(bj(2026, 11, 9, 9, 30)), true, "09:30 是第一次汇总");
+  assert.equal(inIntradayWindow(bj(2026, 11, 9, 9, 31)), true, "09:31 在汇总时段内");
+  assert.equal(inIntradayWindow(bj(2026, 11, 9, 14, 59)), true, "14:59 仍在汇总时段内");
+  assert.equal(inIntradayWindow(bj(2026, 11, 9, 15, 0)), false, "15:00 收盘后不再汇总");
+});
+
+test("页面用的开盘闸门和汇总时段是同一条边界", () => {
+  assert.equal(intradayDigestStarted(bj(2026, 11, 9, 8, 59)), false);
+  assert.equal(intradayDigestStarted(bj(2026, 11, 9, 9, 0)), false);
+  assert.equal(intradayDigestStarted(bj(2026, 11, 9, 9, 29)), false);
+  assert.equal(intradayDigestStarted(bj(2026, 11, 9, 9, 30)), true);
+  // 收盘之后闸门仍然是「开」的 —— 那天的推文还该能看，
+  // 只是 outsideSession 会把页面切成下一场。
+  assert.equal(intradayDigestStarted(bj(2026, 11, 9, 20, 0)), true);
 });

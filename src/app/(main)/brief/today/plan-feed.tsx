@@ -330,7 +330,7 @@ export function PlanFeed({
           </div>
         </div>
         <p className="mt-2 px-0.5 text-[11px] text-ink-pale">
-          这一页每天只变几次，汇总每小时更新一次 —— 没有自动刷新，需要时点「刷新」。
+          这一页每天只变几次：盘前计划汇总在 00:00 和 09:30 各跑一次 —— 没有自动刷新，需要时点「刷新」。
           {overrideError ? `（${overrideError}）` : ""}
         </p>
       </div>

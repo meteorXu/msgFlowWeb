@@ -13,6 +13,8 @@ import {
 } from "@/lib/plan-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { readOverrides } from "@/lib/signal-overrides";
+import { CHANNEL_KEY_PREFIX, realtimeSnapshotKeysAfterArchive } from "@/lib/channel-digest-keys";
+import { logInfo } from "@/lib/server-log";
 import { beijingDateLabel, planWindowForTradingDate } from "@/lib/session-window";
 import { lastClosedSessionUtc } from "@/lib/trading-calendar";
 import type { IntradayResult } from "@/lib/intraday-signals";
@@ -103,7 +105,45 @@ export async function archiveIntradaySession(now = new Date()): Promise<{
   }
   const digest = await readChannelDigestSnapshot("intraday");
   await upsertArchive("intraday", tradingDate, { ...intraday, digest });
+
+  // 归档完就把**实时快照**清掉。
+  //
+  // 不清的话它会在库里一直躺到下一个交易日的 15:06 —— 这期间
+  // /intraday 在 09:00 之后（窗口判成 isToday）会把它读出来，
+  // 用户看到的就是「今天的汇总其实是上一场收盘时写的那份」。
+  // 这一场的内容已经随 payload 进了 ChannelSessionArchive，回看照旧能看。
+  await clearRealtimeDigestSnapshot("intraday");
+
   return { tradingDate, count: intraday.totalSignals };
+}
+
+/**
+ * 清掉某一类汇总的实时快照（单频道记录）。
+ *
+ * 归档已经把它复制进 ChannelSessionArchive，实时这份留着只会
+ * 在下一个交易日的窗口里冒充当期内容。
+ */
+export async function clearRealtimeDigestSnapshot(
+  kind: ArchiveKind,
+): Promise<number> {
+  const prefix = `${CHANNEL_KEY_PREFIX}:${kind}:`;
+  const rows = await prisma.systemSettings.findMany({
+    where: { key: { startsWith: prefix } },
+    select: { key: true },
+  });
+  const keys = realtimeSnapshotKeysAfterArchive(
+    kind,
+    rows.map((row) => row.key),
+  );
+  if (keys.length === 0) return 0;
+  const removed = await prisma.systemSettings.deleteMany({
+    where: { key: { in: keys } },
+  });
+  logInfo("channel_archive", "realtime_digest_snapshot_cleared", {
+    kind,
+    cleared: removed.count,
+  });
+  return removed.count;
 }
 
 /** 归档里的 LLM 汇总（每频道一份，读的时候按订阅过滤）。 */
