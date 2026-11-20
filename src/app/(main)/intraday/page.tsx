@@ -13,6 +13,7 @@ import {
   digestCoversWindow,
   intradayDigestStarted,
   intradayWindowForTradingDate,
+  nextIntradayDigestRunLabel,
 } from "@/lib/session-window";
 import { BackToTop } from "@/components/back-to-top";
 import { TradingDatePicker } from "@/components/trading-date-picker";
@@ -118,7 +119,7 @@ export default async function IntradayPage({
       if (live && digestCoversWindow(live.updatedAt, result.windowStart)) {
         digest = live;
       } else {
-        digestPending = "今日盘中汇总尚未生成，下一次在 10:30 更新";
+        digestPending = `今日盘中汇总尚未生成，下一次在 ${nextIntradayDigestRunLabel()} 更新`;
       }
     } else {
       digestPending = "当前不在交易时段，盘中汇总将在下一个交易日 09:30 生成";

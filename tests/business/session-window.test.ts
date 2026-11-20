@@ -8,6 +8,7 @@ import {
   inPlanWindow,
   intradayDigestStarted,
   intradayWindowFrom,
+  nextIntradayDigestRunLabel,
   nextPlanDigestRunLabel,
   planWindowStartFrom,
 } from "@/lib/session-window";
@@ -155,14 +156,27 @@ test("汇总是不是当前这一场的，看生成时间有没有落在窗口�
   );
 });
 
-test("下一次盘前汇总的触发时间：早上 8 点 / 凌晨 0 点", () => {
+test("下一次盘前汇总的触发时间：早上 9:30 / 凌晨 0 点", () => {
   const at = (iso: string) => nextPlanDigestRunLabel(new Date(iso));
-  // 汇总一天两次：凌晨 0 点、早上 8 点 —— 下一次跑的是还没跑的那一次
-  assert.equal(at("2026-11-19T23:30:00.000Z"), "08:00"); // 北京 11-20 07:30
-  assert.equal(at("2026-11-19T16:00:00.000Z"), "08:00"); // 北京 11-20 00:00（刚跑过）
+  // 和 cron 的 0 0 * * * / 30 9 * * * 对齐：一天两次，9:30 之前下一次是 9:30
+  assert.equal(at("2026-11-19T23:30:00.000Z"), "09:30"); // 北京 11-20 07:30
+  assert.equal(at("2026-11-19T16:00:00.000Z"), "09:30"); // 北京 11-20 00:00（刚跑过）
+  assert.equal(at("2026-11-19T01:00:00.000Z"), "09:30"); // 北京 09:00（尚未到点）
+  assert.equal(at("2026-11-19T01:30:00.000Z"), "00:00"); // 北京 09:30（刚跑过）
   assert.equal(at("2026-11-19T08:00:00.000Z"), "00:00"); // 北京 16:00
-  assert.equal(at("2026-11-19T00:30:00.000Z"), "00:00"); // 北京 08:30（刚跑过）
+  assert.equal(at("2026-11-19T00:30:00.000Z"), "09:30"); // 北京 08:30（未到 9:30）
   assert.equal(at("2026-11-19T07:00:00.000Z"), "00:00"); // 北京 15:00（收盘后）
+});
+
+test("下一次盘中汇总的触发时间和 cron 的半点调度一致", () => {
+  const at = (iso: string) => nextIntradayDigestRunLabel(new Date(iso));
+  assert.equal(at("2026-11-19T00:35:00.000Z"), "09:30"); // 北京 08:35
+  assert.equal(at("2026-11-19T01:30:00.000Z"), "10:30"); // 北京 09:30（刚跑过）
+  assert.equal(at("2026-11-19T01:45:00.000Z"), "10:30"); // 北京 09:45
+  assert.equal(at("2026-11-19T02:20:00.000Z"), "10:30"); // 北京 10:20
+  assert.equal(at("2026-11-19T02:30:00.000Z"), "11:30"); // 北京 10:30（刚跑过）
+  assert.equal(at("2026-11-19T05:10:00.000Z"), "13:30"); // 北京 13:10
+  assert.equal(at("2026-11-19T06:40:00.000Z"), "下一交易日 09:30"); // 北京 14:40，当天已跑完
 });
 
 test("盘前计划的材料窗口延到这一场收盘", () => {

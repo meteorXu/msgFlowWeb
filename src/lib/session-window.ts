@@ -301,15 +301,32 @@ export function digestCoversWindow(
 /**
  * 盘前计划汇总的下一次触发时间（北京时间 HH:mm）。
  *
- * 汇总一天两次：凌晨 0 点和早上 8 点。
+ * 汇总一天两次，和 deploy/debian/msgflow-cron 的
+ *   0 * * * / 30 9 * * * 对齐：凌晨 0 点和早上 9:30。
  * 收盘后到凌晨之间没有新的汇总 —— 这段时间要告诉用户
- * 「汇预计在几点出」，而不是白着一块。
+ * 「汇总预计在几点出」，而不是白着一块。
  */
 export function nextPlanDigestRunLabel(now: Date = new Date()): string {
   const hour = beijingHourOf(now);
-  return hour < 8 ? "08:00" : "00:00";
+  return hour < 9.5 ? "09:30" : "00:00";
 }
 
+/**
+ * 盘中汇总的下一次触发时间（北京时间 HH:mm）。
+ *
+ * 和 deploy/debian/msgflow-cron 的 30 9-14 * * 1-5 对齐：
+ * 09:30 / 10:30 / 11:30 / 12:30 / 13:30 / 14:30 各一次。
+ * 14:30 之后当天不再跑，下一份是下一交易日 09:30。
+ */
+export function nextIntradayDigestRunLabel(now: Date = new Date()): string {
+  const hour = beijingHourOf(now);
+  if (hour < INTRADAY_FIRST_DIGEST_HOUR) return "09:30";
+  if (hour >= 14.5) return "下一交易日 09:30";
+  const base = Math.floor(hour);
+  const next = hour < base + 0.5 ? base + 0.5 : base + 1.5;
+  const hh = String(Math.floor(next)).padStart(2, "0");
+  return `${hh}:30`;
+}
 /** 北京时间的「小时数」（含小数，用来卡边界）。 */
 function beijingHourOf(now: Date): number {
   const bj = new Date(now.getTime() + 8 * 3600_000);
