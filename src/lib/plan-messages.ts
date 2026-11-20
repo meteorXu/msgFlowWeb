@@ -288,8 +288,11 @@ async function loadPlanMessagesInWindow(
   /** 每个频道最近几条消息 —— 「低吸了」这种省略标的的说法靠它认标的。 */
   const recentByChannel = new Map<string, string[]>();
 
-  /** 已经入账的内容指纹 —— 重复的消息只留最早的一条。 */
-  const seenFingerprints = new Set<string>();
+  /**
+   * 已经入账的内容指纹（**按频道分开**）——
+   * 不同频道发同一条内容是常事，那是各自的内容。
+   */
+  const seenFingerprints = new Map<string, Set<string>>();
 
   for (const row of rows) {
     const content = appendUniqueOcrText(
@@ -298,10 +301,15 @@ async function loadPlanMessagesInWindow(
     );
     if (!content.trim()) continue;
 
-    // 重复消息只留最早的一条（相邻两秒发两次的那种）
+    // 重复消息只留最早的一条（相邻两秒发两次的那种）—— 按频道算
     const fingerprint = contentFingerprint(content);
-    if (seenFingerprints.has(fingerprint)) continue;
-    seenFingerprints.add(fingerprint);
+    let seen = seenFingerprints.get(row.channel.id);
+    if (!seen) {
+      seen = new Set<string>();
+      seenFingerprints.set(row.channel.id, seen);
+    }
+    if (seen.has(fingerprint)) continue;
+    seen.add(fingerprint);
 
     // 参考时间用消息自己的发送时间 —— 「11.10 策略」里的日期
     // 是不是即将到来的交易日，要相对这条消息发出的时候算。

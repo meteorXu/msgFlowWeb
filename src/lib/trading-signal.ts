@@ -235,7 +235,7 @@ const BROKER_NAMES = [
  * 【天风医药杨松团队】这种：括号里是券商简称或者「团队/研究所」这类字眼。
  */
 const RESEARCH_BRACKET_RE =
-  /【[^】]{0,24}(?:证券|研究所|研究院|团队|工作室|分析师|投研|组|商学社|纺服|医药|计算机|互联网|新零售|通信|电子|食品|机械|化工|军工|地产|农业|银行|非银|传媒|有色|煤炭|汽车|家电|零售|电子|社服|纺服|电新|新能源|宏观|策略)】/;
+  /【[^】]{0,24}(?:证券|研究所|研究院|团队|工作室|分析师|投研|组|商学社|纺服|医药|计算机|互联网|新零售|通信|电子|食品|机械|化工|军工|地产|农业|银行|非银|传媒|有色|煤炭|汽车|家电|零售|电子|社服|纺服|电新|新能源|宏观)】/;
 
 /** 券商简称出现在【】里。 */
 const RESEARCH_BROKER_RE = new RegExp(
@@ -613,21 +613,39 @@ function isPlanHeading(text: string, at: number, term: string): boolean {
 const PLAN_TITLE_MAX_CHARS = 16;
 
 /**
- * 多长的消息算「长文」（研报/新闻）。
- *
- * 短消息里的买卖词是本人说的动作；长文里的买卖词是文章在讲的。
- */
-const LONG_FORM_CHARS = 80;
-
-/**
  * 意图词 —— 后面接买卖动作，是「打算做」，不是「已经做了」。
  *
  * 「起码要减仓的思路」「如果站不稳就要减仓」这类，
  * 判成卖出会让人以为已经成交了（它们其实是盘前/盘中思路）。
  */
 const INTENT_MARKERS = [
-  "要", "打算", "准备", "考虑", "想", "计划", "若", "如果", "万一", "预计", "预计要",
-  "打算要", "准备要", "看情况", "看盘", "再说", "视情况",
+  "打算", "准备", "考虑", "想", "计划", "预计", "要",
+  "看情况", "看盘", "再说", "视情况",
+];
+
+/**
+ * 「要」当动词用还是当词的一部分（「需要」「必须」「只要」）——
+ * 后者不算意图。
+ */
+const INTENT_MARKER_WORD_PREFIXES = ["需", "必", "只", "很", "太", "真", "好", "哪"];
+
+/**
+ * 假设/泛指的说法 —— 里面的买卖动作不是本人的操作。
+ *
+ * 「只要买入就赚钱」「如果站不稳就减仓」这类，
+ * 判成买卖会把「市场怎么想」当成「我要做」。
+ */
+const CONDITIONAL_MARKERS = ["只要", "如果", "假如", "要是", "除非", "万一", "倘若"];
+
+/**
+ * 第一人称的实盘措辞 —— 出现这些就是本人在这段话里讲自己的操作。
+ *
+ * 「我的操作：早上低吸了北方华创」—— 长文、有股票名、还有动作词，
+ * 但它不是研报，是实盘记录。
+ */
+const FIRST_PERSON_TRADE_MARKERS = [
+  "我的操作", "我的仓位", "我的计划", "我今天", "我准备", "我买了", "我卖了",
+  "我这边", "我这次", "我打算", "我的账户",
 ];
 
 /**
@@ -657,10 +675,36 @@ const NEGATION_FILLERS = [
 /**
  * 这个动作词前面有没有意图词（要/打算/如果…）。
  */
-function hasIntentMarkerBefore(text: string, index: number): boolean {
-  const from = Math.max(0, index - 6);
+function hasIntentMarkerBefore(text: string, index: number, termEnd: number): boolean {
+  const from = Math.max(0, index - 8);
   const window = text.slice(from, index);
-  return INTENT_MARKERS.some((marker) => window.endsWith(marker));
+  // 「减仓了」「今天买入了」—— 后面带「了」是已经做了，不是打算做
+  if (text[termEnd] === "了") return false;
+  return INTENT_MARKERS.some((marker) => {
+    if (!window.endsWith(marker)) return false;
+    // 「要」在「需要」「必须」「只要」里是词的一部分，不算意图
+    if (marker === "要") {
+      const before = window[window.length - marker.length - 1];
+      if (before && INTENT_MARKER_WORD_PREFIXES.includes(before)) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * 这段话是不是在讲假设/泛指（「只要…就…」「如果…就…」）。
+ */
+function hasConditionalMarkerBefore(text: string, index: number): boolean {
+  const from = Math.max(0, index - 8);
+  const window = text.slice(from, index);
+  return CONDITIONAL_MARKERS.some((marker) => window.endsWith(marker));
+}
+
+/**
+ * 本人实盘的措辞（第一称 + 操作）。
+ */
+function hasFirstPersonTrade(text: string): boolean {
+  return FIRST_PERSON_TRADE_MARKERS.some((marker) => text.includes(marker));
 }
 
 /**
@@ -818,13 +862,21 @@ function hasFutureMarkerNear(text: string, index: number, radius: number): boole
 function futureScopeBefore(text: string, index: number): boolean {
   const from = Math.max(0, index - FUTURE_WINDOW);
   const window = text.slice(from, index);
-  return FUTURE_MARKERS.some((marker) => {
-    const at = window.indexOf(marker);
-    if (at < 0) return false;
+  const at = FUTURE_MARKERS.findIndex((marker) => {
+    const pos = window.indexOf(marker);
+    if (pos < 0) return false;
     const blocked = FUTURE_MARKER_BLOCKED_PREFIX[marker];
-    if (blocked && window[at - 1] === blocked) return false;
+    if (blocked && window[pos - 1] === blocked) return false;
     return true;
   });
+  if (at < 0) return false;
+  // 未来指向词和动作词之间隔了句子/分句标点 → 不是同一句里的话。
+  // 「今天开盘前先说思路。我的操作：早上低吸了北方华创」——
+  // 前半句的计划词管不到后半句已经做掉的低吸（2026-11-20 复核）。
+  const markerPos = window.indexOf(FUTURE_MARKERS[at]);
+  const between = window.slice(markerPos);
+  if (/[。，；！？、]/.test(between)) return false;
+  return true;
 }
 
 /**
@@ -1066,10 +1118,17 @@ function findTermHits(
       }
       if (!free) continue;
       if (isNegated(text, at, action, at + term.length)) continue;
+      // 「只要买入就赚钱」「如果站不稳就减仓」—— 假设/泛指，不是本人的操作
+      if (
+        (action === "buy" || action === "sell") &&
+        hasConditionalMarkerBefore(text, at)
+      ) {
+        continue;
+      }
       // 意图词后面的买卖动作 → 改判成计划（「要减仓的思路」不是卖出）
       if (
         (action === "buy" || action === "sell") &&
-        hasIntentMarkerBefore(text, at)
+        hasIntentMarkerBefore(text, at, at + term.length)
       ) {
         hits.push({
           start: at,
@@ -1233,6 +1292,10 @@ export function detectTradingSignals(
   // 判成买入会让人以为已经成交。所以这一类一旦命中就优先。
   const reviewScore = scores.get("review") ?? 0;
   const planScore = scores.get("plan") ?? 0;
+  /** 本人实盘的措辞（第一称 + 操作）。 */
+  const firstPerson = hasFirstPersonTrade(text);
+  const tradeScore = (scores.get("buy") ?? 0) + (scores.get("sell") ?? 0);
+
   /**
    * 计划/复盘什么时候压过买卖动作。
    *
@@ -1242,7 +1305,7 @@ export function detectTradingSignals(
    *   - 「11月19日（周四）开盘前思路 / 一、情绪与位置 …减仓…」——
    *     标题在开头、动作在正文里（隔得远）→ 整条是计划
    */
-  const planIsHeading = [...hits].some((hit) => {
+  const planIsHeading = !firstPerson && [...hits].some((hit) => {
     if (hit.action !== "plan" && hit.action !== "review") return false;
     if (isPlanHeading(text, hit.start, hit.term)) return true;
     // 标题在开头、动作隔得远 → 整条按计划算
@@ -1266,14 +1329,27 @@ export function detectTradingSignals(
     };
   }
 
+  // 本人实盘的措辞（「我的操作：…」）→ 买卖动作直接赢，
+  // 不管消息多长、也不管前面有没有「思路」这类计划标题。
+  if (firstPerson && tradeScore > 0) {
+    const action: TradingAction = (scores.get("buy") ?? 0) >= (scores.get("sell") ?? 0)
+      ? "buy"
+      : "sell";
+    return {
+      action,
+      matched: matchedByAction.get(action) ?? [],
+      confidence: Math.round(Math.min(1, tradeScore / 1.6) * 100) / 100,
+    };
+  }
+
   // 买卖动作压过研报 ——「【补充策略】今天减仓了华胜」是卖出，不是研报。
   // （但评级短语里的买卖词已经被压制，「维持买入评级」不会走到这里。）
-  const tradeScore = (scores.get("buy") ?? 0) + (scores.get("sell") ?? 0);
-  // 例外：**长文**。研报/新闻这类长文里出现的股票名和动作词，
-  // 说的是文章内容，不是本人实盘 —— 2026-11-19 审计：
-  // 财联社脱水研报、复盘哥的产业新闻都被当成了实盘买卖。
-  const longForm = text.length >= LONG_FORM_CHARS;
-  if (tradeScore > 0 && !(research && longForm)) {
+  //
+  // 例外：**本人实盘的措辞**优先。
+  // 「我的操作：早上低吸了北方华创，仓位三成…」—— 长文、有股票名、有动作词，
+  // 但它不是研报，是实盘记录（2026-11-20 复核）。
+  // 反过来，研报/新闻里的动作词说的是文章内容，不该算本人的买卖。
+  if (tradeScore > 0 && !(research && !firstPerson)) {
     const action: TradingAction = (scores.get("buy") ?? 0) >= (scores.get("sell") ?? 0)
       ? "buy"
       : "sell";
@@ -1297,7 +1373,6 @@ export function detectTradingSignals(
   if (reviewScore + planScore > 0 && !planIsHeading) {
     const action: TradingAction = reviewScore >= planScore ? "review" : "plan";
     const total = reviewScore + planScore;
-    const tradeScore = (scores.get("buy") ?? 0) + (scores.get("sell") ?? 0);
     if (tradeScore === 0) {
       return {
         action,

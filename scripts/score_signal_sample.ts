@@ -36,13 +36,23 @@ const before = new Map<string, number>();
 const after = new Map<string, number>();
 const changed: Array<{ row: SampleRow; from: string | null; to: string | null }> = [];
 
-for (const row of rows) {
+// 生产里「前文」（同频道前面几条）是传给判定器的 ——
+// 「低吸了」这种省略标的的说法靠它认标的。样本重算也要带上，否则量出来的召回偏低。
+const sorted = rows.slice().sort((a, b) => a.t.localeCompare(b.t));
+const contextByChannel = new Map<string, string[]>();
+
+for (const row of sorted) {
   const from = row.action ?? "none";
   before.set(from, (before.get(from) ?? 0) + 1);
 
+  const recent = contextByChannel.get(row.ch) ?? [];
   const signal = detectTradingSignals(row.content, {
     reference: new Date(row.t.replace(" ", "T") + "+08:00"),
+    context: recent.join(String.fromCharCode(10)),
   });
+  recent.unshift(row.content);
+  if (recent.length > 3) recent.pop();
+  contextByChannel.set(row.ch, recent);
   const to = signal?.action ?? "none";
   after.set(to, (after.get(to) ?? 0) + 1);
   if (from !== to) changed.push({ row, from, to });
@@ -69,12 +79,18 @@ for (const win of ["intraday", "plan"] as const) {
   const rowsOf = rows.filter((row) => row.win === win);
   const b = new Map<string, number>();
   const a = new Map<string, number>();
-  for (const row of rowsOf) {
+  const ctx = new Map<string, string[]>();
+  for (const row of rowsOf.slice().sort((x, y) => x.t.localeCompare(y.t))) {
     const from = row.action ?? "none";
     b.set(from, (b.get(from) ?? 0) + 1);
+    const recent = ctx.get(row.ch) ?? [];
     const signal = detectTradingSignals(row.content, {
       reference: new Date(row.t.replace(" ", "T") + "+08:00"),
+      context: recent.join(String.fromCharCode(10)),
     });
+    recent.unshift(row.content);
+    if (recent.length > 3) recent.pop();
+    ctx.set(row.ch, recent);
     const to = signal?.action ?? "none";
     a.set(to, (a.get(to) ?? 0) + 1);
   }

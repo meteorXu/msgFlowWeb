@@ -262,8 +262,13 @@ async function loadIntradaySignalsInWindow(
    */
   const recentByChannel = new Map<string, string[]>();
 
-  /** 已经入账的内容指纹 —— 重复的消息只留最早的一条。 */
-  const seenFingerprints = new Set<string>();
+  /**
+   * 已经入账的内容指纹（**按频道分开**）。
+   *
+   * 重复的消息只留最早的一条 —— 但不同频道发同一条内容是常事
+   * （转发/复述），那是两个频道各自的内容，不能全局去重。
+   */
+  const seenFingerprints = new Map<string, Set<string>>();
 
   for (const row of rows) {
     const content = appendUniqueOcrText(
@@ -272,10 +277,15 @@ async function loadIntradaySignalsInWindow(
     );
     if (!content.trim()) continue;
 
-    // 重复消息只留最早的一条（相邻两秒发两次的那种）
+    // 重复消息只留最早的一条（相邻两秒发两次的那种）—— 按频道算
     const fingerprint = contentFingerprint(content);
-    if (seenFingerprints.has(fingerprint)) continue;
-    seenFingerprints.add(fingerprint);
+    let seen = seenFingerprints.get(row.channel.id);
+    if (!seen) {
+      seen = new Set<string>();
+      seenFingerprints.set(row.channel.id, seen);
+    }
+    if (seen.has(fingerprint)) continue;
+    seen.add(fingerprint);
 
     const context = (recentByChannel.get(row.channel.id) ?? []).join("\n");
     const signal = detectTradingSignals(content, {
@@ -305,7 +315,11 @@ async function loadIntradaySignalsInWindow(
       // 规则判成计划/复盘的，盘中页不显示买卖 ——
       // 但也不该悄悄丢掉：放进「计划 / 复盘」那一栏，用户自己能看到
       // （2026-11-19 审计：这类消息两页都看不到，像丢了）。
+      //
+      // 09:00-09:30 那半小时的除外：盘前计划的窗口收到 09:30，
+      // 那一段已经在盘前页上了，盘中页不重复展示（2026-11-20 复核）。
       if (action === "plan" || action === "review") {
+        if (isBeforePlanWindowEnd(row.createdAt)) continue;
         moved.push({
           id: row.id,
           channelId: row.channel.id,
@@ -368,4 +382,16 @@ async function loadIntradaySignalsInWindow(
     sellCount,
     movedMessages: moved.length > 0 ? moved : undefined,
   };
+}
+
+/**
+ * 这条消息是不是在盘前计划窗口的末尾（09:30）之前。
+ *
+ * 盘前计划的窗口是「上一场收盘 → 09:30」，09:00-09:30 那一段的
+ * 计划/复盘消息已经在盘前页上了，盘中页不重复展示（2026-11-20 复核）。
+ */
+function isBeforePlanWindowEnd(createdAt: Date): boolean {
+  const bj = new Date(createdAt.getTime() + 8 * 3600_000);
+  const minutes = bj.getUTCHours() * 60 + bj.getUTCMinutes();
+  return minutes < 9 * 60 + 30;
 }

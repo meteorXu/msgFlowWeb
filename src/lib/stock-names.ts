@@ -110,6 +110,14 @@ export function findStockInSegment(segment: string): StockHit | null {
       );
       if (matched.length === 1) return matched[0];
     }
+    // 拼音对不上（比如作者写「冰山 ls」，而股票叫「冰山冷热」→ LR），
+    // 退回去按**简称本身**认 —— 唯一就行。
+    for (let len = Math.min(4, chinese.length); len >= 2; len -= 1) {
+      const prefix = chinese.slice(-len);
+      if (COMMON_TOKENS.has(prefix)) continue;
+      const candidates = BY_PREFIX.get(prefix) ?? [];
+      if (candidates.length === 1) return candidates[0];
+    }
     // 这一段对不上或对多只 → 试下一段
   }
 
