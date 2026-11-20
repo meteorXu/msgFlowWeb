@@ -271,14 +271,19 @@ export function intradayDigestStarted(now: Date = new Date()): boolean {
 }
 
 /**
- * 盘前计划时段：15:00（收盘）→ 次日 09:00（开盘前）。
+ * 盘前计划时段：15:00（收盘）→ 次日 09:30（集合竞价尾声）。
  *
  * 这段时间各群发的是「明天怎么打算」—— 盘前计划的汇总只该在这段时间跑。
+ *
+ * 09:30 这一分钟是**闭区间**：cron 写的是 `30 9 * * *`，实际触发在
+ * 09:30:01。原来写成 `hour < 9.5` 会把 09:30 之后全部判成窗口外，
+ * 那轮 09:30 的汇总每次都返回 outside_window 空转 —— 而它正是唯一
+ * 能覆盖 08:00-09:30 那半小时计划的一轮。
  */
 export function inPlanWindow(now: Date = new Date()): boolean {
   const hour = beijingHourOf(now);
-  // 盘前时段：15:00 → 09:30（和计划窗口的截止时刻一致）
-  return hour >= 15 || hour < 9.5;
+  // 盘前时段：15:00 → 09:30:59（09:31 起交给盘中）
+  return hour >= 15 || hour < 9.5 + 1 / 60;
 }
 
 /**
@@ -302,7 +307,7 @@ export function digestCoversWindow(
  * 盘前计划汇总的下一次触发时间（北京时间 HH:mm）。
  *
  * 汇总一天两次，和 deploy/debian/msgflow-cron 的
- *   0 * * * / 30 9 * * * 对齐：凌晨 0 点和早上 9:30。
+ * `0 0 * * *` / `30 9 * * *` 对齐：凌晨 0 点和早上 9:30。
  * 收盘后到凌晨之间没有新的汇总 —— 这段时间要告诉用户
  * 「汇总预计在几点出」，而不是白着一块。
  */

@@ -132,6 +132,19 @@ test("the two LLM summary windows do not overlap", () => {
   }
 });
 
+test("09:30 那分钟的盘前汇总必须跑：cron 在 09:30:01 触发，窗口得算进去", () => {
+  const at = (h: number, m: number) => bj(2026, 11, 9, h, m);
+  const atSec = (h: number, m: number, s: number) =>
+    new Date(Date.UTC(2026, 10, 9, h - 8, m, s));
+  // cron 实际触发时刻是 09:30:01 —— 之前 `hour < 9.5` 把它判成窗口外，
+  // 那轮汇总每工作日都返回 outside_window 空转
+  assert.equal(inPlanWindow(atSec(9, 30, 1)), true, "09:30:01 仍在盘前窗口");
+  assert.equal(inPlanWindow(atSec(9, 30, 59)), true, "09:30:59 仍在盘前窗口");
+  assert.equal(inPlanWindow(at(9, 30)), true, "09:30 整点仍在盘前窗口");
+  assert.equal(inPlanWindow(at(9, 31)), false, "09:31 已交给盘中");
+  assert.equal(inPlanWindow(at(9, 15)), true, "集合竞价期间仍是盘前");
+});
+
 test("beijing labels do not drift across the day boundary", () => {
   // 2026-11-09 23:30 北京 = 15:30 UTC，仍然是 11-09
   assert.equal(beijingDateLabel(bj(2026, 11, 9, 23, 30)), "2026-11-09");
