@@ -66,3 +66,12 @@ tmp_inspect_*.js
 # 复核用的临时 probe 脚本（不入库）
 .tmp_probe_*.ts
 .tmp_*.json
+
+# temp probe artifacts (never commit)
+.tmp_*
+.__bak_*
+*.bak-*
+.patch*.diff
+.patch_*.txt
+$null
+[{]'
