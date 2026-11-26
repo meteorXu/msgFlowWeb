@@ -47,27 +47,27 @@ model Admin {
 }
 
 model Channel {
-  id            String         @id @default(cuid())
-  name          String
-  description   String?
-  icon          String?
-  isActive      Boolean        @default(true)
-  isListed      Boolean        @default(true) // 用户端是否上架展示/可订阅
-  ocrEnabled    Boolean        @default(true) // 是否对该频道图片做 OCR；false 则 worker 跳过 OCR，仅保留结构化图片记录
-  feishuChatIds String
-  webhooks      String? // JSON array of webhook URLs
-  monthlyCost   Int            @default(10)
-  weight        Int            @default(5) // 推荐权重，值越大展示越靠前
-  initTime      String? // 同步起始时间，格式：YYYY-MM-DD HH:MM:SS
-  category      String? // "research" | "kol" | "macro" | null; header 智库专栏筛选用
+  id              String         @id @default(cuid())
+  name            String
+  description     String?
+  icon            String?
+  isActive        Boolean        @default(true)
+  isListed        Boolean        @default(true) // 用户端是否上架展示/可订阅
+  ocrEnabled      Boolean        @default(true) // 是否对该频道图片做 OCR；false 则 worker 跳过 OCR，仅保留结构化图片记录
+  feishuChatIds   String
+  webhooks        String? // JSON array of webhook URLs
+  monthlyCost     Int            @default(10)
+  weight          Int            @default(5) // 推荐权重，值越大展示越靠前
+  initTime        String? // 同步起始时间，格式：YYYY-MM-DD HH:MM:SS
+  category        String? // "research" | "kol" | "macro" | null; header 智库专栏筛选用
   investmentStyle String? // AI提炼的投资风格标签，如"短线游资"、"中长线价值"、"题材追踪"、"宏观策略"
-  pollTier       String        @default("normal") // 拉取档位 fast|normal|slow；决定 worker 多久拉一次这个频道
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  subscriptions Subscription[]
-  channelStars  ChannelStar[]
-  messages      Message[]
-  llmUsages     LLMUsage[]
+  pollTier        String         @default("normal") // 拉取档位 fast|normal|slow；决定 worker 多久拉一次这个频道
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  subscriptions   Subscription[]
+  channelStars    ChannelStar[]
+  messages        Message[]
+  llmUsages       LLMUsage[]
 
   @@index([isListed, isActive, weight])
   @@index([category, isActive, isListed, weight])
@@ -109,12 +109,14 @@ model Message {
   content           String
   images            String?
   createdAt         DateTime
+  /// 抓取侧调用 /api/ingest 的时刻(UTC)；模拟盘用它取「获取时最新价」，历史行为 null。
+  ingestedAt        DateTime?
   channel           Channel             @relation(fields: [channelId], references: [id], onDelete: Cascade)
   imagesList        MessageImage[]
   links             MessageLink[]
   artifacts         MessageArtifact[]
   stockFactEvidence StockFactEvidence[]
-  signalOverrides  SignalOverride[]
+  signalOverrides   SignalOverride[]
 
   @@index([channelId, createdAt(sort: Desc)])
   @@index([createdAt(sort: Desc)])
@@ -123,7 +125,7 @@ model Message {
 model MessageImage {
   id        String   @id @default(cuid())
   messageId String
-  imageKey  String   // Feishu image key like "img_v3_02125_xxx"
+  imageKey  String // Feishu image key like "img_v3_02125_xxx"
   ocrText   String? // OCR识别后的文字
   ocrStatus String   @default("pending") // pending/success/failed
   createdAt DateTime @default(now())
@@ -135,8 +137,8 @@ model MessageImage {
 }
 
 model OcrFailureEvent {
-  id               String               @id @default(cuid())
-  eventHash        String               @unique
+  id               String                @id @default(cuid())
+  eventHash        String                @unique
   occurredAt       DateTime
   sourceDate       String?
   channelId        String?
@@ -157,11 +159,11 @@ model OcrFailureEvent {
   dimensions       String?
   imageSize        Int?
   attempts         Int?
-  requestStatus    String               @default("open")
+  requestStatus    String                @default("open")
   resolvedAt       DateTime?
   latestRequestAt  DateTime?
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
   requests         OcrReprocessRequest[]
 
   @@index([channelId, messageCreatedAt(sort: Desc)])
@@ -296,6 +298,8 @@ model MessageHistory {
   content           String
   images            String?
   messageCreatedAt  DateTime
+  /// 原 Message.ingestedAt 的副本：归档后模拟盘仍要能按「抓取时刻」取价。
+  ingestedAt        DateTime?
   archivedAt        DateTime @default(now())
   imageCount        Int      @default(0)
   linkCount         Int      @default(0)
@@ -436,4 +440,154 @@ model PageEvent {
   @@index([eventType, createdAt(sort: Desc)])
   @@index([createdAt(sort: Desc)])
   @@index([eventType, path, createdAt(sort: Desc)])
+}
+
+model PaperSignal {
+  id                String   @id @default(cuid())
+  sourceTable       String // Message or MessageHistory
+  sourceId          String // stable row id in the source table
+  messageId         String? // Message.id for live rows
+  originalMessageId String? // MessageHistory.originalMessageId for archived rows
+  channelId         String
+  action            String
+  matched           String?
+  confidence        Float?
+  parserVersion     String
+  signalAt          DateTime
+  createdAt         DateTime @default(now())
+
+  @@unique([sourceTable, sourceId, parserVersion])
+  @@index([channelId, signalAt(sort: Desc)])
+  @@index([messageId])
+}
+
+model PaperOrder {
+  id           String    @id @default(cuid())
+  signalId     String
+  channelId    String
+  code         String
+  name         String
+  side         String
+  qty          Int
+  anchorPrice  Float?
+  fetchPrice   Float?
+  nextBarOpen  Float?
+  fillPrice    Float?
+  fee          Float     @default(0)
+  status       String
+  rejectReason String?
+  fillAt       DateTime?
+  tradingDate  String
+  createdAt    DateTime  @default(now())
+
+  /// One source signal can produce at most one order per stock and side.
+  /// Replaying the same rule version must update that order, never duplicate it.
+  @@unique([signalId, code, side])
+  @@index([channelId, tradingDate])
+  @@index([signalId])
+  @@index([code, tradingDate])
+}
+
+model PaperPosition {
+  id        String   @id @default(cuid())
+  channelId String
+  code      String
+  name      String
+  qty       Int
+  avgCost   Float
+  lastPrice Float?
+  updatedAt DateTime
+
+  @@unique([channelId, code])
+}
+
+model PaperNav {
+  id            String   @id @default(cuid())
+  channelId     String
+  tradingDate   String
+  cash          Float
+  marketValue   Float
+  totalValue    Float
+  dayPnl        Float    @default(0)
+  cumPnl        Float    @default(0)
+  positionCount Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  @@unique([channelId, tradingDate])
+}
+
+model PaperScore {
+  id           String   @id @default(cuid())
+  channelId    String
+  windowDays   Int
+  trades       Int
+  wins         Int
+  winRate      Float?
+  profitFactor Float?
+  expectancy   Float?
+  maxDrawdown  Float?
+  totalPnl     Float?
+  orphanSells  Int      @default(0)
+  updatedAt    DateTime
+
+  @@unique([channelId, windowDays])
+}
+
+// Append-only classification ledger for the full Message/MessageHistory corpus.
+// A rule change creates a new row keyed by ruleVersion; it never overwrites an
+// earlier decision. SignalOverride remains the human layer above this ledger.
+model SignalClassification {
+  id                String   @id @default(cuid())
+  sourceTable       String // "Message" | "MessageHistory"
+  sourceId          String // stable id of the source row
+  messageId         String? // Message.id for live rows
+  originalMessageId String? // MessageHistory.originalMessageId for archived rows
+  feishuMsgId       String?
+  channelId         String
+  channelName       String?
+  messageAt         DateTime
+  outcome           String // "classified" | "unresolved" | "excluded"
+  action            String? // 9 TradingAction values; null for unresolved/excluded
+  confidence        Float?
+  matchedJson       String? // JSON string[] of matched rule terms
+  evidenceJson      String? // JSON compact ranges: [{start,end,term}]
+  contextJson       String? // JSON compact facts used for the decision
+  exclusionCode     String? // only set when outcome = "excluded"
+  ruleVersion       String
+  decidedAt         DateTime @default(now())
+
+  @@unique([sourceTable, sourceId, ruleVersion])
+  @@index([ruleVersion, outcome])
+  @@index([channelId, messageAt(sort: Desc)])
+  @@index([action, messageAt(sort: Desc)])
+}
+
+// Durable checkpoint for long corpus runs. cursorId is the last fully
+// committed source id for that table; a resumed run starts strictly after it.
+model SignalClassificationRun {
+  id                 String    @id @default(cuid())
+  runKey             String    @unique
+  ruleVersion        String
+  status             String    @default("running") // running | paused | completed | failed
+  /// Immutable ownership watermark captured once when the run is created.
+  /// Live rows at that boundary remain Message sources even if archived now.
+  snapshotAt         DateTime  @default(now())
+  messageMaxId       String?
+  historyMaxId       String?
+  messageCursor      String?
+  historyCursor      String?
+  messageDone        Int       @default(0)
+  historyDone        Int       @default(0)
+  messageSkipped     Int       @default(0)
+  historySkipped     Int       @default(0)
+  messageComplete    Boolean   @default(false)
+  historyComplete    Boolean   @default(false)
+  messageLedgerCount Int       @default(0)
+  historyLedgerCount Int       @default(0)
+  lastError          String?
+  startedAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  completedAt        DateTime?
+
+  @@index([ruleVersion, status])
 }

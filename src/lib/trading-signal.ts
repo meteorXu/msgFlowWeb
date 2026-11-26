@@ -32,7 +32,9 @@ export type TradingAction =
   | "review"
   | "plan"
   /** 研报 —— 是一份文档，不是一个动作 */
-  | "research";
+  | "research"
+  /** 个人经验 —— 可复用的方法/心得，不是当日成交 */
+  | "experience";
 
 export const TRADING_ACTION_LABELS: Record<TradingAction, string> = {
   buy: "买入",
@@ -43,6 +45,7 @@ export const TRADING_ACTION_LABELS: Record<TradingAction, string> = {
   review: "复盘",
   plan: "盘前计划",
   research: "研报",
+  experience: "个人经验",
 };
 
 /** 复盘 / 盘前计划 —— 这两类说的是「回头看」和「往前看」，不是盘中操作。 */
@@ -59,6 +62,8 @@ export interface TradingSignal {
   matched: string[];
   /** 0–1。低于 0.45 基本可以当作噪音 */
   confidence: number;
+  /** 产出这条判定的规则版本，见 SIGNAL_RULE_VERSION */
+  ruleVersion: string;
 }
 
 export interface TradingHighlightRange {
@@ -82,7 +87,7 @@ export const TERM_WEIGHTS: Record<string, number> = {
   // 买入侧
   买入: 1, 买进: 1, 买回: 1, 买了: 1, 再买: 1, 又买: 1,
   加仓: 1, 上车: 1, 入场: 1, 建仓: 1, 抄底: 1, 低吸: 1,
-  埋伏: 1, 潜伏: 1, 抢筹: 1, 吸筹: 1, 拿住: 1, 捂住: 1, 接回: 1, 加关注: 1,
+  埋伏: 1, 潜伏: 1, 抢筹: 1, 吸筹: 1, 拿住: 1, 捂住: 1, 接回: 1,
   // 半路 = 半路买入（涨了一段才上车）
   半路: 1, 半路买入: 1, 半路加仓: 1,
   // 卖出侧
@@ -92,6 +97,8 @@ export const TERM_WEIGHTS: Record<string, number> = {
   减一半: 1, 减了一半: 1,
   // 卖出口语（2026-11-19 审计：这些说法在盘前计划里大量出现）
   割肉: 1, 割了: 1, 出掉: 1, 清了: 1, 清掉: 1, 走了: 1,
+  // 「明天全剁完」「抓紧剁蛋跑路」—— 群里的卖出口语
+  剁完: 1, 全剁: 1, 剁掉: 1, 剁了: 1, 剁蛋: 1,
   // 取关 = 全部卖出（这个说法只在"清仓"时用）
   取关: 1, 取关走人: 1,
   // 吸了 / 回补 —— 建仓的另外几种说法（2026-11-10 09:50「吸了一点点隧原科技」）
@@ -101,12 +108,21 @@ export const TERM_WEIGHTS: Record<string, number> = {
   // 短线关注 —— 群里的说法是"我短线做它"，按买入算（2026-11-05 09:42）
   短线关注: 0.9,
   // 关注度变化
-  降低关注: 0.9, 降低关注度: 0.9, 减少关注: 0.9, 取消关注: 0.9, 关注度: 0.9,
+  降低关注: 0.9, 降低关注度: 0.9, 减少关注: 0.9, 取消关注: 0.9,
+  // 祈使式「值得关注」才是关注动作；裸「关注」太泛（「引发关注」「关注度」）
+  先关注: 0.9, 关注一下: 0.9, 关注下: 0.9, 可以关注: 0.9,
+  建议关注: 0.9, 重点关注: 0.9, 值得关注: 0.9, 保持关注: 0.9, 加关注: 0.9,
+  // 「暂时观察」「继续观察」= 观察动作
+  暂时观察: 0.9, 继续观察: 0.9, 观察为主: 0.9,
   // 仓位状态
   仓位: 0.7, 持仓: 0.7, 底仓: 0.7, 半仓: 0.7, 满仓: 0.7, 空仓: 0.7,
   重仓: 0.7, 轻仓: 0.7, 成本价: 0.7, 均价: 0.7, 套牢: 0.7,
+  // 「我还拿」「继续拿」—— 持仓声明，不是新下单
+  还拿: 0.7, 还拿着: 0.7, 继续拿: 0.7,
   // 板级异动
-  一层: 0.7, 二层: 0.7, 三层: 0.7, 首板: 0.7, 二板: 0.7, 三板: 0.7,
+  // 「一层/二层/三层」不在这里 —— 研报里的「炒的第一层逻辑」会被误当成板级异动
+  首板: 0.7, 二板: 0.7, 三板: 0.7, 连板: 0.7, 晋级: 0.7,
+  顶一字: 0.7, 一字板: 0.7, 开板: 0.7,
   打板: 0.7, 接力: 0.7, 封板: 0.7, 炸板: 0.7, 撬板: 0.7,
   // 翘跌停 = 跌停价买进去 —— 是买入动作，不是板级异动
   // （2026-11-19 10:21「跌停翘了浙文影业」）
@@ -120,7 +136,7 @@ export const TERM_ACTIONS: Record<string, TradingAction> = {
   买入: "buy", 买进: "buy", 买回: "buy", 买了: "buy", 再买: "buy", 又买: "buy",
   加仓: "buy", 上车: "buy", 入场: "buy", 建仓: "buy", 抄底: "buy", 低吸: "buy",
   埋伏: "buy", 潜伏: "buy", 抢筹: "buy", 吸筹: "buy", 拿住: "buy", 捂住: "buy",
-  接回: "buy", 加关注: "buy",
+  接回: "buy",
   // 半路 = 半路买入（涨了一段才上车）
   半路: "buy", 半路买入: "buy", 半路加仓: "buy",
   卖出: "sell", 卖掉: "sell", 卖了: "sell", 再卖: "sell", 减仓: "sell", 清仓: "sell",
@@ -129,18 +145,23 @@ export const TERM_ACTIONS: Record<string, TradingAction> = {
   减一半: "sell", 减了一半: "sell",
   // 卖出口语
   割肉: "sell", 割了: "sell", 出掉: "sell", 清了: "sell", 清掉: "sell", 走了: "sell",
+  剁完: "sell", 全剁: "sell", 剁掉: "sell", 剁了: "sell", 剁蛋: "sell",
   // 取关 = 全部卖出（这个说法只在清仓时用）
   取关: "sell", 取关走人: "sell",
   // 吸了 / 回补 / 买点 / 短线关注 —— 买入方向
   吸了: "buy", 回补: "buy", 买点: "buy", 短线关注: "buy",
   降低关注: "watch", 降低关注度: "watch", 减少关注: "watch", 取消关注: "watch",
-  关注度: "watch", 关注: "watch",
+  暂时观察: "watch", 继续观察: "watch", 观察为主: "watch",
+  先关注: "watch", 关注一下: "watch", 关注下: "watch", 可以关注: "watch",
+  建议关注: "watch", 重点关注: "watch", 值得关注: "watch", 保持关注: "watch", 加关注: "watch",
+  关注: "watch",
   仓位: "position", 持仓: "position", 底仓: "position", 半仓: "position",
   满仓: "position", 空仓: "position", 重仓: "position", 轻仓: "position",
   成本价: "position", 均价: "position", 套牢: "position",
-  一层: "board", 二层: "board", 三层: "board", 首板: "board", 二板: "board",
-  三板: "board", 打板: "board", 接力: "board", 封板: "board", 炸板: "board",
-  撬板: "board",
+  还拿: "position", 还拿着: "position", 继续拿: "position",
+  首板: "board", 二板: "board", 三板: "board", 连板: "board", 晋级: "board",
+  顶一字: "board", 一字板: "board", 开板: "board",
+  打板: "board", 接力: "board", 封板: "board", 炸板: "board", 撬板: "board",
   // 翘跌停 = 跌停价买入
   翘跌停: "buy", 跌停翘: "buy", 翘了跌停: "buy", 跌停撬开: "buy", 撬跌停: "buy",
 };
@@ -175,7 +196,6 @@ const RESEARCH_TIER1_TERMS = [
   "近况跟踪",
   "交流纪要",
   "专家交流",
-  "电话会",
   "路演",
   "调研纪要",
   "机构调研",
@@ -196,6 +216,16 @@ const RESEARCH_TIER1_TERMS = [
   "与市场观点的不同",
 ];
 
+/** 新闻/快讯语境 —— 这类文本里的「投资建议」是报道内容，不是研报。 */
+const NEWS_CONTEXT_MARKERS = [
+  "快讯", "记者", "电讯", "播报", "每日经济新闻", "每经", "新华社", "央视",
+  "报道", "新闻", "财联社", "证券时报", "中国证券报", "讯，",
+  "薪酬", "岗位", "招聘", "薪资涨幅",
+];
+
+/** 一档词里也有强弱之分：这两个单独出现不足以定性为研报。 */
+const RESEARCH_WEAK_TIER1 = ["投资建议", "电话会"];
+
 const RESEARCH_TIER2_TERMS = [
   "研报",
   "评级",
@@ -207,7 +237,6 @@ const RESEARCH_TIER2_TERMS = [
   "卖方",
   "基金调研",
   "预期差",
-  "深度",
   "机构",
   "券商",
 ];
@@ -265,14 +294,51 @@ export function detectResearchReport(
     ...RESEARCH_TIER1_TERMS.filter((term) => text.includes(term)),
     ...RESEARCH_COLUMN_MARKERS.filter((term) => text.includes(term)),
   ];
+  // 「电话会」单独出现是闲聊（"电话会上说的"），必须跟纪要/交流/机构同现
+  if (
+    text.includes("电话会") &&
+    ["纪要", "交流", "机构", "专家", "录音", "参会", "邀请"].some((w) => text.includes(w))
+  ) {
+    tier1.push("电话会");
+  }
+  // 「深度」只有成词（深度报告/深度研究/深度覆盖/深度研报）才算研报
+  const depthWord = ["深度报告", "深度研究", "深度覆盖", "深度研报", "深度分析"].find((w) =>
+    text.includes(w),
+  );
+  if (depthWord) tier1.push(depthWord);
+
   const tier2 = RESEARCH_TIER2_TERMS.filter((term) => text.includes(term));
   matched.push(...tier1, ...tier2);
 
   const hasStructure = Boolean(bracket || broker);
-  if (!hasStructure && tier1.length === 0 && tier2.length < 2) return null;
-  // 一个结构特征或一个一档词就够确信；两个二档词次之
-  const confidence = hasStructure || tier1.length > 0 ? 1 : 0.7;
+  // 新闻/快讯语境：只有「投资建议」「电话会」这类弱词不算研报，
+  // 必须有券商结构或强一档词（盈利预测/目标价/评级/纪要…）。
+  const isNews = NEWS_CONTEXT_MARKERS.some((marker) => text.includes(marker));
+  const weakTier1 = tier1.filter((term) => RESEARCH_WEAK_TIER1.includes(term));
+  const strongTier1 = tier1.filter((term) => !RESEARCH_WEAK_TIER1.includes(term));
+
+  if (!hasStructure && strongTier1.length === 0 && tier2.length < 2) return null;
+  if (isNews && !hasStructure && strongTier1.length === 0) return null;
+  // 一个结构特征或一个强一档词就够确信；其余按加分算
+  const confidence = hasStructure || strongTier1.length > 0 ? 1 : 0.7;
+  void weakTier1;
   return { matched: Array.from(new Set(matched)), confidence };
+}
+
+/**
+ * 「加关注」只有独立出现时才是关注动作。
+ *
+ * 2026-11-21 全量复核：词表里的「加关注」是子串匹配，
+ * 「追加关注」「增加关注」「更加关注」「持续关注」都会被它命中，
+ * 全量 8+38+38+261 条里大量是「追加关注度」「更加关注业绩确定性」这种关注度描述，
+ * 判成买入会把 KOL 的"观察"当成"已经下单"。
+ * 只按左侧字符挡复合词，不整条丢弃 —— 「建议先加关注这个」仍然算。
+ */
+const JIAGUANZHU_PREFIX_BLOCKERS = "追增更续多再添越尤常并叠";
+
+function isJiaguanzhuInsideCompound(text: string, at: number): boolean {
+  if (at <= 0) return false;
+  return JIAGUANZHU_PREFIX_BLOCKERS.includes(text[at - 1]);
 }
 
 /** 弱信号：单字，必须附近有股票指代才算数。 */
@@ -282,6 +348,228 @@ const WEAK_TERMS: Array<[TradingAction, string]> = [
 ];
 
 const WEAK_WEIGHT = 0.75;
+
+/**
+ * 单字「加 / 减」被复合词吞掉的干扰词。
+ *
+ * 2026-11-20 全量实测（286,594 条消息、108 个频道）：
+ * 命中单字「加/减」的消息 1,812 条，其中 983 条（54.2%）的「加/减」
+ * 只是别的词的一部分，不是买卖动作。频次最高的是
+ * 加速 140、加息 125、加强 103、加入 88、加油 61、增加 52、加快 50，
+ * 以及 叠加 36、减少 35、减法 33、添加 28、加法 26、加码 24、加大 23、
+ * 减持 20、加剧 19、追加 16、加工 16、减速 11、加值 10、加州 9。
+ *
+ * 只屏蔽「命中位置落在这个词内部」的情况，不整条消息一刀切 ——
+ * 「混天绫今日调仓…继续加大光」里的「加大」后面还用「光」当标的，
+ * 同一条消息里真正的「加仓」动作不能被这条规则连坐。
+ */
+const WEAK_TERM_COMPOUNDS: string[] = [
+  // 加
+  "加速", "加息", "加油", "加强", "加快", "加入", "加密", "加工", "加坡", "加值", "加州", "加蛋", "加盟", "加征", "加权", "加班", "加薪", "附加", "叠加", "追加", "添加", "增加", "加自选", "加好友", "加拿大", "加码", "加大", "加法",
+  // 减
+  "减少", "减持", "减法", "减值", "减肥", "减重", "减速", "减弱", "减轻", "减亏", "减产", "减缓", "减量", "减员", "减负", "递减", "减免",
+];
+const WEAK_TERM_COMPOUNDS_EXTRA: string[] = [
+  // 2026-11-21 全量复核新增：出现频次高、全部是名词/短语的一部分
+  "加上", "加总", "加倍", "加税", "关税", "加注", "加装", "加严", "加固", "加剧", "加霜", "加价", "加持", "加利", "加勒", "加害", "加害", "加长",
+  // 2026-11-21 二轮：人名/新闻里的「加」
+  "参加", "加餐",
+  "减配", "减税", "减损", "减记", "减淡", "加码",
+  // 2026-11-21：「交易员削减押注」「削减 eSSD 订单」不是减仓
+  "削减",
+  // 2026-11-25：「力量衰减了」「衰减率」里的「减」是名词的一部分
+  "衰减", "衰减率", "衰减幅度", "衰减期",
+  // 2026-11-25：「今天加满班了」—— 排班/加班，不是加仓
+  "加满班", "加班",
+];
+
+/**
+ * 命中位置是不是落在某个干扰复合词内部。
+ *
+ * 判的是「覆盖」而不是「包含」：
+ * 「减少」里第一个字是「减」→ 覆盖，屏蔽；
+ * 「调减仓」里的「减」→ 不属于任何干扰词，保留。
+ */
+/** 「连加三次息」「加两次息」—— 说的是加息次数，不是加仓。 */
+const RATE_HIKE_TAIL_RE = /^[一二三四五六七八九十两\d]+\s*次\s*(?:息|加息|利率|基点|bp)/;
+
+function isWeakTermCompound(text: string, index: number): boolean {
+  if (text[index] === "加" && (text[index - 1] === "连" || RATE_HIKE_TAIL_RE.test(text.slice(index + 1)))) {
+    return true;
+  }
+  const ch = text[index];
+  for (const compound of [...WEAK_TERM_COMPOUNDS, ...WEAK_TERM_COMPOUNDS_EXTRA]) {
+    const at = compound.indexOf(ch);
+    if (at < 0) continue;
+    const start = index - at;
+    if (start < 0) continue;
+    if (text.startsWith(compound, start)) return true;
+  }
+  return false;
+}
+
+/**
+ * 弱单字「加 / 减」的**直接证据**。
+ *
+ * 2026-11-21 全量复核：去掉复合词之后，仍有 786 条「加/减」被当成买卖。
+ * 逐条看过之后，噪音的形态很一致 —— 这个字跟标的、数量、价位都没有关系：
+ *   `MLCC 加电感`、`一个新公司比三大车企加起来还大`、`加个机器人`、
+ *   `大基金减持 都减完了`、`加名权代码 持仓占比`。
+ * 而真信号的形态也很一致，字的前后一定挨着一个「抓手」：
+ *   `加了点天孚`、`芯原股份我减的只剩0.5`、`-14.5%加中石`、`跌停板加海洋`、`加 600519`。
+ *
+ * 所以弱字不再只看「同句有没有股票」，而是要求**紧邻证据**：
+ * 数量后缀 / 仓位后缀 / 股票名 / 涨跌幅价位 / 句读收尾。
+ * 强动作（买入、加仓、清仓…）不走这条 —— 它们本身已经足够明确。
+ */
+const WEAK_EVIDENCE_TAIL =
+  /^[\s]*(?:的?\s*(?:只)?剩|点|些|笔|仓|成|手|份|股|层|万|亿|%|％|[0-9０-９]|[一二三四五六七八九十两半]|一半|一下|一点|一次|一些|一笔|倍|块|元|回|至)/;
+
+/** 弱字后面紧跟着句读/结尾 —— 「加，」「减。」这种单字指令。 */
+const WEAK_EVIDENCE_TAIL_END = /^[\s]*(?:[\s，,。.；;！!？?、:：\n\r)）】\]》]|$)/;
+
+/** 弱字前面是涨跌幅或价位 —— 「-14.5%加中石」「4个点减珍宝」。 */
+/**
+ * 「减半」在描述数据/工期/用量时不是卖出。
+ *
+ * 「建设期从4~5年缩短至2年，减半以上」「DRAM 用量减半」—— 主语不是本人的持仓。
+ * 只有紧挨着量词/标的的「减半」（「华正新C减半」「减半仓」）才算卖出。
+ */
+const HALF_REDUCTION_METRIC_BEFORE =
+  /(?:工期|建设期|用量|产能|规模|预算|时间|周期|成本|价格|幅度|数量|份额|占比|库存|营收|利润|订单|金额|投入|支出)\s*$/;
+const HALF_REDUCTION_METRIC_AFTER = /^\s*(?:以上|左右|多|不止|甚至)/;
+
+const WEAK_EVIDENCE_PRICE_BEFORE = /[-+]?\d+(?:\.\d+)?\s*(?:[%％]|个点|块|元)\s*$/;
+
+/** 这段文字的开头有没有股票名（取最长命中）。 */
+function stockAtStart(text: string): boolean {
+  const head = text.replace(/^\s+/, "").slice(0, 6);
+  for (let len = Math.min(4, head.length); len >= 2; len -= 1) {
+    if (findStockInText(head.slice(0, len))) return true;
+  }
+  return false;
+}
+
+/** 这段文字的结尾有没有股票名。 */
+function stockAtEnd(text: string): boolean {
+  for (let len = Math.min(4, text.length); len >= 2; len -= 1) {
+    if (findStockInText(text.slice(text.length - len))) return true;
+  }
+  return false;
+}
+
+/**
+ * 这个位置的弱单字，有没有「确实是本人在加减仓」的紧邻证据。
+ */
+/** 「减半」说的是数据/工期/用量，不是减仓。 */
+function isMetricHalfReduction(text: string, at: number, term: string): boolean {
+  if (term !== "减") return false;
+  const after = text.slice(at + 1);
+  if (!/^\s*[半]/.test(after)) return false;
+  const label = text.slice(Math.max(0, at - 12), at);
+  return (
+    HALF_REDUCTION_METRIC_BEFORE.test(label) ||
+    HALF_REDUCTION_METRIC_AFTER.test(after.slice(after.indexOf("半") + 1))
+  );
+}
+
+function hasWeakActionEvidence(text: string, at: number, term: string): boolean {
+  if (isMetricHalfReduction(text, at, term)) return false;
+  // 「我减了」「我加了」—— 紧挨着第一人称也构成断言证据。
+  // 「了」本身只是体标记，不能作为数量证据，所以不能放回 WEAK_EVIDENCE_TAIL。
+  // 命中位置正好在句首（at === 0）时没有前文，前面就是「我」也认。
+  const before = text.slice(Math.max(0, at - 4), at);
+  if (at === 0 ? /^我\s*$/.test(before) : /(?:^|[\s，,。；;！!？?、:：])我\s*$/.test(before)) {
+    return true;
+  }
+  const after = text.slice(at + term.length);
+  // 「加个机器人」「加个自选」—— 「个」是量词，说的是加一个东西，不是加仓。
+  // 这里不能靠「机器人」这个股票简称兜底（它确实是 300024 的简称），
+  // 否则「加个机器人」会被当成买入 300024。
+  if (/^\s*个/.test(after)) return false;
+  if (WEAK_EVIDENCE_TAIL.test(after)) return true;
+  if (WEAK_EVIDENCE_TAIL_END.test(after)) return true;
+  if (stockAtStart(after)) return true;
+  if (stockAtEnd(text.slice(Math.max(0, at - 6), at))) return true;
+  if (WEAK_EVIDENCE_PRICE_BEFORE.test(text.slice(Math.max(0, at - 12), at))) return true;
+  return false;
+}
+
+/**
+ * 个人经验 —— 可复用的方法/心得/教训，不是当日的成交。
+ *
+ * 2026-11-21 盲标 160 条里，experience 是召回率 0% 的一类（19 条全丢）。
+ * 共同形态很清楚：讲的是「以后遇到这种情况该怎么做」，
+ * 「我一般…」「教了800次」「给大家总结一下」「下次还是」「盲猜」「铁律」。
+ */
+const EXPERIENCE_MARKERS: string[] = [
+  "我一般", "我通常", "我的经验", "个人的经验", "个人经验", "经验教训", "经验之谈",
+  "总结出", "总结就是", "我自己总结", "复盘下来",
+  "教了", "我讲过", "我说的",
+  "学会这个", "学会方法", "这个方法", "这套方法", "方法论", "心法", "铁律",
+  "口诀", "盲猜", "下次还是", "每次都", "次次都", "规律就是",
+  "记住", "牢记", "血的教训", "交学费", "不要犯", "别再", "以后别再",
+];
+
+/** 单独的「总结一下」经常只是行情播报；必须同时有可复用的方法/规则，才算个人经验。 */
+const EXPERIENCE_SUMMARY_MARKERS: string[] = ["给大家总结", "总结一下"];
+
+const EXPERIENCE_INSTRUCTION_MARKERS: string[] = [
+  "以后", "后面", "下次", "方法", "规律", "节点", "铁律", "学会", "别再",
+  "记住", "注意", "处理", "应对", "仓位管理", "经验", "教训",
+];
+
+/** 「仓位管理」是经验，不是仓位状态。 */
+const POSITION_DOCTRINE_TERMS: string[] = [
+  "仓位管理", "管理仓位", "仓位控制", "控制仓位", "仓位纪律", "仓位分配",
+];
+
+/** 「能看到/显示我持仓」是在描述界面可见性，不是在声明真实仓位。 */
+const POSITION_VISIBILITY_PHRASES: string[] = [
+  "能看到我持仓", "看到我持仓", "显示我持仓", "看得到我持仓",
+];
+
+/** 这些卖出口语本身就是明确动作，不受未来时态或“必须有股票名”的约束。 */
+const SELL_COLLOQUIAL_TERMS: string[] = ["剁完", "全剁", "剁掉", "剁了", "剁蛋"];
+
+/**
+ * 找出可复用的经验证据。
+ *
+ * “总结一下”单独出现通常只是行情播报，必须同时出现教学方法、规则或应对方式；
+ * “仓位管理”以及“我一般……”这类直接表述本身已经足够明确。
+ */
+function findExperienceEvidence(text: string): string[] {
+  const matched = [
+    ...EXPERIENCE_MARKERS.filter((marker) => text.includes(marker)),
+    ...POSITION_DOCTRINE_TERMS.filter((marker) => text.includes(marker)),
+  ];
+  const summaries = EXPERIENCE_SUMMARY_MARKERS.filter((marker) => text.includes(marker));
+  const hasInstruction = EXPERIENCE_INSTRUCTION_MARKERS.some((marker) => text.includes(marker));
+  if (summaries.length > 0 && hasInstruction) matched.push(...summaries);
+  return Array.from(new Set(matched));
+}
+
+/** 截图里出现两个以上就是行情软件界面，表头不是持仓状态。 */
+const SCREENSHOT_MARKERS: string[] = [
+  "自选股", "持仓股", "分时 日K", "日K 周K", "量比", "市盈TTM", "流通", "前复权", "筹码",
+];
+
+/** 泛指的卖出主语 —— 「有人集体减仓」「很多人只知道割肉」不是本人操作。 */
+const GENERIC_TRADE_SUBJECTS: string[] = [
+  "有人", "很多人", "大家", "散户", "投资者", "别人", "他们", "你们", "谁都", "不少人",
+  "资金", "主力", "机构", "基金", "公司", "股东", "高管", "北向", "外资",
+];
+
+/** 祈使式关注短语 —— 有这些时，关注是结论。 */
+const WATCH_IMPERATIVE_TERMS: string[] = [
+  "可以关注", "值得关注", "建议关注", "重点关注", "先关注", "关注一下", "关注下", "保持关注", "加关注",
+];
+
+/** 不是持仓主语的「持仓」——「空头持仓」「机构持仓」。 */
+const POSITION_NON_HOLDING_PREFIX = ["空头", "多头", "机构", "基金", "北向", "外资", "融资"];
+
+/** 交通工具的「下车」不是卖出。 */
+const NON_TRADE_VEHICLE_MARKERS = ["机器人", "汽车", "司机", "乘客", "高铁", "地铁", "列车"];
 
 /**
  * 复盘类词：看到就是「复盘」。
@@ -301,6 +589,10 @@ export const REVIEW_TERMS: Record<string, number> = {
   本周复盘: 1,
   复盘总结: 1,
   复盘要点: 1,
+  // 午评 / 收评 = 对已经走完的半场做回顾，归复盘不归计划
+  午评: 1,
+  午评总结: 1,
+  收评: 1,
 };
 
 /**
@@ -312,11 +604,9 @@ export const REVIEW_TERMS: Record<string, number> = {
  */
 export const PLAN_TERMS: Record<string, number> = {
   // 标题式写法（2026-11-19 审计：这些在盘前窗里大量出现但一个都没认出来）
-  补充策略: 1,
   早盘预案: 1,
   开盘前思路: 1,
   早评: 1,
-  午评: 1,
   盘前热点: 1,
   晚间思路: 1,
   明日思路: 1,
@@ -353,6 +643,15 @@ export const CONTEXTUAL_TERMS: Array<{
   context: string[];
   weight: number;
 }> = [
+  {
+    // 「【补充策略】…」只是栏目名，后面跟午评就是复盘、跟明日思路才是计划
+    term: "补充策略",
+    action: "plan",
+    // 2026-11-25：去掉裸「标的」—— 它只是语域词，不是计划证据；
+    // 带冒号的「标的：」仍由 TARGET_COLON_RE 单独处理。
+    context: ["计划", "思路", "明日", "明天", "次日", "后天", "盘前", "全天", "午评", "早评", "复盘"],
+    weight: 0.9,
+  },
   {
     term: "策略",
     action: "plan",
@@ -475,7 +774,7 @@ const RATING_PHRASES = [
  * 都是研报/资讯，不是本人交易动作。
  */
 const RESEARCH_COLUMN_MARKERS = [
-  "每日热点", "电报解读", "付费微博", "付费内容", "深度解读", "早间速览", "晚间速览",
+  "每日热点", "电报解读", "付费微博", "付费内容", "早间速览", "晚间速览",
   "早盘新闻", "早间新闻", "盘前新闻", "风险汇报", "研报解读", "每日早报", "新闻速览",
 ];
 
@@ -506,6 +805,8 @@ const NON_A_SHARE_MARKERS = [
   "沪金", "伦敦金", "金价", "银价", "原油", "期货", "纳指", "纳斯达克",
   "标普", "道琼斯", "道指", "美股", "港股", "恒指", "恒生", "日经",
   "比特币", "以太坊", "原油宝", "美元指数",
+  // 2026-11-21：「暂停 KOSPI 程序化买入」被判成买入 —— 外盘指数同样不是 A 股操作
+  "KOSPI", "韩股", "韩国交易所", "韩国股市", "日经225", "德国DAX", "富时",
 ];
 
 /** 出现这些就说明说的是 A 股 —— 那就不受上一条的约束。 */
@@ -532,6 +833,120 @@ const FULFILLMENT_NON_SELL = [
  */
 const INTERACTION_PREFIX_RE =
   /^\s*(?:【互动】|【群主】|【提问】|【回复】|【问答】)\s*[^\n]{0,24}?\d{1,2}:\d{2}(?::\d{2})?\s*/;
+
+/**
+ * 聊天记录型前缀：昵称 + 完整日期时间。
+ *
+ * 「李朋 2026-11-19 10:21:59 …」「果果要加油呀 2026-06-10 14:57:47」
+ * —— 全量实测（2026-11-21，CSV 状态机解析 286,426 条有效正文）
+ * 41,406 条消息带这种前缀。
+ * 前缀里的昵称会被当正文：`加油` 命中「加」，`复盘哥牛肉铺` 命中「复盘」，
+ * 于是纯昵称的消息被判成 plan / review / buy（2026-11-20 实测：
+ * 「果果要加油呀 …」判 plan，「复盘哥牛肉铺的小迷弟 …」判 review）。
+ *
+ * 只剥前缀，不动正文 —— 「李朋 2026-11-02 14:44:06 明哥，加仓了没？」
+ * 后面的正文才是要判的东西。
+ */
+const CHATLOG_PREFIX_RE =
+  /^\s*[\u4e00-\u9fa5A-Za-z0-9_\-.]{1,16}\s+20\d{2}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?\s*/;
+
+/**
+ * 回复引文：`回复@某人：…` 或 `某人：… 回复：…`。
+ *
+ * 全量实测 6,280 条消息带「回复@」（另 2,579 条是「回复：」写法）。被引的那段是**别人说的话**，
+ * 不能当播主本人的动作：
+ * 「聚焦买最：…找不到好的出手点了 回复：如果是那种情况，那就只能当成套利预期了」
+ * 前半句是提问者在说「出手点」，被规则当成了卖出。
+ *
+ * 处理方式：把这句引文挖空（换成等长占位空格），保留偏移量不变，
+ * 这样命中位置和正文对齐，高亮范围也不会错位。
+ */
+const QUOTE_BLOCK_BREAKS = ["\n", "\r", "。", "；", "！", "？", "?", "!"];
+
+/** 引文块开头必须是「某人：」这种标签，且标签前只能是空白。 */
+const QUOTE_LABEL_HEAD_RE = /^[\s]*[^\s：:，,。；;！!？?]{1,20}\s*[:：]/;
+
+/** 只回复某人、正文另起一段：`回复@某某：…`。 */
+const REPLY_AT_PREFIX_RE = /^\s*回复\s*[@＠][^\n：:]{1,24}\s*[:：]\s*/;
+
+/**
+ * 正文末尾的引用尾巴：`…我的看法//@某人:他说的那段`。
+ *
+ * 实测 513 条带 `//@`，后半段是被引的别人的话。
+ * 只遮「//@」之后的部分；前面正文（以及正文里的名句）不动。
+ */
+const FORWARD_QUOTE_TAIL_RE = /\/\/\s*[@＠][^\n]*$/;
+
+/** 聊天记录另有「时间 昵称 时间」写法（实测 174 条）。 */
+const CHATLOG_PREFIX_ALT_RE =
+  /^\s*20\d{2}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?\s*[^\s]{1,16}\s+20\d{2}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?\s*/;
+
+/**
+ * 放在句末、说明这是提问而不是陈述的疑问词。
+ *
+ * 「益通-5%有没有人抄底？」「@no0ne? 怎么止盈」「都卖了?」
+ * —— 全量实测买卖命中里 331 条含问号，177 条问号 + 疑问词。
+ * 问句是在问别人，不是自己的操作。
+ */
+const QUESTION_TAIL_RE =
+  /(?:有没有|要不要|能不能|该不该|是不是|会不会|怎么|如何|什么|哪[个只些]|吗|呢|嘛)\s*[？?][ \tA-Za-z]{0,4}$|[？?][ \tA-Za-z]{0,4}$|(?:哪些|什么|多少|几个|哪只|哪位)[\s ]*$/;
+
+/**
+ * 只由栏目名构成的标题消息。
+ *
+ * 「【补充策略】」单独一条（严格全条匹配：实测仅 1 条；另有 205 条消息里
+ * 夹着一行纯栏目标题、共 212 行，属可选收紧项）会被 PLAN_TERMS 判成盘前计划，
+ * 但它没有任何内容 —— 既没有标的，也没有方向，进计划页就是噪音。
+ *
+ * 注意不能按长度一刀切：「【宏柏新材重点更新】」「#液冷」虽然也短，
+ * 但它们带标的/题材信息，是有用的标题。
+ */
+const BARE_COLUMN_TITLE_RE =
+  /^[\s　]*(?:[【\[#]\s*(?:补充策略|策略合集|早评|午评|复盘|盘前策略|早盘策略|收评|今日复盘|明日策略)\s*[】\]#]?[\s　]*)+$/;
+
+/**
+ * 体裁闸门 —— 这条消息整体是什么文体。
+ *
+ * 买卖信号要求「施事（本人）对具体标的做了买卖」。
+ * 一句话里出现「买入」「减仓」不构成这个断言，前提还得是**本人的话**：
+ * 转述别人的观点、券商研报的段落标题、早间/午间评论，说的都不是本人的成交。
+ *
+ * 2026-11-25 复核：14 条「研报/评论被当成盘前计划」全是语域问题 ——
+ * 「标的」「早评」「盘前思路」在研报和评论里是标题，不是在讲自己的操作。
+ * 这类线索只能按位置判，不能按词判：同一个「午评」，
+ * 在「【补充策略】…，午评：注意节奏」里是正文小节，在消息开头才是体裁。
+ */
+const REPOST_GENRE_LABELS = ["博主说", "转自", "援引", "原文", "摘录", "转发"];
+const DOC_GENRE_LABELS = [
+  "核心结论", "一句话结论", "核心观点", "投资建议", "风险提示", "操作建议",
+];
+const COMMENTARY_GENRE_LABELS = ["早评", "午评", "盘前思路"];
+
+const GENRE_HEAD_RE = new RegExp(
+  `^[\\s　]*(?:([【\\[#])\\s*)?(${[...REPOST_GENRE_LABELS, ...DOC_GENRE_LABELS, ...COMMENTARY_GENRE_LABELS].join("|")})`,
+);
+
+/**
+ * 消息开头是不是「转述 / 文档小节 / 早午评论」体裁。
+ *
+ * 只认消息开头（允许前面有【】/# 包裹），不看正文中间 ——
+ * 「【补充策略】指数冲高回落，午评：注意节奏」里的「午评」是正文，不能整条改成研报。
+ * 转述标签本身就是动词（「博主说…」），后面接什么都是别人的话，所以不要求分隔符；
+ * 文档小节标签和评论标题必须带冒号或用【】包起来，否则可能只是正文里提到这个词。
+ */
+function detectDocumentGenre(text: string): string | null {
+  const head = text.replace(/^[\s　]+/, "");
+  const match = GENRE_HEAD_RE.exec(head);
+  if (!match) return null;
+  const bracketed = Boolean(match[1]);
+  const label = match[2];
+  if (REPOST_GENRE_LABELS.includes(label)) return label;
+  const after = head
+    .slice(match[0].length)
+    .replace(/^\s*[】\]]\s*/, "");
+  if (bracketed || /^[:：]/.test(after)) return label;
+  return null;
+}
 
 /** 签名/广告 —— 里面的话不是交易信号。 */
 const SIGNATURE_MARKERS = [
@@ -660,6 +1075,197 @@ function hasStockNear(text: string, index: number, radius = 16): boolean {
   return findStockInText(text.slice(from, to)) !== null;
 }
 
+/** 中文语境里的句子/分句边界（换行也算）。 */
+const CLAUSE_BREAKS = ["\n", "\r", "\u3002", "\uFF1B", "\uFF01", "\uFF1F", "?", "!"] as const;
+
+/** 取出某个位置所在的「句」。边界是换行和句末标点。 */
+function clauseRangeAt(text: string, index: number): [number, number] {
+  let start = 0;
+  for (const ch of CLAUSE_BREAKS) {
+    const at = text.lastIndexOf(ch, index - 1);
+    if (at + 1 > start) start = at + 1;
+  }
+  let end = text.length;
+  for (const ch of CLAUSE_BREAKS) {
+    const at = text.indexOf(ch, index);
+    if (at >= 0 && at < end) end = at;
+  }
+  return [start, end];
+}
+
+/**
+ * 弱信号用：同一句里有没有股票指代。
+ *
+ * 2026-11-20 实测：强动作（买入/卖出）的标的全句覆盖只有 68.6%，
+ * 把强动作也收紧到句级会砍掉一半真信号（半径16 时才 30.2%）。
+ * 所以句级只用在单字「加 / 减」这类弱词上：
+ * 「谐波减速器」这种跨句误配就是靠这一条挡掉的。
+ */
+function hasStockInClause(text: string, index: number): boolean {
+  const [start, end] = clauseRangeAt(text, index);
+  if (end <= start) return hasStockNear(text, index);
+  return findStockInText(text.slice(start, end)) !== null;
+}
+
+/**
+ * 这个位置所在的那句话是不是在提问。
+ *
+ * 「益通-5%有没有人抄底？」问别人抄不抄，不是自己抄了。
+ * 「都卖了?」是在确认，不是动作。
+ */
+function isQuestionAt(text: string, index: number): boolean {
+  const [start, end] = clauseRangeAt(text, index);
+  if (end <= start) return false;
+  // clauseRangeAt 的 end 指向句末标点本身，不含标点 —— 这里要把它补回来，
+  // 否则「这是满仓了又？」这种整句问句的 ? 被切掉，永远判不出问句。
+  const tail = text[end] === "？" || text[end] === "?" ? text[end] : "";
+  const clause = (text.slice(start, end) + tail).trim();
+  if (!clause) return false;
+  return QUESTION_TAIL_RE.test(clause);
+}
+
+/** 把 [start, end) 换成等长空格（保留换行），偏移不变。 */
+function maskRange(text: string, start: number, end: number): string {
+  const chars = text.split("");
+  for (let i = start; i < end; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 10 || code === 13) continue;
+    chars[i] = " ";
+  }
+  return chars.join("");
+}
+
+/** 把所有匹配片段换成等长空格（保留换行）。 */
+function maskAllMatches(text: string, re: RegExp): string {
+  const global = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
+  let out = text;
+  let match: RegExpExecArray | null;
+  while ((match = global.exec(text)) !== null) {
+    if (match[0].length === 0) {
+      global.lastIndex += 1;
+      continue;
+    }
+    out = maskRange(out, match.index, match.index + match[0].length);
+  }
+  return out;
+}
+
+/** 句读 —— 用来判断「这里是不是一个新句子的开头」。 */
+const SENTENCE_BREAKS = ["。", "；", "！", "？", "?", "!", "…", "\n", "\r"];
+
+/** 引文标签不能是人称代词 —— 那多半是本人正文，不是被引的话。 */
+const QUOTE_LABEL_BLOCKLIST = ["我", "本人", "回复"];
+
+/**
+ * 找一段引文的起点。
+ *
+ * 先试最近的句读边界（大多数引文是「某人：… 回复：…」一句话）。
+ * 不够时再在同一行里往回跨句找「句首的人名标签」：实测有一批引文
+ * 中间夹着句号，比如
+ *   `阿布不要怕卖飞：是不是9月28日抄底右脚的策略。反复绝望只有…才行？回复：…`
+ * 只按最近句读切，块首就成了空的，引文整段漏判（2026-11-21 实测 5 条）。
+ */
+function findQuoteHeadStart(text: string, replyIndex: number, floor: number): number {
+  let segStart = floor;
+  for (let i = replyIndex - 1; i >= floor; i -= 1) {
+    if (QUOTE_BLOCK_BREAKS.includes(text[i])) { segStart = i + 1; break; }
+  }
+  const nearBlock = text.slice(segStart, replyIndex);
+  if (QUOTE_LABEL_HEAD_RE.test(nearBlock) && nearBlock.trim().length > 1) {
+    return segStart;
+  }
+
+  let lineStart = floor;
+  for (let i = replyIndex - 1; i >= floor; i -= 1) {
+    if (text[i] === "\n" || text[i] === "\r") { lineStart = i + 1; break; }
+  }
+
+  let best = -1;
+  for (let i = lineStart; i < replyIndex; i += 1) {
+    const leading = text.slice(lineStart, i);
+    const atSentenceStart = leading.trim().length === 0 || SENTENCE_BREAKS.includes(text[i - 1]);
+    if (!atSentenceStart) continue;
+    const rest = text.slice(i, replyIndex);
+    if (rest.trim().length < 2) continue;
+    if (!QUOTE_LABEL_HEAD_RE.test(rest)) continue;
+    const label = rest.replace(/^[\s]+/, "").split(/[:：]/)[0];
+    if (QUOTE_LABEL_BLOCKLIST.some((word) => label.startsWith(word))) continue;
+    if (replyIndex - i > 400) continue;
+    best = i;
+  }
+  return best;
+}
+
+function maskQuotedHeads(text: string): string {
+  const spans: Array<[number, number]> = [];
+  const finder = /回复\s*[:：]/g;
+  let match: RegExpExecArray | null;
+  while ((match = finder.exec(text)) !== null) {
+    const end = match.index + match[0].length;
+    // 最多回看 600 字（实测引文头部最长 574 字）
+    const floor = Math.max(0, match.index - 600);
+    const start = findQuoteHeadStart(text, match.index, floor);
+    if (start < 0) continue;
+    spans.push([start, end]);
+  }
+  if (spans.length === 0) return text;
+  let out = text;
+  for (const [s, e] of spans) out = maskRange(out, s, e);
+  return out;
+}
+
+/**
+ * 问答块不是播主本人的实盘陈述。
+ *
+ * 入群消息里常见“问：明天要减仓吗？答：明天减仓”，如果只遮住问句，
+ * 回答里的动作仍会被当成播主操作。这里把标签和整段内容一起换成空格，
+ * 保留字符长度和高亮偏移。
+ */
+function maskQaBlocks(text: string): string {
+  const spans: Array<[number, number]> = [];
+  const labelRe = /(?:问|问题|答|回答)\s*[:：]/g;
+  let match: RegExpExecArray | null;
+  while ((match = labelRe.exec(text)) !== null) {
+    const start = match.index;
+    const contentStart = match.index + match[0].length;
+    let end = text.length;
+    if (match[0].startsWith("答") || match[0].startsWith("回答")) {
+      for (const boundary of ["\n", "\r", "。", "；", ";"]) {
+        const at = text.indexOf(boundary, contentStart);
+        if (at >= 0 && at < end) end = at;
+      }
+    } else {
+      // 问句结束于下一个答标签；没有回答时只遮到问号，避免吞掉后文正文。
+      const answerAt = text.slice(contentStart).search(/(?:答|回答)\s*[:：]/);
+      const questionEnd = text.slice(contentStart).search(/[？?]/);
+      if (answerAt >= 0) end = contentStart + answerAt;
+      else if (questionEnd >= 0) end = contentStart + questionEnd + 1;
+    }
+    spans.push([start, end]);
+  }
+  if (spans.length === 0) return text;
+  let out = text;
+  for (const [start, end] of spans) out = maskRange(out, start, end);
+  return out;
+}
+
+/**
+ * 判定与高亮共用的预处理：把「不是正文」的片段换成等长空格。
+ *
+ * 只换空格、不删字符 —— 命中位置直接拿去算高亮的 start/end，
+ * 一旦删字符，偏移就和原文对不上了。
+ */
+function prepareSignalText(raw: string): string {
+  let text = maskAllMatches(raw, INTERACTION_PREFIX_RE);
+  text = maskAllMatches(text, CHATLOG_PREFIX_RE);
+  text = maskAllMatches(text, CHATLOG_PREFIX_ALT_RE);
+  text = maskAllMatches(text, REPLY_AT_PREFIX_RE);
+  text = maskQaBlocks(text);
+  text = maskQuotedHeads(text);
+  text = maskAllMatches(text, FORWARD_QUOTE_TAIL_RE);
+  return text;
+}
+
 /** 这个位置前面有没有否定词。 */
 /**
  * 否定词与动作词之间允许夹的「垫词」。
@@ -670,6 +1276,8 @@ function hasStockNear(text: string, index: number, radius = 16): boolean {
 const NEGATION_FILLERS = [
   "考虑", "轻易", "盲目", "随意", "随便",
   "去", "要", "会", "能", "可以", "再", "先", "急着", "打算",
+  // 「不建议追涨打板」「不是买点」—— 中间夹的动词/判断词要先剥掉
+  "追涨", "追高", "追", "是",
 ];
 
 /**
@@ -1021,6 +1629,20 @@ function findPatternHits(text: string, reference: Date): TermHit[] {
  * 找出文本里所有交易信号词。
  * 长词优先，避免「加仓」被拆成「加」。
  */
+/**
+ * 裸「关注」在新闻与「关注度」语境里不是关注动作。
+ *
+ * 2026-11-21 盲标：「公司已关注到此事」「市场关注的中国光模块」
+ * 「引发关注」全被判成 watch —— 这类是报道用语。
+ */
+function isNonWatchGuanzhu(text: string, at: number, term: string): boolean {
+  if (term !== "关注") return false;
+  const after = text.slice(at + 2, at + 6);
+  if (/^(?:到|度|此事|该事|催化|者)/.test(after)) return true;
+  const before = text.slice(Math.max(0, at - 6), at);
+  return /(?:引发|受到|备受|市场|广泛|高度|社会|媒体|外界|公众|更多|颇受)$/.test(before);
+}
+
 function findTermHits(
   text: string,
   reference: Date,
@@ -1118,6 +1740,42 @@ function findTermHits(
       }
       if (!free) continue;
       if (isNegated(text, at, action, at + term.length)) continue;
+      // 问句是在问别人，不是自己的操作（「都卖了?」「有没有人抄底？」）
+      if (isQuestionAt(text, at)) continue;
+      // 「追加关注 / 增加关注 / 更加关注」里的「加关注」只是子串巧合
+      if (term === "加关注" && isJiaguanzhuInsideCompound(text, at)) continue;
+      // 新闻语境的「关注到 / 关注度 / 引发关注」不是关注动作
+      if (action === "watch" && isNonWatchGuanzhu(text, at, term)) continue;
+      // 「公司还拿」「基金还拿着」说的是机构/公司，不是本人
+      if (term === "还拿" || term === "还拿着" || term === "继续拿") {
+        const before = text.slice(Math.max(0, at - 8), at);
+        if (["公司", "基金", "机构", "股东", "高管", "北向", "外资", "主力"].some((p) => before.endsWith(p))) {
+          continue;
+        }
+      }
+      // 「空头持仓」「机构持仓」不是本人持仓
+      if (term === "持仓") {
+        if (POSITION_VISIBILITY_PHRASES.some((phrase) => {
+          const at2 = text.indexOf(phrase);
+          return at2 >= 0 && at >= at2 && at < at2 + phrase.length;
+        })) {
+          continue;
+        }
+        const before = text.slice(Math.max(0, at - 4), at);
+        if (POSITION_NON_HOLDING_PREFIX.some((p) => before.endsWith(p))) continue;
+      }
+      // 「仓位管理」是经验，不算仓位状态
+      if (
+        action === "position" &&
+        POSITION_DOCTRINE_TERMS.some((p) => {
+          const at2 = text.indexOf(p);
+          return at2 >= 0 && at >= at2 && at < at2 + p.length;
+        })
+      ) {
+        continue;
+      }
+      // 单字「加 / 减」落在复合词里（加速 / 加息 / 减少 / 减持）不算动作
+      if (!strong && term.length === 1 && isWeakTermCompound(text, at)) continue;
       // 「只要买入就赚钱」「如果站不稳就减仓」—— 假设/泛指，不是本人的操作
       if (
         (action === "buy" || action === "sell") &&
@@ -1145,8 +1803,13 @@ function findTermHits(
         if (context) {
           // 上下文词：附近必须有计划/复盘类的词
           if (!hasContextNear(text, at, term, context)) continue;
-        } else if (!hasStockNear(text, at)) {
-          // 弱信号：附近必须有股票指代
+        } else if (term.length === 1 && !hasWeakActionEvidence(text, at, term)) {
+          // 单字「加 / 减」还要有紧邻证据（数量 / 标的 / 价位 / 收尾）——
+          // 只看「同句有股票」挡不住 `MLCC 加电感`、`加起来还大` 这类噪音。
+          // 先看紧邻证据，再看句内标的：`我减了` 没有股票名也必须保留。
+          continue;
+        } else if (!hasStockInClause(text, at) && !hasWeakActionEvidence(text, at, term)) {
+          // 非单字的弱信号：同一句里必须有股票指代。
           continue;
         }
       }
@@ -1154,8 +1817,10 @@ function findTermHits(
 
       // 「明日清仓」「明天买入」—— 说的是打算做，不是已经做了。
       // 强度动作（买卖）在未来指向词面前改判成盘前计划。
+      const sellColloquial = SELL_COLLOQUIAL_TERMS.includes(term);
       const rescoped =
         strong &&
+        !sellColloquial &&
         FUTURE_SCOPED_ACTIONS.includes(action) &&
         futureScopeBefore(text, at)
           ? { action: "plan" as TradingAction, weight: 1 }
@@ -1164,7 +1829,7 @@ function findTermHits(
       // 强动作（买入/卖出）要有标的依据 —— 同句或前文里有股票才行。
       // 判完之后再看：「明日竞价买入」已经改判成计划了，不受这条约束。
       const isTrade = rescoped.action === "buy" || rescoped.action === "sell";
-      if (strong && isTrade && !stockEvidence) continue;
+      if (strong && isTrade && !stockEvidence && !sellColloquial) continue;
       hits.push({
         start: at,
         end: at + term.length,
@@ -1193,6 +1858,9 @@ function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
   const brokerUi =
     BROKER_UI_MARKERS.some((marker) => text.includes(marker)) ||
     BROKER_MENU_WORDS.filter((word) => text.includes(word)).length >= 2;
+  // 行情软件截图：表头里的「持仓/均价/量比」是界面文字，不是本人持仓
+  const screenshot =
+    SCREENSHOT_MARKERS.filter((marker) => text.includes(marker)).length >= 2;
   const nonAShare =
     NON_A_SHARE_MARKERS.some((marker) => text.includes(marker)) &&
     !A_SHARE_MARKERS.some((marker) => text.includes(marker));
@@ -1205,6 +1873,20 @@ function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
   );
 
   return hits.filter((hit) => {
+    // 截图里的仓位/板级词同样是界面文字
+    if ((hit.action === "position" || hit.action === "board") && (brokerUi || screenshot)) {
+      return false;
+    }
+    // 「有人集体减仓」「很多人只知道割肉」—— 泛指别人，不是本人操作
+    if (hit.action === "sell" || hit.action === "buy") {
+      const [clauseStart] = clauseRangeAt(text, hit.start);
+      const head = text.slice(clauseStart, hit.start);
+      if (GENERIC_TRADE_SUBJECTS.some((word) => head.includes(word)) && !head.includes("我")) {
+        return false;
+      }
+      const near = text.slice(Math.max(0, hit.start - 12), hit.start);
+      if (NON_TRADE_VEHICLE_MARKERS.some((word) => near.includes(word))) return false;
+    }
     if (hit.action !== "buy" && hit.action !== "sell") return true;
     // 券商界面/盘口截图
     if (brokerUi) return false;
@@ -1222,6 +1904,31 @@ function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
     return true;
   });
 }
+
+/**
+ * 规则版本号。词表或门禁一改就要递增，写进每条分类结果里，
+ * 这样"这条消息是按哪一版权重判的"永远可追溯。
+ *
+ * 2026-11-21  v2：加关注复合词门禁（追加/增加/更加/持续关注不再算 buy）。
+ * 2026-11-21  v3：盲标 160 条后的第一轮修正 ——
+ *   新增 experience 类别（经验/心得，召回率 0% → 有规则）；
+ *   研报二档词收紧（「电话会」要上下文、「深度」要成词、新闻里「投资建议」不算）；
+ *   去掉「一层/二层/三层」（研报「第一层逻辑」误判板异动）；
+ *   关注/仓位/板异动的边界（关注到此事、截图表头、空头持仓、仓位管理）；
+ *   问句判定补回被 clauseRangeAt 切掉的句末问号；
+ *   同词重复不再叠加权重。
+ *
+ * 2026-11-25  v5：
+ *   1) 「了」从数量证据里移除 —— 它是体标记，不是量词
+ *      （「力量衰减了」不再判卖出）；第一人称「我减了 / 我加了」单独作证据。
+ *   2) 弱单字收紧：去掉「满 / 完 / 到 / 重 / 加 / 减」这类不成量的尾字，
+ *      「今天加满班了」「加到微信聊」不再判买入。
+ *   3) 新增体裁闸门：转述（博主说 / 转自 / 援引 / 原文 / 摘录 / 转发）、
+ *      文档小节（核心结论 / 一句话结论 / 投资建议 / 风险提示 …）、
+ *      开头的早评 / 午评 / 盘前思路 —— 整条判研报，采信正文里的买卖词。
+ *   4) 去掉「补充策略」上下文里的裸「标的」，只保留带冒号的「标的：」。
+ */
+export const SIGNAL_RULE_VERSION = "2026-11-25.v5";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
@@ -1247,9 +1954,27 @@ export function detectTradingSignals(
   const raw = normalizeHtmlWhitespace(rawText ?? "");
   if (!raw) return null;
 
-  // 互动/回复类消息的前缀（标签 + 昵称 + 时间）不参与判定 ——
-  // 「【互动】潜伏的学徒 11:36 张明敏」里的「潜伏」是昵称，不是买卖。
-  const text = raw.replace(INTERACTION_PREFIX_RE, "").trim() || raw;
+  // 互动/回复类前缀、聊天记录昵称、回复引文 —— 整段换成等长空格，不删字符。
+  //
+  // 换空格而不是删掉，是因为命中位置直接拿去算高亮；删字符会让高亮整体错位。
+  // 2026-11-21 全量实测：41,406 条消息带「昵称 + 完整时间戳」前缀，
+  // 昵称里的「加油」「复盘哥」会被当成动作词。
+  const text = prepareSignalText(raw);
+  if (!text.trim()) return null;
+
+  // 只有栏目名的空标题没有内容，不进任何一栏（严格全条匹配实测仅 1 条）。
+  if (BARE_COLUMN_TITLE_RE.test(text)) return null;
+
+  // 体裁先定：别人的话、文档小节、早午评论，正文里的买卖词说的是文中的事。
+  const genre = detectDocumentGenre(text);
+  if (genre) {
+    return {
+      action: "research",
+      matched: [genre],
+      confidence: 0.9,
+      ruleVersion: SIGNAL_RULE_VERSION,
+    };
+  }
 
   const research = detectResearchReport(text);
 
@@ -1258,11 +1983,12 @@ export function detectTradingSignals(
   const isSignature = SIGNATURE_MARKERS.some((marker) => text.includes(marker));
   const isQuitGroup = QUIT_GROUP_MARKERS.some((marker) => text.includes(marker));
 
-  const hits = findTermHits(text, ctx.reference ?? new Date(), ctx.context).filter((hit) => {
+  const hits = findTermHits(text, ctx.reference ?? new Date(), ctx.context).filter(() => {
     // 签名/广告、退群发言 —— 里面的话不是交易动作（研报不受影响）
     if (isSignature || isQuitGroup) return false;
     return true;
   });
+  const experienceEvidence = findExperienceEvidence(text);
   if (hits.length === 0) {
     // 没有动作命中，但可能是研报
     if (research) {
@@ -1270,6 +1996,15 @@ export function detectTradingSignals(
         action: "research",
         matched: research.matched,
         confidence: research.confidence,
+        ruleVersion: SIGNAL_RULE_VERSION,
+      };
+    }
+    if (experienceEvidence.length > 0) {
+      return {
+        action: "experience",
+        matched: experienceEvidence,
+        confidence: Math.round(Math.min(1, (experienceEvidence.length + 0.4) / 1.6) * 100) / 100,
+        ruleVersion: SIGNAL_RULE_VERSION,
       };
     }
     return null;
@@ -1278,7 +2013,12 @@ export function detectTradingSignals(
   const scores = new Map<TradingAction, number>();
   const matchedByAction = new Map<TradingAction, string[]>();
 
+  // 同一个词重复出现只计一次权重 —— 「关注…关注…关注」不该把置信度刷到 1.0。
+  const countedTerms = new Set<string>();
   for (const hit of hits) {
+    const key = hit.action + ":" + hit.term;
+    if (countedTerms.has(key)) continue;
+    countedTerms.add(key);
     scores.set(hit.action, (scores.get(hit.action) ?? 0) + hit.weight);
     const list = matchedByAction.get(hit.action) ?? [];
     if (!list.includes(hit.term)) list.push(hit.term);
@@ -1295,6 +2035,9 @@ export function detectTradingSignals(
   /** 本人实盘的措辞（第一称 + 操作）。 */
   const firstPerson = hasFirstPersonTrade(text);
   const tradeScore = (scores.get("buy") ?? 0) + (scores.get("sell") ?? 0);
+  const hasExperienceInstruction = EXPERIENCE_INSTRUCTION_MARKERS.some((marker) =>
+    text.includes(marker),
+  );
 
   /**
    * 计划/复盘什么时候压过买卖动作。
@@ -1326,6 +2069,19 @@ export function detectTradingSignals(
       action,
       matched: matchedByAction.get(action) ?? [],
       confidence: Math.round(Math.min(1, total / 1.6) * 100) / 100,
+      ruleVersion: SIGNAL_RULE_VERSION,
+    };
+  }
+
+  // 可复用经验优先于普通词表产生的买卖。
+  // 「教了800次…不是买点」「我一般这种情况就减一半」讲的是方法，不是当日成交；
+  // 但「我的操作：今天减仓了华胜」是第一人称实盘，必须继续归卖出。
+  if (!firstPerson && experienceEvidence.length > 0) {
+    return {
+      action: "experience",
+      matched: experienceEvidence,
+      confidence: Math.round(Math.min(1, (experienceEvidence.length + 0.4) / 1.6) * 100) / 100,
+      ruleVersion: SIGNAL_RULE_VERSION,
     };
   }
 
@@ -1339,6 +2095,7 @@ export function detectTradingSignals(
       action,
       matched: matchedByAction.get(action) ?? [],
       confidence: Math.round(Math.min(1, tradeScore / 1.6) * 100) / 100,
+      ruleVersion: SIGNAL_RULE_VERSION,
     };
   }
 
@@ -1357,6 +2114,7 @@ export function detectTradingSignals(
       action,
       matched: matchedByAction.get(action) ?? [],
       confidence: Math.round(Math.min(1, tradeScore / 1.6) * 100) / 100,
+      ruleVersion: SIGNAL_RULE_VERSION,
     };
   }
 
@@ -1366,6 +2124,30 @@ export function detectTradingSignals(
       action: "research",
       matched: research.matched,
       confidence: research.confidence,
+      ruleVersion: SIGNAL_RULE_VERSION,
+    };
+  }
+
+  // 个人经验 —— 讲的是「以后遇到这种情况该怎么做」，不是当日的成交。
+  //
+  // 优先级放在买卖/计划/研报之后、仓位/板异动之前：
+  // 「我一般这种情况就减一半」是经验，不该进卖出入账；
+  // 但「我的操作：今天减仓了华胜」是第一人称实盘，前面已经拦住了。
+  const experienceHits = EXPERIENCE_MARKERS.filter((marker) => text.includes(marker));
+  const positionDoctrine = POSITION_DOCTRINE_TERMS.filter((marker) => text.includes(marker));
+  if (
+    tradeScore === 0 &&
+    reviewScore + planScore === 0 &&
+    (experienceHits.length + positionDoctrine.length > 0 || hasExperienceInstruction)
+  ) {
+    const matched = experienceEvidence.length > 0
+      ? experienceEvidence
+      : [...experienceHits, ...positionDoctrine, ...EXPERIENCE_INSTRUCTION_MARKERS.filter((marker) => text.includes(marker))];
+    return {
+      action: "experience",
+      matched,
+      confidence: Math.round(Math.min(1, (matched.length + 0.4) / 1.6) * 100) / 100,
+      ruleVersion: SIGNAL_RULE_VERSION,
     };
   }
 
@@ -1378,8 +2160,24 @@ export function detectTradingSignals(
         action,
         matched: matchedByAction.get(action) ?? [],
         confidence: Math.round(Math.min(1, total / 1.6) * 100) / 100,
+        ruleVersion: SIGNAL_RULE_VERSION,
       };
     }
+  }
+
+  // 「可以关注这类票…也可以是首板」—— 关注是结论，板级只是补充描述。
+  // 有祈使式关注短语时，关注压过板异动/仓位。
+  const watchImperative = (matchedByAction.get("watch") ?? []).some((term) =>
+    WATCH_IMPERATIVE_TERMS.includes(term),
+  );
+  if (watchImperative && (scores.get("watch") ?? 0) > 0 && tradeScore === 0 && reviewScore + planScore === 0) {
+    const watchScore = scores.get("watch") ?? 0;
+    return {
+      action: "watch",
+      matched: matchedByAction.get("watch") ?? [],
+      confidence: Math.round(Math.min(1, watchScore / 1.6) * 100) / 100,
+      ruleVersion: SIGNAL_RULE_VERSION,
+    };
   }
 
   let best: TradingAction | null = null;
@@ -1401,6 +2199,7 @@ export function detectTradingSignals(
     action: best,
     matched: matchedByAction.get(best) ?? [],
     confidence: Math.round(confidence * 100) / 100,
+    ruleVersion: SIGNAL_RULE_VERSION,
   };
 }
 
@@ -1415,12 +2214,13 @@ export function findTradingHighlightRanges(
   ranges: TradingHighlightRange[];
   signal: TradingSignal | null;
 } {
-  const text = normalizeHtmlWhitespace(rawText ?? "");
+  // 与 detectTradingSignals 用同一套预处理，否则命中位置和高亮就会错位。
+  const text = prepareSignalText(normalizeHtmlWhitespace(rawText ?? ""));
   const reference = ctx.reference ?? new Date();
   const signal = detectTradingSignals(rawText, { reference });
   if (!signal) return { ranges: [], signal: null };
 
-  const hits = findTermHits(text, reference);
+  const hits = findTermHits(text, reference, ctx.context);
   // 复盘 / 盘前计划这一档，两个子类别一起高亮 ——
   // 一条消息里「复盘」和「明日思路」经常同时出现，分开高亮反而割裂。
   const keep = isPlanAction(signal.action)

@@ -126,6 +126,7 @@ export async function archiveResearchMessages(options: ArchiveResearchMessagesOp
     content: message.content,
     images: message.images,
     messageCreatedAt: message.createdAt,
+    ingestedAt: message.ingestedAt,
     imageCount: message.imagesList.length,
     linkCount: message.links.length,
     artifactCount: message.artifacts.length,

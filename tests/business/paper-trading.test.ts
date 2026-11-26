@@ -1,0 +1,457 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  ORDER_NOTIONAL,
+  INITIAL_CAPITAL,
+  MAX_POSITION_RATIO,
+  MIN_TRADES_FOR_RANKING,
+  PARSER_VERSION,
+  buildLedger,
+  collectTradeLegs,
+  computeFee,
+  pickNextBar,
+  planFill,
+  priceLimitRatio,
+  roundLotShares,
+  scoreClosedTrades,
+  type ClosedTrade,
+  type LedgerEntry,
+  type MinuteBar,
+  type PaperSourceMessage,
+} from '@/lib/paper-trading';
+import { SIGNAL_RULE_VERSION, type TradingAction } from '@/lib/trading-signal';
+
+type DecisionMap = Map<string, TradingAction | null>;
+
+function bar(overrides: Partial<MinuteBar> = {}): MinuteBar {
+  return {
+    time: '2026-11-20 09:31',
+    open: 100,
+    high: 100.5,
+    low: 99.5,
+    close: 100,
+    volume: 1000,
+    ohlcComplete: true,
+    ...overrides,
+  };
+}
+
+test('configuration keeps the agreed fixed-capital rules', () => {
+  assert.equal(INITIAL_CAPITAL, 2_000_000);
+  assert.equal(ORDER_NOTIONAL, 100_000);
+  assert.equal(MAX_POSITION_RATIO, 0.3);
+  assert.equal(MIN_TRADES_FOR_RANKING, 10);
+});
+
+test('fees use minimum commission and sell-side stamp duty', () => {
+  assert.equal(computeFee('buy', 10_000), 5);
+  assert.equal(computeFee('buy', 100_000), 30);
+  assert.equal(computeFee('sell', 10_000), 15);
+  assert.equal(computeFee('sell', 100_000), 130);
+  assert.equal(computeFee('buy', 0), 0);
+});
+
+test('buy orders round to lots and sell orders allow an exact residual quantity', () => {
+  assert.equal(roundLotShares('buy', 199), 100);
+  assert.equal(roundLotShares('buy', 0), 0);
+  assert.equal(roundLotShares('sell', 199), 199);
+  assert.equal(roundLotShares('sell', -1), 0);
+});
+
+test('price limits follow board and ST rules and pick the next bar strictly after the signal', () => {
+  assert.equal(priceLimitRatio('600519', '贵州茅台'), 0.1);
+  assert.equal(priceLimitRatio('300308', '中际旭创'), 0.2);
+  assert.equal(priceLimitRatio('688981', '中芯国际'), 0.2);
+  assert.equal(priceLimitRatio('830799', '艾融软件'), 0.3);
+  assert.equal(priceLimitRatio('600001', 'ST测试'), 0.05);
+  const bars = [bar({ time: '2026-11-20 09:30' }), bar({ time: '2026-11-20 09:31' })];
+  assert.equal(pickNextBar(bars, '2026-11-20 09:30')?.time, '2026-11-20 09:31');
+  assert.equal(pickNextBar(bars, '2026-11-20 09:31'), null);
+});
+
+function entry(overrides: Partial<LedgerEntry> = {}): LedgerEntry {
+  return {
+    channelId: 'ch_1',
+    code: '600519',
+    name: '贵州茅台',
+    side: 'buy',
+    qty: 100,
+    price: 100,
+    fee: 5,
+    at: new Date('2026-11-20T01:31:00.000Z'),
+    ...overrides,
+  };
+}
+
+test('planFill uses the next bar open, applies the 30 percent cap, and rejects non-tradable bars', () => {
+  const buy = planFill({
+    side: 'buy',
+    bar: bar({ open: 20, high: 20.5, low: 19.5 }),
+    prevClose: 20,
+    code: '600519',
+    name: '贵州茅台',
+    availableShares: 0,
+    totalValue: 2_000_000,
+  });
+  assert.deepEqual(buy, { side: 'buy', qty: 5000, fillPrice: 20, fee: 30, status: 'filled' });
+
+  const capped = planFill({
+    side: 'buy',
+    bar: bar({ open: 20, high: 20.5, low: 19.5 }),
+    prevClose: 20,
+    code: '600519',
+    name: '贵州茅台',
+    availableShares: 0,
+    totalValue: 500_000,
+  });
+  assert.equal(capped.qty, 5000);
+  assert.equal(capped.fillPrice, 20);
+
+  const capBound = planFill({
+    side: 'buy',
+    bar: bar({ open: 20, high: 20.5, low: 19.5 }),
+    prevClose: 20,
+    code: '600519',
+    name: '贵州茅台',
+    availableShares: 0,
+    totalValue: 333_333,
+  });
+  assert.equal(capBound.qty, 4900);
+  assert.equal(capBound.status, 'filled');
+
+  const suspended = planFill({
+    side: 'buy',
+    bar: bar({ volume: 0 }),
+    prevClose: 100,
+    code: '600519',
+    name: '贵州茅台',
+    availableShares: 0,
+    totalValue: INITIAL_CAPITAL,
+  });
+  assert.equal(suspended.status, 'rejected_suspended');
+  assert.equal(suspended.qty, 0);
+
+  const noQuote = planFill({
+    side: 'buy',
+    bar: null,
+    prevClose: 100,
+    code: '600519',
+    name: '贵州茅台',
+    availableShares: 0,
+    totalValue: INITIAL_CAPITAL,
+  });
+  assert.equal(noQuote.status, 'rejected_no_quote');
+});
+
+test('planFill rejects a sell without a position and fills only the supported position quantity', () => {
+  const rejected = planFill({
+    side: 'sell',
+    bar: bar({ open: 100, high: 100.5, low: 99.5 }),
+    prevClose: 100,
+    code: '600519',
+    name: '贵州茅台',
+    availableShares: 0,
+    totalValue: INITIAL_CAPITAL,
+  });
+  assert.equal(rejected.status, 'rejected_no_position');
+  assert.equal(rejected.qty, 0);
+
+  const filled = planFill({
+    side: 'sell',
+    bar: bar({ open: 100, high: 100.5, low: 99.5 }),
+    prevClose: 100,
+    code: '600519',
+    name: '贵州茅台',
+    availableShares: 150,
+    totalValue: INITIAL_CAPITAL,
+  });
+  assert.equal(filled.status, 'filled');
+  assert.equal(filled.qty, 150);
+  assert.equal(filled.fee, 20);
+});
+
+function closeTo(actual: number, expected: number, epsilon = 1e-9) {
+  assert.ok(Math.abs(actual - expected) < epsilon, `expected ${expected}, received ${actual}`);
+}
+
+test('FIFO closes the oldest lots first and deducts proportional buy and sell fees', () => {
+  const entries: LedgerEntry[] = [
+    entry({ qty: 100, price: 100, fee: 5 }),
+    entry({ qty: 100, price: 120, fee: 5, at: new Date('2026-11-20T02:31:00.000Z') }),
+    entry({ side: 'sell', qty: 150, price: 130, fee: 8, at: new Date('2026-11-20T03:31:00.000Z') }),
+  ];
+  const result = buildLedger(entries);
+  assert.equal(result.closed.length, 2);
+  assert.equal(result.orphans.length, 0);
+  assert.equal(result.closed[0]!.qty, 100);
+  assert.equal(result.closed[0]!.entryAt.toISOString(), '2026-11-20T01:31:00.000Z');
+  assert.equal(result.closed[0]!.exitAt.toISOString(), '2026-11-20T03:31:00.000Z');
+  assert.equal(result.closed[0]!.grossPnl, 3000);
+  closeTo(result.closed[0]!.buyFee, 5);
+  closeTo(result.closed[0]!.sellFee, 8 * (100 / 150));
+  closeTo(result.closed[0]!.pnl, 2989.6666666667);
+  assert.equal(result.closed[1]!.qty, 50);
+  assert.equal(result.closed[1]!.entryAt.toISOString(), '2026-11-20T02:31:00.000Z');
+  assert.equal(result.closed[1]!.grossPnl, 500);
+  closeTo(result.closed[1]!.buyFee, 2.5);
+  closeTo(result.closed[1]!.sellFee, 8 * (50 / 150));
+  closeTo(result.closed[1]!.pnl, 494.8333333333);
+  const remaining = result.openLots.get('ch_1|600519');
+  assert.ok(remaining);
+  assert.equal(remaining!.length, 1);
+  assert.equal(remaining![0]!.qty, 50);
+  assert.equal(remaining![0]!.avgCost, 120);
+});
+
+test('orphan sells are separated, including an oversized sell residual', () => {
+  const noPosition = buildLedger([
+    entry({ side: 'sell', qty: 100, price: 110, fee: 12 }),
+  ]);
+  assert.equal(noPosition.closed.length, 0);
+  assert.equal(noPosition.orphans.length, 1);
+  assert.equal(noPosition.orphans[0]!.qty, 100);
+  assert.equal(noPosition.orphans[0]!.fee, 12);
+
+  const oversized = buildLedger([
+    entry({ qty: 100, fee: 5 }),
+    entry({ side: 'sell', qty: 150, price: 110, fee: 17, at: new Date('2026-11-20T03:31:00.000Z') }),
+  ]);
+  assert.equal(oversized.closed.length, 1);
+  assert.equal(oversized.closed[0]!.qty, 100);
+  assert.equal(oversized.orphans.length, 1);
+  assert.equal(oversized.orphans[0]!.qty, 50);
+  closeTo(oversized.orphans[0]!.fee, 17 * (50 / 150));
+  closeTo(oversized.closed[0]!.sellFee, 17 * (100 / 150));
+  assert.equal(oversized.openLots.get('ch_1|600519')?.length ?? 0, 0);
+});
+
+test('scorecard reports win rate and rankability only after ten closed trades', () => {
+  const trades: ClosedTrade[] = Array.from({ length: 10 }, (_, index) => ({
+    channelId: 'ch_1',
+    code: '600519',
+    name: '贵州茅台',
+    qty: 100,
+    entryPrice: 100,
+    exitPrice: index < 6 ? 110 : 90,
+    grossPnl: index < 6 ? 1000 : -1000,
+    buyFee: 5,
+    sellFee: index < 6 ? 15 : 15,
+    pnl: index < 6 ? 980 : -1020,
+    entryAt: new Date('2026-11-01T01:30:00.000Z'),
+    exitAt: new Date('2026-11-02T01:30:00.000Z'),
+  }));
+  const score = scoreClosedTrades(trades);
+  assert.equal(score.trades, 10);
+  assert.equal(score.wins, 6);
+  assert.equal(score.rankable, true);
+  assert.equal(score.winRate, 0.6);
+  assert.ok(score.profitFactor !== null && score.profitFactor > 0);
+  assert.equal(score.totalPnl, 6 * 980 - 4 * 1020);
+
+  const insufficient = scoreClosedTrades(trades.slice(0, 9));
+  assert.equal(insufficient.rankable, false);
+});
+
+function source(overrides: Partial<PaperSourceMessage> = {}): PaperSourceMessage {
+  return {
+    sourceTable: 'Message',
+    sourceId: 'm1',
+    messageId: 'm1',
+    originalMessageId: null,
+    channelId: 'ch_1',
+    content: '买入贵州茅台',
+    ocrTexts: [],
+    signalAt: new Date('2026-11-20T01:31:00.000Z'),
+    anchorMissing: false,
+    ...overrides,
+  };
+}
+
+// The classification ledger is the sole source of truth; tests inject a fake
+// resolver so collectTradeLegs never touches the database.
+const BUY_ALL = (_params: { rows: readonly PaperSourceMessage[] }) =>
+  Promise.resolve<DecisionMap>(new Map(_params.rows.map((row) => [row.sourceId, 'buy' as const])));
+
+function depsFor(
+  rows: PaperSourceMessage[],
+  activeChannelIds = ['ch_1'],
+  decisions?: (params: { rows: readonly PaperSourceMessage[]; ruleVersion: string }) => Promise<DecisionMap>,
+) {
+  const calls: Array<{ start: Date; end: Date; channelIds: readonly string[] }> = [];
+  return {
+    calls,
+    deps: {
+      loadActiveChannelIds: async (channelIds?: readonly string[]) =>
+        channelIds?.length ? activeChannelIds.filter((id) => channelIds.includes(id)) : activeChannelIds,
+      loadMessages: async (params: { start: Date; end: Date; channelIds: readonly string[] }) => {
+        calls.push(params);
+        return rows.filter((row) => params.channelIds.includes(row.channelId));
+      },
+      resolveDecisions: decisions ?? BUY_ALL,
+    },
+  };
+}
+
+test('collectTradeLegs reads live OCR and stamps the source ownership fields', async () => {
+  const { deps } = depsFor([source({ ocrTexts: ['买入贵州茅台'] })]);
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 1);
+  assert.equal(legs[0]!.sourceTable, 'Message');
+  assert.equal(legs[0]!.sourceId, 'm1');
+  assert.equal(legs[0]!.messageId, 'm1');
+  assert.equal(legs[0]!.originalMessageId, null);
+  assert.equal(legs[0]!.action, 'buy');
+  assert.equal(legs[0]!.code, '600519');
+});
+
+test('collectTradeLegs keeps archived rows traceable to MessageHistory', async () => {
+  const { deps } = depsFor([
+    source({
+      sourceTable: 'MessageHistory',
+      sourceId: 'h1',
+      messageId: null,
+      originalMessageId: 'orig1',
+    }),
+  ]);
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 1);
+  assert.equal(legs[0]!.sourceTable, 'MessageHistory');
+  assert.equal(legs[0]!.sourceId, 'h1');
+  assert.equal(legs[0]!.messageId, null);
+  assert.equal(legs[0]!.originalMessageId, 'orig1');
+});
+
+test('collectTradeLegs counts one logical message once when live and archived copies both arrive', async () => {
+  const { deps } = depsFor([
+    source({ sourceTable: 'Message', sourceId: 'm1', messageId: 'm1' }),
+    source({ sourceTable: 'MessageHistory', sourceId: 'h1', messageId: null, originalMessageId: 'm1' }),
+  ]);
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 1);
+  assert.equal(legs[0]!.sourceTable, 'Message');
+});
+
+test('collectTradeLegs ignores channels that are no longer active or were not requested', async () => {
+  // ch_2 is not in the active set, so it must be dropped before any message load.
+  const inactive = depsFor([source({ channelId: 'ch_2' })]);
+  const none = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z'), channelIds: ['ch_2'] },
+    inactive.deps,
+  );
+  assert.equal(none.length, 0);
+  assert.equal(inactive.calls.length, 0);
+
+  // An explicitly requested but inactive channel is filtered out before loading.
+  const requested = depsFor([source({ channelId: 'ch_1' })], ['ch_1']);
+  const filtered = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z'), channelIds: ['ch_2'] },
+    requested.deps,
+  );
+  assert.equal(filtered.length, 0);
+  assert.equal(requested.calls.length, 0);
+});
+
+test('collectTradeLegs parser version tracks the shared signal rule version', async () => {
+  assert.equal(PARSER_VERSION, SIGNAL_RULE_VERSION);
+  const { deps } = depsFor([source()]);
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs[0]!.parserVersion, SIGNAL_RULE_VERSION);
+});
+
+test('collectTradeLegs trades only what the ledger says, and an override can veto it', async () => {
+  const rows = [
+    source({ sourceId: 'a1', messageId: 'a1', content: '买入贵州茅台' }),
+    source({ sourceId: 'a2', messageId: 'a2', content: '买入宁德时代' }),
+    source({ sourceId: 'a3', messageId: 'a3', content: '买入中际旭创' }),
+  ];
+  // Ledger says: a1 buy, a2 sell, a3 buy. The operator overrode a2 to noise.
+  const { deps } = depsFor(rows, ['ch_1'], async (params) => {
+    const map = new Map<string, 'buy' | 'sell' | null>();
+    for (const row of params.rows) {
+      if (row.sourceId === 'a1') map.set(row.sourceId, 'buy');
+      else if (row.sourceId === 'a2') map.set(row.sourceId, null);
+      else map.set(row.sourceId, 'buy');
+    }
+    return map;
+  });
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.deepEqual(legs.map((leg) => leg.sourceId).sort(), ['a1', 'a3']);
+  assert.ok(legs.every((leg) => leg.action === 'buy'));
+});
+
+test('collectTradeLegs never re-detects: a row the ledger calls watch produces no leg', async () => {
+  const { deps } = depsFor([source({ content: '买入贵州茅台' })], ['ch_1'], async (params) =>
+    new Map(params.rows.map((row) => [row.sourceId, 'watch' as const])),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 0);
+});
+
+test('a message without ingestedAt is emitted with anchorMissing and no signalAt', async () => {
+  const { deps } = depsFor([source({ signalAt: null, anchorMissing: true })]);
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 1);
+  assert.equal(legs[0]!.signalAt, null);
+  assert.equal(legs[0]!.anchorMissing, true);
+});
+
+test('planFill refuses to guess a sealed board when high/low were not measured', () => {
+  // 10% board, prevClose 20 => limitUp 22.00. The bar printed 22.00 with no OHLC.
+  const unverifiable = planFill({
+    side: 'buy',
+    bar: bar({ open: 22, high: 22, low: 22, close: 22, ohlcComplete: false }),
+    prevClose: 20,
+    code: '600519',
+    name: '贵州茅台',
+    availableShares: 0,
+    totalValue: INITIAL_CAPITAL,
+  });
+  assert.equal(unverifiable.status, 'rejected_unverifiable_limit');
+  assert.equal(unverifiable.qty, 0);
+
+  // Below the band the same partial bar still fills: no lock is possible.
+  const insideBand = planFill({
+    side: 'buy',
+    bar: bar({ open: 20.5, high: 20.5, low: 20.5, close: 20.5, ohlcComplete: false }),
+    prevClose: 20,
+    code: '600519',
+    name: '贵州茅台',
+    availableShares: 0,
+    totalValue: INITIAL_CAPITAL,
+  });
+  assert.equal(insideBand.status, 'filled');
+
+  // A fully measured bar at the upside limit with a low off the limit is a real
+  // intraday reopen, so a buy is allowed.
+  const reopened = planFill({
+    side: 'buy',
+    bar: bar({ open: 22, high: 22, low: 21.5, close: 22 }),
+    prevClose: 20,
+    code: '600519',
+    name: '贵州茅台',
+    availableShares: 0,
+    totalValue: INITIAL_CAPITAL,
+  });
+  assert.equal(reopened.status, 'filled');
+});

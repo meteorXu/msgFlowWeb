@@ -18,6 +18,8 @@ export interface IngestMessage {
   images?: string | (string | Partial<ImageEntry>)[];
   links?: string | string[] | Partial<LinkEntry>[];
   createdAt?: string;
+  /** 抓取侧调用 /api/ingest 的时刻(ISO)。用于取「获取该消息时的最新价」。 */
+  ingestedAt?: string;
 }
 
 export interface IngestRequest {

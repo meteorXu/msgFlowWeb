@@ -51,6 +51,7 @@ interface ParsedIngestMessage {
   content: string;
   createdAt: Date;
   images: string | null;
+  ingestedAt: Date | null;
   imageEntries: ImageEntry[];
   linkEntries: LinkEntry[];
 }
@@ -73,6 +74,28 @@ interface LinkCandidate {
   errorMessage: string | null;
 }
 
+const DEFAULT_INGEST_TRANSACTION_TIMEOUT_MS = 15_000;
+
+/**
+ * Ingest takes a variable amount of work because a single webhook batch can
+ * carry many messages, images and links. Keep the deadline local to this
+ * idempotent path instead of changing Prisma's global transaction timeout.
+ */
+export function resolveIngestTransactionTimeoutMs(value: unknown): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_INGEST_TRANSACTION_TIMEOUT_MS;
+  return Math.min(Math.max(Math.trunc(parsed), 5_000), 60_000);
+}
+
+/**
+ * 抓取侧上报的 ingestedAt。容忍空值/坏值：解析不了就记 null，
+ * 不能因为一个坏时间戳把整条消息的入库搞崩。
+ */
+export function parseIngestedAt(value: unknown): Date | null {
+  if (!value) return null;
+  const parsed = new Date(String(value));
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
 export function getIngestRequestMetrics(messages: IngestMessage[]): IngestRequestMetrics {
   return {
     total: messages.length,
@@ -170,6 +193,7 @@ export function prepareIngestMessages(messages: IngestMessage[]): {
         feishuMsgId: msg.feishuMsgId as string,
         content: cleanPromotionalContent(String(msg.content ?? "")),
         createdAt: msg.createdAt ? new Date(msg.createdAt) : new Date(),
+        ingestedAt: parseIngestedAt(msg.ingestedAt),
         images: imageKeys.length > 0 ? JSON.stringify(imageKeys) : null,
         imageEntries,
         linkEntries,
@@ -218,6 +242,7 @@ export async function ingestChannelMessages(
             content: msg.content,
             images: msg.images,
             createdAt: msg.createdAt,
+            ingestedAt: msg.ingestedAt,
           })),
           skipDuplicates: true,
         });
@@ -268,6 +293,9 @@ export async function ingestChannelMessages(
             .map((msg) => msg.feishuMsgId)
             .filter((id) => existingIds.has(id)),
         };
+      }, {
+        maxWait: resolveIngestTransactionTimeoutMs(process.env.INGEST_TRANSACTION_MAX_WAIT_MS),
+        timeout: resolveIngestTransactionTimeoutMs(process.env.INGEST_TRANSACTION_TIMEOUT_MS),
       });
 
   return {

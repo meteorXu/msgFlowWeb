@@ -1,0 +1,10 @@
+{
+  "corpus": "E:/msgflow/msgflowtrading/.tmp_corpus_live.csv",
+  "generatedAt": "2026-11-20T19:10:36.660Z",
+  "perStratum": 6,
+  "sourceMessages": 286426,
+  "channels": 108,
+  "strata": 365,
+  "sampled": 2168,
+  "strataCovered": 365
+}

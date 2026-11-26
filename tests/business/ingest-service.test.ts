@@ -6,6 +6,7 @@ import {
   getIngestRequestMetrics,
   isPromotionalContent,
   prepareIngestMessages,
+  resolveIngestTransactionTimeoutMs,
   shouldApplyImageStatusUpdate,
   terminalFailureContentUpdate,
 } from "@/lib/ingest-service";
@@ -23,6 +24,14 @@ test("getIngestRequestMetrics counts structured links and images", () => {
     withLinks: 1,
     withImages: 1,
   });
+});
+
+test("ingest transaction timeout defaults safely and accepts an explicit bound", () => {
+  assert.equal(resolveIngestTransactionTimeoutMs(undefined), 15_000);
+  assert.equal(resolveIngestTransactionTimeoutMs("20000"), 20_000);
+  assert.equal(resolveIngestTransactionTimeoutMs("not-a-number"), 15_000);
+  assert.equal(resolveIngestTransactionTimeoutMs("1000"), 5_000);
+  assert.equal(resolveIngestTransactionTimeoutMs("999999"), 60_000);
 });
 
 test("promotional content matching is stable across repeated global regex tests", () => {
