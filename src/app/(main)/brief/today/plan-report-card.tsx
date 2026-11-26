@@ -232,10 +232,10 @@ export function PlanReportCard({
           {isAdmin && movedMessages.length > 0 ? (
             <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-50/70 p-4">
               <p className="text-[12px] font-semibold text-amber-900">
-                人工改判移出本页 · {movedMessages.length} 条
+                非计划内容（含人工改判） · {movedMessages.length} 条
               </p>
               <p className="mt-1 text-[11px] leading-5 text-amber-800/80">
-                这些消息被改判成噪音/买卖之后就不在盘前计划里了 —— 撤销改判就放回来。
+                这些消息不属于盘前计划（买卖、噪音、个人经验等）—— 撤销改判或改回「盘前计划」就放回来。
               </p>
               <ul className="mt-3 space-y-2">
                 {movedMessages.map((message) => (

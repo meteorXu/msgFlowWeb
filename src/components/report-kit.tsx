@@ -22,13 +22,28 @@ export const GOLD = "#b08a2e";
  * 与 @/lib/signal-overrides 的 OverrideKind 一致 —— 这里单独声明一份，
  * 是为了让客户端组件不用 import 那个牵扯 prisma 的服务端模块。
  */
-export type OverrideKind = "plan" | "review" | "buy" | "sell" | "noise";
+export type OverrideKind =
+  | "plan"
+  | "review"
+  | "buy"
+  | "sell"
+  | "watch"
+  | "position"
+  | "board"
+  | "research"
+  | "experience"
+  | "noise";
 
 export const OVERRIDE_LABELS: Record<OverrideKind, string> = {
   plan: "盘前计划",
   review: "复盘",
   buy: "买入",
   sell: "卖出",
+  watch: "关注",
+  position: "仓位",
+  board: "板异动",
+  research: "研报",
+  experience: "个人经验",
   noise: "噪音",
 };
 

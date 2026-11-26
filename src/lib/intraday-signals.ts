@@ -1,5 +1,10 @@
 import { cachedJson } from "@/lib/cache";
-import { overrideVersionStamp, readOverrides } from "@/lib/signal-overrides";
+import {
+  overrideVersionStamp,
+  readOverrides,
+  TRADE_OVERRIDE_KINDS,
+  type OverrideKind,
+} from "@/lib/signal-overrides";
 import { channelScopeWhere, getVisibleChannelIds } from "@/lib/subscription-scope";
 import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
@@ -9,7 +14,7 @@ import {
   contentFingerprint,
 } from "@/lib/window-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
-import { detectTradingSignals, isTradeAction } from "@/lib/trading-signal";
+import { detectTradingSignals } from "@/lib/trading-signal";
 import {
   beijingDateLabel,
   intradayWindow,
@@ -32,7 +37,7 @@ export interface IntradaySignal {
   action: "buy" | "sell";
   matched: string[];
   /** 管理员的人工改判（没有就是规则判的） */
-  override?: "plan" | "review" | "buy" | "sell" | "noise";
+  override?: OverrideKind;
 }
 
 export interface IntradayChannel {
@@ -60,7 +65,7 @@ export interface MovedIntradaySignal {
   /** 命中的标记词 */
   matched: string[];
   /** 人工改判成了什么；没有改判、只是规则判成计划/复盘的就没有 */
-  override?: "plan" | "review" | "buy" | "sell" | "noise";
+  override?: OverrideKind;
   /** 规则把它判成了什么（没被改判时用） */
   kind?: "plan" | "review";
 }
@@ -295,7 +300,8 @@ async function loadIntradaySignalsInWindow(
 
     // 管理员的人工改判优先于规则
     const override = overrides.get(row.id);
-    if (override === "noise" || override === "plan" || override === "review") {
+    // 除了明确改判成买卖的，其余类别都移出这一页（关注/仓位/板异动/研报/个人经验/噪音/计划/复盘）
+    if (override && !TRADE_OVERRIDE_KINDS.includes(override)) {
       // 被改判移出这一页了 —— 管理员要能改回去，单独给他一份名单
       // （页面只对管理员显示这份名单）
       moved.push({

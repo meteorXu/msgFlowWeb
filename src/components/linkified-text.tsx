@@ -16,7 +16,8 @@ export interface TextHighlight {
     | "board"
     | "plan"
     | "review"
-    | "research";
+    | "research"
+    | "experience";
 }
 
 interface LinkifiedTextProps {
@@ -38,6 +39,8 @@ const HIGHLIGHT_TONES: Record<NonNullable<TextHighlight["tone"]>, string> = {
   review: "bg-slate-100 text-slate-700 decoration-slate-300",
   // 研报用棕色（一份文档），和买卖的红绿、计划的靛蓝都分得开
   research: "bg-amber-50 text-amber-900 decoration-amber-300",
+  // 个人经验用青绿（方法论）
+  experience: "bg-teal-50 text-teal-800 decoration-teal-300",
 };
 
 const URL_RE = /(https?:\/\/[^\s<>"'，。！？；；、]+|www\.[^\s<>"'，。！？；；、]+)/gi;

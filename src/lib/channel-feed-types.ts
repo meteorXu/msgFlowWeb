@@ -39,7 +39,8 @@ export interface ChannelFeedMessage {
       | "board"
       | "plan"
       | "review"
-      | "research";
+      | "research"
+      | "experience";
     matched: string[];
     confidence: number;
   } | null;
@@ -55,7 +56,8 @@ export interface ChannelFeedMessage {
       | "board"
       | "plan"
       | "review"
-      | "research";
+      | "research"
+      | "experience";
   }[];
 }
 

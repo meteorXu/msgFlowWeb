@@ -265,7 +265,7 @@ export function IntradayReportCard({
           {movedMessages.length > 0 ? (
             <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-50/70 p-4">
               <p className="text-[12px] font-semibold text-amber-900">
-                这一段里的计划 / 复盘 · {movedMessages.length} 条
+                这一段里的非买卖内容 · {movedMessages.length} 条
               </p>
               <p className="mt-1 text-[11px] leading-5 text-amber-800/80">
                 这些消息不是当场的买卖，所以不在上面的盘中动作里 ——

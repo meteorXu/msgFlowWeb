@@ -7,7 +7,11 @@ import {
   fetchWindowMessages,
 } from "@/lib/window-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
-import { overrideVersionStamp, readOverrides } from "@/lib/signal-overrides";
+import {
+  overrideVersionStamp,
+  readOverrides,
+  type OverrideKind,
+} from "@/lib/signal-overrides";
 import { detectTradingSignals, isPlanAction } from "@/lib/trading-signal";
 import {
   beijingDateLabel,
@@ -36,7 +40,7 @@ export interface PlanMessage {
   /** 命中的标记词，用来告诉读者「为什么算计划」 */
   matched: string[];
   /** 管理员的人工改判（没有就是规则判的） */
-  override?: "plan" | "review" | "noise" | "buy" | "sell";
+  override?: OverrideKind;
   hasImage: boolean;
 }
 
@@ -62,7 +66,7 @@ export interface MovedPlanMessage {
   /** 命中的标记词 */
   matched: string[];
   /** 人工改判成了什么 */
-  override: "plan" | "review" | "noise" | "buy" | "sell";
+  override: OverrideKind;
 }
 
 /** 计划窗口里取出来的一条消息。 */
@@ -323,7 +327,8 @@ async function loadPlanMessagesInWindow(
     //   标成噪音/买卖的 → 这条不属于盘前计划
     //   标成计划/复盘的 → 规则没抓到也算
     const override = overrides.get(row.id);
-    if (override === "noise" || override === "buy" || override === "sell") {
+    // 除了明确改判成计划/复盘的，其余类别都移出这一页
+    if (override && override !== "plan" && override !== "review") {
       // 被改判移出这一页了 —— 管理员要能改回去，单独给他一份名单
       // （页面只对管理员显示这份名单）
       moved.push({

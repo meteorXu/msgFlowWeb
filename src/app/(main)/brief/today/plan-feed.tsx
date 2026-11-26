@@ -44,9 +44,14 @@ interface PlanFeedProps {
 const OVERRIDE_OPTIONS: { kind: OverrideKind; label: string }[] = [
   { kind: "plan", label: "盘前计划" },
   { kind: "review", label: "复盘" },
-  { kind: "noise", label: "噪音" },
+  { kind: "experience", label: "个人经验" },
+  { kind: "watch", label: "关注" },
+  { kind: "position", label: "仓位" },
+  { kind: "board", label: "板异动" },
+  { kind: "research", label: "研报" },
   { kind: "buy", label: "买入" },
   { kind: "sell", label: "卖出" },
+  { kind: "noise", label: "噪音" },
 ];
 
 export function PlanFeed({
@@ -330,7 +335,7 @@ export function PlanFeed({
           </div>
         </div>
         <p className="mt-2 px-0.5 text-[11px] text-ink-pale">
-          这一页每天只变几次：盘前计划汇总在 00:00 和 09:30 各跑一次 —— 没有自动刷新，需要时点「刷新」。
+          这一页每天只变几次：盘前计划汇总在 00:00、08:00 和 09:30 各跑一次，9:30 那轮是最终版本 —— 没有自动刷新，需要时点「刷新」。
           {overrideError ? `（${overrideError}）` : ""}
         </p>
       </div>
