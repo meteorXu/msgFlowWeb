@@ -55,9 +55,14 @@ interface IntradayFeedProps {
 const OVERRIDE_OPTIONS: { kind: OverrideKind; label: string }[] = [
   { kind: "buy", label: "买入" },
   { kind: "sell", label: "卖出" },
-  { kind: "noise", label: "噪音" },
+  { kind: "watch", label: "关注" },
+  { kind: "position", label: "仓位" },
+  { kind: "board", label: "板异动" },
+  { kind: "experience", label: "个人经验" },
+  { kind: "research", label: "研报" },
   { kind: "plan", label: "盘前计划" },
   { kind: "review", label: "复盘" },
+  { kind: "noise", label: "噪音" },
 ];
 
 /** 只有消息集合变了才算「有变化」—— 免得每 15 秒空刷一次。 */
@@ -97,7 +102,19 @@ export function IntradayFeed({
   isAdmin,
   isHistorical = false,
 }: IntradayFeedProps) {
-  const [data, setData] = useState(result);
+  /**
+   * 客户端**不持有服务端的整份数据**。
+   *
+   * 「我在看哪一场」只有一份事实 —— 服务端（URL 上的 date）。
+   * 以前这里是 `useState(result)`，而 useState 的初始值只在首次渲染用一次：
+   * 回看换日期 → 服务端给了新 props → 组件并没有重新挂载 →
+   * 证据和频道明细还停在第一次加载那天，只有直接读 prop 的汇总结换了。
+   *
+   * 现在只留「本次轮询拉回来的、且属于同一场」的那一份：
+   * 服务端换了日期 → prop 直接生效（不靠 useState 初始化，没有中间态）。
+   */
+  const [polled, setPolled] = useState<{ date: string; result: IntradayResult } | null>(null);
+  const data = polled && polled.date === result.date ? polled.result : result;
   const [keyword, setKeyword] = useState("");
   const [side, setSide] = useState<SideFilter>("all");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -222,7 +239,8 @@ export function IntradayFeed({
       const nextSignature = signature(next.channels);
       if (nextSignature !== signatureRef.current) {
         signatureRef.current = nextSignature;
-        setData(next);
+        // 记上这场 —— 换了日期就自动作废（prop 直接生效）
+        setPolled({ date: result.date, result: next });
       }
       setLastUpdated(beijingClock());
       setPollError(null);

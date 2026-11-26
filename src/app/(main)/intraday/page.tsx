@@ -11,7 +11,6 @@ import { getVisibleChannelIds, getVisibleChannelNames } from "@/lib/subscription
 import {
   beijingDateLabel,
   digestCoversWindow,
-  intradayDigestStarted,
   intradayWindowForTradingDate,
   nextIntradayDigestRunLabel,
 } from "@/lib/session-window";
@@ -91,10 +90,16 @@ export default async function IntradayPage({
     : liveResult;
 
   /**
-   * LLM 汇总的来源：
+   * LLM 汇总的来源 —— **跟着信号的那一场走**。
+   *
+   * 信号和汇总必须同源：都是「这一场」的结论。
+   * 以前是信号取实时、汇总按时间闸猜，两边可能不是同一场
+   * （收盘归档把实时那份清掉之后，就变成「今天的信号 + 没有汇总」）。
+   *
    *   - 历史日期 → 那一交易日的归档汇总
-   *   - 今天这一场 → 实时汇总（随盘中信号滚动更新）
-   *   - 开盘前/休市 → 不给（上一场的汇总在归档里，不在这一页）
+   *   - 今天这一场 → 实时汇总（这场还在跑）
+   *   - 这一场已经收盘归档 → 归档里的那份（实时那份已被清理）
+   *   - 开盘前/休市 → 空 + 提示（这一场还没开始）
    */
   let digest: ChannelDigest | null = null;
   let digestNote: string | null = null;
@@ -105,24 +110,35 @@ export default async function IntradayPage({
         () => null,
       );
       digestNote = digest ? `${requested} 收盘归档` : null;
-    } else if (!outsideSession && !intradayDigestStarted()) {
-      // 09:00-09:30 是集合竞价：信号在收，但今天第一次汇总要 09:30 才生成。
-      // 这段时间库里可能还躺着上一场收盘时写的那份 —— 直接读就会
-      // 把它当成今天的汇总显示出来。所以这里先挡住，不去读。
-      digestPending = "今日尚未开盘，盘中汇总将在 09:30 首次生成";
-    } else if (!outsideSession) {
-      // 按场次过滤 —— 上一场的陈货不该混进这一场。
-      // 期次之外再加一道时间闸：汇总的生成时间必须落在这一场窗口之后。
-      const live = await readDigestForUser("intraday", userId, isVip, result.date).catch(
+    } else if (outsideSession) {
+      // 这一场还没开始 —— 页面上是空的，汇总也该是空的。
+      // 文案不写死「下一个交易日」：过了 0 点、今天就是交易日的话，
+      // 下一场其实是**今天** 09:30（而 00:30 这一刻还没法从行情接口
+      // 区分「今天是不是交易日」—— 当日 K 线要收盘后才进列表）。
+      digestPending = "当前不在交易时段，盘中汇总将在下一场开盘（09:30）后生成";
+    } else {
+      // 这一场是哪一场 —— 以信号为准
+      const sessionDate = result.date;
+      // 1) 这场还在跑：实时汇总（按场次过滤，上一场的陈货不会混进来）
+      const live = await readDigestForUser("intraday", userId, isVip, sessionDate).catch(
         () => null,
       );
       if (live && digestCoversWindow(live.updatedAt, result.windowStart)) {
         digest = live;
       } else {
-        digestPending = `今日盘中汇总尚未生成，下一次在 ${nextIntradayDigestRunLabel()} 更新`;
+        // 2) 这场已经收盘归档：实时那份在 15:05 被清掉了，汇总在归档里
+        const archived = await readArchivedIntradayDigestFor(
+          sessionDate,
+          visibleChannelNames,
+        ).catch(() => null);
+        if (archived) {
+          digest = archived;
+          digestNote = `${sessionDate} 收盘归档`;
+        } else {
+          // 3) 两种来源都没有 —— 真的还没生成
+          digestPending = `今日盘中汇总尚未生成，下一次在 ${nextIntradayDigestRunLabel()} 更新`;
+        }
       }
-    } else {
-      digestPending = "当前不在交易时段，盘中汇总将在下一个交易日 09:30 生成";
     }
   }
 
