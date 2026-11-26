@@ -306,14 +306,15 @@ export function digestCoversWindow(
 /**
  * 盘前计划汇总的下一次触发时间（北京时间 HH:mm）。
  *
- * 汇总一天两次，和 deploy/debian/msgflow-cron 的
- * `0 0 * * *` / `30 9 * * *` 对齐：凌晨 0 点和早上 9:30。
- * 收盘后到凌晨之间没有新的汇总 —— 这段时间要告诉用户
- * 「汇总预计在几点出」，而不是白着一块。
+ * 汇总一天三次，和 deploy/debian/msgflow-cron 的
+ * `0 0 * * *` / `0 8 * * *` / `30 9 * * *` 对齐：
+ * 凌晨 0 点、早上 8:00、早上 9:30（收盘到开盘前的三档递进覆盖）。
  */
 export function nextPlanDigestRunLabel(now: Date = new Date()): string {
   const hour = beijingHourOf(now);
-  return hour < 9.5 ? "09:30" : "00:00";
+  if (hour < 8) return "08:00";
+  if (hour < 9.5) return "09:30";
+  return "00:00";
 }
 
 /**

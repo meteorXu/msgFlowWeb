@@ -82,14 +82,15 @@ CRON_TZ=Asia/Shanghai
 # 盘中汇总最后一次是 14:30，没覆盖到）—— 加上补齐本身要七八分钟。
 5 15 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 1800 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
 
-# 盘前计划汇总:一天两次 —— 凌晨 0 点和早上 9:30。
-# 计划内容收盘后到次日开盘前陆续发布,这两次就能覆盖住;
-# 调得再勤也只是把同一批内容重新总结一遍。
-# 9:30 那次要盖住整个计划窗口（窗口收到 09:30 集合竞价尾声），
-# 早 8 点跑会漏掉 08:00-09:30 这一段。
+# 盘前计划汇总:一天三次 —— 凌晨 0 点、早上 8:00、早上 9:30。
+# 计划内容收盘后到次日开盘前陆续发布,三次递进就能覆盖住;
+# 重复跑只会把同一批内容重新总结一遍，但 0 点那轮天然拿不到 0 点之后的新内容。
+# 三次是同一场的递进覆盖：0 点覆盖收盘后到 0 点，8 点补上 0 点到 8 点发布的早间计划，
+# 9:30 再收口到集合竞价尾声，覆盖 08:00-09:30；后一次覆盖前一次的记录。
 # 超时给到 15 分钟：一次要跑三四十个频道（每频道一次模型调用），
 # 实测 3~7 分钟 —— 240 秒会把它掐在半路上。
 0 0 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
+0 8 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
 30 9 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
 
 # 盘中交易汇总:交易时段每小时一次,半点触发。

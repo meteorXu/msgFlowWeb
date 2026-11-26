@@ -14,7 +14,7 @@ import {
 import { getVisibleChannelNames } from "@/lib/subscription-scope";
 import { staleChannelDigestKeys, filterDigestRecordsForSession } from "@/lib/channel-digest-keys";
 import { logInfo } from "@/lib/server-log";
-import { beijingDateLabel, inIntradayWindow, inPlanWindow } from "@/lib/session-window";
+import { beijingDateLabel, beijingTimeLabel, inIntradayWindow, inPlanWindow } from "@/lib/session-window";
 
 /**
  * 盘前计划 / 盘中交易的 LLM 汇总。
@@ -99,10 +99,28 @@ async function pruneStaleChannelDigests(
   });
 }
 
-/** 喂给模型的单条内容长度上限。 */
-const ITEM_CLIP = 220;
-/** 一个频道最多取几条消息。 */
-const PER_CHANNEL_MAX = 12;
+/**
+ * 喂给模型的单条内容长度上限。
+ *
+ * 以前是 220 字：一条把计划、价位、止损写全的长文会被截成半句，
+ * 模型只能看到前半段，后面的结论就丢了。盘前计划本来就常常是
+ * 一条几百字的整段思路，按 2000 字留，正常的长文都能完整进模型。
+ */
+const ITEM_CLIP = 2000;
+/**
+ * 单个频道一次汇总的字符预算。
+ *
+ * 这个预算替代了原来的「每频道最多 12 条」。12 条是个致命的截断：
+ * 候选消息按时间正序进来，取前 12 条等于只保留窗口**最早**的一段。
+ * 2026-11-24 的 00:00 汇总就是这么出错的 —— 复盘哥在
+ * 2026-11-23 15:05–23:36 发了 55 条，12 条的帽子把 23 点之后
+ * 写的次日计划全挡在外面，用户看到的自然不是「截至 0 点」的内容。
+ *
+ * 现在按字符预算取，并且**从最新往回取**：越接近汇总时刻的计划
+ * 越重要，超预算时先丢最早的那些。盘前计划一个频道一天通常只有
+ * 几十条、几千到一两万字，60,000 字足够整段放进去。
+ */
+const PER_CHANNEL_CHAR_BUDGET = 60_000;
 /**
  * 一次最多总结几个频道。
  *
@@ -127,11 +145,34 @@ const CHANNEL_MAX_OUTPUT_TOKENS = 16000;
 /** 合并摘要的输出预算。 */
 const MERGE_MAX_OUTPUT_TOKENS = 4000;
 
-interface DigestCandidate {
+export interface DigestCandidate {
   id: string;
   channel: string;
   time: string;
   content: string;
+}
+
+/**
+ * 按字符预算给一个频道选材：优先保留**最新**的消息。
+ *
+ * 输入按时间正序（fetchWindowMessages 的排序），输出也按时间正序 ——
+ * 模型看到的还是正常的先后顺序，只是把最早的超预算部分丢掉了。
+ */
+export function selectDigestItemsByBudget(
+  items: DigestCandidate[],
+  charBudget: number = PER_CHANNEL_CHAR_BUDGET,
+): DigestCandidate[] {
+  const picked: DigestCandidate[] = [];
+  let used = 0;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    // 估算这一条进 prompt 之后的体积：正文截断 + id/时间/频道名开销
+    const cost = Math.min(item.content.length, ITEM_CLIP) + 64;
+    if (picked.length > 0 && used + cost > charBudget) break;
+    picked.push(item);
+    used += cost;
+  }
+  return picked.reverse();
 }
 
 const PLAN_CHANNEL_PROMPT = [
@@ -324,10 +365,12 @@ async function refreshDigest(
   const byChannel = new Map<string, DigestCandidate[]>();
   for (const item of candidates) {
     const list = byChannel.get(item.channel) ?? [];
-    if (list.length < PER_CHANNEL_MAX) list.push(item);
+    list.push(item);
     byChannel.set(item.channel, list);
   }
-  const groups = Array.from(byChannel.entries()).slice(0, MAX_CHANNELS);
+  const groups = Array.from(byChannel.entries())
+    .slice(0, MAX_CHANNELS)
+    .map(([channel, items]) => [channel, selectDigestItemsByBudget(items)] as const);
 
   const summaries = (
     await mapWithConcurrency(groups, CHANNEL_CONCURRENCY, async ([channel, items]) =>
@@ -398,13 +441,14 @@ async function refreshDigest(
 }
 
 /**
- * 盘前计划汇总：一天两次。
+ * 盘前计划汇总：一天三次。
  *
  * 真实调度见 /etc/cron.d/msgflow-cron：
- *   `0 0 * * *`   凌晨 0 点（全量）
- *   `30 9 * * *`  早上 9:30（收口到集合竞价尾声，早 8 点跑会漏掉 08:00-09:30）
- * 之前这里的注释写的是「每小时一次」，和 cron 不符，容易让人以为
- * 汇总可以随时重跑 —— 实际上多跑只是把同一批内容重新总结一遍。
+ *   `0 0 * * *`   凌晨 0 点（收盘后到 0 点的内容）
+ *   `0 8 * * *`   早上 8:00（覆盖 0 点到 8 点发布的早间计划）
+ *   `30 9 * * *`  早上 9:30（收口到集合竞价尾声，覆盖 08:00-09:30）
+ * 三次是同一场的递进覆盖面：每次把窗口内全部内容重算一遍并覆盖旧记录，
+ * 所以 0 点那轮不全会由 08:00 和 09:30 补齐，最终以 09:30 为准。
  */
 export async function refreshPlanDigest(now = new Date()): Promise<DigestResult> {
   // 盘前计划的汇总只在该跑的时间跑：收盘后到次日开盘前。
@@ -422,7 +466,8 @@ export async function refreshPlanDigest(now = new Date()): Promise<DigestResult>
     group.messages.map((message) => ({
       id: message.id,
       channel: message.channelName,
-      time: new Date(message.createdAt).toISOString().slice(11, 16),
+      // 消息时间是 UTC ISO；直接 slice(11, 16) 会早 8 小时，模型看到的时刻全错。
+      time: beijingTimeLabel(new Date(message.createdAt)),
       content: message.content,
     })),
   );
