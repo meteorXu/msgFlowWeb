@@ -39,8 +39,8 @@ const PROVIDERS: Record<OCRProvider, ProviderConfig> = {
   },
   minimax: {
     apiKey: process.env.MINIMAX_API_KEY || "",
-    endpoint: process.env.MINIMAX_OCR_ENDPOINT || "https://api.minimax.chat/v1/text/ocr",
-    model: process.env.MINIMAX_OCR_MODEL || "ocr-01",
+    endpoint: process.env.MINIMAX_OCR_ENDPOINT || "https://api.minimax.cn/anthropic/v1/messages",
+    model: process.env.MINIMAX_OCR_MODEL || "MiniMax-M3",
     maxRetries: 2,
   },
 };
@@ -141,17 +141,33 @@ async function callMiniMax(imageBase64: string): Promise<OCRResult> {
   const startTime = Date.now();
 
   try {
+    // MiniMax's Anthropic-compatible endpoint takes the image as a content block.
+    // The legacy /v1/text/ocr endpoint returns 404 and is no longer accepted.
     const response = await fetch(config.endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${config.apiKey}`,
+        "x-api-key": config.apiKey,
+        "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
         model: config.model,
-        image: `data:image/jpeg;base64,${imageBase64}`,
+        max_tokens: 4096,
+        thinking: { type: "disabled" },
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "image",
+                source: { type: "base64", media_type: "image/jpeg", data: imageBase64 },
+              },
+              { type: "text", text: "请识别图片中的全部文字，保持原有换行与排版，只输出识别结果。" },
+            ],
+          },
+        ],
       }),
-      signal: AbortSignal.timeout(30000), // 30s timeout
+      signal: AbortSignal.timeout(120000),
     });
 
     const latency = Date.now() - startTime;
@@ -172,8 +188,17 @@ async function callMiniMax(imageBase64: string): Promise<OCRResult> {
 
     const data = await response.json();
 
-    // Extract text from MiniMax response format
-    const rawText = data.text || data.result?.text || "";
+    // Anthropic-style content blocks: [{ type: "text", text: "..." }]
+    const rawText =
+      (Array.isArray(data.content)
+        ? data.content
+            .filter((block: { type?: string }) => block?.type === "text")
+            .map((block: { text?: string }) => block.text ?? "")
+            .join("")
+        : "") ||
+      data.text ||
+      data.result?.text ||
+      "";
 
     if (!rawText || rawText.trim().length === 0) {
       return {

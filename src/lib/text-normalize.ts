@@ -94,6 +94,26 @@ export function stripFeishuPlaceholder(text: string): string {
     .trim();
 }
 
+export interface OcrImageEntry {
+  ocrText?: unknown;
+  ocrStatus?: unknown;
+}
+
+/** Return only successful, non-empty OCR text from a serialized image list. */
+export function extractSuccessfulOcrFromJson(imagesJson: string | null | undefined): string[] {
+  if (!imagesJson) return [];
+  try {
+    const values = JSON.parse(imagesJson) as unknown;
+    if (!Array.isArray(values)) return [];
+    return (values as OcrImageEntry[])
+      .filter((value) => value?.ocrStatus === "success" && typeof value.ocrText === "string")
+      .map((value) => (value.ocrText as string).trim())
+      .filter((value) => value.length > 0);
+  } catch {
+    return [];
+  }
+}
+
 export function stripImagePlaceholderHtml(text: string): string {
   return String(text ?? "")
     .replace(IMAGE_PLACEHOLDER_BLOCK_RE, "")

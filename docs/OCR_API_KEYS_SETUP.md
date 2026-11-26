@@ -25,8 +25,8 @@ cd /opt/msgflow/msgFlowWeb
 # 3. 创建 .env.production 文件（不会被 git 跟踪）
 cat > .env.production << 'EOF'
 # OCR API Keys
-SILICONFLOW_API_KEY=sk-dcliawyrrmhmolseoqijffcjajxpmirqwccophycgjrplgvb
-MINIMAX_API_KEY=sk-PhRYYcI7BugbgsikKotT7KN7TB5zdyHcotpSRVu24kLv3IpE
+SILICONFLOW_API_KEY=<set-in-server-secret-file>
+MINIMAX_API_KEY=<set-in-server-secret-file>
 EOF
 
 # 4. 设置文件权限（仅 root 可读写）
