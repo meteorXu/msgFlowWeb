@@ -55,6 +55,11 @@ export interface ClassificationDecision {
 
 const MAX_CONTEXT_CHARS = 4_000;
 
+// Snapshot capture is a read-only watermark probe, but it runs in the same
+// transaction that creates the immutable run boundary. Keep an explicit budget
+// so a cold cache or a growing corpus cannot inherit Prisma's 5s default.
+const CLASSIFICATION_PREPARE_TIMEOUT_MS = 60_000;
+
 function findEvidence(text: string, terms: readonly string[]): ClassificationEvidence[] {
   const ranges: ClassificationEvidence[] = [];
   const seen = new Set<string>();
@@ -198,14 +203,21 @@ export async function captureSignalClassificationSnapshot(
     )
     SELECT boundary."snapshotAt",
            (
-             SELECT MAX(message.id)
+             -- Walk the primary key backwards and stop at the first owned row.
+             -- MAX(id) cannot use the id index because the ownership filter is
+             -- on a different column, so it scans every matching heap row.
+             SELECT message.id
              FROM "Message" AS message, boundary
              WHERE message."createdAt" <= boundary."snapshotAt"
+             ORDER BY message.id DESC
+             LIMIT 1
            ) AS "messageMaxId",
            (
-             SELECT MAX(history.id)
+             SELECT history.id
              FROM "MessageHistory" AS history, boundary
              WHERE history."archivedAt" < boundary."snapshotAt"
+             ORDER BY history.id DESC
+             LIMIT 1
            ) AS "historyMaxId"
     FROM boundary
   `;
@@ -261,7 +273,7 @@ export async function prepareSignalClassificationRun(params: {
         status: "running",
       },
     });
-  });
+  }, { timeout: CLASSIFICATION_PREPARE_TIMEOUT_MS });
 }
 
 export interface ClassificationSourceIdentity {

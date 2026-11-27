@@ -268,6 +268,49 @@ test("snapshot capture reads both watermarks from one clock observation and norm
   assert.equal(boundary.historyMaxId, "");
 });
 
+test("snapshot capture probes the primary key backwards instead of scanning for MAX(id)", async () => {
+  let sql = "";
+  const db = {
+    async $queryRaw(strings: TemplateStringsArray) {
+      sql = strings.join("?");
+      return [{ snapshotAt: at, messageMaxId: "msg_snapshot", historyMaxId: "history_snapshot" }];
+    },
+  } as never;
+
+  await captureSignalClassificationSnapshot(db);
+
+  // MAX(id) with a non-id ownership predicate makes PostgreSQL scan every
+  // matching heap row (15s at 314k messages). Ordered pkey probes are ~300ms.
+  assert.equal(/MAX\(message\.id\)|MAX\(history\.id\)/.test(sql), false);
+  assert.match(sql, /ORDER BY message\.id DESC\s+LIMIT 1/);
+  assert.match(sql, /ORDER BY history\.id DESC\s+LIMIT 1/);
+  assert.equal((sql.match(/clock_timestamp\(\)/g) ?? []).length, 1);
+});
+
+test("run preparation gets an explicit transaction budget instead of the 5s default", async () => {
+  let options: { timeout?: number } | undefined;
+  const tx = {
+    signalClassificationRun: {
+      async findUnique() { return null; },
+      async create({ data }: { data: Record<string, unknown> }) {
+        return runRecord({ ...data, status: "running" } as Partial<ClassificationRunRecord>);
+      },
+    },
+    async $queryRaw() {
+      return [{ snapshotAt: at, messageMaxId: "msg_snapshot", historyMaxId: "history_snapshot" }];
+    },
+  };
+  const db = {
+    async $transaction<T>(callback: (client: typeof tx) => Promise<T>, opts?: { timeout?: number }) {
+      options = opts;
+      return callback(tx);
+    },
+  } as never;
+
+  await prepareSignalClassificationRun({ runKey: "timeout-run", ruleVersion: "test.v4", db });
+  assert.equal(options?.timeout, 60_000);
+});
+
 test("new classification run captures its boundary once inside the transaction", async () => {
   let queryCalls = 0;
   let created = { messageMaxId: null as string | null, historyMaxId: null as string | null };
