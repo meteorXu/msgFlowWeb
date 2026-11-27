@@ -17,6 +17,7 @@ import {
   Flame,
   BadgePercent,
   Search,
+  Target,
   TrendingUp,
 } from "lucide-react";
 import { trackAction } from "@/lib/track";
@@ -69,39 +70,45 @@ type BillingCycle = "monthly" | "annual";
 const INVESTMENT_STYLE_TONES = [
   {
     match: /短线|游资|打板|接力/,
-    surface: "border-orange-200/80 bg-orange-50/90 text-orange-950",
-    accent: "bg-orange-100 text-orange-700",
+    surface: "border-orange-500/25 bg-orange-50/80 text-orange-950",
+    accent: "bg-orange-600 text-white shadow-orange-600/20",
+    rule: "bg-orange-500",
     icon: TrendingUp,
   },
   {
     match: /价值|基本面|中长线|长线/,
-    surface: "border-emerald-200/80 bg-emerald-50/90 text-emerald-950",
-    accent: "bg-emerald-100 text-emerald-700",
+    surface: "border-emerald-500/25 bg-emerald-50/80 text-emerald-950",
+    accent: "bg-emerald-600 text-white shadow-emerald-600/20",
+    rule: "bg-emerald-500",
     icon: TrendingUp,
   },
   {
     match: /题材|板块|轮动|趋势/,
-    surface: "border-amber-200/80 bg-amber-50/90 text-amber-950",
-    accent: "bg-amber-100 text-amber-700",
+    surface: "border-amber-500/25 bg-amber-50/80 text-amber-950",
+    accent: "bg-amber-600 text-white shadow-amber-600/20",
+    rule: "bg-amber-500",
     icon: Flame,
   },
   {
     match: /宏观|策略|研究/,
-    surface: "border-sky-200/80 bg-sky-50/90 text-sky-950",
-    accent: "bg-sky-100 text-sky-700",
+    surface: "border-sky-500/25 bg-sky-50/80 text-sky-950",
+    accent: "bg-sky-600 text-white shadow-sky-600/20",
+    rule: "bg-sky-500",
     icon: Activity,
   },
   {
     match: /量化|情绪|资金/,
-    surface: "border-violet-200/80 bg-violet-50/90 text-violet-950",
-    accent: "bg-violet-100 text-violet-700",
+    surface: "border-violet-500/25 bg-violet-50/80 text-violet-950",
+    accent: "bg-violet-600 text-white shadow-violet-600/20",
+    rule: "bg-violet-500",
     icon: Sparkles,
   },
 ] as const;
 
 const DEFAULT_STYLE_TONE = {
-  surface: "border-slate-200/80 bg-slate-50/90 text-slate-800",
-  accent: "bg-slate-100 text-slate-600",
+  surface: "border-slate-400/25 bg-slate-50/80 text-slate-900",
+  accent: "bg-slate-600 text-white shadow-slate-600/20",
+  rule: "bg-slate-500",
   icon: Activity,
 };
 
@@ -552,13 +559,11 @@ export default function ChannelsPage() {
                         )}
                       </div>
                     </div>
-                    <CardHeader className="pb-2">
-                      <div className="flex min-w-0 flex-col items-start gap-3 md:flex-row md:items-center md:justify-between">
-                        <h3 className="min-w-0 text-lg font-semibold leading-tight md:flex-1">
-                          {channel.name}
-                        </h3>
-                        <InvestmentStyleBadge style={channel.investmentStyle} />
-                      </div>
+                    <CardHeader className="gap-3 pb-2">
+                      <h3 className="min-w-0 font-heading text-xl font-semibold leading-tight tracking-tight">
+                        {channel.name}
+                      </h3>
+                      <InvestmentStyleBadge style={channel.investmentStyle} />
                     </CardHeader>
                     <CardContent className="space-y-3 pb-4">
                       <p className="text-sm text-muted-foreground line-clamp-2 min-h-[2.5rem]">
@@ -576,16 +581,25 @@ export default function ChannelsPage() {
                             积分 / 月
                           </span>
                         </p>
-                        <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-amber-700">
-                          <BadgePercent className="h-3 w-3" />
-                          年付 {annual} 分 · 8折省 {annualSaving}
-                        </p>
+                        <div className="mt-2 grid grid-cols-[auto_auto] items-center gap-x-4 gap-y-1 text-xs">
+                          <span className="text-muted-foreground">年付</span>
+                          <span className="font-semibold tabular-nums text-amber-700">
+                            {annual} 分
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-muted-foreground">
+                            <BadgePercent className="h-3.5 w-3.5" />
+                            8 折省
+                          </span>
+                          <span className="font-semibold tabular-nums text-amber-700">
+                            {annualSaving}
+                          </span>
+                        </div>
                       </div>
-                        <SubscribeButtons
-                          channel={channel}
-                          subscribed={subscribed}
-                          membershipLabel={membershipLabel}
-                          subscribing={loadingThis}
+                      <SubscribeButtons
+                        channel={channel}
+                        subscribed={subscribed}
+                        membershipLabel={membershipLabel}
+                        subscribing={loadingThis}
                         userPoints={userPoints}
                         onSubscribe={handleSubscribe}
                       />
@@ -658,19 +672,29 @@ function InvestmentStyleBadge({
   const Icon = tone.icon;
 
   return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.04)] backdrop-blur-sm ${
-        featured ? "h-12 px-4 text-[15px]" : "h-11 px-4 text-sm"
-      } ${tone.surface}`}
-    >
-      <span
-        className={`grid h-7 w-7 shrink-0 place-items-center rounded-md ${tone.accent}`}
-        aria-hidden="true"
-      >
-        <Icon className="h-4 w-4" strokeWidth={2.25} />
-      </span>
-      {label}
-    </span>
+    <div className={`relative overflow-hidden rounded-lg border ${tone.surface}`}>
+      <span className={`absolute inset-y-0 left-0 w-1.5 ${tone.rule}`} aria-hidden="true" />
+      <div className="flex items-center gap-3 py-3 pl-5 pr-4">
+        <span
+          className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl shadow-sm ${tone.accent}`}
+          aria-hidden="true"
+        >
+          <Icon className="h-5 w-5" strokeWidth={2.25} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[10px] font-semibold tracking-[0.2em] text-muted-foreground">
+            投资策略
+          </span>
+          <span
+            className={`mt-0.5 block truncate font-heading font-semibold leading-tight text-foreground ${
+              featured ? "text-lg" : "text-base"
+            }`}
+          >
+            {label}
+          </span>
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -703,7 +727,7 @@ function FeaturedCard({
         <div className="relative flex items-start gap-5">
           <ChannelBadge icon={channel.icon} name={channel.name} palette={palette} size="lg" />
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
               <h2 className="text-2xl md:text-3xl font-bold tracking-tight">
                 {channel.name}
               </h2>
@@ -713,10 +737,10 @@ function FeaturedCard({
                   {membershipLabel}
                 </Badge>
               )}
-              <InvestmentStyleBadge style={channel.investmentStyle} featured />
               {!channel.isActive && <Badge variant="secondary">暂停</Badge>}
             </div>
-            <p className="text-sm md:text-base text-foreground/80 max-w-2xl leading-relaxed">
+            <InvestmentStyleBadge style={channel.investmentStyle} featured />
+            <p className="mt-3 text-sm md:text-base text-foreground/80 max-w-2xl leading-relaxed">
               {channel.description || "暂无描述"}
             </p>
           </div>
@@ -780,23 +804,27 @@ function PerformanceStrip({
   const winRateText = window30.winRate == null ? "-" : `${(window30.winRate * 100).toFixed(1)}%`;
   return (
     <div
-      className={`flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-border/60 px-6 text-xs text-muted-foreground ${
+      className={`flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border/60 px-6 text-xs text-muted-foreground ${
         featured ? "py-3.5" : "py-3"
       }`}
     >
-      <span className="font-medium text-foreground">
+      <span className="mr-auto inline-flex items-center gap-1.5 font-medium text-foreground">
+        <Target className="h-3.5 w-3.5 text-muted-foreground" />
         {window30.rankable && window30.rank ? `模拟盘第 ${window30.rank} 名` : "模拟盘样本不足"}
       </span>
-      <span>
-        30 日 <span className="tabular-nums text-foreground">{window30.trades}</span> 笔
+      <span className="inline-flex items-baseline gap-1">
+        <span className="text-[11px]">30日</span>
+        <span className="tabular-nums text-sm font-semibold text-foreground">{window30.trades}</span>
+        <span className="text-[11px]">笔</span>
       </span>
-      <span>
-        胜率 <span className="tabular-nums text-foreground">{winRateText}</span>
+      <span className="inline-flex items-baseline gap-1">
+        <span className="text-[11px]">胜率</span>
+        <span className="tabular-nums text-sm font-semibold text-foreground">{winRateText}</span>
       </span>
-      <span>
-        盈亏{" "}
+      <span className="inline-flex items-baseline gap-1">
+        <span className="text-[11px]">盈亏</span>
         <span
-          className={`tabular-nums font-medium ${
+          className={`tabular-nums text-sm font-semibold ${
             window30.totalPnl > 0
               ? "text-rose-600"
               : window30.totalPnl < 0
@@ -839,7 +867,7 @@ function SubscribeButtons({
   const monthlyCantAfford = userPoints < channel.monthlyCost;
   const annual = getAnnualCost(channel.monthlyCost);
   const annualCantAfford = userPoints < annual;
-  const size = featured ? "lg" : "sm";
+  const size = featured ? "lg" : "default";
 
   if (subscribed) {
     return (
@@ -878,7 +906,7 @@ function SubscribeButtons({
         variant="outline"
         onClick={() => onSubscribe(channel.id, channel.monthlyCost, "monthly")}
         disabled={subscribing || monthlyCantAfford}
-        className={featured ? "sm:min-w-[128px]" : "flex-1 md:flex-none"}
+        className={featured ? "h-9 sm:min-w-[128px]" : "h-9 flex-1 md:flex-none"}
       >
         {subscribing ? "处理中" : monthlyCantAfford ? "月付积分不足" : "月付订阅"}
       </Button>
@@ -886,7 +914,7 @@ function SubscribeButtons({
         size={size}
         onClick={() => onSubscribe(channel.id, channel.monthlyCost, "annual")}
         disabled={subscribing || annualCantAfford}
-        className={`gap-1.5 bg-amber-600 hover:bg-amber-700 ${
+        className={`h-9 gap-1.5 bg-amber-600 hover:bg-amber-700 ${
           featured ? "sm:min-w-[148px]" : "flex-1 md:flex-none"
         }`}
       >
