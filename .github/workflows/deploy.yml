@@ -288,6 +288,11 @@ jobs:
               exit 1
             fi
             echo ">>> 容器镜像与部署镜像一致: $running_image"
+            # 运行镜像必须能启动只读分类预检。仅检查文件存在不够：
+            # 缺少 src/ 或 tsconfig.json 时启动器会在加载模块时失败。
+            docker exec msgflow-web node scripts/run-classify-signal-corpus.cjs --check \
+              | grep -q '"databaseTouched":false'
+            echo ">>> 容器内分类预检通过"
             test "$(curl -ksS -o /dev/null -w '%{http_code}' https://www.msgflow.vip/)" = "200"
             # 标记写在全部校验通过之后 —— 之前标记先写、校验后做，
             # 部署失败时 .deployed_commit 会指向一个根本没上线的版本。
