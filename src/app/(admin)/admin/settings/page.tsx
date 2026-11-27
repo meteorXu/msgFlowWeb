@@ -29,6 +29,15 @@ type MessageDraft = Record<PollTier, string>;
 
 type RuntimeStats = { wallMs: number; tasks: number | null; at: string } | null;
 
+/** 后台保存的运行时密钥状态（只回掩码）。 */
+type SecretStatus = {
+  configured: boolean;
+  source: "db" | "env" | "none";
+  masked: string | null;
+  endpoint: string;
+  updatedAt: string | null;
+};
+
 const EMPTY_MESSAGES: MessageDraft = { fast: "", normal: "", slow: "" };
 
 export default function AdminSettingsPage() {
@@ -47,6 +56,11 @@ export default function AdminSettingsPage() {
     slow: null,
   });
   const [loading, setLoading] = useState(false);
+  const [secretStatus, setSecretStatus] = useState<SecretStatus | null>(null);
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [endpointDraft, setEndpointDraft] = useState("");
+  const [savingSecret, setSavingSecret] = useState(false);
+  const [secretMessage, setSecretMessage] = useState("");
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -55,7 +69,47 @@ export default function AdminSettingsPage() {
 
   useEffect(() => {
     loadSettings();
+    loadSecretStatus();
   }, []);
+
+  const loadSecretStatus = async () => {
+    try {
+      const res = await fetch("/api/admin/settings/runtime-secrets");
+      if (!res.ok) return;
+      const status = (await res.json()) as SecretStatus;
+      setSecretStatus(status);
+      // 只回显掩码 —— 明文不留在页面里，也不回填到输入框。
+      setEndpointDraft("");
+    } catch (error) {
+      console.error("Failed to load runtime secret status:", error);
+    }
+  };
+
+  const saveSecret = async (payload: { apiKey?: string; endpoint?: string }) => {
+    setSavingSecret(true);
+    setSecretMessage("");
+    try {
+      const res = await fetch("/api/admin/settings/runtime-secrets", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        setSecretMessage("保存失败");
+        return;
+      }
+      const status = (await res.json()) as SecretStatus;
+      setSecretStatus(status);
+      setApiKeyDraft("");
+      setEndpointDraft("");
+      setSecretMessage("✓ 已保存，Web 端立刻生效，采集端下一次拉取（约 1 分钟内）生效");
+    } catch (error) {
+      console.error("Failed to save runtime secret:", error);
+      setSecretMessage("保存失败");
+    } finally {
+      setSavingSecret(false);
+    }
+  };
 
   const loadSettings = async () => {
     setLoading(true);
@@ -353,6 +407,101 @@ export default function AdminSettingsPage() {
             )}
             <p className="font-serif-cn text-xs text-ink-mute">
               估算按「每频道每轮 1 次调用」算，是下限；频道积压时消息列表要翻页，实际会更高。
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-baseline justify-between mb-4 mt-12">
+        <h2 className="font-serif-cn text-2xl md:text-3xl font-bold">
+          运行时密钥 · Runtime Keys
+        </h2>
+      </div>
+
+      <div className="border border-ink p-6">
+        <div className="space-y-6">
+          <p className="font-serif-cn text-sm text-ink-mute border-l-2 border-ink pl-3">
+            MiniMax 的 API Key 和 OCR 端点。改这里，Web 端和采集端一起换 ——
+            采集端每隔一段时间从 Web 拉同一份配置，两边不会只改一边。
+            留空则回落到服务器上的环境变量。
+          </p>
+
+          <div className="space-y-3">
+            <Label htmlFor="minimax-api-key" className="font-serif-cn text-lg font-bold">
+              MiniMax API Key
+              {secretStatus && (
+                <span className="font-mono text-xs font-normal text-ink-mute ml-2">
+                  {secretStatus.source === "db"
+                    ? "当前使用后台配置"
+                    : secretStatus.source === "env"
+                      ? "当前使用环境变量"
+                      : "未配置"}
+                  {secretStatus.masked ? ` · ${secretStatus.masked}` : ""}
+                </span>
+              )}
+            </Label>
+            <Input
+              id="minimax-api-key"
+              type="password"
+              autoComplete="off"
+              placeholder="留空 = 沿用环境变量"
+              value={apiKeyDraft}
+              onChange={(event) => setApiKeyDraft(event.target.value)}
+            />
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                onClick={() => saveSecret({ apiKey: apiKeyDraft })}
+                disabled={savingSecret || !apiKeyDraft.trim()}
+              >
+                {savingSecret ? "保存中…" : "保存 Key"}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => saveSecret({ apiKey: "" })}
+                disabled={savingSecret || secretStatus?.source !== "db"}
+              >
+                清除覆盖（回到环境变量）
+              </Button>
+              {secretMessage && (
+                <span className="font-serif-cn text-sm text-ink-soft">{secretMessage}</span>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <Label htmlFor="minimax-ocr-endpoint" className="font-serif-cn text-lg font-bold">
+              OCR 端点
+              {secretStatus && (
+                <span className="font-mono text-xs font-normal text-ink-mute ml-2">
+                  {secretStatus.endpoint}
+                </span>
+              )}
+            </Label>
+            <Input
+              id="minimax-ocr-endpoint"
+              type="text"
+              autoComplete="off"
+              placeholder="留空 = 沿用环境变量 / 官方默认"
+              value={endpointDraft}
+              onChange={(event) => setEndpointDraft(event.target.value)}
+            />
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                onClick={() => saveSecret({ endpoint: endpointDraft })}
+                disabled={savingSecret || !endpointDraft.trim()}
+              >
+                {savingSecret ? "保存中…" : "保存端点"}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => saveSecret({ endpoint: "" })}
+                disabled={savingSecret}
+              >
+                清除覆盖
+              </Button>
+            </div>
+            <p className="font-serif-cn text-xs text-ink-mute">
+              默认直连 MiniMax 官方端点（不走任何自建代理 —— 本机代理随时可能关）。
             </p>
           </div>
         </div>

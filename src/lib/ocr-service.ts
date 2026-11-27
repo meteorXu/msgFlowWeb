@@ -4,6 +4,7 @@
  */
 
 import { cleanOcrText } from "./ocr-text-cleaner";
+import { getMinimaxApiKey, getMinimaxOcrEndpoint } from "./runtime-secrets";
 
 type OCRProvider = "siliconflow" | "minimax";
 
@@ -38,12 +39,23 @@ const PROVIDERS: Record<OCRProvider, ProviderConfig> = {
     maxRetries: 2,
   },
   minimax: {
-    apiKey: process.env.MINIMAX_API_KEY || "",
-    endpoint: process.env.MINIMAX_OCR_ENDPOINT || "https://api.minimax.cn/anthropic/v1/messages",
+    // key 与端点从 runtime-secrets 取：后台改完立刻生效，
+    // 没有后台配置时回落到环境变量（见 lib/runtime-secrets.ts）。
+    apiKey: "",
+    endpoint: "",
     model: process.env.MINIMAX_OCR_MODEL || "MiniMax-M3",
     maxRetries: 2,
   },
 };
+
+/** MiniMax 的 key/端点是异步取的（可能在数据库里），用之前先补齐。 */
+async function resolveMiniMaxConfig(): Promise<ProviderConfig> {
+  const [apiKey, endpoint] = await Promise.all([
+    getMinimaxApiKey(),
+    getMinimaxOcrEndpoint(),
+  ]);
+  return { ...PROVIDERS.minimax, apiKey, endpoint };
+}
 
 /**
  * Call SiliconFlow OCR API
@@ -130,7 +142,7 @@ async function callSiliconFlow(imageBase64: string): Promise<OCRResult> {
  * Call MiniMax OCR API
  */
 async function callMiniMax(imageBase64: string): Promise<OCRResult> {
-  const config = PROVIDERS.minimax;
+  const config = await resolveMiniMaxConfig();
   if (!config.apiKey) {
     return {
       success: false,
