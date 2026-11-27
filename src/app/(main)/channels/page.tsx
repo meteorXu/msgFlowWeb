@@ -9,7 +9,16 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Check, ArrowRight, Sparkles, Activity, Flame, BadgePercent, Search } from "lucide-react";
+import {
+  Check,
+  ArrowRight,
+  Sparkles,
+  Activity,
+  Flame,
+  BadgePercent,
+  Search,
+  TrendingUp,
+} from "lucide-react";
 import { trackAction } from "@/lib/track";
 import { ChannelNameSearch } from "@/components/channel-name-search";
 import { createChannelNameMatcher } from "@/lib/channel-name-filter";
@@ -56,6 +65,45 @@ interface Subscription {
 }
 
 type BillingCycle = "monthly" | "annual";
+
+const INVESTMENT_STYLE_TONES = [
+  {
+    match: /短线|游资|打板|接力/,
+    surface: "border-orange-200/80 bg-orange-50/90 text-orange-950",
+    accent: "bg-orange-100 text-orange-700",
+    icon: TrendingUp,
+  },
+  {
+    match: /价值|基本面|中长线|长线/,
+    surface: "border-emerald-200/80 bg-emerald-50/90 text-emerald-950",
+    accent: "bg-emerald-100 text-emerald-700",
+    icon: TrendingUp,
+  },
+  {
+    match: /题材|板块|轮动|趋势/,
+    surface: "border-amber-200/80 bg-amber-50/90 text-amber-950",
+    accent: "bg-amber-100 text-amber-700",
+    icon: Flame,
+  },
+  {
+    match: /宏观|策略|研究/,
+    surface: "border-sky-200/80 bg-sky-50/90 text-sky-950",
+    accent: "bg-sky-100 text-sky-700",
+    icon: Activity,
+  },
+  {
+    match: /量化|情绪|资金/,
+    surface: "border-violet-200/80 bg-violet-50/90 text-violet-950",
+    accent: "bg-violet-100 text-violet-700",
+    icon: Sparkles,
+  },
+] as const;
+
+const DEFAULT_STYLE_TONE = {
+  surface: "border-slate-200/80 bg-slate-50/90 text-slate-800",
+  accent: "bg-slate-100 text-slate-600",
+  icon: Activity,
+};
 
 const PALETTES = [
   { from: "from-rose-500/20", to: "to-orange-400/10", ring: "ring-rose-500/30", text: "text-rose-600", solid: "bg-rose-500" },
@@ -492,16 +540,11 @@ export default function ChannelsPage() {
                           size="md"
                         />
                       </div>
-                      <div className="absolute top-3 right-3 flex flex-col items-end gap-1.5">
+                      <div className="absolute right-3 top-3 flex flex-col items-end gap-1.5">
                         {subscribed && (
                           <Badge className="gap-1 shadow-sm">
                             <Check className="w-3 h-3" />
                             {membershipLabel}
-                          </Badge>
-                        )}
-                        {channel.investmentStyle && (
-                          <Badge variant="outline" className="bg-background/80 backdrop-blur-sm">
-                            {channel.investmentStyle}
                           </Badge>
                         )}
                         {!channel.isActive && (
@@ -510,9 +553,12 @@ export default function ChannelsPage() {
                       </div>
                     </div>
                     <CardHeader className="pb-2">
-                      <h3 className="text-lg font-semibold leading-tight flex-1">
-                        {channel.name}
-                      </h3>
+                      <div className="flex min-w-0 flex-col items-start gap-3 md:flex-row md:items-center md:justify-between">
+                        <h3 className="min-w-0 text-lg font-semibold leading-tight md:flex-1">
+                          {channel.name}
+                        </h3>
+                        <InvestmentStyleBadge style={channel.investmentStyle} />
+                      </div>
                     </CardHeader>
                     <CardContent className="space-y-3 pb-4">
                       <p className="text-sm text-muted-foreground line-clamp-2 min-h-[2.5rem]">
@@ -522,8 +568,8 @@ export default function ChannelsPage() {
                         <span>更新 {formatMetaDate(channel.latestMessageAt)}</span>
                       </div>
                     </CardContent>
-                    <div className="px-6 pb-5 flex items-center justify-between gap-2">
-                      <div>
+                    <div className="flex flex-col gap-4 px-6 pb-5 md:flex-row md:items-end md:justify-between">
+                      <div className="min-w-0">
                         <p className="text-2xl font-bold tabular-nums leading-none">
                           {channel.monthlyCost}
                           <span className="text-xs font-normal text-muted-foreground ml-1">
@@ -596,6 +642,38 @@ function ChannelBadge({
   );
 }
 
+function InvestmentStyleBadge({
+  style,
+  featured = false,
+}: {
+  style?: string | null;
+  featured?: boolean;
+}) {
+  const label = style?.trim();
+  if (!label) return null;
+
+  const tone =
+    INVESTMENT_STYLE_TONES.find((item) => item.match.test(label)) ??
+    DEFAULT_STYLE_TONE;
+  const Icon = tone.icon;
+
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.04)] backdrop-blur-sm ${
+        featured ? "h-12 px-4 text-[15px]" : "h-11 px-4 text-sm"
+      } ${tone.surface}`}
+    >
+      <span
+        className={`grid h-7 w-7 shrink-0 place-items-center rounded-md ${tone.accent}`}
+        aria-hidden="true"
+      >
+        <Icon className="h-4 w-4" strokeWidth={2.25} />
+      </span>
+      {label}
+    </span>
+  );
+}
+
 function FeaturedCard({
   channel,
   subscribed,
@@ -635,11 +713,7 @@ function FeaturedCard({
                   {membershipLabel}
                 </Badge>
               )}
-              {channel.investmentStyle && (
-                <Badge variant="outline" className="bg-background/80 backdrop-blur-sm">
-                  {channel.investmentStyle}
-                </Badge>
-              )}
+              <InvestmentStyleBadge style={channel.investmentStyle} featured />
               {!channel.isActive && <Badge variant="secondary">暂停</Badge>}
             </div>
             <p className="text-sm md:text-base text-foreground/80 max-w-2xl leading-relaxed">
@@ -649,15 +723,14 @@ function FeaturedCard({
         </div>
       </div>
       <div className="p-6 md:p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div className="flex items-center gap-6 text-sm">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm sm:flex sm:items-center sm:gap-6">
           <div>
             <p className="text-muted-foreground text-xs">最近更新</p>
             <p className="text-base font-semibold tabular-nums">
               {formatMetaDate(channel.latestMessageAt)}
             </p>
           </div>
-          <div className="h-10 w-px bg-border hidden md:block" />
-          <div className="md:hidden h-px w-full bg-border" />
+          <div className="hidden h-10 w-px bg-border sm:block" />
           <div>
             <p className="text-muted-foreground text-xs">月费</p>
             <p className="text-2xl font-bold tabular-nums">
@@ -708,7 +781,7 @@ function PerformanceStrip({
   return (
     <div
       className={`flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-border/60 px-6 text-xs text-muted-foreground ${
-        featured ? "py-3" : "pb-4 pt-0"
+        featured ? "py-3.5" : "py-3"
       }`}
     >
       <span className="font-medium text-foreground">
@@ -775,7 +848,7 @@ function SubscribeButtons({
         variant="outline"
         onClick={() => onSubscribe(channel.id, channel.monthlyCost)}
         disabled={subscribing}
-        className={featured ? "md:min-w-[160px]" : ""}
+        className={featured ? "md:min-w-[160px]" : "w-full md:w-auto"}
       >
         {subscribing ? "处理中" : `${membershipLabel} · 取消`}
       </Button>
@@ -784,20 +857,28 @@ function SubscribeButtons({
 
   if (!channel.isActive) {
     return (
-      <Button size={size} disabled className={featured ? "md:min-w-[160px]" : ""}>
+      <Button
+        size={size}
+        disabled
+        className={featured ? "md:min-w-[160px]" : "w-full md:w-auto"}
+      >
         暂不可用
       </Button>
     );
   }
 
   return (
-    <div className={`flex gap-2 ${featured ? "flex-col sm:flex-row" : "flex-col"}`}>
+    <div
+      className={`flex gap-2 ${
+        featured ? "flex-col sm:flex-row" : "w-full md:w-auto md:flex-col"
+      }`}
+    >
       <Button
         size={size}
         variant="outline"
         onClick={() => onSubscribe(channel.id, channel.monthlyCost, "monthly")}
         disabled={subscribing || monthlyCantAfford}
-        className={featured ? "sm:min-w-[128px]" : ""}
+        className={featured ? "sm:min-w-[128px]" : "flex-1 md:flex-none"}
       >
         {subscribing ? "处理中" : monthlyCantAfford ? "月付积分不足" : "月付订阅"}
       </Button>
@@ -805,7 +886,9 @@ function SubscribeButtons({
         size={size}
         onClick={() => onSubscribe(channel.id, channel.monthlyCost, "annual")}
         disabled={subscribing || annualCantAfford}
-        className={`gap-1.5 bg-amber-600 hover:bg-amber-700 ${featured ? "sm:min-w-[148px]" : ""}`}
+        className={`gap-1.5 bg-amber-600 hover:bg-amber-700 ${
+          featured ? "sm:min-w-[148px]" : "flex-1 md:flex-none"
+        }`}
       >
         {annualCantAfford ? "年付积分不足" : "年付8折"}
         {!annualCantAfford && <ArrowRight className="w-3.5 h-3.5" />}
