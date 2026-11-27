@@ -25,6 +25,28 @@ interface Channel {
   investmentStyle?: string | null;
 }
 
+interface PaperScoreboardWindow {
+  windowDays: number;
+  trades: number;
+  wins: number;
+  winRate: number | null;
+  profitFactor: number | null;
+  expectancy: number | null;
+  maxDrawdown: number | null;
+  totalPnl: number;
+  orphanSells: number;
+  rankable: boolean;
+  rank: number | null;
+  updatedAt: string | null;
+}
+
+interface PaperScoreboardRow {
+  channelId: string;
+  name: string;
+  icon: string | null;
+  windows: PaperScoreboardWindow[];
+}
+
 interface Subscription {
   channelId: string;
   subscribedAt: string;
@@ -86,6 +108,7 @@ export default function ChannelsPage() {
   const [loading, setLoading] = useState(true);
   const [subscribing, setSubscribing] = useState<string | null>(null);
   const [userPoints, setUserPoints] = useState(0);
+  const [scoreboard, setScoreboard] = useState<Record<string, PaperScoreboardRow>>({});
 
   useEffect(() => {
     fetchData();
@@ -111,6 +134,14 @@ export default function ChannelsPage() {
         const data = await userRes.json();
         setUserPoints(data.points);
       }
+      // Performance is a best-effort overlay: a scoreboard failure must never
+      // block the channel list or subscription flow.
+      fetch("/api/paper/scoreboard")
+        .then((res) => (res.ok ? res.json() : []))
+        .then((rows: PaperScoreboardRow[]) => {
+          setScoreboard(Object.fromEntries(rows.map((row) => [row.channelId, row])));
+        })
+        .catch(() => undefined);
     } catch (error) {
       console.error("Failed to fetch data:", error);
     } finally {
@@ -396,6 +427,7 @@ export default function ChannelsPage() {
           userPoints={userPoints}
           onSubscribe={handleSubscribe}
           formatMetaDate={formatMetaDate}
+          performance={scoreboard[featured.id]}
         />
       )}
 
@@ -512,6 +544,7 @@ export default function ChannelsPage() {
                         onSubscribe={handleSubscribe}
                       />
                     </div>
+                    <PerformanceStrip performance={scoreboard[channel.id]} />
                   </Card>
                 );
               })}
@@ -571,6 +604,7 @@ function FeaturedCard({
   userPoints,
   onSubscribe,
   formatMetaDate,
+  performance,
 }: {
   channel: Channel;
   subscribed: boolean;
@@ -579,6 +613,7 @@ function FeaturedCard({
   userPoints: number;
   onSubscribe: (id: string, cost: number, billingCycle?: BillingCycle) => void;
   formatMetaDate: (iso: string | null | undefined) => string;
+  performance?: PaperScoreboardRow;
 }) {
   const palette = pickPalette(channel.id);
   const annual = getAnnualCost(channel.monthlyCost);
@@ -647,7 +682,67 @@ function FeaturedCard({
           featured
         />
       </div>
+      <PerformanceStrip performance={performance} featured />
     </Card>
+  );
+}
+
+function formatSignedPnl(value: number): string {
+  if (!Number.isFinite(value)) return "-";
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${Math.round(value).toLocaleString("zh-CN")}`;
+}
+
+function PerformanceStrip({
+  performance,
+  featured = false,
+}: {
+  performance?: PaperScoreboardRow;
+  featured?: boolean;
+}) {
+  const window30 = performance?.windows.find((item) => item.windowDays === 30);
+  if (!window30) return null;
+
+  const hasTrades = window30.trades > 0;
+  const winRateText = window30.winRate == null ? "-" : `${(window30.winRate * 100).toFixed(1)}%`;
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-border/60 px-6 text-xs text-muted-foreground ${
+        featured ? "py-3" : "pb-4 pt-0"
+      }`}
+    >
+      <span className="font-medium text-foreground">
+        {window30.rankable && window30.rank ? `模拟盘第 ${window30.rank} 名` : "模拟盘样本不足"}
+      </span>
+      <span>
+        30 日 <span className="tabular-nums text-foreground">{window30.trades}</span> 笔
+      </span>
+      <span>
+        胜率 <span className="tabular-nums text-foreground">{winRateText}</span>
+      </span>
+      <span>
+        盈亏{" "}
+        <span
+          className={`tabular-nums font-medium ${
+            window30.totalPnl > 0
+              ? "text-rose-600"
+              : window30.totalPnl < 0
+                ? "text-emerald-700"
+                : "text-foreground"
+          }`}
+        >
+          {hasTrades ? formatSignedPnl(window30.totalPnl) : "-"}
+        </span>
+      </span>
+      {window30.maxDrawdown != null && (
+        <span>
+          回撤{" "}
+          <span className="tabular-nums text-foreground">
+            {(window30.maxDrawdown * 100).toFixed(1)}%
+          </span>
+        </span>
+      )}
+    </div>
   );
 }
 
