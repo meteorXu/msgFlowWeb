@@ -311,56 +311,80 @@ async function loadMessageBatch(
   take: number,
   boundary: ClassificationSnapshotBoundary,
 ): Promise<SourceBatchRow[]> {
-  const rows = await db.$queryRaw<Array<{
-    id: string;
-    originalMessageId: string | null;
-    feishuMsgId: string;
-    content: string;
-    messageAt: Date;
-    channelId: string;
-    channelName: string | null;
-    imagesJson: string | null;
-  }>>`
-    SELECT message.id,
-           NULL::text AS "originalMessageId",
-           message."feishuMsgId",
-           message.content,
-           message."createdAt" AS "messageAt",
-           message."channelId",
-           channel.name AS "channelName",
-           COALESCE((
-             SELECT JSON_AGG(JSON_BUILD_OBJECT(
-               'ocrText', image."ocrText",
-               'ocrStatus', image."ocrStatus"
-             ))
-             FROM "MessageImage" AS image
-             WHERE image."messageId" = message.id
-               AND image."ocrStatus" = 'success'
-           ), '[]'::json)::text AS "imagesJson"
-    FROM "Message" AS message
-    JOIN "Channel" AS channel ON channel.id = message."channelId"
-    WHERE message.id <= ${boundary.messageMaxId}
-      AND (${cursor}::text IS NULL OR message.id > ${cursor})
-    UNION ALL
-    SELECT history."originalMessageId" AS id,
-           history."originalMessageId",
-           history."feishuMsgId",
-           history.content,
-           history."messageCreatedAt" AS "messageAt",
-           history."channelId",
-           history."channelName",
-           history."imagesJson"
-    FROM "MessageHistory" AS history
-    WHERE history."originalMessageId" <= ${boundary.messageMaxId}
-      AND history."archivedAt" >= ${boundary.snapshotAt}
-      AND (${cursor}::text IS NULL OR history."originalMessageId" > ${cursor})
-      AND NOT EXISTS (
-        SELECT 1 FROM "Message" AS current_message
-        WHERE current_message.id = history."originalMessageId"
-      )
-    ORDER BY id ASC
-    LIMIT ${take}
-  `;
+  // MessageImage cascades with Message, while MessageHistory keeps its own
+  // imagesJson snapshot. That means OCR must be read from each source of truth:
+  // live rows join MessageImage; archived rows read the preserved archive JSON.
+  // A single UNION ALL also makes PostgreSQL evaluate the OCR subquery for the
+  // whole boundary before sorting. Keep the two arms separate and bounded so
+  // each arm can hit its own index and only `take` rows are aggregated.
+  const [liveRows, archivedRows] = await Promise.all([
+    db.$queryRaw<Array<{
+      id: string;
+      originalMessageId: string | null;
+      feishuMsgId: string;
+      content: string;
+      messageAt: Date;
+      channelId: string;
+      channelName: string | null;
+      imagesJson: string | null;
+    }>>`
+      SELECT message.id,
+             NULL::text AS "originalMessageId",
+             message."feishuMsgId",
+             message.content,
+             message."createdAt" AS "messageAt",
+             message."channelId",
+             channel.name AS "channelName",
+             COALESCE((
+               SELECT JSON_AGG(JSON_BUILD_OBJECT(
+                 'ocrText', image."ocrText",
+                 'ocrStatus', image."ocrStatus"
+               ) ORDER BY image."createdAt", image."imageKey")
+               FROM "MessageImage" AS image
+               WHERE image."messageId" = message.id
+                 AND image."ocrStatus" = 'success'
+             ), '[]'::json)::text AS "imagesJson"
+      FROM "Message" AS message
+      JOIN "Channel" AS channel ON channel.id = message."channelId"
+      WHERE message.id <= ${boundary.messageMaxId}
+        AND (${cursor}::text IS NULL OR message.id > ${cursor})
+      ORDER BY message.id ASC
+      LIMIT ${take}
+    `,
+    db.$queryRaw<Array<{
+      id: string;
+      originalMessageId: string;
+      feishuMsgId: string;
+      content: string;
+      messageAt: Date;
+      channelId: string;
+      channelName: string | null;
+      imagesJson: string | null;
+    }>>`
+      SELECT history."originalMessageId" AS id,
+             history."originalMessageId",
+             history."feishuMsgId",
+             history.content,
+             history."messageCreatedAt" AS "messageAt",
+             history."channelId",
+             history."channelName",
+             history."imagesJson"
+      FROM "MessageHistory" AS history
+      WHERE history."originalMessageId" <= ${boundary.messageMaxId}
+        AND history."archivedAt" >= ${boundary.snapshotAt}
+        AND (${cursor}::text IS NULL OR history."originalMessageId" > ${cursor})
+        AND NOT EXISTS (
+          SELECT 1 FROM "Message" AS current_message
+          WHERE current_message.id = history."originalMessageId"
+        )
+      ORDER BY history."originalMessageId" ASC
+      LIMIT ${take}
+    `,
+  ]);
+
+  const rows = [...liveRows, ...archivedRows]
+    .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+    .slice(0, take);
   return rows.map((row) => ({
     id: row.id,
     originalMessageId: row.originalMessageId,

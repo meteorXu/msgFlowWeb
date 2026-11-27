@@ -414,6 +414,41 @@ test("legacy classification run without a persisted boundary fails closed", asyn
   );
 });
 
+test("batch loading bounds each source arm and preserves archive OCR ownership", async () => {
+  const statements: Array<{ sql: string; values: unknown[] }> = [];
+  const db = {
+    async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {
+      statements.push({ sql: strings.join("?"), values });
+      return [];
+    },
+  };
+
+  await classifySourceBatch({
+    sourceTable: "Message",
+    messageMaxId: "msg_9",
+    snapshotAt: at,
+    db: db as never,
+  });
+
+  assert.equal(statements.length, 2);
+  const [live, archived] = statements as [
+    { sql: string; values: unknown[] },
+    { sql: string; values: unknown[] },
+  ];
+  assert.match(live!.sql, /FROM "Message" AS message/);
+  assert.match(live!.sql, /FROM "MessageImage" AS image/);
+  assert.match(live!.sql, /ORDER BY message\.id ASC\s+LIMIT \?/);
+  assert.doesNotMatch(live!.sql, /UNION ALL/);
+
+  // MessageImage cascades with Message, so an archived row must keep using the
+  // imagesJson that archiving copied. Recomputing it from MessageImage would
+  // silently drop OCR after the live row is deleted.
+  assert.match(archived!.sql, /history\."imagesJson"/);
+  assert.doesNotMatch(archived!.sql, /FROM "MessageImage"/);
+  assert.match(archived!.sql, /WHERE current_message\.id = history\."originalMessageId"/);
+  assert.match(archived!.sql, /ORDER BY history\."originalMessageId" ASC\s+LIMIT \?/);
+});
+
 test("context lookup runs once per channel with the channel bound as a constant", async () => {
   const statements: Array<{ sql: string; values: unknown[] }> = [];
   let decisions: Array<Record<string, unknown>> = [];
@@ -453,6 +488,7 @@ test("context lookup runs once per channel with the channel bound as a constant"
     async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {
       statements.push({ sql: strings.join("?"), values });
       if (statements.length === 1) return batchRows;
+      if (statements.length === 2) return [];
       const sourceIds = values[0] as string[];
       return sourceIds.map((sourceId) => ({ sourceId, context: `context:${sourceId}` }));
     },
@@ -471,8 +507,8 @@ test("context lookup runs once per channel with the channel bound as a constant"
     db: db as never,
   });
 
-  assert.equal(statements.length, 3);
-  const contextStatements = statements.slice(1);
+  assert.equal(statements.length, 4);
+  const contextStatements = statements.slice(2);
   assert.deepEqual(
     contextStatements.map((statement) => (statement.values[0] as string[]).slice().sort()),
     [["msg_1", "msg_3"], ["msg_2"]],
