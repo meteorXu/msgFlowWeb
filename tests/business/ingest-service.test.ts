@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   cleanPromotionalContent,
   getIngestRequestMetrics,
+  planImageOcrPropagation,
   isPromotionalContent,
   prepareIngestMessages,
   resolveIngestTransactionTimeoutMs,
@@ -148,6 +149,45 @@ test("shouldApplyImageStatusUpdate only promotes terminal failed when row is sti
 test("shouldApplyImageStatusUpdate keeps success overwrites when text is still empty", () => {
   assert.equal(shouldApplyImageStatusUpdate("pending", "success", ""), true);
   assert.equal(shouldApplyImageStatusUpdate("success", "success", "宸叉湁鏂囨湰"), false);
+});
+
+test("planImageOcrPropagation gives one image's OCR text to every message referencing it", () => {
+  // 同一张图被两条消息引用（飞书回复引用原图），
+  // 识别结果落在其中一条上，另一条必须补上 —— 否则那条消息永远没有图上的文字。
+  const propagation = planImageOcrPropagation(
+    [
+      { messageId: "m-1", imageKey: "img-1", ocrText: "图上的正文", ocrStatus: "success" },
+      { messageId: "m-2", imageKey: "img-1", ocrText: null, ocrStatus: "pending" },
+    ],
+    [
+      { messageId: "m-1", imageKey: "img-1", ocrStatus: "success", ocrText: "图上的正文" },
+      { messageId: "m-2", imageKey: "img-1", ocrStatus: "pending", ocrText: null },
+    ],
+  );
+
+  assert.deepEqual(propagation, [{ messageId: "m-2", imageKey: "img-1", ocrText: "图上的正文" }]);
+});
+
+test("planImageOcrPropagation inherits text already stored for another message", () => {
+  // 这次上报的是新消息（图还没识别），但同一张图在别的消息上早就识别好了。
+  const propagation = planImageOcrPropagation(
+    [{ messageId: "m-2", imageKey: "img-1", ocrText: null, ocrStatus: "pending" }],
+    [
+      { messageId: "m-1", imageKey: "img-1", ocrStatus: "success", ocrText: "早已识别好的文字" },
+      { messageId: "m-2", imageKey: "img-1", ocrStatus: "pending", ocrText: null },
+    ],
+  );
+
+  assert.deepEqual(propagation, [{ messageId: "m-2", imageKey: "img-1", ocrText: "早已识别好的文字" }]);
+});
+
+test("planImageOcrPropagation leaves untouched images alone", () => {
+  const propagation = planImageOcrPropagation(
+    [{ messageId: "m-1", imageKey: "img-1", ocrText: null, ocrStatus: "pending" }],
+    [{ messageId: "m-1", imageKey: "img-1", ocrStatus: "pending", ocrText: null }],
+  );
+
+  assert.deepEqual(propagation, []);
 });
 
 test("cleanPromotionalContent never touches a url", () => {

@@ -64,6 +64,72 @@ interface ImageRow {
   ocrStatus: ImageEntry["ocrStatus"];
 }
 
+/** 库里已存在的一条图记录（用于判断同图是否已经识别过）。 */
+export interface ExistingImageRow {
+  messageId: string;
+  imageKey: string;
+  ocrStatus: string | null;
+  ocrText: string | null;
+}
+
+/** 一条「该把这段 OCR 文字补给这条消息」的指令。 */
+export interface ImageOcrPropagation {
+  messageId: string;
+  imageKey: string;
+  ocrText: string;
+}
+
+/**
+ * 算出同一张图识别出来的文字该补给哪些消息。
+ *
+ * 飞书的回复会引用原图，同一个 imageKey 会同时出现在好几条消息上；
+ * 采集侧的 OCR 队列按 imageKey 去重，一张图只识别一次。
+ * 于是文字只会落到「当时被队列选中」的那条消息上，
+ * 其它引用同一张图的消息永远停在 pending ——
+ * 页面取图文字只认 ocrStatus='success'，那些消息看上去就是「没有文字」。
+ *
+ * 2026-11-27 审计：库里 58,231 条 pending，96.7% 属于这种情况
+ * （同一张图在别的消息上早就处理完了）。
+ *
+ * OCR 结果属于「图」，不属于「消息」：谁先识别出来，文字就该给所有引用它的消息。
+ */
+export function planImageOcrPropagation(
+  incoming: Array<{ messageId: string; imageKey: string; ocrText: string | null; ocrStatus: string }>,
+  existing: ExistingImageRow[],
+): ImageOcrPropagation[] {
+  // 每张图当前已知的文字：先看库里已有的，再看这次带回来的。
+  const knownText = new Map<string, string>();
+  for (const row of existing) {
+    const text = row.ocrText?.trim();
+    if (row.ocrStatus === "success" && text) knownText.set(row.imageKey, text);
+  }
+  for (const row of incoming) {
+    const text = row.ocrText?.trim();
+    if (row.ocrStatus === "success" && text) knownText.set(row.imageKey, text);
+  }
+  if (knownText.size === 0) return [];
+
+  const siblingsByImageKey = new Map<string, ExistingImageRow[]>();
+  for (const row of existing) {
+    const list = siblingsByImageKey.get(row.imageKey) ?? [];
+    list.push(row);
+    siblingsByImageKey.set(row.imageKey, list);
+  }
+
+  const result: ImageOcrPropagation[] = [];
+  const seen = new Set<string>();
+  for (const [imageKey, ocrText] of knownText) {
+    for (const row of siblingsByImageKey.get(imageKey) ?? []) {
+      if (row.ocrStatus === "success" && row.ocrText?.trim()) continue;
+      const key = `${row.messageId}:${imageKey}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push({ messageId: row.messageId, imageKey, ocrText });
+    }
+  }
+  return result;
+}
+
 interface LinkCandidate {
   messageId: string;
   url: string;
@@ -385,7 +451,33 @@ async function upsertImageRows(
     updatedImageCount += updated.count;
   }
 
+  // 同一张图被多条消息引用时，把已识别出的文字补给其它消息。
+  const propagation = planImageOcrPropagation(imageRows, existingRows);
+  for (const item of propagation) {
+    const updated = await tx.messageImage.updateMany({
+      where: { messageId: item.messageId, imageKey: item.imageKey, ocrStatus: { not: "success" } },
+      data: { ocrText: item.ocrText, ocrStatus: "success" },
+    });
+    updatedImageCount += updated.count;
+  }
+
   const ocrTextsByMessageId = groupOcrTextsByMessageId(successfulImageRows);
+  for (const item of propagation) {
+    const texts = ocrTextsByMessageId.get(item.messageId) ?? [];
+    if (!texts.includes(item.ocrText)) texts.push(item.ocrText);
+    ocrTextsByMessageId.set(item.messageId, texts);
+  }
+
+  // 被补给文字的消息未必在本次上报里 —— 需要把它们的正文也取出来补上。
+  const missingMessageIds = [...ocrTextsByMessageId.keys()].filter((id) => !messageById.has(id));
+  if (missingMessageIds.length > 0) {
+    const missing = await tx.message.findMany({
+      where: { id: { in: missingMessageIds } },
+      select: { id: true, content: true },
+    });
+    for (const row of missing) messageById.set(row.id, row);
+  }
+
   for (const [messageId, texts] of ocrTextsByMessageId) {
     const message = messageById.get(messageId);
     if (!message) continue;
