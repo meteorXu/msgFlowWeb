@@ -68,7 +68,9 @@ async function loadRuntimeSecrets(): Promise<RuntimeSecrets> {
 
   return {
     apiKey: keyRow?.value ?? envKey,
-    endpoint: endpointRow?.value ?? envEndpoint ?? DEFAULT_MINIMAX_OCR_ENDPOINT,
+    // 环境变量没配时用官方默认端点 —— 不能返回空串，
+    // 否则采集端拿到空端点就没处可去了。
+    endpoint: endpointRow?.value || envEndpoint || DEFAULT_MINIMAX_OCR_ENDPOINT,
     source: keyRow ? "db" : envKey ? "env" : "none",
     updatedAt: keyRow?.updatedAt ?? null,
   };
