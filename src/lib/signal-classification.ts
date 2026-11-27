@@ -427,62 +427,93 @@ async function loadContextByChannel(
 ): Promise<Map<string, string>> {
   if (rows.length === 0) return new Map();
 
-  // Resolve preceding rows by logical message id, never MessageHistory row id.
-  const sourceIds = rows.map((row) => row.id);
-  const logicalIds = rows.map((row) => row.originalMessageId ?? row.id);
-  const messageTimes = rows.map((row) => row.messageAt.toISOString());
-  const channelIds = rows.map((row) => row.channelId);
-  const values = await db.$queryRaw<Array<{ sourceId: string; context: string }>>`
-    SELECT target."sourceId",
-           COALESCE(
-             STRING_AGG(previous.content, E'\n' ORDER BY previous."messageAt" ASC, previous."logicalMessageId" ASC),
-             ''
-           ) AS context
-    FROM UNNEST(${sourceIds}::text[], ${logicalIds}::text[], ${messageTimes}::timestamp(3)[], ${channelIds}::text[])
-      AS target("sourceId", "logicalMessageId", "messageAt", "channelId")
-    LEFT JOIN LATERAL (
-      SELECT all_messages.content, all_messages."messageAt", all_messages."logicalMessageId"
-      FROM (
-        SELECT message.content,
-               message."createdAt" AS "messageAt",
-               message.id AS "logicalMessageId"
-        FROM "Message" AS message
-        WHERE message."channelId" = target."channelId"
-          AND message.id <= ${boundary.messageMaxId}
-        UNION ALL
-        SELECT history.content,
-               history."messageCreatedAt" AS "messageAt",
-               history."originalMessageId" AS "logicalMessageId"
-        FROM "MessageHistory" AS history
-        WHERE history."channelId" = target."channelId"
-          AND (
-            (
-              history."originalMessageId" <= ${boundary.messageMaxId}
-              AND history."archivedAt" >= ${boundary.snapshotAt}
-              AND NOT EXISTS (
-                SELECT 1 FROM "Message" AS current_message
-                WHERE current_message.id = history."originalMessageId"
-              )
-            )
-            OR (
-              history.id <= ${boundary.historyMaxId}
-              AND history."archivedAt" < ${boundary.snapshotAt}
-              AND NOT EXISTS (
-                SELECT 1 FROM "Message" AS current_message
-                WHERE current_message.id = history."originalMessageId"
-              )
-            )
-          )
-      ) AS all_messages
-      WHERE (all_messages."messageAt", all_messages."logicalMessageId")
-        < (target."messageAt", target."logicalMessageId")
-      ORDER BY all_messages."messageAt" DESC, all_messages."logicalMessageId" DESC
-      LIMIT 5
-    ) AS previous ON TRUE
-    GROUP BY target."sourceId"
-  `;
+  const grouped = new Map<string, SourceBatchRow[]>();
+  for (const row of rows) {
+    const bucket = grouped.get(row.channelId);
+    if (bucket) bucket.push(row);
+    else grouped.set(row.channelId, [row]);
+  }
 
-  return new Map(values.map((row) => [row.sourceId, row.context.trim()]));
+  // Keep the channel id as a constant inside each query. A single cross-batch
+  // LATERAL over target."channelId" is not pushed into the history index, so
+  // PostgreSQL scans MessageHistory by createdAt for every target. One query per
+  // channel bounds each statement to that channel's targets while preserving
+  // the exact (messageAt, logicalMessageId) predecessor semantics.
+  const contexts = new Map<string, string>();
+  for (const [channelId, channelRows] of grouped) {
+    // Resolve preceding rows by logical message id, never MessageHistory row id.
+    const sourceIds = channelRows.map((row) => row.id);
+    const logicalIds = channelRows.map((row) => row.originalMessageId ?? row.id);
+    const messageTimes = channelRows.map((row) => row.messageAt.toISOString());
+    const values = await db.$queryRaw<Array<{ sourceId: string; context: string }>>`
+      SELECT target."sourceId",
+             COALESCE(
+               STRING_AGG(previous.content, E'\n' ORDER BY previous."messageAt" ASC, previous."logicalMessageId" ASC),
+               ''
+             ) AS context
+      FROM UNNEST(${sourceIds}::text[], ${logicalIds}::text[], ${messageTimes}::timestamp(3)[])
+        AS target("sourceId", "logicalMessageId", "messageAt")
+      LEFT JOIN LATERAL (
+        SELECT merged.content, merged."messageAt", merged."logicalMessageId"
+        FROM (
+          SELECT live_previous.content,
+                 live_previous."messageAt",
+                 live_previous."logicalMessageId"
+          FROM (
+            SELECT message.content,
+                   message."createdAt" AS "messageAt",
+                   message.id AS "logicalMessageId"
+            FROM "Message" AS message
+            WHERE message."channelId" = ${channelId}
+              AND message.id <= ${boundary.messageMaxId}
+              AND (message."createdAt", message.id)
+                < (target."messageAt", target."logicalMessageId")
+            ORDER BY message."createdAt" DESC, message.id DESC
+            LIMIT 5
+          ) AS live_previous
+          UNION ALL
+          SELECT history_previous.content,
+                 history_previous."messageAt",
+                 history_previous."logicalMessageId"
+          FROM (
+            SELECT history.content,
+                   history."messageCreatedAt" AS "messageAt",
+                   history."originalMessageId" AS "logicalMessageId"
+            FROM "MessageHistory" AS history
+            WHERE history."channelId" = ${channelId}
+              AND (
+                (
+                  history."originalMessageId" <= ${boundary.messageMaxId}
+                  AND history."archivedAt" >= ${boundary.snapshotAt}
+                  AND NOT EXISTS (
+                    SELECT 1 FROM "Message" AS current_message
+                    WHERE current_message.id = history."originalMessageId"
+                  )
+                )
+                OR (
+                  history.id <= ${boundary.historyMaxId}
+                  AND history."archivedAt" < ${boundary.snapshotAt}
+                  AND NOT EXISTS (
+                    SELECT 1 FROM "Message" AS current_message
+                    WHERE current_message.id = history."originalMessageId"
+                  )
+                )
+              )
+              AND (history."messageCreatedAt", history."originalMessageId")
+                < (target."messageAt", target."logicalMessageId")
+            ORDER BY history."messageCreatedAt" DESC, history."originalMessageId" DESC
+            LIMIT 5
+          ) AS history_previous
+        ) AS merged
+        ORDER BY merged."messageAt" DESC, merged."logicalMessageId" DESC
+        LIMIT 5
+      ) AS previous ON TRUE
+      GROUP BY target."sourceId"
+    `;
+    for (const row of values) contexts.set(row.sourceId, row.context.trim());
+  }
+
+  return contexts;
 }
 
 export async function classifySourceBatch(params: {

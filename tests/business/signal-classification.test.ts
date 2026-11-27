@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   captureSignalClassificationSnapshot,
+  classifySourceBatch,
   classifySourceRow,
   nextClassificationRunState,
   prepareSignalClassificationRun,
@@ -410,5 +411,84 @@ test("legacy classification run without a persisted boundary fails closed", asyn
   await assert.rejects(
     prepareSignalClassificationRun({ runKey: legacy.runKey, ruleVersion: legacy.ruleVersion, db }),
     /create a new run/,
+  );
+});
+
+test("context lookup runs once per channel with the channel bound as a constant", async () => {
+  const statements: Array<{ sql: string; values: unknown[] }> = [];
+  let decisions: Array<Record<string, unknown>> = [];
+  const batchRows = [
+    {
+      id: "msg_1",
+      originalMessageId: null,
+      feishuMsgId: "fs_1",
+      content: "first",
+      messageAt: at,
+      channelId: "ch_1",
+      channelName: "one",
+      imagesJson: "[]",
+    },
+    {
+      id: "msg_2",
+      originalMessageId: null,
+      feishuMsgId: "fs_2",
+      content: "second",
+      messageAt: at,
+      channelId: "ch_2",
+      channelName: "two",
+      imagesJson: "[]",
+    },
+    {
+      id: "msg_3",
+      originalMessageId: null,
+      feishuMsgId: "fs_3",
+      content: "third",
+      messageAt: at,
+      channelId: "ch_1",
+      channelName: "one",
+      imagesJson: "[]",
+    },
+  ];
+  const db = {
+    async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {
+      statements.push({ sql: strings.join("?"), values });
+      if (statements.length === 1) return batchRows;
+      const sourceIds = values[0] as string[];
+      return sourceIds.map((sourceId) => ({ sourceId, context: `context:${sourceId}` }));
+    },
+    signalClassification: {
+      async createMany({ data }: { data: Array<Record<string, unknown>> }) {
+        decisions = data;
+        return { count: data.length };
+      },
+    },
+  };
+
+  await classifySourceBatch({
+    sourceTable: "Message",
+    messageMaxId: "msg_9",
+    snapshotAt: at,
+    db: db as never,
+  });
+
+  assert.equal(statements.length, 3);
+  const contextStatements = statements.slice(1);
+  assert.deepEqual(
+    contextStatements.map((statement) => (statement.values[0] as string[]).slice().sort()),
+    [["msg_1", "msg_3"], ["msg_2"]],
+  );
+  for (const statement of contextStatements) {
+    // The slow plan correlated target."channelId"; that prevents the history
+    // index from being used. Each channel must instead be a literal parameter.
+    assert.equal(/target\."channelId"/.test(statement.sql), false);
+    assert.match(statement.sql, /message\."channelId" = \?/);
+    assert.match(statement.sql, /history\."channelId" = \?/);
+    assert.equal((statement.sql.match(/LIMIT 5/g) ?? []).length, 3);
+    assert.ok(statement.values.includes("ch_1") || statement.values.includes("ch_2"));
+  }
+  assert.equal(decisions.length, 3);
+  assert.equal(
+    JSON.parse(String(decisions.find((decision) => decision.sourceId === "msg_3")?.contextJson)).precedingText,
+    "context:msg_3",
   );
 });
