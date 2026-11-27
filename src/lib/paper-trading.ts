@@ -38,6 +38,7 @@ export type OrderStatus =
   | "rejected_no_quote"
   | "rejected_no_position"
   | "rejected_risk_cap"
+  | "rejected_insufficient_cash"
   | "rejected_lot"
   /** Source row has no trustworthy ingestedAt; we refuse to invent a price anchor. */
   | "rejected_no_anchor"
@@ -136,9 +137,23 @@ export function planFill(params: {
   name: string;
   availableShares: number;
   totalValue: number;
+  /** Cost value already held in this code; counts against the 30% cap. */
+  existingPositionValue?: number;
+  /** Uncommitted cash; a buy may never drive the account negative. */
+  availableCash?: number;
   openPriceFallback?: number | null;
 }): FillPlan {
-  const { side, bar, prevClose, code, name, availableShares, totalValue } = params;
+  const {
+    side,
+    bar,
+    prevClose,
+    code,
+    name,
+    availableShares,
+    totalValue,
+    existingPositionValue = 0,
+    availableCash = Number.POSITIVE_INFINITY,
+  } = params;
 
   if (!bar || !Number.isFinite(bar.open) || bar.open <= 0) {
     return { side, qty: 0, fillPrice: 0, fee: 0, status: "rejected_no_quote" };
@@ -188,24 +203,45 @@ export function planFill(params: {
     return { side, qty, fillPrice: bar.open, fee: computeFee("sell", notional), status: "filled" };
   }
 
-  const rawShares = ORDER_NOTIONAL / bar.open;
-  let qty = roundLotShares("buy", rawShares);
-
-  // 30% 仓位上限：按当前总资产折算成可买股数
-  const capNotional = Math.max(0, totalValue * MAX_POSITION_RATIO);
+  const targetShares = roundLotShares("buy", ORDER_NOTIONAL / bar.open);
+  // The cap applies to the total holding in one code, not just this order.
+  const capNotional = Math.max(
+    0,
+    totalValue * MAX_POSITION_RATIO - Math.max(0, existingPositionValue),
+  );
   const capShares = roundLotShares("buy", capNotional / bar.open);
-  if (capShares < qty) qty = capShares;
+  let qty = Math.min(targetShares, capShares);
 
   if (qty <= 0) {
     return { side, qty: 0, fillPrice: bar.open, fee: 0, status: "rejected_risk_cap" };
   }
-  const notional = qty * bar.open;
-  return { side, qty, fillPrice: bar.open, fee: computeFee("buy", notional), status: "filled" };
+
+  // Commission is charged on top of notional. Reduce by board lots until the
+  // whole debit fits, otherwise a nominal 100k order can overdraw a nearly
+  // exhausted account by a few yuan.
+  while (qty > 0) {
+    const notional = qty * bar.open;
+    const fee = computeFee("buy", notional);
+    if (notional + fee <= availableCash + 0.005) {
+      return { side, qty, fillPrice: bar.open, fee, status: "filled" };
+    }
+    qty -= 100;
+  }
+  return { side, qty: 0, fillPrice: bar.open, fee: 0, status: "rejected_insufficient_cash" };
 }
 
 /** 把一条消息切成 N 个交易意图（每股一条）。解析不出标的的返回空数组。 */
 export function sliceIntents(content: string): { code: string; name: string }[] {
-  return findStocksInText(content).map((hit) => ({ code: hit.code, name: hit.name }));
+  // ETFs are deliberately outside the first paper-trading release: the shared
+  // stock dictionary is a stock universe and must not be trusted to exclude
+  // them forever. Filter by exchange code prefixes as a second guard.
+  return findStocksInText(content)
+    .filter((hit) => !isEtfCode(hit.code))
+    .map((hit) => ({ code: hit.code, name: hit.name }));
+}
+
+export function isEtfCode(code: string): boolean {
+  return /^(51|52|56|58|59|15[89])/.test(code);
 }
 
 export interface PaperTradeLeg {
@@ -234,6 +270,8 @@ export interface LedgerEntry {
   channelId: string;
   code: string;
   name: string;
+  /** Stable identity of the order that produced this entry. */
+  orderKey?: string;
   side: OrderSide;
   qty: number;
   price: number;
@@ -255,6 +293,8 @@ export interface ClosedTrade {
   pnl: number;
   entryAt: Date;
   exitAt: Date;
+  entryOrderKey?: string;
+  exitOrderKey?: string;
 }
 
 export interface LedgerResult {
@@ -263,12 +303,13 @@ export interface LedgerResult {
   openLots: Map<string, OpenLot[]>;
 }
 
-interface OpenLot {
+export interface OpenLot {
   qty: number;
   avgCost: number;
   name: string;
   entryAt: Date;
   entryFeeRemaining: number;
+  entryOrderKey?: string;
 }
 
 /**
@@ -291,6 +332,7 @@ export function buildLedger(entries: LedgerEntry[]): LedgerResult {
         name: entry.name,
         entryAt: entry.at,
         entryFeeRemaining: entry.fee,
+        ...(entry.orderKey ? { entryOrderKey: entry.orderKey } : {}),
       });
       lots.set(key, queue);
       continue;
@@ -335,6 +377,8 @@ export function buildLedger(entries: LedgerEntry[]): LedgerResult {
           pnl: (entry.price - lot.avgCost) * take - buyFee - sellFee,
           entryAt: lot.entryAt,
           exitAt: entry.at,
+          ...(lot.entryOrderKey ? { entryOrderKey: lot.entryOrderKey } : {}),
+          ...(entry.orderKey ? { exitOrderKey: entry.orderKey } : {}),
         });
         lot.qty -= take;
         lot.entryFeeRemaining -= buyFee;
@@ -405,13 +449,27 @@ export interface PaperSourceMessage {
 /** Ledger action as it appears in SignalClassification.action (null = none). */
 export type LedgerAction = TradingAction | null;
 
+export interface PaperLoadStats {
+  /** Anchorless rows that matched the source query before limiting. */
+  anchorlessCandidates: number;
+  /** Anchorless rows actually resolved, across live and archive tables. */
+  anchorlessLoaded: number;
+  /** Candidates skipped because the bounded anchorless sample was full. */
+  anchorlessTruncated: number;
+  /** True when every loaded anchorless row was actually consumed. */
+  anchorlessPoolSaturated: boolean;
+}
+
 export interface PaperTradeLegDependencies {
   loadActiveChannelIds?: (channelIds?: readonly string[]) => Promise<string[]>;
   loadMessages?: (params: {
     start: Date;
     end: Date;
     channelIds: readonly string[];
+    onLoadStats?: (stats: PaperLoadStats) => void;
   }) => Promise<PaperSourceMessage[]>;
+  /** Coverage counters for the bounded anchorless scan. */
+  onLoadStats?: (stats: PaperLoadStats) => void;
   /**
    * Per-message decision source. Defaults to the durable classification ledger
    * plus the human override layer. Tests inject a fake runner.
@@ -422,27 +480,35 @@ export interface PaperTradeLegDependencies {
   }) => Promise<Map<string, LedgerAction>>;
 }
 
-async function defaultLoadActiveChannelIds(channelIds?: readonly string[]): Promise<string[]> {
+export async function loadEligibleChannelIds(channelIds?: readonly string[]): Promise<string[]> {
   if (channelIds && channelIds.length === 0) return [];
   const rows = await prisma.channel.findMany({
     where: {
       isActive: true,
+      isListed: true,
+      category: null,
       ...(channelIds?.length ? { id: { in: [...channelIds] } } : {}),
     },
     select: { id: true },
+    orderBy: { id: "asc" },
   });
   return rows.map((row) => row.id);
 }
+
+const defaultLoadActiveChannelIds = loadEligibleChannelIds;
 
 async function defaultLoadMessages(params: {
   start: Date;
   end: Date;
   channelIds: readonly string[];
+  onLoadStats?: (stats: PaperLoadStats) => void;
 }): Promise<PaperSourceMessage[]> {
   if (params.channelIds.length === 0) return [];
   const channelFilter = [...params.channelIds];
+  const ANCHORLESS_SAMPLE_LIMIT = 500;
+  const ANCHORLESS_POOL_LIMIT = 2_000;
 
-  const [live, archived] = await Promise.all([
+  const [live, archived, anchorlessLive, anchorlessArchived] = await Promise.all([
     prisma.message.findMany({
       where: {
         channelId: { in: channelFilter },
@@ -467,6 +533,39 @@ async function defaultLoadMessages(params: {
         channelId: true,
         content: true,
         ingestedAt: true,
+        imagesJson: true,
+      },
+    }),
+    prisma.message.findMany({
+      where: {
+        channelId: { in: channelFilter },
+        ingestedAt: null,
+      },
+      orderBy: { createdAt: "desc" },
+      take: ANCHORLESS_POOL_LIMIT + 1,
+      select: {
+        id: true,
+        channelId: true,
+        content: true,
+        ingestedAt: true,
+        createdAt: true,
+        imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
+      },
+    }),
+    prisma.messageHistory.findMany({
+      where: {
+        channelId: { in: channelFilter },
+        ingestedAt: null,
+      },
+      orderBy: { messageCreatedAt: "desc" },
+      take: ANCHORLESS_POOL_LIMIT + 1,
+      select: {
+        id: true,
+        originalMessageId: true,
+        channelId: true,
+        content: true,
+        ingestedAt: true,
+        messageCreatedAt: true,
         imagesJson: true,
       },
     }),
@@ -503,6 +602,53 @@ async function defaultLoadMessages(params: {
     });
   }
 
+  const anchorlessLiveLimited = anchorlessLive.slice(0, ANCHORLESS_POOL_LIMIT);
+  const anchorlessArchivedLimited = anchorlessArchived.slice(0, ANCHORLESS_POOL_LIMIT);
+  const anchorlessLiveIds = new Set(anchorlessLiveLimited.map((row) => row.id));
+  const anchorlessMerged: (PaperSourceMessage & { sortAt: Date })[] = [
+    ...anchorlessLiveLimited.map((row) => ({
+      sourceTable: "Message" as const,
+      sourceId: row.id,
+      messageId: row.id,
+      originalMessageId: null,
+      channelId: row.channelId,
+      content: row.content,
+      ocrTexts: row.imagesList
+        .map((image) => image.ocrText?.trim())
+        .filter((text): text is string => Boolean(text)),
+      signalAt: null,
+      anchorMissing: true,
+      sortAt: row.createdAt,
+    })),
+    ...anchorlessArchivedLimited
+      .filter((row) => !anchorlessLiveIds.has(row.originalMessageId))
+      .map((row) => ({
+        sourceTable: "MessageHistory" as const,
+        sourceId: row.id,
+        messageId: null,
+        originalMessageId: row.originalMessageId,
+        channelId: row.channelId,
+        content: row.content,
+        ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
+        signalAt: null,
+        anchorMissing: true,
+        sortAt: row.messageCreatedAt,
+      })),
+  ].sort((a, b) => b.sortAt.getTime() - a.sortAt.getTime());
+  const anchorlessLoaded = anchorlessMerged.slice(0, ANCHORLESS_SAMPLE_LIMIT);
+  for (const row of anchorlessLoaded) {
+    const { sortAt: _sortAt, ...source } = row;
+    rows.push(source);
+  }
+
+  params.onLoadStats?.({
+    anchorlessCandidates: anchorlessMerged.length,
+    anchorlessLoaded: anchorlessLoaded.length,
+    anchorlessTruncated: Math.max(0, anchorlessMerged.length - anchorlessLoaded.length),
+    anchorlessPoolSaturated:
+      anchorlessLive.length > ANCHORLESS_POOL_LIMIT || anchorlessArchived.length > ANCHORLESS_POOL_LIMIT,
+  });
+
   return rows;
 }
 
@@ -523,6 +669,9 @@ export async function resolveLedgerDecisions(params: {
   if (rows.length === 0) return decisions;
 
   const logicalIds = [...new Set(rows.map((row) => row.originalMessageId ?? row.sourceId))];
+  const liveSourceIds = [
+    ...new Set(rows.filter((row) => row.sourceTable === "Message").map((row) => row.sourceId)),
+  ];
 
   const [ledger, overrides] = await Promise.all([
     prisma.signalClassification.findMany({
@@ -530,6 +679,8 @@ export async function resolveLedgerDecisions(params: {
         ruleVersion,
         OR: [
           { sourceTable: "Message", sourceId: { in: logicalIds } },
+          { sourceTable: "Message", sourceId: { in: liveSourceIds } },
+          { sourceTable: "MessageHistory", sourceId: { in: logicalIds } },
           { originalMessageId: { in: logicalIds } },
         ],
       },
@@ -572,12 +723,13 @@ export async function resolveLedgerDecisions(params: {
       continue;
     }
     const direct = byIdentity.get(`${row.sourceTable}|${row.sourceId}`);
-    if (direct !== undefined) {
-      decisions.set(row.sourceId, direct);
-      continue;
-    }
     const fallback = byIdentity.get(`logical|${logicalId}`);
-    decisions.set(row.sourceId, fallback === undefined ? null : fallback);
+    // A direct row beats the logical fallback, but never erase an existing
+    // verdict: a malformed duplicate must not turn a decided signal into null.
+    const resolved = direct !== undefined ? direct : fallback;
+    if (resolved !== undefined || !decisions.has(row.sourceId)) {
+      decisions.set(row.sourceId, resolved === undefined ? null : resolved);
+    }
   }
 
   return decisions;
@@ -610,6 +762,7 @@ export async function collectTradeLegs(
     start: params.start,
     end: params.end,
     channelIds: activeChannelIds,
+    ...(deps.onLoadStats ? { onLoadStats: deps.onLoadStats } : {}),
   });
   const activeSet = new Set(activeChannelIds);
   const filtered = rows.filter((row) => activeSet.has(row.channelId));
@@ -628,9 +781,14 @@ export async function collectTradeLegs(
     return a.sourceId.localeCompare(b.sourceId);
   });
 
-  const seenPerChannel = new Map<string, Set<string>>();
   const legs: PaperTradeLeg[] = [];
   const emitted = new Set<string>();
+  // Logical identity of each source message already replayed. A live row and
+  // its archive copy share originalMessageId, so this collapses them without
+  // collapsing two genuinely separate posts that happen to read alike.
+  // Content fingerprinting was wrong here: a KOL re-posts identical wording
+  // on different days and those are two real trades, not a duplicate ingest.
+  const seenLogical = new Set<string>();
 
   const pushLegs = (row: PaperSourceMessage, action: TradingAction, at: Date | null) => {
     const content = [row.content, ...row.ocrTexts].filter(Boolean).join("\n");
@@ -662,14 +820,9 @@ export async function collectTradeLegs(
     const content = [row.content, ...row.ocrTexts].filter(Boolean).join("\n");
     if (!content.trim()) continue;
 
-    const fingerprint = content.replace(/\s+/g, "").slice(0, 400);
-    let seen = seenPerChannel.get(row.channelId);
-    if (!seen) {
-      seen = new Set<string>();
-      seenPerChannel.set(row.channelId, seen);
-    }
-    if (seen.has(fingerprint)) continue;
-    seen.add(fingerprint);
+    const logicalId = `${row.channelId}|${row.originalMessageId ?? row.sourceId}`;
+    if (seenLogical.has(logicalId)) continue;
+    seenLogical.add(logicalId);
 
     pushLegs(row, action, row.signalAt);
   }
@@ -677,6 +830,13 @@ export async function collectTradeLegs(
   for (const row of anchorless) {
     const action = decisions.get(row.sourceId) ?? null;
     if (action !== "buy" && action !== "sell") continue;
+
+    const content = [row.content, ...row.ocrTexts].filter(Boolean).join("\n");
+    if (!content.trim()) continue;
+    const logicalId = `${row.channelId}|${row.originalMessageId ?? row.sourceId}`;
+    if (seenLogical.has(logicalId)) continue;
+    seenLogical.add(logicalId);
+
     pushLegs(row, action, null);
   }
 

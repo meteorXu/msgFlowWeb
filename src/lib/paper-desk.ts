@@ -1,0 +1,1019 @@
+import { prisma } from "@/lib/db";
+import {
+  INITIAL_CAPITAL,
+  PARSER_VERSION,
+  buildLedger,
+  collectTradeLegs,
+  loadEligibleChannelIds,
+  pickNextBar,
+  planFill,
+  scoreClosedTrades,
+  type ClosedTrade,
+  type LedgerEntry,
+  type MinuteBar,
+  type OrderSide,
+  type OrderStatus,
+  type PaperTradeLeg,
+  type PaperTradeLegDependencies,
+  type PaperLoadStats,
+} from "@/lib/paper-trading";
+import {
+  beijingDateLabel,
+  beijingMinuteLabel,
+  fetchDailyClose,
+  fetchFiveMinuteBars,
+  fetchLatestIntradayPrice,
+  fetchPrevClose,
+} from "@/lib/paper-market";
+
+/**
+ * Paper-trading desk: replay ledger-approved legs into deterministic fills,
+ * positions, a daily NAV series and a public scorecard.
+ *
+ * Invariants:
+ *   1. A fill uses the first 5-minute bar strictly after the signal. The bar
+ *      containing the signal is never used, so the replay cannot look ahead.
+ *   2. Minute bars cover roughly the last 28 trading days. Older signals fall
+ *      back to that day's close and stay marked unverifiable instead of
+ *      inventing an opening price.
+ *   3. The whole window is replayed from the initial capital. Re-running is
+ *      idempotent and does not depend on previous incremental state.
+ */
+
+export interface PaperMarketProvider {
+  bars(code: string, startDate: string, endDate: string): Promise<MinuteBar[]>;
+  prevClose(code: string, beforeDate: string): Promise<number | null>;
+  dailyClose(code: string, date: string): Promise<number | null>;
+  latestPrice?(code: string): Promise<number | null>;
+}
+
+export const defaultMarketProvider: PaperMarketProvider = {
+  bars: fetchFiveMinuteBars,
+  prevClose: fetchPrevClose,
+  dailyClose: fetchDailyClose,
+  latestPrice: fetchLatestIntradayPrice,
+};
+
+export const PAPER_SCORE_WINDOWS = [30, 90] as const;
+export const PAPER_BACKFILL_DAYS = 90;
+
+const MINUTE_COVERAGE_DAYS = 25;
+
+function shiftDateLabel(label: string, days: number): string {
+  const base = Date.parse(`${label}T00:00:00.000Z`);
+  return new Date(base + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+function beijingLabelToDate(label: string): Date {
+  return new Date(`${label.replace(" ", "T")}:00+08:00`);
+}
+
+/** In-flight-deduplicating quote memo shared by every channel in one replay. */
+export function createMarketMemo(provider: PaperMarketProvider) {
+  const cache = new Map<string, Promise<unknown>>();
+  const once = <T>(key: string, load: () => Promise<T>): Promise<T> => {
+    const existing = cache.get(key);
+    if (existing) return existing as Promise<T>;
+    const pending = load().catch((error) => {
+      cache.delete(key);
+      throw error;
+    });
+    cache.set(key, pending);
+    return pending;
+  };
+  return {
+    bars: (code: string, startDate: string, endDate: string) =>
+      once(`bars|${code}|${startDate}|${endDate}`, () => provider.bars(code, startDate, endDate)),
+    prevClose: (code: string, beforeDate: string) =>
+      once(`prev|${code}|${beforeDate}`, () => provider.prevClose(code, beforeDate)),
+    dailyClose: (code: string, date: string) =>
+      once(`close|${code}|${date}`, () => provider.dailyClose(code, date)),
+    latestPrice: (code: string) =>
+      once(`last|${code}`, () => (provider.latestPrice ? provider.latestPrice(code) : Promise.resolve(null))),
+  };
+}
+
+type MarketMemo = ReturnType<typeof createMarketMemo>;
+
+/**
+ * Value open positions at the prices visible at the decision instant. A code
+ * without a quote keeps its average cost, matching the NAV fallback.
+ */
+export function valuesMarketValue(
+  positions: ReadonlyMap<string, { qty: number; avgCost: number }>,
+  prices: ReadonlyMap<string, number>,
+): number {
+  let total = 0;
+  for (const [code, position] of positions) {
+    total += position.qty * (prices.get(code) ?? position.avgCost);
+  }
+  return total;
+}
+
+/**
+ * One stable identity per (source row, stock, side). Replaying the same rule
+ * version must produce the exact same key so orders, lots and trades can be
+ * reconciled without heuristics.
+ */
+export function orderKeyFor(leg: PaperTradeLeg, side: OrderSide): string {
+  // The parser version is part of the identity: a rule bump appends a new
+  // signal snapshot, and its orders must not collide with the old version.
+  return `${leg.sourceTable}|${leg.sourceId}|${leg.code}|${side}|${leg.parserVersion}`;
+}
+
+export interface PlannedOrderRecord {
+  leg: PaperTradeLeg;
+  side: OrderSide;
+  /** Stable identity of the intent: source row + stock + side. */
+  orderKey: string;
+  qty: number;
+  fillPrice: number | null;
+  fee: number;
+  status: OrderStatus;
+  rejectReason: string | null;
+  anchorPrice: number | null;
+  nextBarOpen: number | null;
+  tradingDate: string;
+  fillAt: Date | null;
+}
+
+export interface PaperNavPoint {
+  tradingDate: string;
+  cash: number;
+  marketValue: number;
+  totalValue: number;
+  dayPnl: number;
+  cumPnl: number;
+  positionCount: number;
+}
+
+export interface PaperPositionState {
+  code: string;
+  name: string;
+  qty: number;
+  avgCost: number;
+  lastPrice: number | null;
+}
+
+export interface ChannelScoreSnapshot {
+  windowDays: number;
+  trades: number;
+  wins: number;
+  winRate: number | null;
+  profitFactor: number | null;
+  expectancy: number | null;
+  maxDrawdown: number | null;
+  totalPnl: number;
+  orphanSells: number;
+  rankable: boolean;
+}
+
+export interface ChannelSimulation {
+  channelId: string;
+  orders: PlannedOrderRecord[];
+  closed: ClosedTrade[];
+  orphans: LedgerEntry[];
+  /** Remaining FIFO buy lots, one row per unmatched purchase. */
+  openLots: PaperOpenLotRecord[];
+  nav: PaperNavPoint[];
+  positions: PaperPositionState[];
+  orphanSellCount: number;
+  scores: ChannelScoreSnapshot[];
+}
+
+export interface PaperOpenLotRecord {
+  code: string;
+  name: string;
+  qty: number;
+  entryPrice: number;
+  entryFeeRemaining: number;
+  entryAt: Date;
+  orderKey: string | null;
+}
+
+export interface SimulateOptions {
+  /** Left edge of the NAV calendar; defaults to PAPER_BACKFILL_DAYS before asOf. */
+  windowStart?: Date;
+  asOf?: Date;
+  memo?: MarketMemo;
+}
+
+interface RunningState {
+  cash: number;
+  positions: Map<string, { name: string; qty: number; avgCost: number }>;
+  entries: LedgerEntry[];
+  orphanSells: LedgerEntry[];
+}
+
+async function planLegOrder(
+  leg: PaperTradeLeg,
+  state: RunningState,
+  memo: MarketMemo,
+  asOf: Date,
+): Promise<PlannedOrderRecord> {
+  const side: OrderSide = leg.action === "sell" ? "sell" : "buy";
+  const orderKey = orderKeyFor(leg, side);
+  const todayLabel = beijingDateLabel(asOf);
+
+  if (leg.anchorMissing || !leg.signalAt) {
+    return {
+      leg,
+      side,
+      orderKey,
+      qty: 0,
+      fillPrice: null,
+      fee: 0,
+      status: "rejected_no_anchor",
+      rejectReason: "missing_ingested_at",
+      anchorPrice: null,
+      nextBarOpen: null,
+      tradingDate: todayLabel,
+      fillAt: null,
+    };
+  }
+
+  const tradeDate = beijingDateLabel(leg.signalAt);
+  const endDate = shiftDateLabel(tradeDate, 10);
+  const position = state.positions.get(leg.code);
+  const availableShares = side === "sell" ? (position?.qty ?? 0) : 0;
+  const sameDay = tradeDate === todayLabel;
+  // Size the order against the account as it was valued when the signal was
+  // visible. Using average cost would understate winners and overstate losers,
+  // which makes the 30% single-stock cap drift away from the intended rule.
+  const valuations = await Promise.all(
+    [...state.positions.entries()].map(async ([code, held]) => {
+      const live = sameDay ? await memo.latestPrice(code) : null;
+      const visibleClose = live ?? (await memo.prevClose(code, tradeDate));
+      return [code, visibleClose ?? held.avgCost] as const;
+    }),
+  );
+  const valuationByCode = new Map(valuations);
+  const marketValue = valuesMarketValue(state.positions, valuationByCode);
+  const totalValue = state.cash + marketValue;
+  const positionPrice = valuationByCode.get(leg.code) ?? position?.avgCost ?? 0;
+  const existingPositionValue = (position?.qty ?? 0) * positionPrice;
+
+  const anchorPrice = sameDay ? await memo.latestPrice(leg.code) : null;
+  const bars = await memo.bars(leg.code, tradeDate, endDate);
+  const nextBar = pickNextBar(bars, beijingMinuteLabel(leg.signalAt));
+
+  if (nextBar) {
+    const prevClose = (await memo.prevClose(leg.code, tradeDate)) ?? 0;
+    const plan = planFill({
+      side,
+      bar: nextBar,
+      prevClose,
+      code: leg.code,
+      name: leg.name,
+      availableShares,
+      totalValue,
+      existingPositionValue,
+      availableCash: state.cash,
+    });
+    return {
+      leg,
+      side,
+      orderKey,
+      qty: plan.qty,
+      fillPrice: plan.status === "filled" ? plan.fillPrice : null,
+      fee: plan.fee,
+      status: plan.status,
+      rejectReason: plan.status === "filled" ? null : plan.status,
+      anchorPrice,
+      nextBarOpen: nextBar.open,
+      tradingDate: nextBar.time.slice(0, 10),
+      fillAt: plan.status === "filled" ? beijingLabelToDate(nextBar.time) : null,
+    };
+  }
+
+  const coverageStart = shiftDateLabel(todayLabel, -MINUTE_COVERAGE_DAYS);
+  if (tradeDate >= coverageStart) {
+    return {
+      leg,
+      side,
+      orderKey,
+      qty: 0,
+      fillPrice: null,
+      fee: 0,
+      status: "rejected_no_quote",
+      rejectReason: "no_bar_after_signal",
+      anchorPrice,
+      nextBarOpen: null,
+      tradingDate: tradeDate,
+      fillAt: null,
+    };
+  }
+
+  const daily = await memo.dailyClose(leg.code, tradeDate);
+  if (daily == null || daily <= 0) {
+    return {
+      leg,
+      side,
+      orderKey,
+      qty: 0,
+      fillPrice: null,
+      fee: 0,
+      status: "rejected_no_quote",
+      rejectReason: "no_daily_close",
+      anchorPrice,
+      nextBarOpen: null,
+      tradingDate: tradeDate,
+      fillAt: null,
+    };
+  }
+  const synthetic: MinuteBar = {
+    time: `${tradeDate} 15:00`,
+    open: daily,
+    high: daily,
+    low: daily,
+    close: daily,
+    volume: 1,
+    ohlcComplete: false,
+  };
+  const prevClose = (await memo.prevClose(leg.code, tradeDate)) ?? 0;
+  const plan = planFill({
+    side,
+    bar: synthetic,
+    prevClose,
+    code: leg.code,
+    name: leg.name,
+    availableShares,
+    totalValue,
+    existingPositionValue,
+    availableCash: state.cash,
+  });
+  return {
+    leg,
+    side,
+    orderKey,
+    qty: plan.qty,
+    fillPrice: plan.status === "filled" ? plan.fillPrice : null,
+    fee: plan.fee,
+    status: plan.status,
+    rejectReason: plan.status === "filled" ? null : plan.status,
+    anchorPrice,
+    nextBarOpen: null,
+    tradingDate: tradeDate,
+    fillAt: plan.status === "filled" ? beijingLabelToDate(synthetic.time) : null,
+  };
+}
+
+function applyFill(state: RunningState, order: PlannedOrderRecord): void {
+  const { leg, side, qty, fillPrice, fee } = order;
+  if (order.status !== "filled" || qty <= 0 || fillPrice == null || !leg.signalAt) {
+    if (side === "sell" && order.status === "rejected_no_position") {
+      state.orphanSells.push({
+        channelId: leg.channelId,
+        code: leg.code,
+        name: leg.name,
+        side,
+        qty: 0,
+        price: 0,
+        fee: 0,
+        at: order.fillAt ?? leg.signalAt ?? new Date(0),
+        orderKey: order.orderKey,
+        orphan: true,
+      });
+    }
+    return;
+  }
+  const notional = qty * fillPrice;
+  if (side === "buy") {
+    state.cash -= notional + fee;
+    const previous = state.positions.get(leg.code);
+    const newQty = (previous?.qty ?? 0) + qty;
+    const newCost =
+      ((previous?.qty ?? 0) * (previous?.avgCost ?? 0) + notional + fee) / newQty;
+    state.positions.set(leg.code, { name: leg.name || previous?.name || "", qty: newQty, avgCost: newCost });
+  } else {
+    state.cash += notional - fee;
+    const previous = state.positions.get(leg.code);
+    if (previous) {
+      previous.qty -= qty;
+      if (previous.qty <= 0) state.positions.delete(leg.code);
+    }
+  }
+  state.entries.push({
+    channelId: leg.channelId,
+    code: leg.code,
+    name: leg.name,
+    side,
+    qty,
+    price: fillPrice,
+    fee,
+    // Priced at the first bar after the signal, so the ledger must also be
+    // stamped at that execution instant, never at arrival time.
+    at: order.fillAt ?? leg.signalAt,
+    orderKey: order.orderKey,
+  });
+}
+
+/**
+ * Beijing trading-day calendar helpers. `weekday` is only the first filter:
+ * holidays are excluded lazily, because a day with no bar for any held symbol
+ * is not evidence of a holiday when the account holds nothing.
+ */
+function beijingWeekdaysBetween(start: Date, end: Date): string[] {
+  const days: string[] = [];
+  const startLabel = beijingDateLabel(start);
+  const endLabel = beijingDateLabel(end);
+  // Anchor on UTC noon so date arithmetic cannot slip a day at +08:00.
+  let cursor = new Date(`${startLabel}T00:00:00.000+08:00`);
+  const limit = new Date(`${endLabel}T00:00:00.000+08:00`).getTime();
+  while (cursor.getTime() <= limit) {
+    // 00:00+08:00 is 16:00Z the previous day; read the Beijing weekday off +8h.
+    const beijingWeekday = new Date(cursor.getTime() + 8 * 3_600_000).getUTCDay();
+    if (beijingWeekday >= 1 && beijingWeekday <= 5) {
+      days.push(beijingDateLabel(cursor));
+    }
+    cursor = new Date(cursor.getTime() + 86_400_000);
+  }
+  return days;
+}
+
+/**
+ * Replay the account into a daily NAV series.
+ *
+ * Every weekday between `start` and `asOf` gets a point, even when nothing
+ * traded and no position is open, so a flat account still shows a flat line
+ * instead of a chart with holes. A day is dropped only when it is a known
+ * non-trading day, detected by asking the provider for the close of an open
+ * position and getting nothing back.
+ */
+async function computeNav(
+  entries: LedgerEntry[],
+  memo: MarketMemo,
+  window: { start: Date; asOf: Date },
+): Promise<PaperNavPoint[]> {
+  const sorted = entries.slice().sort((a, b) => a.at.getTime() - b.at.getTime());
+  const days = beijingWeekdaysBetween(window.start, window.asOf);
+  if (days.length === 0) return [];
+
+  const nav: PaperNavPoint[] = [];
+  let cursor = 0;
+  let cash = INITIAL_CAPITAL;
+  let previousTotal = INITIAL_CAPITAL;
+  const positions = new Map<string, { qty: number; avgCost: number }>();
+
+  for (const day of days) {
+    // Apply every entry that happened on or before this day before valuing it.
+    while (cursor < sorted.length && beijingDateLabel(sorted[cursor]!.at) <= day) {
+      const entry = sorted[cursor]!;
+      if (entry.side === "buy") {
+        cash -= entry.qty * entry.price + entry.fee;
+        const previous = positions.get(entry.code);
+        const newQty = (previous?.qty ?? 0) + entry.qty;
+        const newCost =
+          ((previous?.qty ?? 0) * (previous?.avgCost ?? 0) + entry.qty * entry.price) / newQty;
+        positions.set(entry.code, { qty: newQty, avgCost: newCost });
+      } else {
+        cash += entry.qty * entry.price - entry.fee;
+        const previous = positions.get(entry.code);
+        if (previous) {
+          previous.qty -= entry.qty;
+          if (previous.qty <= 0) positions.delete(entry.code);
+        }
+      }
+      cursor += 1;
+    }
+
+    let marketValue = 0;
+    let pricedAny = false;
+    for (const [code, position] of positions) {
+      const close = await memo.dailyClose(code, day);
+      if (close != null) pricedAny = true;
+      marketValue += position.qty * (close ?? position.avgCost);
+    }
+
+    // A weekday with no position is still a trading day for the account, but a
+    // weekday where a held stock has no close at all is a holiday. Skip only
+    // in the latter case.
+    if (positions.size > 0 && !pricedAny) continue;
+
+    const totalValue = cash + marketValue;
+    nav.push({
+      tradingDate: day,
+      cash,
+      marketValue,
+      totalValue,
+      dayPnl: totalValue - previousTotal,
+      cumPnl: totalValue - INITIAL_CAPITAL,
+      positionCount: positions.size,
+    });
+    previousTotal = totalValue;
+  }
+  return nav;
+}
+
+export function maxDrawdownOf(nav: readonly PaperNavPoint[]): number {
+  let peak = -Infinity;
+  let worst = 0;
+  for (const point of nav) {
+    if (point.totalValue > peak) peak = point.totalValue;
+    if (peak > 0) {
+      const drawdown = (peak - point.totalValue) / peak;
+      if (drawdown > worst) worst = drawdown;
+    }
+  }
+  return worst;
+}
+
+function cutoffMs(asOf: Date, windowDays: number): number {
+  return asOf.getTime() - windowDays * 86_400_000;
+}
+
+/**
+ * Both drawdown and orphan count are window-scoped: a 30-day score must never
+ * inherit a 90-day drawdown or a 90-day orphan total.
+ */
+export function scoreChannelWindows(
+  simulation: Pick<ChannelSimulation, "closed" | "nav" | "orphans">,
+  asOf: Date,
+): ChannelScoreSnapshot[] {
+  return PAPER_SCORE_WINDOWS.map((windowDays) => {
+    const cutoff = cutoffMs(asOf, windowDays);
+    const closed = simulation.closed.filter((trade) => trade.exitAt.getTime() >= cutoff);
+    const nav = simulation.nav.filter(
+      (point) => beijingLabelToDate(`${point.tradingDate} 15:00`).getTime() >= cutoff,
+    );
+    const summary = scoreClosedTrades(closed);
+    const orphanSells = simulation.orphans.filter((entry) => entry.at.getTime() >= cutoff).length;
+    return {
+      windowDays,
+      trades: summary.trades,
+      wins: summary.wins,
+      winRate: summary.winRate,
+      profitFactor: summary.profitFactor,
+      expectancy: summary.expectancy,
+      maxDrawdown: nav.length > 0 ? maxDrawdownOf(nav) : null,
+      totalPnl: summary.totalPnl,
+      orphanSells,
+      rankable: summary.rankable,
+    };
+  });
+}
+
+export async function simulateChannelLegs(
+  channelId: string,
+  legs: readonly PaperTradeLeg[],
+  provider: PaperMarketProvider = defaultMarketProvider,
+  options: SimulateOptions = {},
+): Promise<ChannelSimulation> {
+  const asOf = options.asOf ?? new Date();
+  const memo = options.memo ?? createMarketMemo(provider);
+  const ordered = legs
+    .filter((leg) => leg.channelId === channelId)
+    .slice()
+    .sort((a, b) => {
+      const at = (a.signalAt?.getTime() ?? 0) - (b.signalAt?.getTime() ?? 0);
+      if (at !== 0) return at;
+      if (a.sourceTable !== b.sourceTable) return a.sourceTable === "Message" ? -1 : 1;
+      return a.sourceId.localeCompare(b.sourceId);
+    });
+
+  const state: RunningState = {
+    cash: INITIAL_CAPITAL,
+    positions: new Map(),
+    entries: [],
+    orphanSells: [],
+  };
+  const orders: PlannedOrderRecord[] = [];
+  for (const leg of ordered) {
+    const order = await planLegOrder(leg, state, memo, asOf);
+    orders.push(order);
+    applyFill(state, order);
+  }
+
+  const ledger = buildLedger(state.entries);
+  const openLots: PaperOpenLotRecord[] = [];
+  for (const [key, lots] of ledger.openLots) {
+    const code = key.slice(key.lastIndexOf("|") + 1);
+    for (const lot of lots) {
+      if (lot.qty <= 0) continue;
+      openLots.push({
+        code,
+        name: lot.name,
+        qty: lot.qty,
+        entryPrice: lot.avgCost,
+        entryFeeRemaining: lot.entryFeeRemaining,
+        entryAt: lot.entryAt,
+        orderKey: lot.entryOrderKey ?? null,
+      });
+    }
+  }
+  const nav = await computeNav(state.entries, memo, {
+    start: options.windowStart ?? new Date(asOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000),
+    asOf,
+  });
+  const positions: PaperPositionState[] = [];
+  for (const [code, position] of state.positions) {
+    const lastLabel = nav.length > 0 ? nav[nav.length - 1]!.tradingDate : beijingDateLabel(asOf);
+    const lastPrice = await memo.dailyClose(code, lastLabel);
+    if (position.qty > 0) {
+      positions.push({ code, name: position.name, qty: position.qty, avgCost: position.avgCost, lastPrice });
+    }
+  }
+
+  const base = {
+    channelId,
+    orders,
+    closed: ledger.closed,
+    orphans: [...ledger.orphans, ...state.orphanSells],
+    openLots,
+    nav,
+    positions,
+    orphanSellCount: ledger.orphans.length + state.orphanSells.length,
+  };
+  return { ...base, scores: scoreChannelWindows(base, asOf) };
+}
+
+export interface RunPaperDeskOptions {
+  asOf?: Date;
+  paperStart?: Date;
+  channelIds?: readonly string[];
+  provider?: PaperMarketProvider;
+  deps?: PaperTradeLegDependencies;
+  /** false: calculate only, do not write. */
+  write?: boolean;
+  /** Bounded channel concurrency; quote access is memoized across channels. */
+  concurrency?: number;
+}
+
+export interface PaperDeskResult {
+  channels: number;
+  legs: number;
+  signalsWritten: number;
+  ordersWritten: number;
+  filled: number;
+  rejected: number;
+  orphanSells: number;
+  closedTrades: number;
+  openLots: number;
+  skippedNoAnchor: number;
+  /** Ledger rows scanned while looking for anchorless sources (lower bound if saturated). */
+  anchorlessCandidates: number;
+  /** Anchorless rows actually replayed in this run, after the sample cap. */
+  anchorlessLoaded: number;
+  /** Anchorless rows the cap dropped; non-zero means coverage is a sample. */
+  anchorlessTruncated: number;
+  /** True when the ledger scan itself hit its limit, so candidates is a floor. */
+  anchorlessPoolSaturated: boolean;
+  rejectedNoQuote: number;
+  startedAt: string;
+  finishedAt: string;
+}
+
+function chunked<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
+  return chunks;
+}
+
+async function persistChannel(
+  simulation: ChannelSimulation,
+  asOf: Date,
+  windowStart: Date,
+): Promise<{ signals: number; orders: number; lots: number; trades: number }> {
+  const channelId = simulation.channelId;
+  let signals = 0;
+  let orders = 0;
+
+  await prisma.$transaction(async (tx) => {
+    for (const order of simulation.orders) {
+      const leg = order.leg;
+      // An anchorless row is an audit-only signal: it has no trustworthy
+      // execution instant, so it must never be stamped into the timeline and
+      // never counted as a written order. Its rejection is already reported by
+      // `rejected_no_anchor` in the run summary.
+      if (leg.signalAt == null) continue;
+      const signal = await tx.paperSignal.upsert({
+        where: {
+          sourceTable_sourceId_parserVersion: {
+            sourceTable: leg.sourceTable,
+            sourceId: leg.sourceId,
+            parserVersion: PARSER_VERSION,
+          },
+        },
+        update: {
+          action: leg.action,
+          channelId: leg.channelId,
+          messageId: leg.messageId,
+          originalMessageId: leg.originalMessageId,
+          signalAt: leg.signalAt,
+          matched: null,
+        },
+        create: {
+          sourceTable: leg.sourceTable,
+          sourceId: leg.sourceId,
+          messageId: leg.messageId,
+          originalMessageId: leg.originalMessageId,
+          channelId: leg.channelId,
+          action: leg.action,
+          parserVersion: PARSER_VERSION,
+          signalAt: leg.signalAt,
+        },
+        select: { id: true },
+      });
+      signals += 1;
+
+      await tx.paperOrder.upsert({
+        where: { signalId_code_side: { signalId: signal.id, code: leg.code, side: order.side } },
+        update: {
+          orderKey: order.orderKey,
+          channelId,
+          name: leg.name,
+          qty: order.qty,
+          anchorPrice: order.anchorPrice,
+          fetchPrice: order.fillPrice,
+          nextBarOpen: order.nextBarOpen,
+          fillPrice: order.fillPrice,
+          fee: order.fee,
+          status: order.status,
+          rejectReason: order.rejectReason,
+          fillAt: order.fillAt,
+          tradingDate: order.tradingDate,
+        },
+        create: {
+          signalId: signal.id,
+          orderKey: order.orderKey,
+          channelId,
+          code: leg.code,
+          name: leg.name,
+          side: order.side,
+          qty: order.qty,
+          anchorPrice: order.anchorPrice,
+          fetchPrice: order.fillPrice,
+          nextBarOpen: order.nextBarOpen,
+          fillPrice: order.fillPrice,
+          fee: order.fee,
+          status: order.status,
+          rejectReason: order.rejectReason,
+          fillAt: order.fillAt,
+          tradingDate: order.tradingDate,
+        },
+      });
+      orders += 1;
+    }
+
+    // Reconcile derived rows: a parser change or a re-classification can make
+    // an order disappear from the replay. Without this delete the stale order
+    // keeps showing in the audit view although the rebuilt snapshot no longer
+    // contains it.
+    //
+    // Deliberately narrow: only orders whose signal falls inside this replay
+    // window and was produced by the current parser version. The PaperSignal
+    // rows themselves are never deleted (they are the audit trace), and a
+    // shorter replay window cannot touch orders from a longer earlier run.
+    const replayStart = windowStart;
+    const keptOrderKeys = simulation.orders
+      .filter((order) => order.leg.signalAt != null)
+      .map((order) => order.orderKey);
+    const inWindowSignals = await tx.paperSignal.findMany({
+      where: {
+        channelId,
+        parserVersion: PARSER_VERSION,
+        signalAt: { gte: replayStart, lte: asOf },
+      },
+      select: { id: true },
+    });
+    if (inWindowSignals.length > 0) {
+      await tx.paperOrder.deleteMany({
+        where: {
+          channelId,
+          signalId: { in: inWindowSignals.map((row) => row.id) },
+          ...(keptOrderKeys.length > 0 ? { orderKey: { notIn: keptOrderKeys } } : {}),
+        },
+      });
+    }
+
+    // Rebuild the account snapshot; a crash cannot leave a channel empty.
+    await tx.paperPosition.deleteMany({ where: { channelId } });
+    await tx.paperLot.deleteMany({ where: { channelId } });
+    await tx.paperTrade.deleteMany({ where: { channelId } });
+    if (simulation.openLots.length > 0) {
+      await tx.paperLot.createMany({
+        data: simulation.openLots.map((lot) => ({
+          channelId,
+          code: lot.code,
+          name: lot.name,
+          qty: lot.qty,
+          entryPrice: lot.entryPrice,
+          entryFeeRemaining: lot.entryFeeRemaining,
+          entryAt: lot.entryAt,
+          orderKey: lot.orderKey ?? `${channelId}|orphan-lot|${lot.code}|${lot.entryAt.toISOString()}`,
+          updatedAt: asOf,
+        })),
+        skipDuplicates: true,
+      });
+    }
+    if (simulation.closed.length > 0) {
+      await tx.paperTrade.createMany({
+        data: simulation.closed.map((trade) => ({
+          channelId,
+          code: trade.code,
+          name: trade.name,
+          qty: trade.qty,
+          entryPrice: trade.entryPrice,
+          exitPrice: trade.exitPrice,
+          grossPnl: trade.grossPnl,
+          buyFee: trade.buyFee,
+          sellFee: trade.sellFee,
+          pnl: trade.pnl,
+          entryAt: trade.entryAt,
+          exitAt: trade.exitAt,
+          entryOrderKey: trade.entryOrderKey ?? null,
+          exitOrderKey: trade.exitOrderKey ?? null,
+          tradeKey: `${trade.exitOrderKey ?? "?"}|${trade.entryOrderKey ?? "?"}|${trade.code}|${trade.entryAt.getTime()}`,
+          updatedAt: asOf,
+        })),
+        skipDuplicates: true,
+      });
+    }
+    if (simulation.positions.length > 0) {
+      await tx.paperPosition.createMany({
+        data: simulation.positions.map((position) => ({
+          channelId,
+          code: position.code,
+          name: position.name,
+          qty: position.qty,
+          avgCost: position.avgCost,
+          lastPrice: position.lastPrice,
+          updatedAt: asOf,
+        })),
+      });
+    }
+
+    if (simulation.nav.length > 0) {
+      await tx.paperNav.deleteMany({
+        where: { channelId, tradingDate: { notIn: simulation.nav.map((point) => point.tradingDate) } },
+      });
+      for (const point of simulation.nav) {
+        await tx.paperNav.upsert({
+          where: { channelId_tradingDate: { channelId, tradingDate: point.tradingDate } },
+          update: {
+            cash: point.cash,
+            marketValue: point.marketValue,
+            totalValue: point.totalValue,
+            dayPnl: point.dayPnl,
+            cumPnl: point.cumPnl,
+            positionCount: point.positionCount,
+          },
+          create: {
+            channelId,
+            tradingDate: point.tradingDate,
+            cash: point.cash,
+            marketValue: point.marketValue,
+            totalValue: point.totalValue,
+            dayPnl: point.dayPnl,
+            cumPnl: point.cumPnl,
+            positionCount: point.positionCount,
+          },
+        });
+      }
+    } else {
+      await tx.paperNav.deleteMany({ where: { channelId } });
+    }
+
+    for (const score of simulation.scores) {
+      await tx.paperScore.upsert({
+        where: { channelId_windowDays: { channelId, windowDays: score.windowDays } },
+        update: {
+          trades: score.trades,
+          wins: score.wins,
+          winRate: score.winRate,
+          profitFactor: score.profitFactor,
+          expectancy: score.expectancy,
+          maxDrawdown: score.maxDrawdown,
+          totalPnl: score.totalPnl,
+          orphanSells: score.orphanSells,
+          rankable: score.rankable,
+          updatedAt: asOf,
+        },
+        create: {
+          channelId,
+          windowDays: score.windowDays,
+          trades: score.trades,
+          wins: score.wins,
+          winRate: score.winRate,
+          profitFactor: score.profitFactor,
+          expectancy: score.expectancy,
+          maxDrawdown: score.maxDrawdown,
+          totalPnl: score.totalPnl,
+          orphanSells: score.orphanSells,
+          rankable: score.rankable,
+          updatedAt: asOf,
+        },
+      });
+    }
+  }, { timeout: 120_000, maxWait: 10_000 });
+
+  return { signals, orders, lots: simulation.openLots.length, trades: simulation.closed.length };
+}
+
+/**
+ * Replay `paperStart` through `asOf` and write the account snapshot
+ * idempotently. The market memo spans all batches so repeated symbols are
+ * fetched once per run.
+ */
+export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<PaperDeskResult> {
+  const startedAt = new Date();
+  const provider = options.provider ?? defaultMarketProvider;
+  const asOf = options.asOf ?? startedAt;
+  const paperStart = options.paperStart ?? new Date(asOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000);
+  const write = options.write ?? true;
+  const concurrency = Math.max(1, Math.min(8, Math.floor(options.concurrency ?? 4)));
+
+  // Load stats are captured here so the job report can state exactly how much
+  // anchorless history was covered instead of implying a full scan.
+  let loadStats: Required<PaperLoadStats> = {
+    anchorlessCandidates: 0,
+    anchorlessLoaded: 0,
+    anchorlessTruncated: 0,
+    anchorlessPoolSaturated: false,
+  };
+  const deps: PaperTradeLegDependencies = {
+    ...(options.deps ?? {}),
+    onLoadStats: (stats) => {
+      loadStats = { ...loadStats, ...stats };
+      options.deps?.onLoadStats?.(stats);
+    },
+  };
+
+  const legs = await collectTradeLegs(
+    {
+      start: paperStart,
+      end: asOf,
+      ...(options.channelIds ? { channelIds: [...options.channelIds] } : {}),
+    },
+    deps,
+  );
+
+  // Seed every eligible channel, not just the ones that produced legs. A
+  // channel whose KOL said nothing actionable in the window must still be
+  // replayed so its scores are published as an explicit zero, instead of
+  // keeping last week's numbers forever.
+  const loadChannelIds = options.deps?.loadActiveChannelIds ?? loadEligibleChannelIds;
+  const eligibleChannelIds = await loadChannelIds(
+    options.channelIds && options.channelIds.length > 0 ? options.channelIds : undefined,
+  );
+  const byChannel = new Map<string, PaperTradeLeg[]>();
+  for (const channelId of eligibleChannelIds) byChannel.set(channelId, []);
+  for (const leg of legs) {
+    const list = byChannel.get(leg.channelId);
+    if (list) list.push(leg);
+    else byChannel.set(leg.channelId, [leg]);
+  }
+
+  const result: PaperDeskResult = {
+    channels: 0,
+    legs: legs.length,
+    signalsWritten: 0,
+    ordersWritten: 0,
+    filled: 0,
+    rejected: 0,
+    orphanSells: 0,
+    closedTrades: 0,
+    openLots: 0,
+    skippedNoAnchor: 0,
+    anchorlessCandidates: 0,
+    anchorlessLoaded: 0,
+    anchorlessTruncated: 0,
+    anchorlessPoolSaturated: false,
+    rejectedNoQuote: 0,
+    startedAt: startedAt.toISOString(),
+    finishedAt: startedAt.toISOString(),
+  };
+
+  const memo = createMarketMemo(provider);
+  for (const batch of chunked([...byChannel.entries()], concurrency)) {
+    const simulations = await Promise.all(
+      batch.map(([channelId, channelLegs]) =>
+        simulateChannelLegs(channelId, channelLegs, provider, { asOf, memo, windowStart: paperStart }),
+      ),
+    );
+    for (const simulation of simulations) {
+      result.channels += 1;
+      result.filled += simulation.orders.filter((order) => order.status === "filled").length;
+      result.rejected += simulation.orders.filter((order) => order.status !== "filled").length;
+      result.orphanSells += simulation.orphanSellCount;
+      result.closedTrades += simulation.closed.length;
+      result.openLots += simulation.openLots.length;
+      result.skippedNoAnchor += simulation.orders.filter((order) => order.status === "rejected_no_anchor").length;
+      result.rejectedNoQuote += simulation.orders.filter((order) => order.status === "rejected_no_quote").length;
+
+      if (write) {
+        const persisted = await persistChannel(simulation, asOf, paperStart);
+        result.signalsWritten += persisted.signals;
+        result.ordersWritten += persisted.orders;
+      }
+    }
+  }
+
+  result.anchorlessCandidates = loadStats.anchorlessCandidates;
+  result.anchorlessLoaded = loadStats.anchorlessLoaded;
+  result.anchorlessTruncated = loadStats.anchorlessTruncated;
+  result.anchorlessPoolSaturated = loadStats.anchorlessPoolSaturated;
+
+  result.finishedAt = new Date().toISOString();
+  return result;
+}

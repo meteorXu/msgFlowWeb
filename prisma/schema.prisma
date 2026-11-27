@@ -464,6 +464,8 @@ model PaperSignal {
 model PaperOrder {
   id           String    @id @default(cuid())
   signalId     String
+  /// Deterministic intent identity: sourceTable|sourceId|code|side|parserVersion.
+  orderKey     String
   channelId    String
   code         String
   name         String
@@ -483,9 +485,54 @@ model PaperOrder {
   /// One source signal can produce at most one order per stock and side.
   /// Replaying the same rule version must update that order, never duplicate it.
   @@unique([signalId, code, side])
+  @@unique([orderKey])
   @@index([channelId, tradingDate])
   @@index([signalId])
   @@index([code, tradingDate])
+}
+
+/// One unmatched FIFO buy lot. Rebuilt from scratch on every replay so the
+/// open cost basis is auditable down to the originating order.
+model PaperLot {
+  id                String   @id @default(cuid())
+  channelId         String
+  code              String
+  name              String
+  qty               Int
+  entryPrice        Float
+  entryFeeRemaining Float    @default(0)
+  entryAt           DateTime
+  orderKey          String
+  updatedAt         DateTime
+
+  @@unique([channelId, orderKey])
+  @@index([channelId, code])
+}
+
+/// One FIFO realisation: a matched buy lot consumed by a sell order.
+/// Orphan sells never produce a trade row; they stay in PaperOrder only.
+model PaperTrade {
+  id            String   @id @default(cuid())
+  channelId     String
+  code          String
+  name          String
+  qty           Int
+  entryPrice    Float
+  exitPrice     Float
+  grossPnl      Float
+  buyFee        Float
+  sellFee       Float
+  pnl           Float
+  entryAt       DateTime
+  exitAt        DateTime
+  entryOrderKey String?
+  exitOrderKey  String?
+  /// Stable identity so replaying the same fill updates instead of duplicating.
+  tradeKey      String
+  updatedAt     DateTime
+
+  @@unique([tradeKey])
+  @@index([channelId, exitAt])
 }
 
 model PaperPosition {
@@ -528,6 +575,7 @@ model PaperScore {
   maxDrawdown  Float?
   totalPnl     Float?
   orphanSells  Int      @default(0)
+  rankable     Boolean  @default(false)
   updatedAt    DateTime
 
   @@unique([channelId, windowDays])

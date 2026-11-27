@@ -9,16 +9,19 @@ import {
   buildLedger,
   collectTradeLegs,
   computeFee,
+  isEtfCode,
   pickNextBar,
   planFill,
   priceLimitRatio,
   roundLotShares,
+  sliceIntents,
   scoreClosedTrades,
   type ClosedTrade,
   type LedgerEntry,
   type MinuteBar,
   type PaperSourceMessage,
 } from '@/lib/paper-trading';
+import { createMarketMemo, valuesMarketValue } from '@/lib/paper-desk';
 import { SIGNAL_RULE_VERSION, type TradingAction } from '@/lib/trading-signal';
 
 type DecisionMap = Map<string, TradingAction | null>;
@@ -49,6 +52,41 @@ test('fees use minimum commission and sell-side stamp duty', () => {
   assert.equal(computeFee('sell', 10_000), 15);
   assert.equal(computeFee('sell', 100_000), 130);
   assert.equal(computeFee('buy', 0), 0);
+});
+
+test('ETF codes are excluded before they can become paper-trading intents', () => {
+  assert.equal(isEtfCode('510300'), true);
+  assert.equal(isEtfCode('159915'), true);
+  assert.equal(isEtfCode('588000'), true);
+  assert.equal(isEtfCode('600519'), false);
+  assert.deepEqual(sliceIntents('沪深300ETF 510300'), []);
+});
+
+test('market value uses the visible quote and falls back to average cost', () => {
+  const positions = new Map([
+    ['600519', { qty: 100, avgCost: 100 }],
+    ['000001', { qty: 200, avgCost: 10 }],
+  ]);
+  const prices = new Map([['600519', 150]]);
+  assert.equal(valuesMarketValue(positions, prices), 15_000 + 2_000);
+  assert.equal(valuesMarketValue(new Map(), prices), 0);
+});
+
+test('market memo coalesces concurrent requests for the same quote', async () => {
+  let calls = 0;
+  const memo = createMarketMemo({
+    bars: async () => [],
+    prevClose: async () => 10,
+    dailyClose: async () => 10,
+    latestPrice: async () => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return 12;
+    },
+  });
+  const values = await Promise.all([memo.latestPrice('600519'), memo.latestPrice('600519')]);
+  assert.deepEqual(values, [12, 12]);
+  assert.equal(calls, 1);
 });
 
 test('buy orders round to lots and sell orders allow an exact residual quantity', () => {
