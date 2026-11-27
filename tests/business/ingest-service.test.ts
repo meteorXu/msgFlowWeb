@@ -165,7 +165,40 @@ test("planImageOcrPropagation gives one image's OCR text to every message refere
     ],
   );
 
-  assert.deepEqual(propagation, [{ messageId: "m-2", imageKey: "img-1", ocrText: "图上的正文" }]);
+  assert.deepEqual(propagation, [
+    { messageId: "m-2", imageKey: "img-1", ocrText: "图上的正文", ocrStatus: "success" },
+  ]);
+});
+
+test("planImageOcrPropagation shares a deleted resource with every message referencing it", () => {
+  // 资源没了就是没了 —— 同一张图在别的消息上已经「资源已删」，
+  // 这些消息不该永远挂在 pending 上。
+  const propagation = planImageOcrPropagation(
+    [{ messageId: "m-2", imageKey: "img-1", ocrText: null, ocrStatus: "pending" }],
+    [
+      { messageId: "m-1", imageKey: "img-1", ocrStatus: "resource_deleted", ocrText: null },
+      { messageId: "m-2", imageKey: "img-1", ocrStatus: "pending", ocrText: null },
+    ],
+  );
+
+  assert.deepEqual(propagation, [
+    { messageId: "m-2", imageKey: "img-1", ocrStatus: "resource_deleted" },
+  ]);
+});
+
+test("planImageOcrPropagation never overwrites a successful row with a deleted resource", () => {
+  const propagation = planImageOcrPropagation(
+    [{ messageId: "m-2", imageKey: "img-1", ocrText: null, ocrStatus: "resource_deleted" }],
+    [
+      { messageId: "m-1", imageKey: "img-1", ocrStatus: "success", ocrText: "已经识别好的文字" },
+      { messageId: "m-2", imageKey: "img-1", ocrStatus: "pending", ocrText: null },
+    ],
+  );
+
+  // 有文字就以文字为准 —— 识别成功是事实，资源删除不是。
+  assert.deepEqual(propagation, [
+    { messageId: "m-2", imageKey: "img-1", ocrText: "已经识别好的文字", ocrStatus: "success" },
+  ]);
 });
 
 test("planImageOcrPropagation inherits text already stored for another message", () => {
@@ -178,7 +211,9 @@ test("planImageOcrPropagation inherits text already stored for another message",
     ],
   );
 
-  assert.deepEqual(propagation, [{ messageId: "m-2", imageKey: "img-1", ocrText: "早已识别好的文字" }]);
+  assert.deepEqual(propagation, [
+    { messageId: "m-2", imageKey: "img-1", ocrText: "早已识别好的文字", ocrStatus: "success" },
+  ]);
 });
 
 test("planImageOcrPropagation leaves untouched images alone", () => {

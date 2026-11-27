@@ -76,7 +76,9 @@ export interface ExistingImageRow {
 export interface ImageOcrPropagation {
   messageId: string;
   imageKey: string;
-  ocrText: string;
+  /** 有文字时带文字（成功）；终态（资源已删）没有文字 */
+  ocrText?: string | null;
+  ocrStatus: "success" | "resource_deleted";
 }
 
 /**
@@ -92,6 +94,10 @@ export interface ImageOcrPropagation {
  * （同一张图在别的消息上早就处理完了）。
  *
  * OCR 结果属于「图」，不属于「消息」：谁先识别出来，文字就该给所有引用它的消息。
+ *
+ * 终态同理：同一张图在一个消息上已经「资源已删」，在别的消息上也是一样的
+ * —— 资源没了就是没了，不该让那些消息永远挂在 pending 上。
+ * 但「无权限」是按会话判定的，不能跨消息传播。
  */
 export function planImageOcrPropagation(
   incoming: Array<{ messageId: string; imageKey: string; ocrText: string | null; ocrStatus: string }>,
@@ -99,15 +105,18 @@ export function planImageOcrPropagation(
 ): ImageOcrPropagation[] {
   // 每张图当前已知的文字：先看库里已有的，再看这次带回来的。
   const knownText = new Map<string, string>();
+  const deletedImages = new Set<string>();
   for (const row of existing) {
     const text = row.ocrText?.trim();
     if (row.ocrStatus === "success" && text) knownText.set(row.imageKey, text);
+    if (row.ocrStatus === "resource_deleted") deletedImages.add(row.imageKey);
   }
   for (const row of incoming) {
     const text = row.ocrText?.trim();
     if (row.ocrStatus === "success" && text) knownText.set(row.imageKey, text);
+    if (row.ocrStatus === "resource_deleted") deletedImages.add(row.imageKey);
   }
-  if (knownText.size === 0) return [];
+  if (knownText.size === 0 && deletedImages.size === 0) return [];
 
   const siblingsByImageKey = new Map<string, ExistingImageRow[]>();
   for (const row of existing) {
@@ -118,13 +127,20 @@ export function planImageOcrPropagation(
 
   const result: ImageOcrPropagation[] = [];
   const seen = new Set<string>();
-  for (const [imageKey, ocrText] of knownText) {
-    for (const row of siblingsByImageKey.get(imageKey) ?? []) {
+  for (const row of existing) {
+    const key = `${row.messageId}:${row.imageKey}`;
+    if (seen.has(key)) continue;
+    const ocrText = knownText.get(row.imageKey);
+    if (ocrText) {
       if (row.ocrStatus === "success" && row.ocrText?.trim()) continue;
-      const key = `${row.messageId}:${imageKey}`;
-      if (seen.has(key)) continue;
       seen.add(key);
-      result.push({ messageId: row.messageId, imageKey, ocrText });
+      result.push({ messageId: row.messageId, imageKey: row.imageKey, ocrText, ocrStatus: "success" });
+      continue;
+    }
+    if (deletedImages.has(row.imageKey)) {
+      if (row.ocrStatus === "resource_deleted") continue;
+      seen.add(key);
+      result.push({ messageId: row.messageId, imageKey: row.imageKey, ocrStatus: "resource_deleted" });
     }
   }
   return result;
@@ -454,15 +470,19 @@ async function upsertImageRows(
   // 同一张图被多条消息引用时，把已识别出的文字补给其它消息。
   const propagation = planImageOcrPropagation(imageRows, existingRows);
   for (const item of propagation) {
+    const data = item.ocrStatus === "success"
+      ? { ocrText: item.ocrText, ocrStatus: "success" }
+      : { ocrStatus: item.ocrStatus };
     const updated = await tx.messageImage.updateMany({
       where: { messageId: item.messageId, imageKey: item.imageKey, ocrStatus: { not: "success" } },
-      data: { ocrText: item.ocrText, ocrStatus: "success" },
+      data,
     });
     updatedImageCount += updated.count;
   }
 
   const ocrTextsByMessageId = groupOcrTextsByMessageId(successfulImageRows);
   for (const item of propagation) {
+    if (item.ocrStatus !== "success" || !item.ocrText) continue;
     const texts = ocrTextsByMessageId.get(item.messageId) ?? [];
     if (!texts.includes(item.ocrText)) texts.push(item.ocrText);
     ocrTextsByMessageId.set(item.messageId, texts);
