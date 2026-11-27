@@ -11,7 +11,7 @@ import {
   shouldApplyImageStatusUpdate,
   terminalFailureContentUpdate,
 } from "@/lib/ingest-service";
-import { appendUniqueOcrText, stripHtmlMarkup } from "@/lib/text-normalize";
+import { appendUniqueOcrText, reflowOcrText, stripHtmlMarkup } from "@/lib/text-normalize";
 
 test("getIngestRequestMetrics counts structured links and images", () => {
   const metrics = getIngestRequestMetrics([
@@ -138,6 +138,56 @@ test("prepareIngestMessages cleans, filters, and deduplicates by feishuMsgId", (
   assert.equal(prepared.uniqueMessages[1].imageEntries[0].ocrText, "OCR");
   assert.equal(prepared.uniqueMessages[2].feishuMsgId, "m3");
   assert.equal(prepared.uniqueMessages[2].content, "正文");
+});
+
+test("reflowOcrText joins narrow-column lines that were cut mid-sentence", () => {
+  // 竖屏截图里的正文是一列窄字，OCR 照着列宽断行，断点常常落在词中间。
+  const ocr = [
+    "浮光若尘 21秒前 17 阅读",
+    "",
+    "科技这条逻辑链，根子终究要落到国产",
+    "算力上。没有充足的算力供给，高端大模型",
+    "的迭代训练就是无源之水。我们可以看到，",
+    "国内大模型已经有很长一段时间缺少重量级",
+    "版本更新。高端模型迟迟无法突破，科技的",
+    "跨越式发展就无从谈起。",
+  ].join("\n");
+
+  const reflowed = reflowOcrText(ocr);
+
+  assert.equal(
+    reflowed,
+    [
+      "浮光若尘 21秒前 17 阅读",
+      "",
+      "科技这条逻辑链，根子终究要落到国产算力上。没有充足的算力供给，高端大模型的迭代训练就是无源之水。我们可以看到，国内大模型已经有很长一段时间缺少重量级版本更新。高端模型迟迟无法突破，科技的跨越式发展就无从谈起。",
+    ].join("\n")
+  );
+});
+
+test("reflowOcrText leaves tables, lists and English alone", () => {
+  // 表格（制表符）、条目列表、英文短行 —— 接起来反而毁了结构。
+  const table = "证券代码\t公司简称\t市值\n600000\t浦发银行\t100亿";
+  assert.equal(reflowOcrText(table), table);
+
+  const list = "1. 第一条\n2. 第二条\n3. 第三条";
+  assert.equal(reflowOcrText(list), list);
+
+  const english = "Big Gap up this morning. U\nOpen · by @Nostradamus · P";
+  assert.equal(reflowOcrText(english), english);
+});
+
+test("reflowOcrText keeps a label on its own line", () => {
+  const ocr = "事件：\n根据11月27日，港交所披露的文件显示，FMR Limited 增持\n金斯瑞生物科技";
+  assert.equal(
+    reflowOcrText(ocr),
+    "事件：\n根据11月27日，港交所披露的文件显示，FMR Limited 增持金斯瑞生物科技"
+  );
+});
+
+test("appendUniqueOcrText reflows narrow OCR text before merging", () => {
+  const merged = appendUniqueOcrText("正文", ["中国人民银行警告不确定性上升，承诺提\n供充足流动性"]);
+  assert.equal(merged, "正文\n中国人民银行警告不确定性上升，承诺提供充足流动性");
 });
 
 test("shouldApplyImageStatusUpdate only promotes terminal failed when row is still pending", () => {

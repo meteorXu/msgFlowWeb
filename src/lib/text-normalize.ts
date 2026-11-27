@@ -124,12 +124,113 @@ function compactForDuplicateCheck(text: string): string {
   return normalizeHtmlWhitespace(text).replace(/\s+/g, "");
 }
 
+/** 汉字/全角标点 —— 判断两行之间要不要补空格。 */
+const CJK_CHAR_RE = /[⺀-鿿豈-﫿︰-﹏＀-￯]/;
+
+/** 行尾出现这些字符，说明这一行是「说完了」，不是被折断的。 */
+const HARD_LINE_END_RE = /[。！？!?…；;：:】》」』"')\]】]$/;
+
+/** 行首出现这些，说明下一行是新的条目/标题，不该接上一行。 */
+const LIST_LINE_START_RE = /^(?:[·•▪◦*\-—–]|\d+[.、)）]|[（(]\d+[)）]|[【\[]|[一二三四五六七八九十]+[、.])/;
+
+/** 窄列文字的行长区间：比它短是标签/表格，比它长是整行。 */
+const NARROW_LINE_MIN = 4;
+const NARROW_LINE_MAX = 40;
+
+function isNarrowProseLine(line: string): boolean {
+  const len = line.trim().length;
+  return len >= NARROW_LINE_MIN && len <= NARROW_LINE_MAX;
+}
+
+/**
+ * 两行能不能接成一行。
+ *
+ * 窄列（竖屏截图、手机页面）里的换行往往落在词中间 ——
+ * 「…承诺提 / 供充足流动性」「Big Gap up this morning. U / Open」，
+ * 照原样展示就是一堆断头句。
+ */
+function canReflowJoin(prev: string, next: string): boolean {
+  if (!isNarrowProseLine(prev) || !isNarrowProseLine(next)) return false;
+  if (HARD_LINE_END_RE.test(prev.trim())) return false;
+  if (LIST_LINE_START_RE.test(next.trim())) return false;
+  // 冒号结尾的多半是引出一串条目，接上去反而乱
+  if (/[：:]$/.test(prev.trim())) return false;
+  return true;
+}
+
+/** 接两行：中文之间不补空格，西文之间补一个空格（英文换行就是词边界）。 */
+function joinTwoLines(prev: string, next: string): string {
+  const left = prev.trimEnd();
+  const right = next.trimStart();
+  if (!left || !right) return `${left}${right}`;
+  const leftCjk = CJK_CHAR_RE.test(left[left.length - 1]);
+  const rightCjk = CJK_CHAR_RE.test(right[0]);
+  if (leftCjk || rightCjk) return `${left}${right}`;
+  return `${left} ${right}`;
+}
+
+/**
+ * 把「窄列硬换行」的 OCR 文本回流成正常段落。
+ *
+ * 竖屏截图（手机页面、聊天截图）里的正文是一列窄字，OCR 会照着列宽断行，
+ * 断点常常落在词中间。多图消息里再和别的图拼在一起，就变成
+ * 「一半正常换行、一半竖屏换行」（2026-11-27 用户在 /zhibojian 上看到的）。
+ *
+ * 这里只回流「明显是被折断的行」：同一段里连续的窄行、行尾不是句末标点、
+ * 下一行不是新条目。表格（带制表符）、大量短行（表头/标签）的段落原样保留 ——
+ * 那种结构是有意义的，接起来反而毁了。
+ */
+export function reflowOcrText(text: string): string {
+  const normalized = String(text ?? "").replace(/\r\n?/g, "\n");
+  if (!normalized.trim()) return normalized;
+
+  return normalized
+    .split(/\n[ \t]*\n+/)
+    .map((block) => reflowOcrBlock(block))
+    .join("\n\n");
+}
+
+function reflowOcrBlock(block: string): string {
+  const lines = block
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length < 2) return block;
+  // 表格（有制表符）不能接
+  if (lines.some((line) => line.includes("\t"))) return block;
+  // 大量超短行 = 表头/标签列，接起来会毁掉结构
+  const tinyRatio = lines.filter((line) => line.length <= 5).length / lines.length;
+  if (tinyRatio > 0.4) return block;
+  // 只处理中文正文：英文的硬换行往往是有意义的（标题、表格、UI 元素），
+  // 断在哪很难判断，乱接的风险比收益大。
+  const cjkChars = lines.join("").match(/[⺀-鿿豈-﫿]/g)?.length ?? 0;
+  const allChars = lines.join("").replace(/\s/g, "").length;
+  if (allChars === 0 || cjkChars / allChars < 0.5) return block;
+
+  const groups: string[][] = [];
+  let group: string[] = [];
+  for (const line of lines) {
+    const prev = group[group.length - 1];
+    if (group.length > 0 && prev && canReflowJoin(prev, line)) {
+      group.push(line);
+      continue;
+    }
+    if (group.length > 0) groups.push(group);
+    group = [line];
+  }
+  if (group.length > 0) groups.push(group);
+
+  return groups
+    .map((item) => item.reduce((acc, line, index) => (index === 0 ? line : joinTwoLines(acc, line)), ""))
+    .join("\n");
+}
+
 export function appendUniqueOcrText(content: string | null | undefined, ocrTexts: (string | null | undefined)[]): string {
   let merged = stripFeishuPlaceholder(stripHtmlMarkup(normalizeHtmlWhitespace(content ?? ""))).trim();
   let mergedCompact = compactForDuplicateCheck(merged);
 
   for (const rawText of ocrTexts) {
-    const text = stripHtmlMarkup(normalizeHtmlWhitespace(rawText ?? "")).trim();
+    const text = reflowOcrText(stripHtmlMarkup(normalizeHtmlWhitespace(rawText ?? "")).trim());
     if (!text) continue;
 
     const compact = compactForDuplicateCheck(text);
