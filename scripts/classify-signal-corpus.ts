@@ -14,6 +14,19 @@ async function main() {
   const batchSize = Number(option("batch-size", "250"));
   const maxBatches = Number(option("max-batches", "1000000"));
 
+  if (process.argv.includes("--check")) {
+    console.log(JSON.stringify({
+      phase: "check",
+      runner: "classify-signal-corpus",
+      ruleVersion,
+      runKey,
+      batchSize,
+      maxBatches,
+      databaseTouched: false,
+    }));
+    return;
+  }
+
   const run = await runSignalClassification({ runKey, ruleVersion, batchSize, maxBatches });
   console.log(JSON.stringify({ phase: "run", ...run }));
 
