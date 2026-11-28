@@ -314,7 +314,9 @@ async function fetchClistRanking(
   fid: "f62" | "f6",
   fs: string,
   limit = 10,
-): Promise<EmClistRow[]> {
+  fallback?: (limit: number) => Promise<EmClistRow[]>,
+  fallbackSource = "fallback",
+): Promise<{ rows: EmClistRow[]; source: string }> {
   const query =
     `?pn=1&pz=${limit}&po=1&np=1&fltt=2&invt=2&fid=${fid}` +
     `&fs=${encodeURIComponent(fs)}&fields=f12,f14,f2,f3,f62,f6`;
@@ -327,14 +329,149 @@ async function fetchClistRanking(
       const text = await fetchText(`${host}${query}`, "https://quote.eastmoney.com/", 25_000);
       const parsed = JSON.parse(text) as { data?: { diff?: EmClistRow[] } | null };
       const rows = parsed.data?.diff;
-      if (Array.isArray(rows) && rows.length > 0) return rows;
+      if (Array.isArray(rows) && rows.length > 0) {
+        return { rows, source: `eastmoney:clist:${fid}` };
+      }
       // 返回了但没有数据：换下一个域名再试，别把空表当成结论。
       lastError = new Error(`empty rows from ${host}`);
     } catch (error) {
       lastError = error;
     }
   }
+
+  // 东财这一跳不通时走备用源（生产机上 push2/push2delay 时通时不通）。
+  if (fallback) {
+    try {
+      const rows = await fallback(limit);
+      if (rows.length > 0) return { rows, source: fallbackSource };
+      lastError = new Error(`empty rows from ${fallbackSource}`);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
   throw lastError instanceof Error ? lastError : new Error("eastmoney clist unavailable");
+}
+
+// ---------------------------------------------------------------- 备用行情源
+
+/**
+ * 东财的 push2/push2delay 在生产机上时通时不通（2026-11-27 实测：同一时刻
+ * 本机 200、生产机 502；过一阵又恢复 200）。榜单不能因此整张空掉，所以：
+ *
+ *   主力净流入 → 东财 datacenter-web 的资金流数据集 RPT_DMSK_TS_STOCKNEW
+ *     datacenter-web 和 push2 是**不同主机**，生产机一直可达；
+ *     里面的 PRIME_INFLOW 就是主力净流入，和 clist 的 f62 同口径
+ *     （实测同一天中际旭创两边都是 3,769,285,632）。
+ *
+ *   成交额 → 新浪行情中心的 list API（sort=amount）
+ *     量纲和 clist 的 f6 一致（都是元）。
+ */
+const EM_DC_MONEY_FLOW_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get";
+const SINA_LIST_URL =
+  "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData";
+
+/** 北交所（4/8/920 开头）不在东财那套 fs 口径里，去掉以免混进榜单。 */
+function isNorthExchangeCode(code: string): boolean {
+  return /^(4|8|92)/.test(code);
+}
+
+interface EmDcMoneyFlowRow {
+  SECURITY_CODE?: string;
+  SECURITY_NAME_ABBR?: string;
+  CLOSE_PRICE?: string | number;
+  CHANGE_RATE?: string | number;
+  PRIME_INFLOW?: string | number;
+  TRADE_DATE?: string;
+}
+
+export async function fetchMainInflowFromDatacenter(
+  tradingDay: string,
+  limit: number,
+): Promise<EmClistRow[]> {
+  const params = new URLSearchParams({
+    reportName: "RPT_DMSK_TS_STOCKNEW",
+    columns: "ALL",
+    pageSize: String(Math.max(limit * 4, 40)),
+    pageNumber: "1",
+    filter: `(TRADE_DATE='${tradingDay}')`,
+    sortColumns: "PRIME_INFLOW",
+    sortTypes: "-1",
+    source: "WEB",
+    client: "WEB",
+  });
+  const text = await fetchText(
+    `${EM_DC_MONEY_FLOW_URL}?${params.toString()}`,
+    "https://data.eastmoney.com/",
+    25_000,
+  );
+  const parsed = JSON.parse(text) as {
+    success?: boolean;
+    result?: { data?: EmDcMoneyFlowRow[] } | null;
+    message?: string;
+  };
+  const rows = parsed.result?.data;
+  if (!parsed.success || !Array.isArray(rows) || rows.length === 0) {
+    throw new Error(`datacenter money flow empty: ${parsed.message ?? "no data"}`);
+  }
+  return rows
+    .filter((row) => {
+      const code = String(row.SECURITY_CODE ?? "").trim();
+      return code.length > 0 && !isNorthExchangeCode(code);
+    })
+    .slice(0, limit)
+    .map((row) => ({
+      f12: String(row.SECURITY_CODE ?? "").trim(),
+      f14: String(row.SECURITY_NAME_ABBR ?? "").trim(),
+      f2: row.CLOSE_PRICE,
+      f3: row.CHANGE_RATE,
+      f62: row.PRIME_INFLOW,
+      f6: undefined,
+    }));
+}
+
+interface SinaListRow {
+  symbol?: string;
+  code?: string;
+  name?: string;
+  trade?: string | number;
+  changepercent?: string | number;
+  amount?: string | number;
+}
+
+export async function fetchTurnoverFromSina(limit: number): Promise<EmClistRow[]> {
+  const params = new URLSearchParams({
+    page: "1",
+    num: String(Math.max(limit * 4, 40)),
+    sort: "amount",
+    asc: "0",
+    node: "hs_a",
+    symbol: "",
+    _s_r_a: "page",
+  });
+  const text = await fetchText(
+    `${SINA_LIST_URL}?${params.toString()}`,
+    "https://vip.stock.finance.sina.com.cn/",
+    25_000,
+  );
+  const rows = JSON.parse(text) as SinaListRow[];
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error("sina list empty");
+  }
+  return rows
+    .filter((row) => {
+      const code = String(row.code ?? "").trim();
+      return code.length > 0 && !isNorthExchangeCode(code);
+    })
+    .slice(0, limit)
+    .map((row) => ({
+      f12: String(row.code ?? "").trim(),
+      f14: String(row.name ?? "").trim(),
+      f2: row.trade,
+      f3: row.changepercent,
+      f62: undefined,
+      f6: row.amount,
+    }));
 }
 
 /** 全 A 股（沪主板+深主板+创业板+科创板） */
@@ -414,19 +551,31 @@ export async function fetchMarketSnapshot(
     });
 
   const [mainInflowRows, turnoverRows] = await Promise.all([
-    fetchClistRanking("f62", EM_FS_ALL_A)
+    fetchClistRanking(
+      "f62",
+      EM_FS_ALL_A,
+      10,
+      (limit) => fetchMainInflowFromDatacenter(tradingDay, limit),
+      "eastmoney:datacenter:moneyflow",
+    )
       .then((v) => {
-        sources.push("eastmoney:clist:f62");
-        return v;
+        sources.push(v.source);
+        return v.rows;
       })
       .catch(() => {
         degradedFlags.push("capitalflow");
         return [] as EmClistRow[];
       }),
-    fetchClistRanking("f6", EM_FS_ALL_A)
+    fetchClistRanking(
+      "f6",
+      EM_FS_ALL_A,
+      10,
+      (limit) => fetchTurnoverFromSina(limit),
+      "sina:list:amount",
+    )
       .then((v) => {
-        sources.push("eastmoney:clist:f6");
-        return v;
+        sources.push(v.source);
+        return v.rows;
       })
       .catch(() => {
         degradedFlags.push("turnover");
