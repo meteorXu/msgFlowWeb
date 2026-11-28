@@ -540,7 +540,8 @@ export default function DashboardWidgets() {
               </div>
             </div>
 
-            <div className="h-40 min-w-0 flex-1">
+            <div className="h-40 min-w-0">
+              {/* 固定高度：flex-1 的 flex-basis 是 0，列向 flex 里高度会被算成 0，图表容器就量不到尺寸了 */}
               <TemperatureChart data={chartData} />
             </div>
           </div>

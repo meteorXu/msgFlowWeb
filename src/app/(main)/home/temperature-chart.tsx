@@ -28,7 +28,9 @@ function getBarColor(label: string): string {
 
 export default function TemperatureChart({ data }: { data: TemperatureChartDatum[] }) {
   return (
-    <ResponsiveContainer width="100%" height="100%">
+    <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+      {/* 容器尺寸为 0 时 Recharts 会报 width(-1)/height(-1)；
+          minWidth=0 让它安静下来，真正的尺寸由外层容器保证 */}
       <BarChart data={data} margin={{ top: 2, right: 2, left: -20, bottom: 0 }}>
         <XAxis dataKey="id" hide />
         <YAxis
