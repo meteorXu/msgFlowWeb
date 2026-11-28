@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -807,6 +808,15 @@ function PerformanceStrip({
             {(window30.maxDrawdown * 100).toFixed(1)}%
           </span>
         </span>
+      )}
+      {hasTrades && performance && (
+        <Link
+          href={`/content/${performance.channelId}?tab=performance`}
+          className="inline-flex items-center gap-1 font-medium text-sky-700 transition-colors hover:text-sky-900"
+        >
+          查看明细
+          <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
       )}
     </div>
   );
