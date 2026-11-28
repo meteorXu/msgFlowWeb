@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/sonner";
 import Providers from "@/components/providers";
 import { SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/site-metadata";
 import { CursorGlow } from "@/components/cursor-glow";
+import { ClientErrorReporter } from "@/components/client-error-reporter";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -111,6 +112,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-full flex flex-col">
         <CursorGlow />
+        <ClientErrorReporter />
         <Providers>{children}</Providers>
         <Toaster />
       </body>

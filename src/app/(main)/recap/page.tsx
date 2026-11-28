@@ -23,7 +23,12 @@ export default function RecapPage() {
       setError(null);
       setNotReady(false);
       try {
-        const res = await fetch("/api/recap/daily", { cache: "no-store" });
+        // 加超时：请求悬住时页面会永远停在「正在整理今天的复盘…」，
+        // 看上去像页面坏了，实际是请求没回来。超时后给出明确提示。
+        const res = await fetch("/api/recap/daily", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(30_000),
+        });
         if (res.status === 401) throw new Error("请先登录后查看");
         if (res.status === 404) {
           if (!cancelled) setNotReady(true);
@@ -33,7 +38,12 @@ export default function RecapPage() {
         const d = (await res.json()) as RecapResponse;
         if (!cancelled) setData(d);
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "复盘生成失败");
+        if (cancelled) return;
+        if (e instanceof DOMException && e.name === "TimeoutError") {
+          setError("复盘加载超时，请刷新页面重试");
+          return;
+        }
+        setError(e instanceof Error ? e.message : "复盘生成失败");
       } finally {
         if (!cancelled) setLoading(false);
       }
