@@ -70,45 +70,33 @@ type BillingCycle = "monthly" | "annual";
 const INVESTMENT_STYLE_TONES = [
   {
     match: /短线|游资|打板|接力/,
-    surface: "border-orange-500/25 bg-orange-50/80 text-orange-950",
-    accent: "bg-orange-600 text-white shadow-orange-600/20",
-    rule: "bg-orange-500",
+    surface: "border-orange-500/25 bg-orange-50/70 text-orange-800",
     icon: TrendingUp,
   },
   {
     match: /价值|基本面|中长线|长线/,
-    surface: "border-emerald-500/25 bg-emerald-50/80 text-emerald-950",
-    accent: "bg-emerald-600 text-white shadow-emerald-600/20",
-    rule: "bg-emerald-500",
+    surface: "border-emerald-500/25 bg-emerald-50/70 text-emerald-800",
     icon: TrendingUp,
   },
   {
     match: /题材|板块|轮动|趋势/,
-    surface: "border-amber-500/25 bg-amber-50/80 text-amber-950",
-    accent: "bg-amber-600 text-white shadow-amber-600/20",
-    rule: "bg-amber-500",
+    surface: "border-amber-500/25 bg-amber-50/70 text-amber-800",
     icon: Flame,
   },
   {
     match: /宏观|策略|研究/,
-    surface: "border-sky-500/25 bg-sky-50/80 text-sky-950",
-    accent: "bg-sky-600 text-white shadow-sky-600/20",
-    rule: "bg-sky-500",
+    surface: "border-sky-500/25 bg-sky-50/70 text-sky-800",
     icon: Activity,
   },
   {
     match: /量化|情绪|资金/,
-    surface: "border-violet-500/25 bg-violet-50/80 text-violet-950",
-    accent: "bg-violet-600 text-white shadow-violet-600/20",
-    rule: "bg-violet-500",
+    surface: "border-violet-500/25 bg-violet-50/70 text-violet-800",
     icon: Sparkles,
   },
 ] as const;
 
 const DEFAULT_STYLE_TONE = {
-  surface: "border-slate-400/25 bg-slate-50/80 text-slate-900",
-  accent: "bg-slate-600 text-white shadow-slate-600/20",
-  rule: "bg-slate-500",
+  surface: "border-slate-400/25 bg-slate-50/70 text-slate-700",
   icon: Activity,
 };
 
@@ -559,11 +547,13 @@ export default function ChannelsPage() {
                         )}
                       </div>
                     </div>
-                    <CardHeader className="gap-3 pb-2">
-                      <h3 className="min-w-0 font-heading text-xl font-semibold leading-tight tracking-tight">
-                        {channel.name}
-                      </h3>
-                      <InvestmentStyleBadge style={channel.investmentStyle} />
+                    <CardHeader className="pb-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <h3 className="min-w-0 font-heading text-xl font-semibold leading-tight tracking-tight">
+                          {channel.name}
+                        </h3>
+                        <InvestmentStyleBadge style={channel.investmentStyle} />
+                      </div>
                     </CardHeader>
                     <CardContent className="space-y-3 pb-4">
                       <p className="text-sm text-muted-foreground line-clamp-2 min-h-[2.5rem]">
@@ -656,13 +646,7 @@ function ChannelBadge({
   );
 }
 
-function InvestmentStyleBadge({
-  style,
-  featured = false,
-}: {
-  style?: string | null;
-  featured?: boolean;
-}) {
+function InvestmentStyleBadge({ style }: { style?: string | null }) {
   const label = style?.trim();
   if (!label) return null;
 
@@ -672,29 +656,10 @@ function InvestmentStyleBadge({
   const Icon = tone.icon;
 
   return (
-    <div className={`relative overflow-hidden rounded-lg border ${tone.surface}`}>
-      <span className={`absolute inset-y-0 left-0 w-1.5 ${tone.rule}`} aria-hidden="true" />
-      <div className="flex items-center gap-3 py-3 pl-5 pr-4">
-        <span
-          className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl shadow-sm ${tone.accent}`}
-          aria-hidden="true"
-        >
-          <Icon className="h-5 w-5" strokeWidth={2.25} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[10px] font-semibold tracking-[0.2em] text-muted-foreground">
-            投资策略
-          </span>
-          <span
-            className={`mt-0.5 block truncate font-heading font-semibold leading-tight text-foreground ${
-              featured ? "text-lg" : "text-base"
-            }`}
-          >
-            {label}
-          </span>
-        </span>
-      </div>
-    </div>
+    <Badge variant="outline" className={`max-w-full ${tone.surface}`}>
+      <Icon aria-hidden="true" />
+      <span className="truncate">{label}</span>
+    </Badge>
   );
 }
 
@@ -731,6 +696,7 @@ function FeaturedCard({
               <h2 className="text-2xl md:text-3xl font-bold tracking-tight">
                 {channel.name}
               </h2>
+              <InvestmentStyleBadge style={channel.investmentStyle} />
               {subscribed && (
                 <Badge className="gap-1">
                   <Check className="w-3 h-3" />
@@ -739,7 +705,6 @@ function FeaturedCard({
               )}
               {!channel.isActive && <Badge variant="secondary">暂停</Badge>}
             </div>
-            <InvestmentStyleBadge style={channel.investmentStyle} featured />
             <p className="mt-3 text-sm md:text-base text-foreground/80 max-w-2xl leading-relaxed">
               {channel.description || "暂无描述"}
             </p>
@@ -804,8 +769,8 @@ function PerformanceStrip({
   const winRateText = window30.winRate == null ? "-" : `${(window30.winRate * 100).toFixed(1)}%`;
   return (
     <div
-      className={`flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border/60 px-6 text-xs text-muted-foreground ${
-        featured ? "py-3.5" : "py-3"
+      className={`flex flex-wrap items-center gap-x-5 gap-y-2.5 border-t border-border/60 px-6 text-xs text-muted-foreground ${
+        featured ? "py-4" : "pb-5 pt-4"
       }`}
     >
       <span className="mr-auto inline-flex items-center gap-1.5 font-medium text-foreground">
