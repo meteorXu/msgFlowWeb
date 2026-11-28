@@ -47,6 +47,23 @@ export async function loadRecapReportForUser(
 }
 
 /**
+ * 群内观点按频道名过滤（纯逻辑，便于测试）。
+ *
+ * 频道内容是按订阅售卖的：没订阅的频道，其群内观点不出现在复盘里。
+ * 行情事实（指数、涨停、资金流）不受影响。
+ */
+export function filterKolInsightsByChannels(
+  report: DailyRecapReport,
+  channelNames: ReadonlySet<string>,
+): DailyRecapReport {
+  if (!report.kolInsights?.length) return report;
+  return {
+    ...report,
+    kolInsights: report.kolInsights.filter((item) => channelNames.has(item.channel)),
+  };
+}
+
+/**
  * 群内观点按订阅过滤 —— 频道内容是按订阅售卖的。
  * 管理员不受限：他们要能对任意频道的复盘内容做判断。
  */
@@ -65,8 +82,5 @@ export async function filterRecapBySubscription(
     select: { channel: { select: { name: true } } },
   });
   const names = new Set(subscriptions.map((row) => row.channel.name));
-  return {
-    ...report,
-    kolInsights: report.kolInsights.filter((item) => names.has(item.channel)),
-  };
+  return filterKolInsightsByChannels(report, names);
 }
