@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { loadRecapReportForUser } from "@/lib/recap-report";
+import { prisma } from "@/lib/db";
+import { getDailyRecap, readLatestDailyRecap } from "@/lib/daily-recap";
 import { logAiCall } from "@/lib/ai-usage-log";
 
 export const dynamic = "force-dynamic";
@@ -28,20 +29,48 @@ export async function GET(req: NextRequest) {
   const dateParam = req.nextUrl.searchParams.get("date");
   const date = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : undefined;
 
-  // 页面请求**不**触发生成。
-  // 上下文放宽之后一次生成要 ~110 秒，页面请求会挂在那儿；
-  // 而且定时任务每天 15:50 已经会生成，没有理由让第一个打开页面的人来干这件事。
-  // 这里只读：当天有就展示当天的，没有就展示上一个交易日的。
-  //
-  // 读取与订阅过滤都走 lib/recap-report —— 与页面（服务端渲染）同一份逻辑，
-  // 两边不会给出不一样的内容。
-  const { report, isPreviousTradingDay } = await loadRecapReportForUser(session.user.id, { date });
+  let report = null;
+  let isPreviousTradingDay = false;
+
+  try {
+    // 页面请求**不**触发现生成。
+    // 上下文放宽之后一次生成要 ~110 秒，页面请求会挂在那儿；
+    // 而且定时任务每天 15:50 已经会生成，没有理由让第一个打开页面的人来干这件事。
+    // 这里只读：当天有就展示当天的，没有就展示上一个交易日的。
+    report = await getDailyRecap({ date, allowGenerate: false });
+  } catch {
+    // 读取失败也走回退，不给用户一个硬错误。
+    report = null;
+  }
 
   if (!report) {
-    return NextResponse.json(
-      { error: "not_ready", message: "盘后复盘尚未生成（收盘后开放）" },
-      { status: 404 },
-    );
+    const latest = await readLatestDailyRecap(date ? { onOrBefore: date } : {});
+    if (!latest) {
+      return NextResponse.json(
+        { error: "not_ready", message: "盘后复盘尚未生成（收盘后开放）" },
+        { status: 404 },
+      );
+    }
+    report = latest.report;
+    isPreviousTradingDay = true;
+  }
+
+  // 群内观点按订阅过滤 —— 频道内容是按订阅售卖的。
+  // 管理员不受限：他们要能对任意频道的复盘内容做判断。
+  if (report.kolInsights?.length) {
+    const subscriptions = await prisma.subscription.findMany({
+      where: {
+        userId: session.user.id,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        channel: { isActive: true, isListed: true },
+      },
+      select: { channel: { select: { name: true } } },
+    });
+    const names = new Set(subscriptions.map((row) => row.channel.name));
+    report = {
+      ...report,
+      kolInsights: report.kolInsights.filter((item) => names.has(item.channel)),
+    };
   }
 
   try {
