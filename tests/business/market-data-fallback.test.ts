@@ -14,15 +14,21 @@ import {
 function stubFetch(payload: unknown) {
   const original = globalThis.fetch;
   const calls: string[] = [];
-  globalThis.fetch = (async (input: any) => {
-    const url = typeof input === "string" ? input : (input?.url ?? "");
+  const stub: typeof globalThis.fetch = async (input, init) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
     calls.push(url);
     return {
       ok: true,
       status: 200,
       text: async () => (typeof payload === "string" ? payload : JSON.stringify(payload)),
-    } as any;
-  }) as any;
+    } as Response;
+  };
+  globalThis.fetch = stub;
   return {
     calls,
     restore: () => {
