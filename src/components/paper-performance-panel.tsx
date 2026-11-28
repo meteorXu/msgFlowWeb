@@ -33,10 +33,12 @@ function formatPrice(value: number): string {
 function formatDate(value: string): string {
   return new Date(value).toLocaleString("zh-CN", {
     timeZone: "Asia/Shanghai",
+    year: "numeric",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    hour12: false,
   });
 }
 
@@ -60,8 +62,10 @@ function TradeRow({ trade }: { trade: PaperPerformanceTrade }) {
       <div className="min-w-0">
         <p className="font-medium text-gray-900">{trade.name}</p>
         <p className="text-xs tabular-nums text-gray-500">{trade.code}</p>
-        <p className="mt-1 text-[11px] text-gray-400 md:hidden">
-          {formatDate(trade.entryAt)} → {formatDate(trade.exitAt)}
+        <p className="mt-1 text-[11px] leading-5 text-gray-400">
+          买入 {formatDate(trade.entryAt)}
+          <br />
+          卖出 {formatDate(trade.exitAt)}
         </p>
       </div>
       <div className="flex justify-between text-sm md:block">
@@ -103,6 +107,16 @@ function PositionRow({ position }: { position: PaperPerformancePosition }) {
       <div>
         <p className="font-medium text-gray-900">{position.name}</p>
         <p className="text-xs tabular-nums text-gray-500">{position.code}</p>
+        {position.openedAt ? (
+          <p className="mt-1 text-[11px] leading-5 text-gray-400">
+            建仓 {formatDate(position.openedAt)}
+            {position.entryBatches > 1 && position.lastEntryAt
+              ? ` · ${position.entryBatches} 批，最近加仓 ${formatDate(position.lastEntryAt)}`
+              : ""}
+          </p>
+        ) : (
+          <p className="mt-1 text-[11px] text-gray-400">建仓时间暂无记录</p>
+        )}
       </div>
       <div className="flex justify-between md:block">
         <span className="text-gray-500 md:hidden">持仓</span>
@@ -293,7 +307,7 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
             {data.openPositions.length > 0 ? (
               <>
                 <div className="hidden grid-cols-[minmax(120px,1.4fr)_100px_100px_100px_110px_90px] gap-3 border-b border-gray-100 px-4 py-2 text-xs text-gray-500 md:grid">
-                  <span>标的 / 代码</span>
+                  <span>标的 / 建仓时间</span>
                   <span>持仓</span>
                   <span>成本</span>
                   <span>最新价</span>
@@ -328,7 +342,7 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
             {data.trades.length > 0 ? (
               <>
                 <div className="hidden grid-cols-[minmax(120px,1.2fr)_90px_110px_110px_100px_100px_90px] gap-3 border-b border-gray-100 px-4 py-2 text-xs text-gray-500 md:grid">
-                  <span>标的 / 平仓时间</span>
+                  <span>标的 / 买入与卖出时间</span>
                   <span>数量</span>
                   <span>买入价</span>
                   <span>卖出价</span>

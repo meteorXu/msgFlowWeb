@@ -12,6 +12,7 @@ import {
   paperPositionUnrealizedPnl,
   paperTradeReturnRate,
   scoreWindowForDays,
+  summarizePaperPositionEntries,
 } from "@/lib/paper-performance";
 
 test("paper performance parameters only expose the two score windows", () => {
@@ -71,4 +72,28 @@ test("paper performance cutoff and score windows follow the selected range", () 
   ];
   assert.equal(scoreWindowForDays(windows, 30)?.windowDays, 30);
   assert.equal(scoreWindowForDays(windows, 60), null);
+});
+
+test("paper position entry timing is derived from the remaining FIFO lots", () => {
+  assert.deepEqual(summarizePaperPositionEntries([]), new Map());
+
+  const single = new Date("2026-11-25T02:30:00.000Z");
+  const first = new Date("2026-11-26T01:45:00.000Z");
+  const latest = new Date("2026-11-27T05:10:00.000Z");
+  const timings = summarizePaperPositionEntries([
+    { code: "600519", entryAt: single },
+    { code: "300750", entryAt: latest },
+    { code: "300750", entryAt: first },
+  ]);
+
+  assert.deepEqual(timings.get("600519"), {
+    openedAt: single,
+    lastEntryAt: single,
+    entryBatches: 1,
+  });
+  assert.deepEqual(timings.get("300750"), {
+    openedAt: first,
+    lastEntryAt: latest,
+    entryBatches: 2,
+  });
 });

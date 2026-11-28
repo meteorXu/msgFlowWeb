@@ -35,7 +35,16 @@ export interface PaperPerformancePosition {
   lastPrice: number | null;
   unrealizedPnl: number | null;
   returnRate: number | null;
+  openedAt: string | null;
+  lastEntryAt: string | null;
+  entryBatches: number;
   updatedAt: string;
+}
+
+export interface PaperPositionEntryTiming {
+  openedAt: Date;
+  lastEntryAt: Date;
+  entryBatches: number;
 }
 
 export interface PaperPerformanceSummary {
@@ -160,6 +169,32 @@ export function paperPositionUnrealizedPnl(
     return null;
   }
   return (lastPrice - avgCost) * qty;
+}
+
+/** Summarise the open FIFO lots that make up one aggregate position. */
+export function summarizePaperPositionEntries(
+  lots: ReadonlyArray<{ code: string; entryAt: Date }>,
+): Map<string, PaperPositionEntryTiming> {
+  const timings = new Map<string, PaperPositionEntryTiming>();
+  for (const lot of lots) {
+    const current = timings.get(lot.code);
+    if (!current) {
+      timings.set(lot.code, {
+        openedAt: lot.entryAt,
+        lastEntryAt: lot.entryAt,
+        entryBatches: 1,
+      });
+      continue;
+    }
+    timings.set(lot.code, {
+      openedAt:
+        lot.entryAt.getTime() < current.openedAt.getTime() ? lot.entryAt : current.openedAt,
+      lastEntryAt:
+        lot.entryAt.getTime() > current.lastEntryAt.getTime() ? lot.entryAt : current.lastEntryAt,
+      entryBatches: current.entryBatches + 1,
+    });
+  }
+  return timings;
 }
 
 export function scoreWindowForDays<T extends Pick<PaperScoreboardWindow, "windowDays">>(

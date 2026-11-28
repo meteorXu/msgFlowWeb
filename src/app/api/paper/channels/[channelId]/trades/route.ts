@@ -10,6 +10,7 @@ import {
   paperPositionUnrealizedPnl,
   paperTradeReturnRate,
   scoreWindowForDays,
+  summarizePaperPositionEntries,
   type PaperPerformanceResponse,
 } from "@/lib/paper-performance";
 import { loadPaperScoreboard } from "@/lib/paper-scoreboard";
@@ -72,6 +73,7 @@ export async function GET(
       rejectedOrders,
       rows,
       positions,
+      lots,
     ] = await Promise.all([
       prisma.paperTrade.aggregate({
         where: windowWhere,
@@ -108,7 +110,7 @@ export async function GET(
         },
       }),
       prisma.paperPosition.findMany({
-        where: { channelId },
+        where: { channelId, qty: { gt: 0 } },
         orderBy: [{ updatedAt: "desc" }, { code: "asc" }],
         take: POSITION_LIMIT,
         select: {
@@ -120,6 +122,11 @@ export async function GET(
           updatedAt: true,
         },
       }),
+      prisma.paperLot.findMany({
+        where: { channelId, qty: { gt: 0 } },
+        orderBy: [{ entryAt: "asc" }, { id: "asc" }],
+        select: { code: true, entryAt: true },
+      }),
     ]);
 
     const hasMore = rows.length > query.limit;
@@ -127,6 +134,7 @@ export async function GET(
     const tradeCount = totals._count._all;
     const totalBuyFees = totals._sum.buyFee ?? 0;
     const totalSellFees = totals._sum.sellFee ?? 0;
+    const entryTimings = summarizePaperPositionEntries(lots);
     const response: PaperPerformanceResponse = {
       channelId,
       channelName: channel.name,
@@ -163,6 +171,9 @@ export async function GET(
         ...position,
         unrealizedPnl: paperPositionUnrealizedPnl(position.qty, position.avgCost, position.lastPrice),
         returnRate: paperPositionReturnRate(position.avgCost, position.lastPrice),
+        openedAt: entryTimings.get(position.code)?.openedAt.toISOString() ?? null,
+        lastEntryAt: entryTimings.get(position.code)?.lastEntryAt.toISOString() ?? null,
+        entryBatches: entryTimings.get(position.code)?.entryBatches ?? 0,
         updatedAt: position.updatedAt.toISOString(),
       })),
       nextCursor:
