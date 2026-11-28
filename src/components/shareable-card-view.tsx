@@ -34,10 +34,10 @@ export function ShareableCardView({
       {/* 桌面版:仅 PC 显示 */}
       <div className="hidden md:block">{renderCard({ cardId: "desktop-card", desktop: true })}</div>
       {/* 竖版卡:手机直接显示;PC 移到屏外(渲染但不可见,供截图)。导出目标 id=share-card */}
-      <div className="md:fixed md:left-[-9999px] md:top-0">{renderCard({ cardId: "share-card" })}</div>
+      <div className="md:fixed md:right-full md:left-auto md:top-0 md:pointer-events-none">{renderCard({ cardId: "share-card" })}</div>
       {/* 导出专用的一份:始终在屏外(手机上也一样,别在页面上露出来) */}
       {renderExportCard ? (
-        <div className="fixed left-[-9999px] top-0">{renderExportCard({ cardId: exportId })}</div>
+        <div className="fixed right-full left-auto top-0 pointer-events-none">{renderExportCard({ cardId: exportId })}</div>
       ) : null}
       {canShare && (
         <div className="mt-4 flex items-center justify-center">
