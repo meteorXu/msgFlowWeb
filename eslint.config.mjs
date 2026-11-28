@@ -2,6 +2,8 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
+import reactHooks from 'eslint-plugin-react-hooks';
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -10,12 +12,17 @@ const eslintConfig = defineConfig([
     // React Compiler 的两条规则在本仓库命中 16 处，都是「useEffect 里同步 setState」
     // 这种有意的写法（拉取后回填状态）。在发版前批量改写这些调用点是回归风险，
     // 不是清理 —— 先降级为 warning，等有独立重构窗口再逐个处理。
+    plugins: {
+      'react-hooks': reactHooks,
+    },
     rules: {
       "react-hooks/set-state-in-effect": "warn",
       "react-hooks/immutability": "warn",
     },
   },
   globalIgnores([
+    '.patch-tools/**',
+    '.tmp_*.ts',
     // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",

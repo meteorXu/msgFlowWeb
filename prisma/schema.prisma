@@ -454,11 +454,38 @@ model PaperSignal {
   confidence        Float?
   parserVersion     String
   signalAt          DateTime
+  /// Which trusted timestamp produced signalAt. The paper desk only accepts
+  /// ingested_at; nullable preserves legacy rows written before provenance.
+  anchorSource      String?
+  anchorAt          DateTime?
   createdAt         DateTime @default(now())
 
   @@unique([sourceTable, sourceId, parserVersion])
   @@index([channelId, signalAt(sort: Desc)])
   @@index([messageId])
+}
+
+/// Ledger-approved messages that could not become executable paper signals.
+/// Keeping these rows makes missing crawl anchors and unsupported targets
+/// visible to operators instead of silently reducing the scorecard sample.
+model PaperRejectedSignal {
+  id                String   @id @default(cuid())
+  rejectionKey      String   @unique
+  sourceTable       String
+  sourceId          String
+  messageId         String?
+  originalMessageId String?
+  channelId         String
+  action            String
+  code              String?
+  name              String?
+  parserVersion     String
+  reason            String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([channelId, reason, createdAt(sort: Desc)])
+  @@index([sourceTable, sourceId])
 }
 
 model PaperOrder {
@@ -480,6 +507,10 @@ model PaperOrder {
   rejectReason String?
   fillAt       DateTime?
   tradingDate  String
+  /// Anchor provenance copied from the owning signal, denormalised so an
+  /// order row can be audited without a join.
+  anchorSource String?
+  anchorAt     DateTime?
   createdAt    DateTime  @default(now())
 
   /// One source signal can produce at most one order per stock and side.

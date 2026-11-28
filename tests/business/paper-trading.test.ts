@@ -5,11 +5,16 @@ import {
   INITIAL_CAPITAL,
   MAX_POSITION_RATIO,
   MIN_TRADES_FOR_RANKING,
+  PAPER_ANCHOR_LOOKBACK_MS,
   PARSER_VERSION,
+  analyzePaperIntents,
   buildLedger,
   collectTradeLegs,
   computeFee,
   isEtfCode,
+  paperLedgerLookbackStart,
+  paperRejectionKey,
+  paperSourceAnchor,
   pickNextBar,
   planFill,
   priceLimitRatio,
@@ -20,6 +25,7 @@ import {
   type LedgerEntry,
   type MinuteBar,
   type PaperSourceMessage,
+  type PaperRejectedIntent,
 } from '@/lib/paper-trading';
 import { createMarketMemo, valuesMarketValue } from '@/lib/paper-desk';
 import { SIGNAL_RULE_VERSION, type TradingAction } from '@/lib/trading-signal';
@@ -60,6 +66,32 @@ test('ETF codes are excluded before they can become paper-trading intents', () =
   assert.equal(isEtfCode('588000'), true);
   assert.equal(isEtfCode('600519'), false);
   assert.deepEqual(sliceIntents('沪深300ETF 510300'), []);
+});
+
+test('target extraction keeps ordinary stocks and ETFs visible separately', () => {
+  const analysis = analyzePaperIntents('买入贵州茅台和沪深300ETF 510300');
+  assert.ok(analysis.executable.some((intent) => intent.code === '600519'));
+  assert.ok(analysis.etfs.some((intent) => intent.code === '510300'));
+});
+
+test('publication time can never be substituted for a crawl anchor', () => {
+  assert.deepEqual(paperSourceAnchor(null), {
+    signalAt: null,
+    anchorSource: null,
+    anchorMissing: true,
+  });
+  const crawledAt = new Date('2026-11-20T01:31:00.000Z');
+  assert.deepEqual(paperSourceAnchor(crawledAt), {
+    signalAt: crawledAt,
+    anchorSource: 'ingested_at',
+    anchorMissing: false,
+  });
+});
+
+test('classification lookback has a bounded left margin and exact anchor filtering', () => {
+  const start = new Date('2026-11-20T00:00:00.000Z');
+  const lookback = paperLedgerLookbackStart(start);
+  assert.equal(start.getTime() - lookback.getTime(), PAPER_ANCHOR_LOOKBACK_MS);
 });
 
 test('market value uses the visible quote and falls back to average cost', () => {
@@ -300,6 +332,7 @@ function source(overrides: Partial<PaperSourceMessage> = {}): PaperSourceMessage
     content: '买入贵州茅台',
     ocrTexts: [],
     signalAt: new Date('2026-11-20T01:31:00.000Z'),
+    anchorSource: 'ingested_at',
     anchorMissing: false,
     ...overrides,
   };
@@ -314,6 +347,7 @@ function depsFor(
   rows: PaperSourceMessage[],
   activeChannelIds = ['ch_1'],
   decisions?: (params: { rows: readonly PaperSourceMessage[]; ruleVersion: string }) => Promise<DecisionMap>,
+  onRejected?: (rejection: PaperRejectedIntent) => void,
 ) {
   const calls: Array<{ start: Date; end: Date; channelIds: readonly string[] }> = [];
   return {
@@ -326,6 +360,7 @@ function depsFor(
         return rows.filter((row) => params.channelIds.includes(row.channelId));
       },
       resolveDecisions: decisions ?? BUY_ALL,
+      ...(onRejected ? { onRejected } : {}),
     },
   };
 }
@@ -343,6 +378,7 @@ test('collectTradeLegs reads live OCR and stamps the source ownership fields', a
   assert.equal(legs[0]!.originalMessageId, null);
   assert.equal(legs[0]!.action, 'buy');
   assert.equal(legs[0]!.code, '600519');
+  assert.equal(legs[0]!.anchorSource, 'ingested_at');
 });
 
 test('collectTradeLegs keeps archived rows traceable to MessageHistory', async () => {
@@ -443,15 +479,95 @@ test('collectTradeLegs never re-detects: a row the ledger calls watch produces n
   assert.equal(legs.length, 0);
 });
 
-test('a message without ingestedAt is emitted with anchorMissing and no signalAt', async () => {
-  const { deps } = depsFor([source({ signalAt: null, anchorMissing: true })]);
+test('a message without ingestedAt is rejected and never reaches the price engine', async () => {
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(
+    [source({ signalAt: null, anchorSource: null, anchorMissing: true })],
+    ['ch_1'],
+    undefined,
+    (rejection) => rejections.push(rejection),
+  );
   const legs = await collectTradeLegs(
     { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
     deps,
   );
-  assert.equal(legs.length, 1);
-  assert.equal(legs[0]!.signalAt, null);
-  assert.equal(legs[0]!.anchorMissing, true);
+  assert.equal(legs.length, 0);
+  assert.equal(rejections.length, 1);
+  assert.equal(rejections[0]!.reason, 'rejected_no_anchor');
+  assert.equal(rejections[0]!.code, '600519');
+});
+
+test('an approved message with no stock target is auditable instead of silent', async () => {
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(
+    [source({ content: '买入' })],
+    ['ch_1'],
+    undefined,
+    (rejection) => rejections.push(rejection),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 0);
+  assert.equal(rejections.length, 1);
+  assert.equal(rejections[0]!.reason, 'rejected_no_target');
+  assert.equal(rejections[0]!.code, null);
+});
+
+test('an approved message with an empty body is still audited', async () => {
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(
+    [source({ content: '   ', ocrTexts: [] })],
+    ['ch_1'],
+    undefined,
+    (rejection) => rejections.push(rejection),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 0);
+  assert.equal(rejections.length, 1);
+  assert.equal(rejections[0]!.reason, 'rejected_no_target');
+});
+
+test('an ETF-only approved message is audited as unsupported, not traded', async () => {
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(
+    [source({ content: '买入沪深300ETF 510300' })],
+    ['ch_1'],
+    undefined,
+    (rejection) => rejections.push(rejection),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 0);
+  assert.equal(rejections.length, 1);
+  assert.equal(rejections[0]!.reason, 'rejected_etf_only');
+  assert.equal(rejections[0]!.code, '510300');
+});
+
+test('rejection identity is stable across replay', () => {
+  const rejection: PaperRejectedIntent = {
+    sourceTable: 'Message',
+    sourceId: 'm1',
+    messageId: 'm1',
+    originalMessageId: null,
+    channelId: 'ch_1',
+    action: 'buy',
+    code: '600519',
+    name: '贵州茅台',
+    parserVersion: PARSER_VERSION,
+    reason: 'rejected_no_anchor',
+  };
+  assert.equal(paperRejectionKey(rejection), paperRejectionKey({ ...rejection }));
+  assert.equal(
+    paperRejectionKey(rejection),
+    `Message|m1|${PARSER_VERSION}|rejected_no_anchor`,
+  );
 });
 
 test('planFill refuses to guess a sealed board when high/low were not measured', () => {

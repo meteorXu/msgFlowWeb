@@ -5,6 +5,7 @@ import {
   buildLedger,
   collectTradeLegs,
   loadEligibleChannelIds,
+  paperRejectionKey,
   pickNextBar,
   planFill,
   scoreClosedTrades,
@@ -16,6 +17,7 @@ import {
   type PaperTradeLeg,
   type PaperTradeLegDependencies,
   type PaperLoadStats,
+  type PaperRejectedIntent,
 } from "@/lib/paper-trading";
 import {
   beijingDateLabel,
@@ -224,7 +226,7 @@ async function planLegOrder(
       fillPrice: null,
       fee: 0,
       status: "rejected_no_anchor",
-      rejectReason: "missing_ingested_at",
+      rejectReason: "missing_anchor",
       anchorPrice: null,
       nextBarOpen: null,
       tradingDate: todayLabel,
@@ -643,6 +645,10 @@ export interface PaperDeskResult {
   channels: number;
   legs: number;
   signalsWritten: number;
+  /** Ledger-approved source messages that could not become executable legs. */
+  rejectedSignals: number;
+  /** Rejection audit rows upserted (zero when write=false). */
+  rejectedSignalsWritten: number;
   ordersWritten: number;
   filled: number;
   rejected: number;
@@ -673,12 +679,55 @@ async function persistChannel(
   simulation: ChannelSimulation,
   asOf: Date,
   windowStart: Date,
-): Promise<{ signals: number; orders: number; lots: number; trades: number }> {
+  rejections: readonly PaperRejectedIntent[],
+): Promise<{
+  signals: number;
+  orders: number;
+  rejections: number;
+  lots: number;
+  trades: number;
+}> {
   const channelId = simulation.channelId;
   let signals = 0;
   let orders = 0;
+  let rejectedSignals = 0;
+  const uniqueRejections = new Map(
+    rejections.map((rejection) => [paperRejectionKey(rejection), rejection]),
+  );
 
   await prisma.$transaction(async (tx) => {
+    for (const [rejectionKey, rejection] of uniqueRejections) {
+      await tx.paperRejectedSignal.upsert({
+        where: { rejectionKey },
+        update: {
+          sourceTable: rejection.sourceTable,
+          sourceId: rejection.sourceId,
+          messageId: rejection.messageId,
+          originalMessageId: rejection.originalMessageId,
+          channelId: rejection.channelId,
+          action: rejection.action,
+          code: rejection.code,
+          name: rejection.name,
+          parserVersion: rejection.parserVersion,
+          reason: rejection.reason,
+        },
+        create: {
+          rejectionKey,
+          sourceTable: rejection.sourceTable,
+          sourceId: rejection.sourceId,
+          messageId: rejection.messageId,
+          originalMessageId: rejection.originalMessageId,
+          channelId: rejection.channelId,
+          action: rejection.action,
+          code: rejection.code,
+          name: rejection.name,
+          parserVersion: rejection.parserVersion,
+          reason: rejection.reason,
+        },
+      });
+      rejectedSignals += 1;
+    }
+
     for (const order of simulation.orders) {
       const leg = order.leg;
       // An anchorless row is an audit-only signal: it has no trustworthy
@@ -700,6 +749,8 @@ async function persistChannel(
           messageId: leg.messageId,
           originalMessageId: leg.originalMessageId,
           signalAt: leg.signalAt,
+          anchorSource: leg.anchorSource,
+          anchorAt: leg.signalAt,
           matched: null,
         },
         create: {
@@ -711,6 +762,8 @@ async function persistChannel(
           action: leg.action,
           parserVersion: PARSER_VERSION,
           signalAt: leg.signalAt,
+          anchorSource: leg.anchorSource,
+          anchorAt: leg.signalAt,
         },
         select: { id: true },
       });
@@ -732,6 +785,8 @@ async function persistChannel(
           rejectReason: order.rejectReason,
           fillAt: order.fillAt,
           tradingDate: order.tradingDate,
+          anchorSource: leg.anchorSource,
+          anchorAt: leg.signalAt,
         },
         create: {
           signalId: signal.id,
@@ -750,6 +805,8 @@ async function persistChannel(
           rejectReason: order.rejectReason,
           fillAt: order.fillAt,
           tradingDate: order.tradingDate,
+          anchorSource: leg.anchorSource,
+          anchorAt: leg.signalAt,
         },
       });
       orders += 1;
@@ -907,7 +964,13 @@ async function persistChannel(
     }
   }, { timeout: 120_000, maxWait: 10_000 });
 
-  return { signals, orders, lots: simulation.openLots.length, trades: simulation.closed.length };
+  return {
+    signals,
+    orders,
+    rejections: rejectedSignals,
+    lots: simulation.openLots.length,
+    trades: simulation.closed.length,
+  };
 }
 
 /**
@@ -931,8 +994,13 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
     anchorlessTruncated: 0,
     anchorlessPoolSaturated: false,
   };
+  const rejectedSignals: PaperRejectedIntent[] = [];
   const deps: PaperTradeLegDependencies = {
     ...(options.deps ?? {}),
+    onRejected: (rejection) => {
+      rejectedSignals.push(rejection);
+      options.deps?.onRejected?.(rejection);
+    },
     onLoadStats: (stats) => {
       loadStats = { ...loadStats, ...stats };
       options.deps?.onLoadStats?.(stats);
@@ -957,17 +1025,25 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
     options.channelIds && options.channelIds.length > 0 ? options.channelIds : undefined,
   );
   const byChannel = new Map<string, PaperTradeLeg[]>();
+  const rejectionsByChannel = new Map<string, PaperRejectedIntent[]>();
   for (const channelId of eligibleChannelIds) byChannel.set(channelId, []);
   for (const leg of legs) {
     const list = byChannel.get(leg.channelId);
     if (list) list.push(leg);
     else byChannel.set(leg.channelId, [leg]);
   }
+  for (const rejection of rejectedSignals) {
+    const list = rejectionsByChannel.get(rejection.channelId);
+    if (list) list.push(rejection);
+    else rejectionsByChannel.set(rejection.channelId, [rejection]);
+  }
 
   const result: PaperDeskResult = {
     channels: 0,
     legs: legs.length,
     signalsWritten: 0,
+    rejectedSignals: rejectedSignals.length,
+    rejectedSignalsWritten: 0,
     ordersWritten: 0,
     filled: 0,
     rejected: 0,
@@ -1002,9 +1078,15 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
       result.rejectedNoQuote += simulation.orders.filter((order) => order.status === "rejected_no_quote").length;
 
       if (write) {
-        const persisted = await persistChannel(simulation, asOf, paperStart);
+        const persisted = await persistChannel(
+          simulation,
+          asOf,
+          paperStart,
+          rejectionsByChannel.get(simulation.channelId) ?? [],
+        );
         result.signalsWritten += persisted.signals;
         result.ordersWritten += persisted.orders;
+        result.rejectedSignalsWritten += persisted.rejections;
       }
     }
   }
@@ -1013,6 +1095,9 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
   result.anchorlessLoaded = loadStats.anchorlessLoaded;
   result.anchorlessTruncated = loadStats.anchorlessTruncated;
   result.anchorlessPoolSaturated = loadStats.anchorlessPoolSaturated;
+  result.skippedNoAnchor = rejectedSignals.filter(
+    (rejection) => rejection.reason === "rejected_no_anchor",
+  ).length;
 
   result.finishedAt = new Date().toISOString();
   return result;

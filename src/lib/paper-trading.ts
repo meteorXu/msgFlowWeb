@@ -230,18 +230,122 @@ export function planFill(params: {
   return { side, qty: 0, fillPrice: bar.open, fee: 0, status: "rejected_insufficient_cash" };
 }
 
-/** 把一条消息切成 N 个交易意图（每股一条）。解析不出标的的返回空数组。 */
-export function sliceIntents(content: string): { code: string; name: string }[] {
-  // ETFs are deliberately outside the first paper-trading release: the shared
-  // stock dictionary is a stock universe and must not be trusted to exclude
-  // them forever. Filter by exchange code prefixes as a second guard.
-  return findStocksInText(content)
-    .filter((hit) => !isEtfCode(hit.code))
-    .map((hit) => ({ code: hit.code, name: hit.name }));
+export interface PaperStockIntent {
+  code: string;
+  name: string;
+}
+
+export interface PaperIntentAnalysis {
+  /** Ordinary stocks that can be sent to the simulation. */
+  executable: PaperStockIntent[];
+  /** Identified ETFs. They are intentionally outside the first release. */
+  etfs: PaperStockIntent[];
+}
+
+function findEtfCodesInText(content: string): PaperStockIntent[] {
+  const out: PaperStockIntent[] = [];
+  const seen = new Set<string>();
+  for (const match of content.matchAll(/(?:^|[^0-9])([0-9]{6})(?=[^0-9]|$)/g)) {
+    const code = match[1]!;
+    if (!isEtfCode(code) || seen.has(code)) continue;
+    seen.add(code);
+    // The shared stock dictionary intentionally excludes ETFs, so the code is
+    // the only reliable identity here. The rejection audit needs the code; a
+    // display name is not required for a message that never reaches trading.
+    out.push({ code, name: `ETF ${code}` });
+  }
+  return out;
+}
+
+/**
+ * Preserve every outcome of target extraction instead of dropping unsupported
+ * matches. The caller can then write an auditable rejection for ETF-only and
+ * target-less messages rather than making them disappear.
+ */
+export function analyzePaperIntents(content: string): PaperIntentAnalysis {
+  const executable: PaperStockIntent[] = [];
+  const etfs: PaperStockIntent[] = [];
+  const seen = new Set<string>();
+  for (const hit of findStocksInText(content)) {
+    if (seen.has(hit.code)) continue;
+    seen.add(hit.code);
+    const intent = { code: hit.code, name: hit.name };
+    if (isEtfCode(hit.code)) etfs.push(intent);
+    else executable.push(intent);
+  }
+  for (const etf of findEtfCodesInText(content)) {
+    if (seen.has(etf.code)) continue;
+    seen.add(etf.code);
+    etfs.push(etf);
+  }
+  return { executable, etfs };
+}
+
+/** 把一条消息切成 N 个可执行的普通股票交易意图。 */
+export function sliceIntents(content: string): PaperStockIntent[] {
+  return analyzePaperIntents(content).executable;
 }
 
 export function isEtfCode(code: string): boolean {
   return /^(51|52|56|58|59|15[89])/.test(code);
+}
+
+/**
+ * The only trustworthy execution anchor is the crawl instant. Publication
+ * time answers "when was this written", not "what price could we observe",
+ * and must never be relabelled as an execution anchor.
+ */
+export type AnchorSource = "ingested_at" | null;
+
+/**
+ * Classification windows use the publication timestamp, while execution uses
+ * the crawl timestamp. A message published shortly before the replay boundary
+ * can still have been crawled just inside it, so the ledger query gets a
+ * bounded left margin; the final anchor check below remains exact.
+ */
+export const PAPER_ANCHOR_LOOKBACK_MS = 60 * 60 * 1000;
+
+export function paperLedgerLookbackStart(start: Date): Date {
+  return new Date(start.getTime() - PAPER_ANCHOR_LOOKBACK_MS);
+}
+
+export type PaperRejectionReason =
+  | "rejected_no_anchor"
+  | "rejected_no_target"
+  | "rejected_etf_only";
+
+export interface PaperRejectedIntent {
+  sourceTable: "Message" | "MessageHistory";
+  sourceId: string;
+  messageId: string | null;
+  originalMessageId: string | null;
+  channelId: string;
+  action: TradingAction;
+  code: string | null;
+  name: string | null;
+  parserVersion: string;
+  reason: PaperRejectionReason;
+}
+
+export function paperRejectionKey(rejection: PaperRejectedIntent): string {
+  return `${rejection.sourceTable}|${rejection.sourceId}|${rejection.parserVersion}|${rejection.reason}`;
+}
+
+/**
+ * A source row is executable only when the collector recorded the instant at
+ * which it obtained the message. A null anchor remains visible in the rejection
+ * audit but never reaches PaperSignal or the price engine.
+ */
+export function paperSourceAnchor(ingestedAt: Date | null): {
+  signalAt: Date | null;
+  anchorSource: AnchorSource;
+  anchorMissing: boolean;
+} {
+  return {
+    signalAt: ingestedAt,
+    anchorSource: ingestedAt ? "ingested_at" : null,
+    anchorMissing: ingestedAt == null,
+  };
 }
 
 export interface PaperTradeLeg {
@@ -250,8 +354,10 @@ export interface PaperTradeLeg {
   messageId: string | null;
   originalMessageId: string | null;
   channelId: string;
-  /** ingestedAt anchor, or null when the source row has no trustworthy anchor. */
+  /** Execution anchor: Message.ingestedAt or MessageHistory.ingestedAt only. */
   signalAt: Date | null;
+  /** The trusted source of signalAt; null means no usable execution anchor. */
+  anchorSource: AnchorSource;
   action: TradingAction;
   code: string;
   name: string;
@@ -429,10 +535,11 @@ export function scoreClosedTrades(closed: ClosedTrade[]): ScoreSummary {
 /**
  * One logical source message, already resolved to the fields the desk needs.
  *
- * `signalAt` is always the **ingestedAt** anchor: the instant the crawler
- * delivered the message. Publication time (createdAt/messageCreatedAt) is never
- * used as a price anchor. `anchorMissing` marks rows without a trustworthy
- * anchor so they surface as `rejected_no_anchor` instead of silently vanishing.
+ * `signalAt` is the crawl instant (`ingestedAt`) and nothing else. Publication
+ * time may select a message for classification, but it never becomes a price
+ * anchor. `anchorMissing` marks legacy rows whose crawl instant was never
+ * recorded so they surface as `rejected_no_anchor` instead of being traded on
+ * an invented timestamp.
  */
 export interface PaperSourceMessage {
   sourceTable: "Message" | "MessageHistory";
@@ -443,6 +550,8 @@ export interface PaperSourceMessage {
   content: string;
   ocrTexts: readonly string[];
   signalAt: Date | null;
+  /** Which timestamp produced `signalAt`; see AnchorSource. */
+  anchorSource: AnchorSource;
   anchorMissing: boolean;
 }
 
@@ -470,6 +579,8 @@ export interface PaperTradeLegDependencies {
   }) => Promise<PaperSourceMessage[]>;
   /** Coverage counters for the bounded anchorless scan. */
   onLoadStats?: (stats: PaperLoadStats) => void;
+  /** Every ledger-approved message that cannot be executed is reported here. */
+  onRejected?: (rejection: PaperRejectedIntent) => void;
   /**
    * Per-message decision source. Defaults to the durable classification ledger
    * plus the human override layer. Tests inject a fake runner.
@@ -478,6 +589,24 @@ export interface PaperTradeLegDependencies {
     rows: readonly PaperSourceMessage[];
     ruleVersion: string;
   }) => Promise<Map<string, LedgerAction>>;
+}
+
+/**
+ * A 90-day replay can span tens of thousands of source rows. Prisma expands
+ * every `in` value into its own PostgreSQL bind parameter, and PostgreSQL
+ * rejects a statement above 32767 binds. The ledger query uses the logical-id
+ * list in three OR branches plus the live-id branch, so keep each chunk small
+ * enough that the whole statement remains under that hard limit.
+ */
+export const LEDGER_QUERY_ID_CHUNK_SIZE = 5_000;
+
+export function chunkIdsForLedgerQuery(ids: readonly string[]): string[][] {
+  const unique = [...new Set(ids.filter((id) => id.length > 0))];
+  const chunks: string[][] = [];
+  for (let index = 0; index < unique.length; index += LEDGER_QUERY_ID_CHUNK_SIZE) {
+    chunks.push(unique.slice(index, index + LEDGER_QUERY_ID_CHUNK_SIZE));
+  }
+  return chunks;
 }
 
 export async function loadEligibleChannelIds(channelIds?: readonly string[]): Promise<string[]> {
@@ -505,44 +634,49 @@ async function defaultLoadMessages(params: {
 }): Promise<PaperSourceMessage[]> {
   if (params.channelIds.length === 0) return [];
   const channelFilter = [...params.channelIds];
-  const ANCHORLESS_SAMPLE_LIMIT = 500;
-  const ANCHORLESS_POOL_LIMIT = 2_000;
+  const ledgerStart = paperLedgerLookbackStart(params.start);
+  // The desk loads exactly what the durable classification ledger decided was
+  // actionable, instead of scanning whole tables. Two consequences:
+  //   1. A 90-day replay touches ~10k rows, not 320k, and never builds a single
+  //      statement with an unbounded `in` list (see chunkIdsForLedgerQuery).
+  //   2. Rows whose crawl instant was never recorded cannot be traded. They
+  //      remain in the source set so collectTradeLegs can emit an explicit
+  //      rejected_no_anchor audit row; publication time is never substituted.
+  const ledgerRows = await prisma.signalClassification.findMany({
+    where: {
+      ruleVersion: PARSER_VERSION,
+      messageAt: { gte: ledgerStart, lte: params.end },
+      action: { in: ["buy", "sell"] },
+      channelId: { in: channelFilter },
+    },
+    select: { sourceTable: true, sourceId: true },
+  });
 
-  const [live, archived, anchorlessLive, anchorlessArchived] = await Promise.all([
-    prisma.message.findMany({
-      where: {
-        channelId: { in: channelFilter },
-        ingestedAt: { gte: params.start, lte: params.end },
-      },
-      select: {
-        id: true,
-        channelId: true,
-        content: true,
-        ingestedAt: true,
-        imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
-      },
-    }),
-    prisma.messageHistory.findMany({
-      where: {
-        channelId: { in: channelFilter },
-        ingestedAt: { gte: params.start, lte: params.end },
-      },
-      select: {
-        id: true,
-        originalMessageId: true,
-        channelId: true,
-        content: true,
-        ingestedAt: true,
-        imagesJson: true,
-      },
-    }),
-    prisma.message.findMany({
-      where: {
-        channelId: { in: channelFilter },
-        ingestedAt: null,
-      },
-      orderBy: { createdAt: "desc" },
-      take: ANCHORLESS_POOL_LIMIT + 1,
+  const liveIds = new Set<string>();
+  const historyIds = new Set<string>();
+  for (const row of ledgerRows) {
+    if (row.sourceTable === "MessageHistory") historyIds.add(row.sourceId);
+    else liveIds.add(row.sourceId);
+  }
+
+  // Human overrides sit above the rules: an operator may have promoted a
+  // message the engine called noise into a real buy or sell. Those messages are
+  // absent from the buy/sell ledger above, so they are requested explicitly.
+  const overrideRows = await prisma.signalOverride.findMany({
+    where: { kind: { in: ["buy", "sell"] } },
+    select: { messageId: true },
+  });
+  for (const row of overrideRows) liveIds.add(row.messageId);
+
+  const rows: PaperSourceMessage[] = [];
+  const liveLoaded = new Set<string>();
+
+  let anchorlessCandidates = 0;
+  let anchorlessLoaded = 0;
+
+  for (const chunk of chunkIdsForLedgerQuery([...liveIds])) {
+    const found = await prisma.message.findMany({
+      where: { id: { in: chunk }, createdAt: { gte: ledgerStart, lte: params.end } },
       select: {
         id: true,
         channelId: true,
@@ -551,102 +685,83 @@ async function defaultLoadMessages(params: {
         createdAt: true,
         imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
       },
-    }),
-    prisma.messageHistory.findMany({
+    });
+    for (const row of found) {
+      liveLoaded.add(row.id);
+      const anchor = paperSourceAnchor(row.ingestedAt);
+      if (anchor.signalAt == null) {
+        if (row.createdAt >= params.start && row.createdAt <= params.end) {
+          anchorlessCandidates += 1;
+          anchorlessLoaded += 1;
+        } else {
+          continue;
+        }
+      } else if (anchor.signalAt < params.start || anchor.signalAt > params.end) {
+        continue;
+      }
+      rows.push({
+        sourceTable: "Message",
+        sourceId: row.id,
+        messageId: row.id,
+        originalMessageId: null,
+        channelId: row.channelId,
+        content: row.content,
+        ocrTexts: row.imagesList
+          .map((image) => image.ocrText?.trim())
+          .filter((text): text is string => Boolean(text)),
+        ...anchor,
+      });
+    }
+  }
+
+  for (const chunk of chunkIdsForLedgerQuery([...historyIds])) {
+    const found = await prisma.messageHistory.findMany({
       where: {
-        channelId: { in: channelFilter },
-        ingestedAt: null,
+        id: { in: chunk },
+        messageCreatedAt: { gte: ledgerStart, lte: params.end },
       },
-      orderBy: { messageCreatedAt: "desc" },
-      take: ANCHORLESS_POOL_LIMIT + 1,
       select: {
         id: true,
         originalMessageId: true,
         channelId: true,
         content: true,
-        ingestedAt: true,
         messageCreatedAt: true,
+        ingestedAt: true,
         imagesJson: true,
       },
-    }),
-  ]);
-
-  const liveIds = new Set(live.map((row) => row.id));
-  const rows: PaperSourceMessage[] = live.map((row) => ({
-    sourceTable: "Message",
-    sourceId: row.id,
-    messageId: row.id,
-    originalMessageId: null,
-    channelId: row.channelId,
-    content: row.content,
-    ocrTexts: row.imagesList
-      .map((image) => image.ocrText?.trim())
-      .filter((text): text is string => Boolean(text)),
-    signalAt: row.ingestedAt,
-    anchorMissing: row.ingestedAt == null,
-  }));
-
-  for (const row of archived) {
-    // The same logical message is still live: the live row owns it exactly once.
-    if (liveIds.has(row.originalMessageId)) continue;
-    rows.push({
-      sourceTable: "MessageHistory",
-      sourceId: row.id,
-      messageId: null,
-      originalMessageId: row.originalMessageId,
-      channelId: row.channelId,
-      content: row.content,
-      ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
-      signalAt: row.ingestedAt,
-      anchorMissing: row.ingestedAt == null,
     });
-  }
-
-  const anchorlessLiveLimited = anchorlessLive.slice(0, ANCHORLESS_POOL_LIMIT);
-  const anchorlessArchivedLimited = anchorlessArchived.slice(0, ANCHORLESS_POOL_LIMIT);
-  const anchorlessLiveIds = new Set(anchorlessLiveLimited.map((row) => row.id));
-  const anchorlessMerged: (PaperSourceMessage & { sortAt: Date })[] = [
-    ...anchorlessLiveLimited.map((row) => ({
-      sourceTable: "Message" as const,
-      sourceId: row.id,
-      messageId: row.id,
-      originalMessageId: null,
-      channelId: row.channelId,
-      content: row.content,
-      ocrTexts: row.imagesList
-        .map((image) => image.ocrText?.trim())
-        .filter((text): text is string => Boolean(text)),
-      signalAt: null,
-      anchorMissing: true,
-      sortAt: row.createdAt,
-    })),
-    ...anchorlessArchivedLimited
-      .filter((row) => !anchorlessLiveIds.has(row.originalMessageId))
-      .map((row) => ({
-        sourceTable: "MessageHistory" as const,
+    for (const row of found) {
+      // A live copy owns the logical message exactly once.
+      if (liveLoaded.has(row.originalMessageId)) continue;
+      const anchor = paperSourceAnchor(row.ingestedAt);
+      if (anchor.signalAt == null) {
+        if (row.messageCreatedAt >= params.start && row.messageCreatedAt <= params.end) {
+          anchorlessCandidates += 1;
+          anchorlessLoaded += 1;
+        } else {
+          continue;
+        }
+      } else if (anchor.signalAt < params.start || anchor.signalAt > params.end) {
+        continue;
+      }
+      rows.push({
+        sourceTable: "MessageHistory",
         sourceId: row.id,
         messageId: null,
         originalMessageId: row.originalMessageId,
         channelId: row.channelId,
         content: row.content,
         ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
-        signalAt: null,
-        anchorMissing: true,
-        sortAt: row.messageCreatedAt,
-      })),
-  ].sort((a, b) => b.sortAt.getTime() - a.sortAt.getTime());
-  const anchorlessLoaded = anchorlessMerged.slice(0, ANCHORLESS_SAMPLE_LIMIT);
-  for (const row of anchorlessLoaded) {
-    const { sortAt: _sortAt, ...source } = row;
-    rows.push(source);
+        ...anchor,
+      });
+    }
   }
 
   params.onLoadStats?.({
-    anchorlessCandidates: anchorlessMerged.length,
-    anchorlessLoaded: anchorlessLoaded.length,
-    anchorlessTruncated: Math.max(0, anchorlessMerged.length - anchorlessLoaded.length),
-    anchorlessPoolSaturated:
-      anchorlessLive.length > ANCHORLESS_POOL_LIMIT || anchorlessArchived.length > ANCHORLESS_POOL_LIMIT,
+    anchorlessCandidates,
+    anchorlessLoaded,
+    anchorlessTruncated: 0,
+    anchorlessPoolSaturated: false,
   });
 
   return rows;
@@ -673,30 +788,72 @@ export async function resolveLedgerDecisions(params: {
     ...new Set(rows.filter((row) => row.sourceTable === "Message").map((row) => row.sourceId)),
   ];
 
-  const [ledger, overrides] = await Promise.all([
-    prisma.signalClassification.findMany({
-      where: {
-        ruleVersion,
-        OR: [
-          { sourceTable: "Message", sourceId: { in: logicalIds } },
-          { sourceTable: "Message", sourceId: { in: liveSourceIds } },
-          { sourceTable: "MessageHistory", sourceId: { in: logicalIds } },
-          { originalMessageId: { in: logicalIds } },
-        ],
-      },
-      select: {
-        sourceTable: true,
-        sourceId: true,
-        messageId: true,
-        originalMessageId: true,
-        action: true,
-      },
-    }),
-    prisma.signalOverride.findMany({
-      where: { messageId: { in: logicalIds } },
-      select: { messageId: true, kind: true },
-    }),
-  ]);
+  // A long replay must never put tens of thousands of ids into one statement:
+  // Prisma expands each `in` member into its own bind parameter and PostgreSQL
+  // refuses statements above 32767 binds. Fetch both id sets in bounded chunks.
+  const loadLedger = async () => {
+    const seen = new Set<string>();
+    const rows: Array<{
+      sourceTable: string;
+      sourceId: string;
+      messageId: string | null;
+      originalMessageId: string | null;
+      action: string | null;
+    }> = [];
+    for (const ids of chunkIdsForLedgerQuery([...logicalIds, ...liveSourceIds])) {
+      const chunk = await prisma.signalClassification.findMany({
+        where: { ruleVersion, sourceId: { in: ids } },
+        select: {
+          sourceTable: true,
+          sourceId: true,
+          messageId: true,
+          originalMessageId: true,
+          action: true,
+        },
+      });
+      for (const row of chunk) {
+        const key = `${row.sourceTable}|${row.sourceId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        rows.push(row);
+      }
+    }
+    // Archive rows are addressed by the logical id they came from, so a second
+    // pass on `originalMessageId` keeps history-only messages reachable.
+    for (const ids of chunkIdsForLedgerQuery(logicalIds)) {
+      const chunk = await prisma.signalClassification.findMany({
+        where: { ruleVersion, sourceTable: "MessageHistory", originalMessageId: { in: ids } },
+        select: {
+          sourceTable: true,
+          sourceId: true,
+          messageId: true,
+          originalMessageId: true,
+          action: true,
+        },
+      });
+      for (const row of chunk) {
+        const key = `${row.sourceTable}|${row.sourceId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        rows.push(row);
+      }
+    }
+    return rows;
+  };
+
+  const loadOverrides = async () => {
+    const rows: Array<{ messageId: string; kind: string }> = [];
+    for (const ids of chunkIdsForLedgerQuery(logicalIds)) {
+      const chunk = await prisma.signalOverride.findMany({
+        where: { messageId: { in: ids } },
+        select: { messageId: true, kind: true },
+      });
+      rows.push(...chunk);
+    }
+    return rows;
+  };
+
+  const [ledger, overrides] = await Promise.all([loadLedger(), loadOverrides()]);
 
   const overrideByLogicalId = new Map<string, LedgerAction>();
   for (const row of overrides) {
@@ -740,8 +897,10 @@ export async function resolveLedgerDecisions(params: {
  * Source rows come from both the live Message table and the MessageHistory
  * archive; the live row wins when the same logical message exists in both.
  *
- * Rows without an ingestedAt anchor still emit legs, flagged as no-anchor so
- * they are visible instead of silently dropped.
+ * Only rows with a recorded crawl instant become trade legs. The other
+ * ledger-approved outcomes are emitted through `onRejected`, so missing
+ * anchors, missing targets and ETF-only messages remain auditable without
+ * reaching the price engine.
  */
 export async function collectTradeLegs(
   params: {
@@ -768,14 +927,12 @@ export async function collectTradeLegs(
   const filtered = rows.filter((row) => activeSet.has(row.channelId));
   if (filtered.length === 0) return [];
 
-  const anchored = filtered.filter((row) => row.signalAt != null);
-  const anchorless = filtered.filter((row) => row.signalAt == null);
-
   const decisions = await resolveDecisions({ rows: filtered, ruleVersion: PARSER_VERSION });
 
-  const ordered = anchored.slice().sort((a, b) => {
+  const ordered = filtered.slice().sort((a, b) => {
     if (a.channelId !== b.channelId) return a.channelId.localeCompare(b.channelId);
-    const at = a.signalAt!.getTime() - b.signalAt!.getTime();
+    const at = (a.signalAt?.getTime() ?? Number.POSITIVE_INFINITY)
+      - (b.signalAt?.getTime() ?? Number.POSITIVE_INFINITY);
     if (at !== 0) return at;
     if (a.sourceTable !== b.sourceTable) return a.sourceTable === "Message" ? -1 : 1;
     return a.sourceId.localeCompare(b.sourceId);
@@ -790,10 +947,34 @@ export async function collectTradeLegs(
   // on different days and those are two real trades, not a duplicate ingest.
   const seenLogical = new Set<string>();
 
-  const pushLegs = (row: PaperSourceMessage, action: TradingAction, at: Date | null) => {
-    const content = [row.content, ...row.ocrTexts].filter(Boolean).join("\n");
-    if (!content.trim()) return;
-    for (const intent of sliceIntents(content)) {
+  const reportRejection = (
+    row: PaperSourceMessage,
+    action: TradingAction,
+    reason: PaperRejectionReason,
+    code: string | null = null,
+    name: string | null = null,
+  ) => {
+    deps.onRejected?.({
+      sourceTable: row.sourceTable,
+      sourceId: row.sourceId,
+      messageId: row.messageId,
+      originalMessageId: row.originalMessageId,
+      channelId: row.channelId,
+      action,
+      code,
+      name,
+      parserVersion: PARSER_VERSION,
+      reason,
+    });
+  };
+
+  const pushLegs = (
+    row: PaperSourceMessage,
+    action: TradingAction,
+    at: Date,
+    intents: readonly PaperStockIntent[],
+  ) => {
+    for (const intent of intents) {
       const key = `${row.sourceTable}|${row.sourceId}|${intent.code}|${action}`;
       if (emitted.has(key)) continue;
       emitted.add(key);
@@ -804,11 +985,12 @@ export async function collectTradeLegs(
         originalMessageId: row.originalMessageId,
         channelId: row.channelId,
         signalAt: at,
+        anchorSource: row.anchorSource,
         action,
         code: intent.code,
         name: intent.name,
         parserVersion: PARSER_VERSION,
-        anchorMissing: at == null,
+        anchorMissing: false,
       });
     }
   };
@@ -817,27 +999,30 @@ export async function collectTradeLegs(
     const action = decisions.get(row.sourceId) ?? null;
     if (action !== "buy" && action !== "sell") continue;
 
-    const content = [row.content, ...row.ocrTexts].filter(Boolean).join("\n");
-    if (!content.trim()) continue;
-
     const logicalId = `${row.channelId}|${row.originalMessageId ?? row.sourceId}`;
     if (seenLogical.has(logicalId)) continue;
     seenLogical.add(logicalId);
 
-    pushLegs(row, action, row.signalAt);
-  }
-
-  for (const row of anchorless) {
-    const action = decisions.get(row.sourceId) ?? null;
-    if (action !== "buy" && action !== "sell") continue;
-
     const content = [row.content, ...row.ocrTexts].filter(Boolean).join("\n");
-    if (!content.trim()) continue;
-    const logicalId = `${row.channelId}|${row.originalMessageId ?? row.sourceId}`;
-    if (seenLogical.has(logicalId)) continue;
-    seenLogical.add(logicalId);
+    if (!content.trim()) {
+      reportRejection(row, action, "rejected_no_target");
+      continue;
+    }
 
-    pushLegs(row, action, null);
+    const intents = analyzePaperIntents(content);
+    if (intents.executable.length === 0) {
+      const etf = intents.etfs[0];
+      if (etf) reportRejection(row, action, "rejected_etf_only", etf.code, etf.name);
+      else reportRejection(row, action, "rejected_no_target");
+      continue;
+    }
+    if (row.signalAt == null) {
+      const first = intents.executable[0]!;
+      reportRejection(row, action, "rejected_no_anchor", first.code, first.name);
+      continue;
+    }
+
+    pushLegs(row, action, row.signalAt, intents.executable);
   }
 
   return legs;
