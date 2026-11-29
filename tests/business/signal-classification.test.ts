@@ -14,6 +14,7 @@ import {
   buildLegacySignalClassificationCounts,
   type LegacyClassificationCount,
 } from "@/lib/signal-classification-report";
+import { SIGNAL_RULE_VERSION } from "@/lib/trading-signal";
 
 const at = new Date("2026-11-19T14:15:00.000Z");
 
@@ -67,7 +68,7 @@ test("classifies a hit with immutable source trace fields and evidence", () => {
   assert.equal(decision.action, "buy");
   assert.equal(decision.messageId, "msg_1");
   assert.equal(decision.originalMessageId, null);
-  assert.equal(decision.ruleVersion, "2026-11-25.v5");
+  assert.equal(decision.ruleVersion, SIGNAL_RULE_VERSION);
   assert.equal(decision.decidedAt.toISOString(), at.toISOString());
   const matched = JSON.parse(decision.matchedJson ?? "[]") as string[];
   assert.ok(matched.includes("买入"));

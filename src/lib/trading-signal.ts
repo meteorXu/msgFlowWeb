@@ -877,9 +877,24 @@ const REPLY_AT_PREFIX_RE = /^\s*回复\s*[@＠][^\n：:]{1,24}\s*[:：]\s*/;
  */
 const FORWARD_QUOTE_TAIL_RE = /\/\/\s*[@＠][^\n]*$/;
 
+/** 独立成行的引用块：`引用 某人：`，引用内容不属于当前 KOL 的陈述。 */
+const QUOTE_SECTION_RE = /(?:^|\n)\s*(?:引用|原文引用)\s*[^\n：:]{1,24}\s*[:：]\s*/g;
+
 /** 聊天记录另有「时间 昵称 时间」写法（实测 174 条）。 */
 const CHATLOG_PREFIX_ALT_RE =
   /^\s*20\d{2}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?\s*[^\s]{1,16}\s+20\d{2}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?\s*/;
+
+/**
+ * 采集消息常见的「KOL 昵称 + 月日时间」头。
+ *
+ * 例：`👑 全英格尔 11-25 11:06`，也有 `11-19 09:10 / 全英格尔 11-19 09:10 /`
+ * 这种被采集器拼上日期前缀的写法。昵称不是正文：`全英格尔` 里的「格尔」
+ * 会被股票简称扫描误认成「格尔软件」。这里只遮头部，保留后续正文的偏移。
+ */
+const KOL_HEADER_TIMESTAMP = String.raw`(?:20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2})\s+\d{1,2}:\d{2}(?::\d{2})?`;
+const KOL_HEADER_PREFIX_RE = new RegExp(
+  String.raw`^\s*(?:(?:${KOL_HEADER_TIMESTAMP}\s*\/\s*)+)?(?:👑\s*)?[^\s/：:]{1,24}\s+${KOL_HEADER_TIMESTAMP}\s*(?:\/\s*)?`,
+);
 
 /**
  * 放在句末、说明这是提问而不是陈述的疑问词。
@@ -1249,19 +1264,38 @@ function maskQaBlocks(text: string): string {
   return out;
 }
 
+function maskQuoteSections(text: string): string {
+  const spans: Array<[number, number]> = [];
+  QUOTE_SECTION_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = QUOTE_SECTION_RE.exec(text)) !== null) {
+    const start = match.index;
+    const contentStart = match.index + match[0].length;
+    // 引用通常是消息尾部；若后面还有空行分隔的本人正文，只遮引用块。
+    const blankLine = text.slice(contentStart).search(/\n\s*\n/);
+    const end = blankLine >= 0 ? contentStart + blankLine : text.length;
+    spans.push([start, end]);
+  }
+  let out = text;
+  for (const [start, end] of spans) out = maskRange(out, start, end);
+  return out;
+}
+
 /**
  * 判定与高亮共用的预处理：把「不是正文」的片段换成等长空格。
  *
  * 只换空格、不删字符 —— 命中位置直接拿去算高亮的 start/end，
  * 一旦删字符，偏移就和原文对不上了。
  */
-function prepareSignalText(raw: string): string {
+export function prepareSignalText(raw: string): string {
   let text = maskAllMatches(raw, INTERACTION_PREFIX_RE);
   text = maskAllMatches(text, CHATLOG_PREFIX_RE);
   text = maskAllMatches(text, CHATLOG_PREFIX_ALT_RE);
+  text = maskAllMatches(text, KOL_HEADER_PREFIX_RE);
   text = maskAllMatches(text, REPLY_AT_PREFIX_RE);
   text = maskQaBlocks(text);
   text = maskQuotedHeads(text);
+  text = maskQuoteSections(text);
   text = maskAllMatches(text, FORWARD_QUOTE_TAIL_RE);
   return text;
 }
@@ -1927,8 +1961,12 @@ function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
  *      文档小节（核心结论 / 一句话结论 / 投资建议 / 风险提示 …）、
  *      开头的早评 / 午评 / 盘前思路 —— 整条判研报，采信正文里的买卖词。
  *   4) 去掉「补充策略」上下文里的裸「标的」，只保留带冒号的「标的：」。
+ *
+ * 2026-11-29  v6：
+ *   规则与模拟盘共用正文预处理：遮掉 KOL 昵称头和引用块，避免把昵称里的
+ *   「格尔」（如「全英格尔」）误认成股票「格尔软件」。正文中的真实标的不受影响。
  */
-export const SIGNAL_RULE_VERSION = "2026-11-25.v5";
+export const SIGNAL_RULE_VERSION = "2026-11-29.v6";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {

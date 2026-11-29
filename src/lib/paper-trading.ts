@@ -1,7 +1,11 @@
 import { prisma } from "@/lib/db";
 import { findStocksInText } from "@/lib/stock-names";
 import { extractSuccessfulOcrFromJson } from "@/lib/text-normalize";
-import { SIGNAL_RULE_VERSION, type TradingAction } from "@/lib/trading-signal";
+import {
+  SIGNAL_RULE_VERSION,
+  prepareSignalText,
+  type TradingAction,
+} from "@/lib/trading-signal";
 
 /**
  * 模拟盘成交引擎。
@@ -263,17 +267,21 @@ function findEtfCodesInText(content: string): PaperStockIntent[] {
  * target-less messages rather than making them disappear.
  */
 export function analyzePaperIntents(content: string): PaperIntentAnalysis {
+  // Scan only the KOL's own current message. Headers, reply quotes and QA
+  // blocks can contain other speakers' stocks; treating them as this KOL's
+  // target is what made the nickname "全英格尔" become "格尔软件".
+  const text = prepareSignalText(content);
   const executable: PaperStockIntent[] = [];
   const etfs: PaperStockIntent[] = [];
   const seen = new Set<string>();
-  for (const hit of findStocksInText(content)) {
+  for (const hit of findStocksInText(text)) {
     if (seen.has(hit.code)) continue;
     seen.add(hit.code);
     const intent = { code: hit.code, name: hit.name };
     if (isEtfCode(hit.code)) etfs.push(intent);
     else executable.push(intent);
   }
-  for (const etf of findEtfCodesInText(content)) {
+  for (const etf of findEtfCodesInText(text)) {
     if (seen.has(etf.code)) continue;
     seen.add(etf.code);
     etfs.push(etf);

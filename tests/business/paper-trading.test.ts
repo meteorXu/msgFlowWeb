@@ -74,6 +74,48 @@ test('target extraction keeps ordinary stocks and ETFs visible separately', () =
   assert.ok(analysis.etfs.some((intent) => intent.code === '510300'));
 });
 
+test('KOL headers are not scanned as stock targets', () => {
+  assert.deepEqual(sliceIntents('👑 全英格尔 11-25 11:06'), []);
+});
+
+test('a KOL header plus a real target only records the target from the body', () => {
+  const intents = sliceIntents(
+    '👑 全英格尔 11-26 11:13\n卡莱特301391，没有的朋友也可以现价低吸哦，在我们持仓里在T',
+  );
+  assert.deepEqual(intents, [{ code: '301391', name: '卡莱特' }]);
+});
+
+test('quoted stock questions do not become the current KOL target', () => {
+  const intents = sliceIntents(
+    '👑 全英格尔 11-25 11:06\n可以每天做T，低了加，拉高卖\n\n引用 jrjy68578180：\n老师格尔软件可以低吸么',
+  );
+  assert.deepEqual(intents, []);
+});
+
+test('the production 全英格尔 message no longer trades 格尔软件 603232', () => {
+  const intents = sliceIntents(
+    '👑 全英格尔 11-25 11:06\n可以 每天做T,低了加，拉高卖，保持一定仓位即可\n\n引用 jrjy68578180：\n老师科创50etf逢低加仓么',
+  );
+  assert.deepEqual(intents, []);
+});
+
+test('a real stock in the KOL body is still recognized after header masking', () => {
+  const intents = sliceIntents(
+    '👑 全英格尔 11-29 10:12\n买入格尔软件603232，仓位一成',
+  );
+  assert.deepEqual(intents, [{ code: '603232', name: '格尔软件' }]);
+});
+
+test('target extraction keeps pinyin shorthand recall', () => {
+  const intents = sliceIntents('中际xc继续拿着');
+  assert.ok(intents.some((intent) => intent.code === '300308'));
+});
+
+test('target extraction keeps full-name recall', () => {
+  const intents = sliceIntents('真视通继续拿着');
+  assert.ok(intents.some((intent) => intent.code === '002771'));
+});
+
 test('publication time can never be substituted for a crawl anchor', () => {
   assert.deepEqual(paperSourceAnchor(null), {
     signalAt: null,
