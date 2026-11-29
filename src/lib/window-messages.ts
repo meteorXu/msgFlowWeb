@@ -7,7 +7,7 @@ export interface WindowMessageRow {
   id: string;
   content: string;
   createdAt: Date;
-  channel: { id: string; name: string; icon: string | null };
+  channel: { id: string; name: string; kolNickname: string | null; icon: string | null };
   imagesList: { ocrText: string | null }[];
 }
 

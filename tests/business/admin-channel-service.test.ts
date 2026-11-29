@@ -49,3 +49,18 @@ test("normalizeAdminChannelInput rejects missing name or chat ids", () => {
     (error) => error instanceof AdminChannelError && error.code === "VALIDATION",
   );
 });
+test('normalizeAdminChannelInput trims KOL nickname and stores empty as null', () => {
+  const custom = normalizeAdminChannelInput({
+    name: '财经安妮',
+    chatId: 'oc_1',
+    kolNickname: '  全英格尔  ',
+  }, 'create');
+  assert.equal(custom.kolNickname, '全英格尔');
+
+  const fallback = normalizeAdminChannelInput({
+    name: '财经安妮',
+    chatId: 'oc_1',
+    kolNickname: '   ',
+  }, 'create');
+  assert.equal(fallback.kolNickname, null);
+});

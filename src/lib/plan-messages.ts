@@ -75,7 +75,7 @@ interface PlanWindowRow {
   content: string;
   createdAt: Date;
   images: string | null;
-  channel: { id: string; name: string; icon: string | null };
+  channel: { id: string; name: string; kolNickname: string | null; icon: string | null };
   imagesList: { ocrText: string | null }[];
 }
 
@@ -209,7 +209,7 @@ export async function loadOverriddenPlanMessages(
     content: string;
     createdAt: Date;
     images: string | null;
-    channel: { id: string; name: string; icon: string | null };
+    channel: { id: string; name: string; kolNickname: string | null; icon: string | null };
     imagesList: { ocrText: string | null }[];
   }>
 > {
@@ -232,7 +232,7 @@ export async function loadOverriddenPlanMessages(
       content: true,
       createdAt: true,
       images: true,
-      channel: { select: { id: true, name: true, icon: true } },
+      channel: { select: { id: true, name: true, kolNickname: true, icon: true } },
       imagesList: {
         where: { ocrStatus: "success" },
         select: { ocrText: true },
@@ -255,7 +255,7 @@ async function loadPlanMessagesInWindow(
     content: true,
     createdAt: true,
     images: true,
-    channel: { select: { id: true, name: true, icon: true } },
+    channel: { select: { id: true, name: true, kolNickname: true, icon: true } },
     imagesList: {
       where: { ocrStatus: "success" },
       select: { ocrText: true },
@@ -321,6 +321,8 @@ async function loadPlanMessagesInWindow(
     const signal = detectTradingSignals(content, {
       reference: row.createdAt,
       context,
+      channelName: row.channel.name,
+      kolNickname: row.channel.kolNickname,
     });
 
     // 管理员的人工改判优先于规则：

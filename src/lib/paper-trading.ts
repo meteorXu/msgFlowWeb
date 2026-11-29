@@ -266,11 +266,15 @@ function findEtfCodesInText(content: string): PaperStockIntent[] {
  * matches. The caller can then write an auditable rejection for ETF-only and
  * target-less messages rather than making them disappear.
  */
-export function analyzePaperIntents(content: string): PaperIntentAnalysis {
+export function analyzePaperIntents(
+  content: string,
+  channelName?: string | null,
+  kolNickname?: string | null,
+): PaperIntentAnalysis {
   // Scan only the KOL's own current message. Headers, reply quotes and QA
   // blocks can contain other speakers' stocks; treating them as this KOL's
   // target is what made the nickname "全英格尔" become "格尔软件".
-  const text = prepareSignalText(content);
+  const text = prepareSignalText(content, channelName, kolNickname);
   const executable: PaperStockIntent[] = [];
   const etfs: PaperStockIntent[] = [];
   const seen = new Set<string>();
@@ -290,8 +294,12 @@ export function analyzePaperIntents(content: string): PaperIntentAnalysis {
 }
 
 /** 把一条消息切成 N 个可执行的普通股票交易意图。 */
-export function sliceIntents(content: string): PaperStockIntent[] {
-  return analyzePaperIntents(content).executable;
+export function sliceIntents(
+  content: string,
+  channelName?: string | null,
+  kolNickname?: string | null,
+): PaperStockIntent[] {
+  return analyzePaperIntents(content, channelName, kolNickname).executable;
 }
 
 export function isEtfCode(code: string): boolean {
@@ -555,6 +563,8 @@ export interface PaperSourceMessage {
   messageId: string | null;
   originalMessageId: string | null;
   channelId: string;
+  channelName: string | null;
+  kolNickname: string | null;
   content: string;
   ocrTexts: readonly string[];
   signalAt: Date | null;
@@ -691,6 +701,7 @@ async function defaultLoadMessages(params: {
         content: true,
         ingestedAt: true,
         createdAt: true,
+        channel: { select: { name: true, kolNickname: true } },
         imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
       },
     });
@@ -713,6 +724,8 @@ async function defaultLoadMessages(params: {
         messageId: row.id,
         originalMessageId: null,
         channelId: row.channelId,
+        channelName: row.channel.name,
+        kolNickname: row.channel.kolNickname,
         content: row.content,
         ocrTexts: row.imagesList
           .map((image) => image.ocrText?.trim())
@@ -736,6 +749,7 @@ async function defaultLoadMessages(params: {
         messageCreatedAt: true,
         ingestedAt: true,
         imagesJson: true,
+        channelName: true,
       },
     });
     for (const row of found) {
@@ -758,6 +772,8 @@ async function defaultLoadMessages(params: {
         messageId: null,
         originalMessageId: row.originalMessageId,
         channelId: row.channelId,
+        channelName: row.channelName,
+        kolNickname: null,
         content: row.content,
         ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
         ...anchor,
@@ -1017,7 +1033,7 @@ export async function collectTradeLegs(
       continue;
     }
 
-    const intents = analyzePaperIntents(content);
+    const intents = analyzePaperIntents(content, row.channelName, row.kolNickname);
     if (intents.executable.length === 0) {
       const etf = intents.etfs[0];
       if (etf) reportRejection(row, action, "rejected_etf_only", etf.code, etf.name);

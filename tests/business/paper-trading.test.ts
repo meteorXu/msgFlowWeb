@@ -78,6 +78,16 @@ test('KOL headers are not scanned as stock targets', () => {
   assert.deepEqual(sliceIntents('👑 全英格尔 11-25 11:06'), []);
 });
 
+test('channel KOL nickname is masked before paper target extraction', () => {
+  // 频道名“财经安妮” + 昵称“全英格尔”，正文只有签名，不应识别出“格尔软件”。
+  assert.deepEqual(sliceIntents('全英格尔 11-25 11:06', '财经安妮', '全英格尔'), []);
+  // 未配置昵称时，频道名本身也不能被拆成股票名。
+  assert.deepEqual(sliceIntents('星星奶爸 11-25 11:06', '星星奶爸', null), []);
+  // 签名之后真正的标的仍要被识别。
+  const intents = sliceIntents('全英格尔 11-26 11:13 买入北方华创 002371', '财经安妮', '全英格尔');
+  assert.deepEqual(intents, [{ code: '002371', name: '北方华创' }]);
+});
+
 test('a KOL header plus a real target only records the target from the body', () => {
   const intents = sliceIntents(
     '👑 全英格尔 11-26 11:13\n卡莱特301391，没有的朋友也可以现价低吸哦，在我们持仓里在T',

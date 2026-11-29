@@ -7,6 +7,7 @@ export interface ParsedChatId {
 
 export interface ChannelFormData {
   name: string;
+  kolNickname: string;
   description: string;
   icon: string;
   feishuChatIds: string;
@@ -26,6 +27,7 @@ export interface ChannelFormData {
 
 export const DEFAULT_CHANNEL_FORM_DATA: ChannelFormData = {
   name: "",
+  kolNickname: "",
   description: "",
   icon: "",
   feishuChatIds: "",
@@ -161,6 +163,7 @@ export function buildFeishuChatIds(chatId: string, chatGroupName: string, fallba
 export function buildChannelPayload(formData: ChannelFormData) {
   return {
     ...formData,
+    kolNickname: formData.kolNickname.trim() || null,
     pollTier: normalizePollTier(formData.pollTier),
     isListed: formData.isResearch ? false : formData.isListed,
     category: formData.isResearch ? "research" : formData.isNews ? "news" : null,

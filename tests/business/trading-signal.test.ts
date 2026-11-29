@@ -656,3 +656,22 @@ test("v5: 裸「标的」不再是计划证据，带冒号的「标的：」仍�
   assert.equal(detectTradingSignals("明日补充策略，标的看看")?.action, "plan");
   assert.equal(detectTradingSignals("补充策略：标的：北方华创 600519")?.action, "plan");
 });
+
+test("v6: 频道名作为签名回退时不会喂给股票简称匹配", () => {
+  // 频道名“星星奶爸”整体遮掉，不能被拆成“星星”再匹配到“星星科技”。
+  const s1 = detectTradingSignals("星星奶爸 11-29 09:10\n今天买入北方华创 002371", { channelName: "星星奶爸" });
+  assert.equal(s1?.action, "buy");
+  assert.equal(detectTradingSignals("星星奶爸 11-29 09:10", { channelName: "星星奶爸" }), null);
+});
+
+test("v6: 自定义 KOL 昵称整体遮掉，频道名同时遮掉", () => {
+  const s1 = detectTradingSignals("全英格尔 11-27 14:30\n今天买入北方华创 002371", { channelName: "财经安妮", kolNickname: "全英格尔" });
+  assert.equal(s1?.action, "buy");
+  assert.equal(detectTradingSignals("全英格尔 11-27 14:30", { channelName: "财经安妮", kolNickname: "全英格尔" }), null);
+});
+
+test("v6: 昵称里含动作词也不会被当成买卖动作", () => {
+  const s = detectTradingSignals("加油 11-29 09:10\n今天买入北方华创 002371", { channelName: "加油" });
+  assert.equal(s?.action, "buy");
+  assert.equal(detectTradingSignals("加油 11-29 09:10", { channelName: "加油" }), null);
+});

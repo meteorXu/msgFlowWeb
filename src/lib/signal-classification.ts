@@ -27,6 +27,7 @@ export interface ClassificationSourceRow {
   feishuMsgId: string | null;
   channelId: string;
   channelName: string | null;
+  kolNickname: string | null;
   messageAt: Date;
   content: string;
   ocrTexts: readonly string[];
@@ -130,6 +131,8 @@ export function classifySourceRow(
   const signal = detectTradingSignals(text, {
     reference: row.messageAt,
     context: row.context,
+    channelName: row.channelName,
+    kolNickname: row.kolNickname,
   });
 
   return {
@@ -302,6 +305,7 @@ interface SourceBatchRow {
   messageAt: Date;
   channelId: string;
   channelName: string | null;
+  kolNickname: string | null;
   ocrTexts: string[];
 }
 
@@ -326,6 +330,7 @@ async function loadMessageBatch(
       messageAt: Date;
       channelId: string;
       channelName: string | null;
+      kolNickname: string | null;
       imagesJson: string | null;
     }>>`
       SELECT message.id,
@@ -335,6 +340,7 @@ async function loadMessageBatch(
              message."createdAt" AS "messageAt",
              message."channelId",
              channel.name AS "channelName",
+             channel."kolNickname" AS "kolNickname",
              COALESCE((
                SELECT JSON_AGG(JSON_BUILD_OBJECT(
                  'ocrText', image."ocrText",
@@ -345,7 +351,7 @@ async function loadMessageBatch(
                  AND image."ocrStatus" = 'success'
              ), '[]'::json)::text AS "imagesJson"
       FROM "Message" AS message
-      JOIN "Channel" AS channel ON channel.id = message."channelId"
+      LEFT JOIN "Channel" AS channel ON channel.id = message."channelId"
       WHERE message.id <= ${boundary.messageMaxId}
         AND (${cursor}::text IS NULL OR message.id > ${cursor})
       ORDER BY message.id ASC
@@ -359,6 +365,7 @@ async function loadMessageBatch(
       messageAt: Date;
       channelId: string;
       channelName: string | null;
+      kolNickname: string | null;
       imagesJson: string | null;
     }>>`
       SELECT history."originalMessageId" AS id,
@@ -368,8 +375,10 @@ async function loadMessageBatch(
              history."messageCreatedAt" AS "messageAt",
              history."channelId",
              history."channelName",
+             channel."kolNickname" AS "kolNickname",
              history."imagesJson"
       FROM "MessageHistory" AS history
+      LEFT JOIN "Channel" AS channel ON channel.id = history."channelId"
       WHERE history."originalMessageId" <= ${boundary.messageMaxId}
         AND history."archivedAt" >= ${boundary.snapshotAt}
         AND (${cursor}::text IS NULL OR history."originalMessageId" > ${cursor})
@@ -393,6 +402,7 @@ async function loadMessageBatch(
     messageAt: row.messageAt,
     channelId: row.channelId,
     channelName: row.channelName,
+    kolNickname: row.kolNickname,
     ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
   }));
 }
@@ -411,6 +421,7 @@ async function loadHistoryBatch(
     messageCreatedAt: Date;
     channelId: string;
     channelName: string | null;
+    kolNickname: string | null;
     imagesJson: string | null;
   }>>`
     SELECT history.id,
@@ -420,8 +431,10 @@ async function loadHistoryBatch(
            history."messageCreatedAt",
            history."channelId",
            history."channelName",
+           channel."kolNickname" AS "kolNickname",
            history."imagesJson"
     FROM "MessageHistory" AS history
+    LEFT JOIN "Channel" AS channel ON channel.id = history."channelId"
     WHERE history.id <= ${boundary.historyMaxId}
       AND (${cursor}::text IS NULL OR history.id > ${cursor})
       AND history."archivedAt" < ${boundary.snapshotAt}
@@ -440,6 +453,7 @@ async function loadHistoryBatch(
     messageAt: row.messageCreatedAt,
     channelId: row.channelId,
     channelName: row.channelName,
+    kolNickname: row.kolNickname,
     ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
   }));
 }
@@ -587,6 +601,7 @@ export async function classifySourceBatch(params: {
     feishuMsgId: row.feishuMsgId,
     channelId: row.channelId,
     channelName: row.channelName,
+    kolNickname: row.kolNickname,
     messageAt: row.messageAt,
     content: row.content,
     ocrTexts: row.ocrTexts,

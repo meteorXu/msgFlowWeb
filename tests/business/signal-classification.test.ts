@@ -54,6 +54,7 @@ function row(overrides: Partial<ClassificationSourceRow> = {}): ClassificationSo
     feishuMsgId: "fs_1",
     channelId: "ch_1",
     channelName: "测试频道",
+    kolNickname: null,
     messageAt: at,
     content: "今天买入北方华创 002371",
     ocrTexts: [],

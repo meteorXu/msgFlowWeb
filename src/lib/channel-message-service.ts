@@ -6,6 +6,7 @@ import { appendUniqueOcrText } from "@/lib/text-normalize";
 
 export interface ChannelAccessRow {
   name: string;
+  kolNickname: string | null;
   icon: string | null;
   description: string | null;
   lastReadAt: Date | null;
@@ -78,6 +79,7 @@ export async function loadChannelAccess(
   const [access] = await prisma.$queryRaw<ChannelAccessRow[]>`
     SELECT
       c.name,
+      c."kolNickname",
       c.icon,
       c.description,
       s."lastReadAt",
@@ -136,6 +138,8 @@ export function mapFeedMessage(message: {
   content: string;
   images: string | null;
   createdAt: Date;
+  channelName?: string | null;
+  kolNickname?: string | null;
   imagesList: { ocrText: string | null }[];
   links?: { id: string; url: string; urlType: string; fetchStatus: string }[];
 }) {
@@ -149,6 +153,8 @@ export function mapFeedMessage(message: {
   // 即将到来的交易日，要相对这条消息发出的时候算。
   const { ranges, signal } = findTradingHighlightRanges(content, {
     reference: message.createdAt,
+    channelName: message.channelName,
+    kolNickname: message.kolNickname,
   });
   return {
     id: message.id,
@@ -272,7 +278,9 @@ async function loadFocusedChannelFeed(
 
   return {
     channel: { name: access.name, icon: access.icon, description: access.description },
-    messages: orderedMessages.map(mapFeedMessage),
+    messages: orderedMessages.map((message) =>
+      mapFeedMessage({ ...message, channelName: access.name, kolNickname: access.kolNickname }),
+    ),
     lastReadAt: access.lastReadAt?.toISOString() ?? null,
     focusMessageId: focus.id,
     pagination: {
@@ -390,7 +398,9 @@ export async function loadChannelFeed(
 
   return {
     channel: { name: access.name, icon: access.icon, description: access.description },
-    messages: pageMessages.map(mapFeedMessage),
+    messages: pageMessages.map((message) =>
+      mapFeedMessage({ ...message, channelName: access.name, kolNickname: access.kolNickname }),
+    ),
     lastReadAt: access.lastReadAt?.toISOString() ?? null,
     focusMessageId: null,
     pagination: {

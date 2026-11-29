@@ -49,6 +49,7 @@ model Admin {
 model Channel {
   id              String         @id @default(cuid())
   name            String
+  kolNickname     String?
   description     String?
   icon            String?
   isActive        Boolean        @default(true)

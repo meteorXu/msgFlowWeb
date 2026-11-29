@@ -211,7 +211,7 @@ async function loadIntradaySignalsInWindow(
     id: true,
     content: true,
     createdAt: true,
-    channel: { select: { id: true, name: true, icon: true } },
+    channel: { select: { id: true, name: true, kolNickname: true, icon: true } },
     imagesList: {
       where: { ocrStatus: "success" },
       select: { ocrText: true },
@@ -296,6 +296,8 @@ async function loadIntradaySignalsInWindow(
     const signal = detectTradingSignals(content, {
       reference: row.createdAt,
       context,
+      channelName: row.channel.name,
+      kolNickname: row.channel.kolNickname,
     });
 
     // 管理员的人工改判优先于规则

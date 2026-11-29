@@ -896,6 +896,21 @@ const KOL_HEADER_PREFIX_RE = new RegExp(
   String.raw`^\s*(?:(?:${KOL_HEADER_TIMESTAMP}\s*\/\s*)+)?(?:👑\s*)?[^\s/：:]{1,24}\s+${KOL_HEADER_TIMESTAMP}\s*(?:\/\s*)?`,
 );
 
+/** 采集器也会把签名夹在正文中间：`【星星奶爸】【2026-11-29 21:17】`. */
+const BRACKETED_KOL_SIGNATURE_RE = /【[^】\n]{1,24}】【?20\d{2}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?】?/g;
+
+/** OCR/卡片正文常见的皇冠签名，可能紧跟在图片文字之后，而不是消息开头。 */
+const CROWN_KOL_SIGNATURE_RE = new RegExp(
+  String.raw`👑\s*[^\s/：:]{1,24}\s+${KOL_HEADER_TIMESTAMP}`,
+  "g",
+);
+
+/** 行首的 `全英格尔 11-27 14:30` 签名。 */
+const LINE_KOL_SIGNATURE_RE = new RegExp(
+  String.raw`(?:^|\n)\s*[^\s/：:]{1,24}\s+${KOL_HEADER_TIMESTAMP}\s*(?:\/\s*)?`,
+  "g",
+);
+
 /**
  * 放在句末、说明这是提问而不是陈述的疑问词。
  *
@@ -1287,11 +1302,29 @@ function maskQuoteSections(text: string): string {
  * 只换空格、不删字符 —— 命中位置直接拿去算高亮的 start/end，
  * 一旦删字符，偏移就和原文对不上了。
  */
-export function prepareSignalText(raw: string): string {
+export function prepareSignalText(
+  raw: string,
+  channelName?: string | null,
+  kolNickname?: string | null,
+): string {
   let text = maskAllMatches(raw, INTERACTION_PREFIX_RE);
   text = maskAllMatches(text, CHATLOG_PREFIX_RE);
   text = maskAllMatches(text, CHATLOG_PREFIX_ALT_RE);
   text = maskAllMatches(text, KOL_HEADER_PREFIX_RE);
+  text = maskAllMatches(text, BRACKETED_KOL_SIGNATURE_RE);
+  text = maskAllMatches(text, CROWN_KOL_SIGNATURE_RE);
+  text = maskAllMatches(text, LINE_KOL_SIGNATURE_RE);
+  // 频道名与 KOL 昵称不一定相同。两个都要遮掉：使用自定义昵称时，
+  // 频道名仍可能出现在签名里，不能留给股票简称匹配。
+  const aliases = [...new Set(
+    [kolNickname?.trim(), channelName?.trim()].filter(
+      (value): value is string => Boolean(value),
+    ),
+  )].sort((a, b) => b.length - a.length);
+  for (const alias of aliases) {
+    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    text = maskAllMatches(text, new RegExp(escaped, "g"));
+  }
   text = maskAllMatches(text, REPLY_AT_PREFIX_RE);
   text = maskQaBlocks(text);
   text = maskQuotedHeads(text);
@@ -1979,6 +2012,10 @@ export interface SignalContext {
    * 判断「这条消息有没有标的依据」时要看它。
    */
   context?: string;
+  /** 当前频道名；昵称不是正文，必须先于股票简称扫描遮掉。 */
+  channelName?: string | null;
+  /** 管理端配置的 KOL 昵称；为空时回退到 channelName。 */
+  kolNickname?: string | null;
 }
 
 /**
@@ -1997,7 +2034,7 @@ export function detectTradingSignals(
   // 换空格而不是删掉，是因为命中位置直接拿去算高亮；删字符会让高亮整体错位。
   // 2026-11-21 全量实测：41,406 条消息带「昵称 + 完整时间戳」前缀，
   // 昵称里的「加油」「复盘哥」会被当成动作词。
-  const text = prepareSignalText(raw);
+  const text = prepareSignalText(raw, ctx.channelName, ctx.kolNickname);
   if (!text.trim()) return null;
 
   // 只有栏目名的空标题没有内容，不进任何一栏（严格全条匹配实测仅 1 条）。
@@ -2253,9 +2290,17 @@ export function findTradingHighlightRanges(
   signal: TradingSignal | null;
 } {
   // 与 detectTradingSignals 用同一套预处理，否则命中位置和高亮就会错位。
-  const text = prepareSignalText(normalizeHtmlWhitespace(rawText ?? ""));
+  const text = prepareSignalText(
+    normalizeHtmlWhitespace(rawText ?? ""),
+    ctx.channelName,
+    ctx.kolNickname,
+  );
   const reference = ctx.reference ?? new Date();
-  const signal = detectTradingSignals(rawText, { reference });
+  const signal = detectTradingSignals(rawText, {
+    reference,
+    channelName: ctx.channelName,
+    kolNickname: ctx.kolNickname,
+  });
   if (!signal) return { ranges: [], signal: null };
 
   const hits = findTermHits(text, reference, ctx.context);

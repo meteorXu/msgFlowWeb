@@ -15,6 +15,7 @@ export class AdminChannelError extends Error {
 
 type ChannelInput = {
   name?: unknown;
+  kolNickname?: unknown;
   description?: unknown;
   icon?: unknown;
   feishuChatIds?: unknown;
@@ -33,6 +34,7 @@ type ChannelInput = {
 type AdminChannelRow = {
   id: string;
   name: string;
+  kolNickname: string | null;
   description: string | null;
   icon: string | null;
   isActive: boolean;
@@ -85,6 +87,9 @@ export function normalizeAdminChannelInput(input: ChannelInput, mode: "create" |
       : null;
   return {
     name,
+    kolNickname: typeof input.kolNickname === "string" && input.kolNickname.trim()
+      ? input.kolNickname.trim()
+      : null,
     description: typeof input.description === "string" && input.description ? input.description : null,
     icon: typeof input.icon === "string" && input.icon ? input.icon : null,
     feishuChatIds,
@@ -106,6 +111,7 @@ export async function listAdminChannels() {
     SELECT
       c.id,
       c.name,
+      c."kolNickname",
       c.description,
       c.icon,
       c."isActive",

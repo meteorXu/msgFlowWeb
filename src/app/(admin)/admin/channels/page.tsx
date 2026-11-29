@@ -28,6 +28,7 @@ import {
 interface Channel {
   id: string;
   name: string;
+  kolNickname: string | null;
   description: string | null;
   icon: string | null;
   isActive: boolean;
@@ -194,6 +195,7 @@ export default function AdminChannelsPage() {
     setEditingChannel(channel);
     setFormData({
       name: channel.name,
+      kolNickname: channel.kolNickname || "",
       description: channel.description || "",
       icon: channel.icon || "",
       feishuChatIds: channel.feishuChatIds,
@@ -445,6 +447,21 @@ export default function AdminChannelsPage() {
                   </div>
                 </div>
               </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="kolNickname" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                KOL 昵称 · KOL Nickname
+              </Label>
+              <Input
+                id="kolNickname"
+                name="kolNickname"
+                autoComplete="off"
+                value={formData.kolNickname}
+                onChange={(e) => setFormData({ ...formData, kolNickname: e.target.value })}
+                placeholder="留空则使用频道名称"
+                className="h-11 sm:h-8 md:text-sm rounded-none border-ink/20 focus-visible:border-ink"
+              />
+              <p className="font-mono text-[10px] text-ink-mute">仅用于消息签名识别，不改变频道展示名称</p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="description" className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">

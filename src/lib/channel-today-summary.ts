@@ -36,6 +36,7 @@ interface SummaryMessageRow {
   createdAt: Date;
   channel: {
     name: string;
+    kolNickname: string | null;
     icon: string | null;
     description: string | null;
     category: string | null;
@@ -401,7 +402,7 @@ function buildReviewPlanSection(
   rows: Array<{
     content: string;
     createdAt: Date;
-    channel: { name: string };
+    channel: { name: string; kolNickname?: string | null };
     imagesList: { ocrText: string | null }[];
   }>,
 ): ChannelTodaySummarySection | null {
@@ -413,7 +414,11 @@ function buildReviewPlanSection(
       row.content,
       row.imagesList.map((image) => image.ocrText),
     );
-    const signal = detectTradingSignals(text, { reference: row.createdAt });
+    const signal = detectTradingSignals(text, {
+      reference: row.createdAt,
+      channelName: row.channel.name,
+      kolNickname: row.channel.kolNickname,
+    });
     if (!signal || !isPlanAction(signal.action)) continue;
     const snippet = text.replace(/\s+/g, " ").trim().slice(0, 70);
     if (!snippet) continue;
@@ -457,7 +462,7 @@ function buildTradeActionSection(
   rows: Array<{
     content: string;
     createdAt: Date;
-    channel: { name: string };
+    channel: { name: string; kolNickname?: string | null };
     imagesList: { ocrText: string | null }[];
   }>,
 ): ChannelTodaySummarySection | null {
@@ -469,7 +474,11 @@ function buildTradeActionSection(
       row.content,
       row.imagesList.map((image) => image.ocrText),
     );
-    const signal = detectTradingSignals(text, { reference: row.createdAt });
+    const signal = detectTradingSignals(text, {
+      reference: row.createdAt,
+      channelName: row.channel.name,
+      kolNickname: row.channel.kolNickname,
+    });
     if (!signal || !isTradeAction(signal.action)) continue;
     const snippet = text.replace(/\s+/g, " ").trim().slice(0, 70);
     if (!snippet) continue;
@@ -519,6 +528,7 @@ async function buildTodayChannelSummary(channelId: string): Promise<ChannelToday
       channel: {
         select: {
           name: true,
+          kolNickname: true,
           icon: true,
           description: true,
           category: true,
