@@ -381,6 +381,8 @@ function source(overrides: Partial<PaperSourceMessage> = {}): PaperSourceMessage
     messageId: 'm1',
     originalMessageId: null,
     channelId: 'ch_1',
+    channelName: '测试频道',
+    kolNickname: null,
     content: '买入贵州茅台',
     ocrTexts: [],
     signalAt: new Date('2026-11-20T01:31:00.000Z'),
