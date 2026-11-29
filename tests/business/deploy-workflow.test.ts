@@ -55,6 +55,17 @@ const allScripts = workflow
   .split("\n")
   .filter((line) => !line.trimStart().startsWith("#"))
   .join("\n");
+const ciMigrateAt = workflow.indexOf("run: npx prisma migrate deploy");
+const ciVerifyAt = workflow.indexOf("run: node prisma/verify-schema.mjs");
+const productionMigrateAt = workflow.indexOf(
+  "run --rm --no-deps -T app ./node_modules/.bin/prisma migrate deploy < /dev/null",
+);
+const productionVerifyAt = workflow.indexOf(
+  "run --rm --no-deps -T app node prisma/verify-schema.mjs < /dev/null",
+);
+const productionStatusAt = workflow.indexOf(
+  "run --rm --no-deps -T app ./node_modules/.bin/prisma migrate status < /dev/null",
+);
 
 test("the deploy script exists", () => {
   assert.ok(deployScript.length > 0, "找不到部署脚本");
@@ -123,6 +134,62 @@ test("the host key is always verified", () => {
 test("the password never reaches the process argument list", () => {
   // sshpass -p 会把密码暴露在 argv 里，任何同机器的进程都能读到。
   assert.ok(!allScripts.includes("sshpass -p"), "还有 sshpass -p 的用法");
+});
+
+test("the schema verifier guards the exact cursor identifiers", () => {
+  const verifierPath = path.join(process.cwd(), "prisma", "verify-schema.mjs");
+  assert.ok(existsSync(verifierPath), "prisma/verify-schema.mjs is missing");
+  const verifier = readFileSync(verifierPath, "utf8");
+
+  assert.ok(verifier.includes('"initialMessageCursor"'), "missing initialMessageCursor assertion");
+  assert.ok(verifier.includes('"initialHistoryCursor"'), "missing initialHistoryCursor assertion");
+  assert.ok(verifier.includes('"initialmessagecursor"'), "missing lowercase collision assertion");
+  assert.ok(verifier.includes('"initialhistorycursor"'), "missing lowercase collision assertion");
+  assert.ok(verifier.includes("information_schema.columns"), "verifier does not inspect real columns");
+});
+
+test("both CI and production verify migrated PostgreSQL identifiers", () => {
+  assert.ok(ciMigrateAt >= 0, "CI does not replay migrations");
+  assert.ok(ciVerifyAt > ciMigrateAt, "CI must verify identifiers after migration replay");
+  assert.ok(productionMigrateAt >= 0, "production deployment does not apply migrations");
+  assert.ok(
+    productionVerifyAt > productionMigrateAt,
+    "production must verify identifiers after applying migrations",
+  );
+  assert.ok(
+    productionStatusAt > productionVerifyAt,
+    "verification must run before migrate status and deployment",
+  );
+});
+
+test("the cursor repair migration quotes identifiers without dropping values", () => {
+  const migrationPath = path.join(
+    process.cwd(),
+    "prisma",
+    "migrations",
+    "20261130010000_signal_classification_initial_cursor_case_fix",
+    "migration.sql",
+  );
+  assert.ok(existsSync(migrationPath), "cursor identifier repair migration is missing");
+  const migration = readFileSync(migrationPath, "utf8");
+
+  assert.ok(
+    migration.includes('RENAME COLUMN initialmessagecursor TO "initialMessageCursor"'),
+    "repair migration does not rename the lowercase message cursor in place",
+  );
+  assert.ok(
+    migration.includes('RENAME COLUMN initialhistorycursor TO "initialHistoryCursor"'),
+    "repair migration does not rename the lowercase history cursor in place",
+  );
+  assert.ok(
+    migration.includes('ADD COLUMN IF NOT EXISTS "initialMessageCursor" TEXT'),
+    "fallback message cursor column is not quoted",
+  );
+  assert.ok(
+    migration.includes('ADD COLUMN IF NOT EXISTS "initialHistoryCursor" TEXT'),
+    "fallback history cursor column is not quoted",
+  );
+  assert.ok(!/\bDROP\s+(COLUMN|TABLE)\b/i.test(migration), "repair migration must preserve values");
 });
 
 test("the collector's workflow also verifies the host key", () => {

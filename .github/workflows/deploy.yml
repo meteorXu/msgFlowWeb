@@ -47,6 +47,8 @@ jobs:
         run: npx prisma generate
       - name: Apply migrations to the test database
         run: npx prisma migrate deploy
+      - name: Verify migrated schema identifiers
+        run: node prisma/verify-schema.mjs
       - name: Typecheck
         run: npx tsc --noEmit
       - name: Lint
@@ -205,6 +207,10 @@ jobs:
             # 当成自己的输入吃掉，bash 随即读到 EOF，脚本在这里就断了：
             # up -d 根本没执行，容器还是旧的，但部署却"成功"了。
             "${COMPOSE[@]}" run --rm --no-deps -T app ./node_modules/.bin/prisma migrate deploy < /dev/null
+            # Assert the real PostgreSQL identifiers after migration, not just
+            # the migration ledger. A ledger entry can be finished while a
+            # misquoted column exists under a different lowercase name.
+            "${COMPOSE[@]}" run --rm --no-deps -T app node prisma/verify-schema.mjs < /dev/null
             "${COMPOSE[@]}" run --rm --no-deps -T app ./node_modules/.bin/prisma migrate status < /dev/null
 
             # --force-recreate 不能省。
