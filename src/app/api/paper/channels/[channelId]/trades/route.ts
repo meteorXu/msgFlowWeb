@@ -1,5 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
+import { loadChannelAccess } from "@/lib/channel-message-service";
 import { prisma } from "@/lib/db";
 import {
   decodePaperPerformanceCursor,
@@ -23,15 +25,45 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ channelId: string }> },
 ) {
+  const session = await auth();
+  if (!session?.user?.id) {
+    return NextResponse.json(
+      { error: "Unauthorized" },
+      { status: 401, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
+
   const channelId = (await params).channelId?.trim();
   if (!channelId) {
-    return NextResponse.json({ error: "Missing channelId" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Missing channelId" },
+      { status: 400, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
+
+  try {
+    const access = await loadChannelAccess(session.user.id, channelId, session.user.isVip);
+    if (!access?.allowed) {
+      return NextResponse.json(
+        { error: "Forbidden" },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+  } catch (error) {
+    console.error("Failed to verify paper performance access:", error);
+    return NextResponse.json(
+      { error: "Failed to verify channel access" },
+      { status: 500, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
 
   const query = normalizePaperPerformanceParams(req.nextUrl.searchParams);
   const cursor = query.cursor ? decodePaperPerformanceCursor(query.cursor) : null;
   if (query.cursor && !cursor) {
-    return NextResponse.json({ error: "Invalid cursor" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid cursor" },
+      { status: 400, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
 
   try {
@@ -39,12 +71,18 @@ export async function GET(
     const channel = scoreboard[0];
     const score = channel ? scoreWindowForDays(channel.windows, query.days) : null;
     if (!channel || !score) {
-      return NextResponse.json({ error: "Channel not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Channel not found" },
+        { status: 404, headers: { "Cache-Control": "private, no-store" } },
+      );
     }
 
     const asOf = score.updatedAt ? new Date(score.updatedAt) : new Date();
     if (Number.isNaN(asOf.getTime())) {
-      return NextResponse.json({ error: "Invalid score timestamp" }, { status: 500 });
+      return NextResponse.json(
+        { error: "Invalid score timestamp" },
+        { status: 500, headers: { "Cache-Control": "private, no-store" } },
+      );
     }
     const cutoff = paperPerformanceCutoff(asOf, query.days);
     const where: Prisma.PaperTradeWhereInput = {
@@ -187,10 +225,13 @@ export async function GET(
     };
 
     return NextResponse.json(response, {
-      headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120" },
+      headers: { "Cache-Control": "private, no-store" },
     });
   } catch (error) {
     console.error("Failed to load paper performance:", error);
-    return NextResponse.json({ error: "Failed to load paper performance" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to load paper performance" },
+      { status: 500, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
 }
