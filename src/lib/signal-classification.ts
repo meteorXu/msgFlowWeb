@@ -171,6 +171,8 @@ export interface ClassificationRunRecord {
   snapshotAt: Date;
   messageMaxId: string | null;
   historyMaxId: string | null;
+  initialMessageCursor: string | null;
+  initialHistoryCursor: string | null;
   messageCursor: string | null;
   historyCursor: string | null;
   messageDone: number;
@@ -240,6 +242,8 @@ export async function captureSignalClassificationSnapshot(
 export async function prepareSignalClassificationRun(params: {
   runKey: string;
   ruleVersion: string;
+  initialMessageCursor?: string | null;
+  initialHistoryCursor?: string | null;
   db?: PrismaClient;
 }): Promise<ClassificationRunRecord> {
   const db = params.db ?? prisma;
@@ -273,6 +277,10 @@ export async function prepareSignalClassificationRun(params: {
         snapshotAt: boundary.snapshotAt,
         messageMaxId: boundary.messageMaxId,
         historyMaxId: boundary.historyMaxId,
+        initialMessageCursor: params.initialMessageCursor ?? null,
+        initialHistoryCursor: params.initialHistoryCursor ?? null,
+        messageCursor: params.initialMessageCursor ?? null,
+        historyCursor: params.initialHistoryCursor ?? null,
         status: "running",
       },
     });
@@ -298,7 +306,12 @@ export function resolveOwnedClassificationSource(
 }
 
 interface SourceBatchRow {
+  /** Stable identity in the source table represented by the current pass. */
   id: string;
+  /** Keyset cursor for the table that supplied this row. */
+  cursorId: string;
+  /** The physical Message.id of a live-at-snapshot row, even if archived now. */
+  messageId: string | null;
   originalMessageId: string | null;
   feishuMsgId: string;
   content: string;
@@ -368,7 +381,7 @@ async function loadMessageBatch(
       kolNickname: string | null;
       imagesJson: string | null;
     }>>`
-      SELECT history."originalMessageId" AS id,
+      SELECT history.id,
              history."originalMessageId",
              history."feishuMsgId",
              history.content,
@@ -381,12 +394,12 @@ async function loadMessageBatch(
       LEFT JOIN "Channel" AS channel ON channel.id = history."channelId"
       WHERE history."originalMessageId" <= ${boundary.messageMaxId}
         AND history."archivedAt" >= ${boundary.snapshotAt}
-        AND (${cursor}::text IS NULL OR history."originalMessageId" > ${cursor})
+        AND (${cursor}::text IS NULL OR history.id > ${cursor})
         AND NOT EXISTS (
           SELECT 1 FROM "Message" AS current_message
           WHERE current_message.id = history."originalMessageId"
         )
-      ORDER BY history."originalMessageId" ASC
+      ORDER BY history.id ASC
       LIMIT ${take}
     `,
   ]);
@@ -395,7 +408,13 @@ async function loadMessageBatch(
     .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
     .slice(0, take);
   return rows.map((row) => ({
-    id: row.id,
+    // This arm deliberately contains both live rows and rows that were live
+    // at snapshot time but have since moved to MessageHistory. Either way the
+    // ledger source is the logical Message id, while the history primary key
+    // remains only the keyset cursor for the physical archive row.
+    id: row.originalMessageId ?? row.id,
+    cursorId: row.id,
+    messageId: row.originalMessageId ?? row.id,
     originalMessageId: row.originalMessageId,
     feishuMsgId: row.feishuMsgId,
     content: row.content,
@@ -447,6 +466,8 @@ async function loadHistoryBatch(
   `;
   return rows.map((row) => ({
     id: row.id,
+    cursorId: row.id,
+    messageId: null,
     originalMessageId: row.originalMessageId,
     feishuMsgId: row.feishuMsgId,
     content: row.content,
@@ -584,9 +605,14 @@ export async function classifySourceBatch(params: {
     historyMaxId: params.historyMaxId!,
     snapshotAt: params.snapshotAt!,
   };
-  const rows = params.sourceTable === "Message"
-    ? await loadMessageBatch(db, cursor, batchSize, boundary)
-    : await loadHistoryBatch(db, cursor, batchSize, boundary);
+  // Probe one row beyond the page. A full page is not proof of completion:
+  // there may be another page, and a second empty query makes resume state
+  // ambiguous when a worker stops exactly at a page boundary.
+  const loaded = params.sourceTable === "Message"
+    ? await loadMessageBatch(db, cursor, batchSize + 1, boundary)
+    : await loadHistoryBatch(db, cursor, batchSize + 1, boundary);
+  const done = loaded.length <= batchSize;
+  const rows = loaded.slice(0, batchSize);
   if (rows.length === 0) {
     return { scanned: 0, inserted: 0, skippedEmpty: 0, nextCursor: cursor, done: true };
   }
@@ -596,7 +622,7 @@ export async function classifySourceBatch(params: {
   const decisions = rows.map((row) => classifySourceRow({
     sourceTable: params.sourceTable,
     sourceId: row.id,
-    messageId: params.sourceTable === "Message" ? row.id : null,
+    messageId: row.messageId,
     originalMessageId: params.sourceTable === "MessageHistory" ? row.originalMessageId : null,
     feishuMsgId: row.feishuMsgId,
     channelId: row.channelId,
@@ -617,14 +643,16 @@ export async function classifySourceBatch(params: {
     scanned: rows.length,
     inserted: inserted.count,
     skippedEmpty,
-    nextCursor: rows[rows.length - 1]!.id,
-    done: rows.length < batchSize,
+    nextCursor: rows[rows.length - 1]!.cursorId,
+    done,
   };
 }
 
 export interface ClassificationRunOptions {
   runKey: string;
   ruleVersion?: string;
+  initialMessageCursor?: string | null;
+  initialHistoryCursor?: string | null;
   batchSize?: number;
   maxBatches?: number;
   db?: PrismaClient;
@@ -681,6 +709,8 @@ export async function runSignalClassification(
   const run = await prepareSignalClassificationRun({
     runKey: options.runKey,
     ruleVersion,
+    initialMessageCursor: options.initialMessageCursor,
+    initialHistoryCursor: options.initialHistoryCursor,
     db,
   });
   if (run.status === "completed") {

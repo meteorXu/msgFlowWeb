@@ -290,21 +290,21 @@ model MessageArtifact {
 }
 
 model MessageHistory {
-  id                String   @id @default(cuid())
-  originalMessageId String   @unique
+  id                String    @id @default(cuid())
+  originalMessageId String    @unique
   channelId         String
   channelName       String
   channelIcon       String?
-  feishuMsgId       String   @unique
+  feishuMsgId       String    @unique
   content           String
   images            String?
   messageCreatedAt  DateTime
   /// 原 Message.ingestedAt 的副本：归档后模拟盘仍要能按「抓取时刻」取价。
   ingestedAt        DateTime?
-  archivedAt        DateTime @default(now())
-  imageCount        Int      @default(0)
-  linkCount         Int      @default(0)
-  artifactCount     Int      @default(0)
+  archivedAt        DateTime  @default(now())
+  imageCount        Int       @default(0)
+  linkCount         Int       @default(0)
+  artifactCount     Int       @default(0)
   imagesJson        String?
   linksJson         String?
   artifactsJson     String?
@@ -444,7 +444,7 @@ model PageEvent {
 }
 
 model PaperSignal {
-  id                String   @id @default(cuid())
+  id                String    @id @default(cuid())
   sourceTable       String // Message or MessageHistory
   sourceId          String // stable row id in the source table
   messageId         String? // Message.id for live rows
@@ -459,7 +459,7 @@ model PaperSignal {
   /// ingested_at; nullable preserves legacy rows written before provenance.
   anchorSource      String?
   anchorAt          DateTime?
-  createdAt         DateTime @default(now())
+  createdAt         DateTime  @default(now())
 
   @@unique([sourceTable, sourceId, parserVersion])
   @@index([channelId, signalAt(sort: Desc)])
@@ -645,29 +645,33 @@ model SignalClassification {
 // Durable checkpoint for long corpus runs. cursorId is the last fully
 // committed source id for that table; a resumed run starts strictly after it.
 model SignalClassificationRun {
-  id                 String    @id @default(cuid())
-  runKey             String    @unique
-  ruleVersion        String
-  status             String    @default("running") // running | paused | completed | failed
+  id                   String    @id @default(cuid())
+  runKey               String    @unique
+  ruleVersion          String
+  status               String    @default("running") // running | paused | completed | failed
   /// Immutable ownership watermark captured once when the run is created.
   /// Live rows at that boundary remain Message sources even if archived now.
-  snapshotAt         DateTime  @default(now())
-  messageMaxId       String?
-  historyMaxId       String?
-  messageCursor      String?
-  historyCursor      String?
-  messageDone        Int       @default(0)
-  historyDone        Int       @default(0)
-  messageSkipped     Int       @default(0)
-  historySkipped     Int       @default(0)
-  messageComplete    Boolean   @default(false)
-  historyComplete    Boolean   @default(false)
-  messageLedgerCount Int       @default(0)
-  historyLedgerCount Int       @default(0)
-  lastError          String?
-  startedAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
-  completedAt        DateTime?
+  snapshotAt           DateTime  @default(now())
+  messageMaxId         String?
+  historyMaxId         String?
+  /// Durable cursors supplied when an incremental run is created. They are
+  /// never rewritten on resume, so the audited start boundary cannot drift.
+  initialMessageCursor String?
+  initialHistoryCursor String?
+  messageCursor        String?
+  historyCursor        String?
+  messageDone          Int       @default(0)
+  historyDone          Int       @default(0)
+  messageSkipped       Int       @default(0)
+  historySkipped       Int       @default(0)
+  messageComplete      Boolean   @default(false)
+  historyComplete      Boolean   @default(false)
+  messageLedgerCount   Int       @default(0)
+  historyLedgerCount   Int       @default(0)
+  lastError            String?
+  startedAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  completedAt          DateTime?
 
   @@index([ruleVersion, status])
 }

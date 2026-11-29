@@ -27,6 +27,8 @@ function runRecord(overrides: Partial<ClassificationRunRecord> = {}): Classifica
     snapshotAt: at,
     messageMaxId: "msg_5",
     historyMaxId: "history_9",
+    initialMessageCursor: null,
+    initialHistoryCursor: null,
     messageCursor: "msg_3",
     historyCursor: null,
     messageDone: 3,
@@ -348,6 +350,75 @@ test("new classification run captures its boundary once inside the transaction",
   assert.equal(created.historyMaxId, "history_snapshot");
 });
 
+test("new incremental run persists immutable start cursors and initializes work cursors once", async () => {
+  const created: Record<string, unknown> = {};
+  const tx = {
+    signalClassificationRun: {
+      async findUnique() { return null; },
+      async create({ data }: { data: Record<string, unknown> }) {
+        Object.assign(created, data);
+        return runRecord({ ...data, status: "running" } as Partial<ClassificationRunRecord>);
+      },
+    },
+    async $queryRaw() {
+      return [{ snapshotAt: at, messageMaxId: "msg_snapshot", historyMaxId: "history_snapshot" }];
+    },
+  };
+  const db = {
+    async $transaction<T>(callback: (client: typeof tx) => Promise<T>) { return callback(tx); },
+  } as never;
+
+  await prepareSignalClassificationRun({
+    runKey: "incremental-run",
+    ruleVersion: "test.v4",
+    initialMessageCursor: "msg_start",
+    initialHistoryCursor: "history_start",
+    db,
+  });
+
+  assert.equal(created.initialMessageCursor, "msg_start");
+  assert.equal(created.initialHistoryCursor, "history_start");
+  assert.equal(created.messageCursor, "msg_start");
+  assert.equal(created.historyCursor, "history_start");
+});
+
+test("resuming an incremental run never rewrites its immutable start cursors", async () => {
+  const persisted = runRecord({
+    initialMessageCursor: "msg_start",
+    initialHistoryCursor: "history_start",
+    messageCursor: "msg_current",
+    historyCursor: "history_current",
+  });
+  const updateData: Record<string, unknown> = {};
+  const tx = {
+    signalClassificationRun: {
+      async findUnique() { return persisted; },
+      async update({ data }: { data: Record<string, unknown> }) {
+        Object.assign(updateData, data);
+        return { ...persisted, ...data };
+      },
+    },
+  };
+  const db = {
+    async $transaction<T>(callback: (client: typeof tx) => Promise<T>) { return callback(tx); },
+  } as never;
+
+  const run = await prepareSignalClassificationRun({
+    runKey: persisted.runKey,
+    ruleVersion: persisted.ruleVersion,
+    initialMessageCursor: "msg_ignored",
+    initialHistoryCursor: "history_ignored",
+    db,
+  });
+
+  assert.equal(run.initialMessageCursor, "msg_start");
+  assert.equal(run.initialHistoryCursor, "history_start");
+  assert.equal(updateData.initialMessageCursor, undefined);
+  assert.equal(updateData.initialHistoryCursor, undefined);
+  assert.equal(updateData.messageCursor, undefined);
+  assert.equal(updateData.historyCursor, undefined);
+});
+
 test("resumed classification run reuses its persisted boundary without a new query", async () => {
   let queryCalls = 0;
   const persisted = runRecord();
@@ -448,7 +519,107 @@ test("batch loading bounds each source arm and preserves archive OCR ownership",
   assert.match(archived!.sql, /history\."imagesJson"/);
   assert.doesNotMatch(archived!.sql, /FROM "MessageImage"/);
   assert.match(archived!.sql, /WHERE current_message\.id = history\."originalMessageId"/);
-  assert.match(archived!.sql, /ORDER BY history\."originalMessageId" ASC\s+LIMIT \?/);
+  assert.match(archived!.sql, /ORDER BY history\.id ASC\s+LIMIT \?/);
+});
+
+test("batch probe distinguishes an exact final page from a full page with more rows", async () => {
+  const page = Array.from({ length: 3 }, (_, index) => ({
+    id: `msg_${index + 1}`,
+    originalMessageId: null,
+    feishuMsgId: `fs_${index + 1}`,
+    content: "今天天气不错",
+    messageAt: at,
+    channelId: "ch_1",
+    channelName: "one",
+    imagesJson: "[]",
+  }));
+  let liveRows: typeof page = [];
+  const db = {
+    async $queryRaw(strings: TemplateStringsArray) {
+      if (!/FROM "Message" AS message/.test(strings.join("?"))) return [];
+      return liveRows;
+    },
+    signalClassification: {
+      async createMany({ data }: { data: Array<Record<string, unknown>> }) {
+        return { count: data.length };
+      },
+    },
+  };
+
+  const originalQueryRaw = db.$queryRaw.bind(db);
+  db.$queryRaw = async (strings: TemplateStringsArray) => {
+    if (/FROM UNNEST/.test(strings.join("?"))) return [];
+    return originalQueryRaw(strings);
+  };
+
+  liveRows = page.slice(0, 2);
+  const finalPage = await classifySourceBatch({
+    sourceTable: "Message",
+    messageMaxId: "msg_9",
+    snapshotAt: at,
+    batchSize: 2,
+    db: db as never,
+  });
+  assert.equal(finalPage.scanned, 2);
+  assert.equal(finalPage.nextCursor, "msg_2");
+  assert.equal(finalPage.done, true);
+
+  liveRows = page;
+  const moreRows = await classifySourceBatch({
+    sourceTable: "Message",
+    messageMaxId: "msg_9",
+    snapshotAt: at,
+    batchSize: 2,
+    db: db as never,
+  });
+  assert.equal(moreRows.scanned, 2);
+  assert.equal(moreRows.nextCursor, "msg_2");
+  assert.equal(moreRows.done, false);
+});
+
+test("snapshot-live rows archived mid-run keep Message identity while using archive cursors", async () => {
+  let decisions: Array<Record<string, unknown>> = [];
+  const db = {
+    async $queryRaw(strings: TemplateStringsArray) {
+      const sql = strings.join("?");
+      if (/FROM "Message" AS message/.test(sql)) return [];
+      if (/FROM "MessageHistory" AS history/.test(sql)) {
+        return [{
+          id: "history_7",
+          originalMessageId: "msg_7",
+          feishuMsgId: "fs_7",
+          content: "今天买入北方华创 002371",
+          messageAt: at,
+          channelId: "ch_1",
+          channelName: "one",
+          kolNickname: null,
+          imagesJson: "[]",
+        }];
+      }
+      return [];
+    },
+    signalClassification: {
+      async createMany({ data }: { data: Array<Record<string, unknown>> }) {
+        decisions = data;
+        return { count: data.length };
+      },
+    },
+  };
+
+  const result = await classifySourceBatch({
+    sourceTable: "Message",
+    messageMaxId: "msg_9",
+    historyMaxId: "history_9",
+    snapshotAt: at,
+    batchSize: 1,
+    db: db as never,
+  });
+
+  assert.equal(result.nextCursor, "history_7");
+  assert.equal(decisions[0]?.sourceTable, "Message");
+  assert.equal(decisions[0]?.sourceId, "msg_7");
+  assert.equal(decisions[0]?.messageId, "msg_7");
+  assert.equal(decisions[0]?.originalMessageId, null);
 });
 
 test("context lookup runs once per channel with the channel bound as a constant", async () => {
@@ -491,7 +662,10 @@ test("context lookup runs once per channel with the channel bound as a constant"
       statements.push({ sql: strings.join("?"), values });
       if (statements.length === 1) return batchRows;
       if (statements.length === 2) return [];
-      const sourceIds = values[0] as string[];
+      // Context SQL binds sourceIds, logicalIds, and timestamps separately.
+      // The source-id array is the first UNNEST argument, not necessarily
+      // values[0], because this mock records every interpolation in order.
+      const sourceIds = values.find((value) => Array.isArray(value) && typeof value[0] === "string") as string[];
       return sourceIds.map((sourceId) => ({ sourceId, context: `context:${sourceId}` }));
     },
     signalClassification: {
@@ -512,7 +686,8 @@ test("context lookup runs once per channel with the channel bound as a constant"
   assert.equal(statements.length, 4);
   const contextStatements = statements.slice(2);
   assert.deepEqual(
-    contextStatements.map((statement) => (statement.values[0] as string[]).slice().sort()),
+    contextStatements.map((statement) =>
+      (statement.values.find((value) => Array.isArray(value)) as string[]).slice().sort()),
     [["msg_1", "msg_3"], ["msg_2"]],
   );
   for (const statement of contextStatements) {
