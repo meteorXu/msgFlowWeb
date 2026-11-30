@@ -675,3 +675,15 @@ test("v6: 昵称里含动作词也不会被当成买卖动作", () => {
   assert.equal(s?.action, "buy");
   assert.equal(detectTradingSignals("加油 11-29 09:10", { channelName: "加油" }), null);
 });
+
+test("v7: 两字股票简称紧贴价格时仍能提供标的证据", () => {
+  // 2026-11-27 10:01 / 10:02，频道 cmvpfpf33000jmh2uizxzcoky 的真实消息。
+  assert.equal(detectTradingSignals("北投3.42左右卖出")?.action, "sell");
+  assert.equal(detectTradingSignals("利欧3.65左右卖出")?.action, "sell");
+  assert.equal(detectTradingSignals("利欧 3.65左右卖出")?.action, "sell");
+});
+
+test("v7: 两字简称回退不把常用词和闲聊当成股票", () => {
+  assert.equal(detectTradingSignals("今天就 3.65 s 了"), null);
+  assert.equal(detectTradingSignals("加个好友 3.65 聊聊"), null);
+});

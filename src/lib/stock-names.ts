@@ -176,6 +176,23 @@ export function findStockInText(text: string): StockHit | null {
       }
     }
   }
+
+  // 「利欧3.65左右卖出」「北投3.42左右卖出」：两字简称紧贴
+  // 价格数字时，上面的连续汉字扫描从「左右」才开始，会漏掉标的。
+  // 只接受空白/标点/数字边界后的两字前缀，并继续排除常用词。
+  for (const match of text.matchAll(/(?:^|[^一-龥])([一-龥]{2})(?=\d)/g)) {
+    const token = match[1];
+    if (COMMON_TOKENS.has(token)) continue;
+    const candidates = BY_PREFIX.get(token) ?? [];
+    if (candidates.length === 1) return candidates[0];
+  }
+  // 两字简称和价格之间偶尔有空格：「利欧 3.65左右卖出」。
+  for (const match of text.matchAll(/(?:^|[^一-龥])([一-龥]{2})\s+(?=\d)/g)) {
+    const token = match[1];
+    if (COMMON_TOKENS.has(token)) continue;
+    const candidates = BY_PREFIX.get(token) ?? [];
+    if (candidates.length === 1) return candidates[0];
+  }
   return null;
 }
 

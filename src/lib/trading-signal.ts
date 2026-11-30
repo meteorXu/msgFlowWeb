@@ -1999,7 +1999,7 @@ function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
  *   规则与模拟盘共用正文预处理：遮掉 KOL 昵称头和引用块，避免把昵称里的
  *   「格尔」（如「全英格尔」）误认成股票「格尔软件」。正文中的真实标的不受影响。
  */
-export const SIGNAL_RULE_VERSION = "2026-11-29.v6";
+export const SIGNAL_RULE_VERSION = "2026-11-30.v7";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
