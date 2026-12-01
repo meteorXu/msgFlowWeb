@@ -452,7 +452,7 @@ async function refreshDigest(
  */
 export async function refreshPlanDigest(now = new Date()): Promise<DigestResult> {
   // 盘前计划的汇总只在该跑的时间跑：收盘后到次日开盘前。
-  // 盘中（09:00-15:00）各群聊的是当天，那属于盘中交易。
+  // 盘中（09:25-15:00）各群聊的是当天，那属于盘中交易。
   if (!inPlanWindow(now)) {
     return { digest: null, reason: "outside_window", detail: "不是盘前计划时段" };
   }
@@ -483,13 +483,13 @@ export async function refreshPlanDigest(now = new Date()): Promise<DigestResult>
  * 盘中交易汇总：交易时段每小时一次（半点触发）。
  *
  * force = true 时无视时段限制 —— 收盘归档前要把这一场补齐，
- * 那时候已经过了 15:00，但窗口仍然是今天这一场（09:00–15:00）。
+ * 那时候已经过了 15:00，但窗口仍然是今天这一场（09:25–15:00）。
  */
 export async function refreshIntradayDigest(
   now = new Date(),
   opts: { force?: boolean } = {},
 ): Promise<DigestResult> {
-  // 盘中交易的汇总只在 09:00-15:00 跑。
+  // 盘中交易的汇总只在 09:25-15:00 跑。
   // 收盘后到开盘前那段时间，属于盘前计划，不该在这里做汇总。
   if (!opts.force && !inIntradayWindow(now)) {
     return { digest: null, reason: "outside_window", detail: "不是盘中交易时段" };
@@ -674,7 +674,7 @@ export async function readDigestForUser(
       // 传了 sessionDate 就**严格**只取这一场。
       //
       // 以前是「老记录没有 sessionDate 就先留着，靠清理逻辑兜底」。
-      // 问题是清理逻辑只在**下一轮汇总写成功**时才跑，而 09:00-09:30
+      // 问题是清理逻辑只在**下一轮汇总写成功**时才跑，而 09:25-09:30
       // 那半小时还没有任何一轮汇总 —— 只要库里有一条缺期戳的旧记录，
       // 它就会被当成这一场的内容显示出来。缺期戳本身就是坏数据，
       // 宁可少显示一个频道，也不能把上一场的结论冒充这一场。
@@ -684,6 +684,6 @@ export async function readDigestForUser(
     }
   }
   // 严格期次过滤：缺 sessionDate 的旧记录一律剔除，宁可少一个频道，
-  // 也不能把上一场的结论冒充这一场（09:00-09:30 尚无新汇总时尤其致命）。
+  // 也不能把上一场的结论冒充这一场（09:25-09:30 尚无新汇总时尤其致命）。
   return assembleDigestFromRecords(kind, filterDigestRecordsForSession(records, sessionDate));
 }
