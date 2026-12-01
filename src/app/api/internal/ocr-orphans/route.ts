@@ -117,20 +117,48 @@ export async function POST(req: NextRequest) {
 
     const entries = [...entriesByPair.values()];
     if (entries.length) {
-      const pairs = entries.map((entry) => ({
+      // 「资源已删」是**图本身**的属性，不是某条消息的属性：
+      // 同一个 imageKey 被多少条消息引用都无所谓，资源没了就是没了。
+      // 2026-11-30 实测有一个 imageKey 被 11.7 万条消息引用，只同步了其中
+      // 一条 → 另外 11.7 万行一直 pending，把 pending 统计彻底带偏，
+      // 孤儿对账每轮都把它们重新排队。
+      // 「无权限」是按会话判定的，不能跨消息传播 —— 那个仍按 (消息, 图) 精确同步。
+      const deletedImageKeys = [
+        ...new Set(
+          entries
+            .filter((entry) => entry.status === "resource_deleted")
+            .map((entry) => entry.imageKey),
+        ),
+      ];
+      if (deletedImageKeys.length) {
+        const gone = await tx.messageImage.updateMany({
+          where: {
+            imageKey: { in: deletedImageKeys },
+            ocrStatus: "pending",
+            OR: [{ ocrText: null }, { ocrText: "" }],
+          },
+          data: { ocrStatus: "resource_deleted" },
+        });
+        updatedCount += gone.count;
+      }
+
+      const scopedEntries = entries.filter((entry) => entry.status !== "resource_deleted");
+      const pairs = scopedEntries.map((entry) => ({
         imageKey: entry.imageKey,
         message: { is: { feishuMsgId: entry.feishuMsgId } },
       }));
-      const rows = await tx.messageImage.findMany({
-        where: { OR: pairs },
-        select: { messageId: true, ocrStatus: true, ocrText: true },
-      });
+      const rows = pairs.length
+        ? await tx.messageImage.findMany({
+            where: { OR: pairs },
+            select: { messageId: true, ocrStatus: true, ocrText: true },
+          })
+        : [];
       for (const row of rows) {
         if (row.ocrStatus !== "success" && !String(row.ocrText ?? "").trim()) messageIds.add(row.messageId);
       }
 
-      for (const status of new Set(entries.map((entry) => entry.status))) {
-        const statusPairs = entries
+      for (const status of new Set(scopedEntries.map((entry) => entry.status))) {
+        const statusPairs = scopedEntries
           .filter((entry) => entry.status === status)
           .map((entry) => ({
             imageKey: entry.imageKey,
