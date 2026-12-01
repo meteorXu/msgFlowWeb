@@ -158,7 +158,7 @@ export default async function IntradayPage({
 
       {outsideSession ? (
         <p className="rounded-xl border border-ink/10 bg-paper-tint px-4 py-3 text-sm text-ink-mute">
-          当前不在交易时段（09:00–15:00），今日盘中还没有内容。
+          当前不在交易时段（09:25–15:00），今日盘中还没有内容。
           <span className="ml-1 text-ink-pale">
             上一场的记录已归档，可在下方「回看」按日期查看；今日开盘后
             汇总会随盘中信号滚动更新（09:30 / 10:30 / … / 14:30）。

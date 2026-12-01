@@ -8,6 +8,7 @@ import {
   inPlanWindow,
   intradayDigestStarted,
   intradayWindowFrom,
+  intradayWindowForTradingDate,
   nextIntradayDigestRunLabel,
   nextPlanDigestRunLabel,
   planWindowStartFrom,
@@ -80,8 +81,20 @@ test("without a calendar it falls back to skipping weekends", () => {
 test("the intraday window is today's session once the market opens", () => {
   const window = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 9, 10, 30));
   assert.equal(window.isToday, true);
-  assert.equal(window.start.toISOString(), "2026-11-09T01:00:00.000Z");
+  assert.equal(window.start.toISOString(), "2026-11-09T01:25:00.000Z");
   assert.equal(window.end.toISOString(), "2026-11-09T02:30:00.000Z");
+});
+
+test("09:24 is still the prior session; 09:25 starts the current intraday window", () => {
+  const before = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 9, 9, 24));
+  assert.equal(before.isToday, false);
+  assert.equal(before.start.toISOString(), "2026-11-06T01:25:00.000Z");
+  assert.equal(before.end.toISOString(), "2026-11-06T07:00:00.000Z");
+
+  const at = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 9, 9, 25));
+  assert.equal(at.isToday, true);
+  assert.equal(at.start.toISOString(), "2026-11-09T01:25:00.000Z");
+  assert.equal(at.end.toISOString(), "2026-11-09T01:25:00.000Z");
 });
 
 test("after the close the intraday window stops at 15:00", () => {
@@ -94,7 +107,7 @@ test("after the close the intraday window stops at 15:00", () => {
 test("before the open the intraday window shows the previous session", () => {
   const window = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 9, 8, 0));
   assert.equal(window.isToday, false);
-  assert.equal(window.start.toISOString(), "2026-11-06T01:00:00.000Z");
+  assert.equal(window.start.toISOString(), "2026-11-06T01:25:00.000Z");
   assert.equal(window.end.toISOString(), "2026-11-06T07:00:00.000Z");
 });
 
@@ -102,7 +115,13 @@ test("on a holiday the intraday window shows the last closed session", () => {
   // 11-10 休市 → 展示 11-09 那一场
   const window = intradayWindowFrom(TRADING_DAYS, bj(2026, 11, 10, 10, 0));
   assert.equal(window.isToday, false);
-  assert.equal(window.start.toISOString(), "2026-11-09T01:00:00.000Z");
+  assert.equal(window.start.toISOString(), "2026-11-09T01:25:00.000Z");
+  assert.equal(window.end.toISOString(), "2026-11-09T07:00:00.000Z");
+});
+
+test("a historical trading date uses 09:25 through 15:00", () => {
+  const window = intradayWindowForTradingDate("2026-11-09");
+  assert.equal(window.start.toISOString(), "2026-11-09T01:25:00.000Z");
   assert.equal(window.end.toISOString(), "2026-11-09T07:00:00.000Z");
 });
 

@@ -16,8 +16,17 @@ import {
  * 计算部分是纯函数（*From），日历是参数；外面那两个 async 包装负责取日历。
  */
 
-const OPEN_HOUR_UTC = 1; // 09:00 北京
+const OPEN_HOUR_UTC = 1; // 09:00 北京（普通市场阶段）
 const CLOSE_HOUR_UTC = 7; // 15:00 北京
+/**
+ * 盘中交易信号的实际采集起点：09:25 北京。
+ *
+ * 09:00-09:25 是开盘前的集合竞价准备时段，群里的计划/复盘容易和
+ * 当天动作混在一起；09:25 之后才把消息归入当天盘中信号。
+ * 这个边界只用于 intradayWindowFrom / intradayWindowForTradingDate，
+ * 盘前计划仍到 09:30，首次盘中汇总也仍是 09:30。
+ */
+const INTRADAY_SIGNAL_START_HOUR_UTC = 1 + 25 / 60; // 09:25 北京
 /**
  * 盘前计划的截止时刻：09:30 北京（集合竞价的尾声）。
  *
@@ -29,9 +38,9 @@ const PLAN_END_HOUR_UTC = 1.5; // 09:30 北京
 /**
  * 盘中汇总的第一次触发时刻：09:30 北京（cron 30 9-14 * * 1-5）。
  *
- * 09:00-09:30 是集合竞价，信号照样收（窗口仍从 09:00 起），
- * 但汇总不该在这半小时里有内容 —— 那段时间库里还躺着
- * 上一场 15:06 写下的那份，读出来就是「上一场的快照冒充今天」。
+ * 09:25 起收当天盘中信号，09:30 前不生成当天汇总；
+ * 那几分钟里库里还躺着上一场 15:06 写下的那份，
+ * 读出来就是「上一场的快照冒充今天」。
  */
 const INTRADAY_FIRST_DIGEST_HOUR = 9.5;
 const DAY_MS = 24 * 3600_000;
@@ -102,7 +111,7 @@ export function planWindowStartFrom(days: string[], now: Date): Date {
 }
 
 /**
- * 盘中交易窗口：当天 09:00 → 现在；还没开盘就取上一场。
+ * 盘中交易窗口：当天 09:25 → 现在；还没到 09:25 就取上一场。
  *
  * 休市日取最近一个已收盘的交易日 —— 「今天是不是交易日」也问真实日历。
  */
@@ -112,7 +121,7 @@ export function intradayWindowFrom(
   todayIsTrading?: boolean,
 ): { start: Date; end: Date; isToday: boolean } {
   const dayStart = beijingDayStartUtc(now);
-  const openToday = dayStart + OPEN_HOUR_UTC * 3600_000;
+  const openToday = dayStart + INTRADAY_SIGNAL_START_HOUR_UTC * 3600_000;
   const closeToday = dayStart + CLOSE_HOUR_UTC * 3600_000;
   const todayLabel = beijingDateLabel(now);
   // 「今天是不是交易日」优先用行情接口给的答案 ——
@@ -132,7 +141,7 @@ export function intradayWindowFrom(
     // 还没开盘：取上一个交易日
     const prev = previousTradingDay(days, todayLabel) ?? previousWeekday(dayStart);
     return {
-      start: new Date(prev + OPEN_HOUR_UTC * 3600_000),
+      start: new Date(prev + INTRADAY_SIGNAL_START_HOUR_UTC * 3600_000),
       end: new Date(prev + CLOSE_HOUR_UTC * 3600_000),
       isToday: false,
     };
@@ -148,7 +157,9 @@ export function intradayWindowFrom(
   }
   if (prev === null) prev = previousWeekday(dayStart);
   return {
-    start: new Date(prev - (CLOSE_HOUR_UTC - OPEN_HOUR_UTC) * 3600_000),
+    start: new Date(
+      prev - (CLOSE_HOUR_UTC - INTRADAY_SIGNAL_START_HOUR_UTC) * 3600_000,
+    ),
     end: new Date(prev),
     isToday: false,
   };
@@ -192,14 +203,14 @@ export async function planWindowForTradingDate(
   };
 }
 
-/** 某个交易日的盘中时段：09:00 → 15:00（北京）。 */
+/** 某个交易日的盘中时段：09:25 → 15:00（北京）。 */
 export function intradayWindowForTradingDate(tradingDate: string): {
   start: Date;
   end: Date;
 } {
   const midnight = dayLabelToUtcMidnight(tradingDate) ?? beijingDayStartUtc(new Date());
   return {
-    start: new Date(midnight + OPEN_HOUR_UTC * 3600_000),
+    start: new Date(midnight + INTRADAY_SIGNAL_START_HOUR_UTC * 3600_000),
     end: new Date(midnight + CLOSE_HOUR_UTC * 3600_000),
   };
 }
@@ -249,8 +260,8 @@ export async function intradayWindow(now: Date): Promise<{
  * 09:00-09:30 这半小时里库里还是上一场收盘时写下的那份汇总，
  * 这时候重跑一遍既没有新信号，又会让旧内容被盖上今天的时间戳。
  *
- * 注意：信号的采集窗口仍然是 09:00 起（intradayWindowFrom 用 OPEN_HOUR_UTC），
- * 这里卡的只是汇总。
+ * 注意：信号的采集窗口从 09:25 起（intradayWindowFrom 用
+ * INTRADAY_SIGNAL_START_HOUR_UTC），这里卡的只是汇总。
  *
  * 只有这段时间才该跑盘中交易的汇总 —— 收盘后各群聊的是「明天怎么办」，
  * 那是盘前计划的事，不该混进盘中的动作里。
