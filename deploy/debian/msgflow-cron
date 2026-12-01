@@ -93,12 +93,12 @@ CRON_TZ=Asia/Shanghai
 0 8 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
 30 9 * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
 
-# 盘中交易汇总:交易时段每小时一次,半点触发。
-# 9:30 / 10:30 / 11:30 / 12:30 / 13:30 / 14:30。
+# 盘中交易汇总:交易时段 09:30、10:00、10:30、11:00、11:30、13:30、14:30。
+# 12:30 不跑（午休时段没有新增盘中信息）；10:00/11:00 为整点补跑。
 # 信号本身是实时的(ingest 落库就失效缓存),慢的是这份汇总 ——
 # 它做的是噪音剔除,不需要更频繁地重跑。
-30 9-14 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
-
+0,30 9-11 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
+30 13,14 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
 # Word cloud: every 5 minutes.
 */5 * * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud"' >> /var/log/msgflow-cron.log 2>&1
 

@@ -13,7 +13,7 @@ export const maxDuration = 300;
  * GET/POST /api/cron/channel-archive?kind=plan|intraday|all
  *
  * 把交易区间的证据复制入表，好按日期回溯：
- *   - kind=plan    每个交易日 09:30 调：上一场收盘 → 09:30 的盘前计划，
+ *   - kind=plan    每个交易日 09:40 调：上一场收盘 → 09:30 的盘前计划，
  *                  归到即将开盘那一天名下
  *   - kind=intraday 每个交易日 15:05 调：刚结束那一场的盘中交易，
  *                  归到刚结束那一天名下

@@ -209,3 +209,15 @@ test("the collector's workflow also verifies the host key", () => {
     "trading 的 workflow 里还有 StrictHostKeyChecking=no",
   );
 });
+
+test("the intraday digest cron matches the confirmed Beijing-time schedule", () => {
+  const cronPath = path.join(process.cwd(), "deploy", "debian", "msgflow-cron");
+  const cron = readFileSync(cronPath, "utf8");
+  const lines = cron.split("\n").filter((line) =>
+    /channel-digest\?kind=intraday/.test(line) && !line.trimStart().startsWith("#"),
+  );
+  assert.equal(lines.length, 2, "intraday digest should be split into the two explicit cron rows");
+  assert.ok(lines.some((line) => line.startsWith("0,30 9-11 ")), "missing 09:30/10:00/10:30/11:00/11:30 row");
+  assert.ok(lines.some((line) => line.startsWith("30 13,14 ")), "missing 13:30/14:30 row");
+  assert.ok(lines.every((line) => !line.includes("12:30") && !/ 12[, -]/.test(line)), "12:30 must not run");
+});
