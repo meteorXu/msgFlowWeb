@@ -3,6 +3,7 @@ import { findStocksInText } from "@/lib/stock-names";
 import { extractSuccessfulOcrFromJson } from "@/lib/text-normalize";
 import {
   SIGNAL_RULE_VERSION,
+  isForeignSignalSpeaker,
   prepareSignalText,
   type TradingAction,
 } from "@/lib/trading-signal";
@@ -271,6 +272,10 @@ export function analyzePaperIntents(
   channelName?: string | null,
   kolNickname?: string | null,
 ): PaperIntentAnalysis {
+  if (isForeignSignalSpeaker(content, kolNickname)) {
+    return { executable: [], etfs: [] };
+  }
+
   // Scan only the KOL's own current message. Headers, reply quotes and QA
   // blocks can contain other speakers' stocks; treating them as this KOL's
   // target is what made the nickname "全英格尔" become "格尔软件".

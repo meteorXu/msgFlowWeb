@@ -226,6 +226,8 @@ const NEWS_CONTEXT_MARKERS = [
 /** 一档词里也有强弱之分：这两个单独出现不足以定性为研报。 */
 const RESEARCH_WEAK_TIER1 = ["投资建议", "电话会"];
 
+// Sell-side distribution language is itself a strong document signal.
+const RESEARCH_SELL_SIDE_INBOX = '卖方私信';
 const RESEARCH_TIER2_TERMS = [
   "研报",
   "评级",
@@ -267,6 +269,14 @@ const RESEARCH_BRACKET_RE =
   /【[^】]{0,24}(?:证券|研究所|研究院|团队|工作室|分析师|投研|组|商学社|纺服|医药|计算机|互联网|新零售|通信|电子|食品|机械|化工|军工|地产|农业|银行|非银|传媒|有色|煤炭|汽车|家电|零售|电子|社服|纺服|电新|新能源|宏观)】/;
 
 /** 券商简称出现在【】里。 */
+/**
+ * Sell-side document structure. A lone investment-advice label may be a chat
+ * disclaimer; an analyst licence number, a paired research-section layout, or
+ * a team contact signature is much stronger evidence.
+ */
+const RESEARCH_ANALYST_ID_RE = /(?:SAC|执业编号|证书编号)\s*[：:]\s*[A-Z0-9]{6,20}/i;
+const RESEARCH_CONTACT_RE = /(?:欢迎联系|请联系)[^。\n]{0,60}(?:团队|分析师|SAC|执业编号)/i;
+
 const RESEARCH_BROKER_RE = new RegExp(
   `【[^】]{0,24}(?:${BROKER_NAMES.join("|")})[^】]{0,24}】`,
 );
@@ -290,10 +300,18 @@ export function detectResearchReport(
   if (bracket) matched.push(bracket);
   else if (broker) matched.push(broker);
 
+  const analystId = text.match(RESEARCH_ANALYST_ID_RE)?.[0];
+  const contact = text.match(RESEARCH_CONTACT_RE)?.[0];
+  const hasReportSections = text.includes('投资建议') && text.includes('风险提示');
+  if (analystId) matched.push(analystId);
+  if (hasReportSections) matched.push('投资建议+风险提示');
+  if (contact) matched.push(contact);
+
   const tier1 = [
     ...RESEARCH_TIER1_TERMS.filter((term) => text.includes(term)),
     ...RESEARCH_COLUMN_MARKERS.filter((term) => text.includes(term)),
   ];
+  if (text.includes(RESEARCH_SELL_SIDE_INBOX)) tier1.push(RESEARCH_SELL_SIDE_INBOX);
   // 「电话会」单独出现是闲聊（"电话会上说的"），必须跟纪要/交流/机构同现
   if (
     text.includes("电话会") &&
@@ -310,7 +328,7 @@ export function detectResearchReport(
   const tier2 = RESEARCH_TIER2_TERMS.filter((term) => text.includes(term));
   matched.push(...tier1, ...tier2);
 
-  const hasStructure = Boolean(bracket || broker);
+  const hasStructure = Boolean(bracket || broker || analystId || contact || hasReportSections);
   // 新闻/快讯语境：只有「投资建议」「电话会」这类弱词不算研报，
   // 必须有券商结构或强一档词（盈利预测/目标价/评级/纪要…）。
   const isNews = NEWS_CONTEXT_MARKERS.some((marker) => text.includes(marker));
@@ -918,6 +936,62 @@ const LINE_KOL_SIGNATURE_RE = new RegExp(
  * —— 全量实测买卖命中里 331 条含问号，177 条问号 + 疑问词。
  * 问句是在问别人，不是自己的操作。
  */
+const BRACKETED_SPEAKER_HEAD_RE = new RegExp(
+  String.raw`^\s*(?:👑\s*)?【([^】\n]{1,24})】\s*【?${KOL_HEADER_TIMESTAMP}】?\s*(?:\/\s*)?`,
+);
+const TIMESTAMP_FIRST_SPEAKER_HEAD_RE = new RegExp(
+  String.raw`^\s*${KOL_HEADER_TIMESTAMP}\s*(?:\/\s*)?\s+([^\s/：:]{1,24})\s+${KOL_HEADER_TIMESTAMP}\s*(?:\/\s*)?`,
+);
+const SPEAKER_HEAD_RE = new RegExp(
+  String.raw`^\s*(?:👑\s*)?([^\s/：:【】]{1,24})\s+${KOL_HEADER_TIMESTAMP}\s*(?:\/\s*)?`,
+);
+
+function normalizeSpeakerIdentity(value: string): string {
+  return value
+    .normalize('NFKC')
+    .replace(/[\s\u200b-\u200d\ufeff]+/g, '')
+    .replace(/[【】\[\]「」]/g, '')
+    .replace(/^[@*]+|[@*]+$/g, '')
+    .toLocaleLowerCase('zh-CN');
+}
+
+/**
+ * Extract only an explicit speaker header at the start of a message. A broker
+ * title such as 【华西电子卜灿华团队】 has no timestamp and is intentionally
+ * not treated as a speaker.
+ */
+export function extractSignalSpeaker(rawText: string): string | null {
+  const raw = normalizeHtmlWhitespace(rawText ?? '');
+  if (!raw.trim()) return null;
+  for (const pattern of [
+    BRACKETED_SPEAKER_HEAD_RE,
+    TIMESTAMP_FIRST_SPEAKER_HEAD_RE,
+    SPEAKER_HEAD_RE,
+  ]) {
+    const candidate = pattern.exec(raw)?.[1]?.trim();
+    if (!candidate) continue;
+    if (/^20\d{2}[-/]\d{1,2}[-/]\d{1,2}$/.test(candidate)) continue;
+    return candidate;
+  }
+  return null;
+}
+
+/**
+ * Foreign speakers are ignored only when the channel has an explicit KOL
+ * nickname. Messages without a speaker header still flow through the normal
+ * classifier; body text must never be used to infer the speaker.
+ */
+export function isForeignSignalSpeaker(
+  rawText: string,
+  kolNickname?: string | null,
+): boolean {
+  const expected = normalizeSpeakerIdentity(kolNickname?.trim() ?? '');
+  if (!expected) return false;
+  const detected = extractSignalSpeaker(rawText);
+  if (!detected) return false;
+  return normalizeSpeakerIdentity(detected) !== expected;
+}
+
 const QUESTION_TAIL_RE =
   /(?:有没有|要不要|能不能|该不该|是不是|会不会|怎么|如何|什么|哪[个只些]|吗|呢|嘛)\s*[？?][ \tA-Za-z]{0,4}$|[？?][ \tA-Za-z]{0,4}$|(?:哪些|什么|多少|几个|哪只|哪位)[\s ]*$/;
 
@@ -1998,8 +2072,13 @@ function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
  * 2026-11-29  v6：
  *   规则与模拟盘共用正文预处理：遮掉 KOL 昵称头和引用块，避免把昵称里的
  *   「格尔」（如「全英格尔」）误认成股票「格尔软件」。正文中的真实标的不受影响。
+ *
+ * 2026-12-03  v8：
+ *   1) 配置 KOL 昵称后，开头的明确异名发言人整条不属于任何信号。
+ *   2) 卖方研报增加执业编号、投资建议/风险提示小节、团队署名等结构证据。
+ *   3) 「半路0.5的先进数通」按仓位理解，0.5 不被误当成股价。
  */
-export const SIGNAL_RULE_VERSION = "2026-11-30.v7";
+export const SIGNAL_RULE_VERSION = "2026-12-03.v8";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
@@ -2028,6 +2107,7 @@ export function detectTradingSignals(
 ): TradingSignal | null {
   const raw = normalizeHtmlWhitespace(rawText ?? "");
   if (!raw) return null;
+  if (isForeignSignalSpeaker(raw, ctx.kolNickname)) return null;
 
   // 互动/回复类前缀、聊天记录昵称、回复引文 —— 整段换成等长空格，不删字符。
   //
