@@ -3,6 +3,7 @@ import { findStockMentionsInText, findStocksInText } from "@/lib/stock-names";
 import { extractSuccessfulOcrFromJson, normalizeHtmlWhitespace } from "@/lib/text-normalize";
 import {
   SIGNAL_RULE_VERSION,
+  detectTradingSignals,
   findTradeActionHits,
   isForeignSignalSpeaker,
   isConditionalTradeClause,
@@ -299,10 +300,20 @@ export function analyzePaperIntents(
     return { executable: [], etfs: [] };
   }
 
+  const normalized = normalizeHtmlWhitespace(content ?? "");
+  // Research documents may name many stocks while recommending nothing
+  // executable. Keep target extraction consistent with the genre classifier.
+  if (
+    detectTradingSignals(normalized, { channelName, kolNickname })?.action ===
+    "research"
+  ) {
+    return { executable: [], etfs: [] };
+  }
+
   // Scan only the KOL's own current message. Headers, reply quotes and QA
   // blocks can contain other speakers' stocks; treating them as this KOL's
   // target is what made the nickname "全英格尔" become "格尔软件".
-  const text = prepareSignalText(content, channelName, kolNickname);
+  const text = prepareSignalText(normalized, channelName, kolNickname);
   const executable: PaperStockIntent[] = [];
   const etfs: PaperStockIntent[] = [];
   const seen = new Set<string>();

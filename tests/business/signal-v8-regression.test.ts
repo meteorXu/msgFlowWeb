@@ -17,14 +17,55 @@ const researchSample = [
   '具体信息欢迎联系华西电子团队卜灿华(SAC：S1120524120006)',
 ].join('\n');
 
+const bofaStorageReport = [
+  '美银——全球存储科技跟踪——估值见底、网络研讨会纪要及2028年下行情景',
+  '',
+  '存储股估值已处于周期底部。',
+  '历史经验显示，存储股通常在上行周期终结前2–3个季度见顶。',
+].join('\n');
+
+const bofaStoragePdf = '美银——全球存储科技跟踪——估值见底、网络研讨会纪要及2028年下行情景.pdf ?';
+
+const guosenRubberReport = [
+  '卖方私信 【国信农业】橡胶上涨点评：供应紧张与油价共振，涨价有望在年底加速',
+  '',
+  '结论：当前国内贸易及生产端库存双低。',
+  '标的：建议逢低关注海南橡胶。',
+].join('\n');
+
+const brokerHeadingReport = [
+  '天风军工】苏试试验调研要点',
+  '',
+  '业绩指引：预计2026-2028年公司归母净利润持续提升。',
+  '-----天风军工团队 许宸溪/李原竹',
+].join('\n');
+
 test('v8: 半路买入里的 0.5 按仓位理解，不按股价理解', () => {
-  const signal = detectTradingSignals('我半路0.5的先进数通');
+  const signal = detectTradingSignals('vigoss\n我半路0.5的先进数通');
   assert.equal(signal?.action, 'buy');
   assert.equal(signal?.ruleVersion, SIGNAL_RULE_VERSION);
   assert.deepEqual(
-    sliceIntents('我半路0.5的先进数通'),
+    sliceIntents('vigoss\n我半路0.5的先进数通'),
     [{ code: '300541', name: '先进数通' }],
   );
+});
+
+test('v10: 卖方研报标题、PDF 与正文「标的：」按文档体裁处理', () => {
+  for (const text of [
+    bofaStorageReport,
+    bofaStoragePdf,
+    guosenRubberReport,
+    brokerHeadingReport,
+  ]) {
+    const signal = detectTradingSignals(text);
+    assert.equal(signal?.action, 'research', text.slice(0, 24));
+    assert.equal(signal?.ruleVersion, SIGNAL_RULE_VERSION);
+    assert.deepEqual(
+      analyzePaperIntents(text, '猫十三', null),
+      { executable: [], etfs: [] },
+      text.slice(0, 24),
+    );
+  }
 });
 
 test('v8: 配置昵称后，明确异名发言人的买卖与研报整条跳过', () => {

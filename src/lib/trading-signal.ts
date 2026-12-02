@@ -285,6 +285,19 @@ const RESEARCH_BRACKET_RE =
 const RESEARCH_ANALYST_ID_RE = /(?:SAC|执业编号|证书编号)\s*[：:]\s*[A-Z0-9]{6,20}/i;
 const RESEARCH_CONTACT_RE = /(?:欢迎联系|请联系)[^。\n]{0,60}(?:团队|分析师|SAC|执业编号)/i;
 
+/**
+ * Sell-side report titles have a stable document shape: an institution or
+ * team heading followed by a title, often separated by an em dash, or an
+ * attached PDF named after the report. These are genre evidence, not action
+ * words; they must win before a body label such as "标的：" is treated as a plan.
+ */
+const RESEARCH_DASHED_TITLE_RE =
+  /^[^\n—–]{1,24}[—–]{2}[^\n—–]{2,100}(?:[—–]{2}[^\n]{2,160})?$/;
+const RESEARCH_PDF_TITLE_RE = /\.pdf(?:\s*[?？])?\s*$/i;
+const RESEARCH_BROKER_HEADING_RE = new RegExp(
+  String.raw`^(?:【)?(?:${BROKER_NAMES.join("|")})(?:[^】\n]{0,32}】)?[^\n]{0,100}?(?:调研要点|调研纪要|点评|深度报告|跟踪|展望|纪要|周报|月报|速览)`,
+);
+
 const RESEARCH_BROKER_RE = new RegExp(
   `【[^】]{0,24}(?:${BROKER_NAMES.join("|")})[^】]{0,24}】`,
 );
@@ -307,6 +320,14 @@ export function detectResearchReport(
   const broker = text.match(RESEARCH_BROKER_RE)?.[0];
   if (bracket) matched.push(bracket);
   else if (broker) matched.push(broker);
+
+  const firstLine = text.split("\n").find((line) => line.trim())?.trim() ?? "";
+  const dashedTitle = RESEARCH_DASHED_TITLE_RE.test(firstLine);
+  const pdfTitle = RESEARCH_PDF_TITLE_RE.test(firstLine);
+  const brokerHeading = RESEARCH_BROKER_HEADING_RE.test(firstLine);
+  if (dashedTitle) matched.push("机构研究报告标题");
+  if (pdfTitle) matched.push("研报 PDF 附件");
+  if (brokerHeading) matched.push("券商团队研究标题");
 
   const analystId = text.match(RESEARCH_ANALYST_ID_RE)?.[0];
   const contact = text.match(RESEARCH_CONTACT_RE)?.[0];
@@ -336,7 +357,16 @@ export function detectResearchReport(
   const tier2 = RESEARCH_TIER2_TERMS.filter((term) => text.includes(term));
   matched.push(...tier1, ...tier2);
 
-  const hasStructure = Boolean(bracket || broker || analystId || contact || hasReportSections);
+  const hasStructure = Boolean(
+    bracket ||
+    broker ||
+    analystId ||
+    contact ||
+    hasReportSections ||
+    dashedTitle ||
+    pdfTitle ||
+    brokerHeading,
+  );
   // 新闻/快讯语境：只有「投资建议」「电话会」这类弱词不算研报，
   // 必须有券商结构或强一档词（盈利预测/目标价/评级/纪要…）。
   const isNews = NEWS_CONTEXT_MARKERS.some((marker) => text.includes(marker));
@@ -1089,9 +1119,6 @@ const FUTURE_MARKER_BLOCKED_PREFIX: Record<string, string> = {
 /** 未来指向词与动作词之间允许隔多少个字符。 */
 const FUTURE_WINDOW = 14;
 
-/** 「标的」附近多远以内出现未来指向词也算计划。 */
-const TARGET_FUTURE_WINDOW = 20;
-
 /** 面向未来时会被改判成「计划」的强度动作（板级词、仓位状态不算）。 */
 const FUTURE_SCOPED_ACTIONS: TradingAction[] = ["buy", "sell"];
 
@@ -1620,21 +1647,6 @@ export function isUpcomingTradingDay(marker: DateMarker, reference: Date): boole
   return diffDays >= 0 && diffDays <= 3;
 }
 
-/** 附近有没有未来指向词。 */
-function hasFutureMarkerNear(text: string, index: number, radius: number): boolean {
-  const from = Math.max(0, index - radius);
-  const to = Math.min(text.length, index + radius);
-  const window = text.slice(from, to);
-  return FUTURE_MARKERS.some((marker) => {
-    const at = window.indexOf(marker);
-    if (at < 0) return false;
-    // 「收盘前」里的「盘前」不算未来指向
-    const blocked = FUTURE_MARKER_BLOCKED_PREFIX[marker];
-    if (blocked && window[at - 1] === blocked) return false;
-    return true;
-  });
-}
-
 /** 动作词前面不远处有没有未来指向词（「明日清仓」）。 */
 function futureScopeBefore(text: string, index: number): boolean {
   const from = Math.max(0, index - FUTURE_WINDOW);
@@ -1743,26 +1755,6 @@ function findPatternHits(text: string, reference: Date): TermHit[] {
       strong: true,
       weight: 1,
     });
-  }
-
-  // 单独一个「标的」，附近有未来指向词也算
-  {
-    let from = 0;
-    for (;;) {
-      const at = text.indexOf("标的", from);
-      if (at === -1) break;
-      from = at + 1;
-      if (hits.some((hit) => hit.start <= at && at < hit.end)) continue;
-      if (!hasFutureMarkerNear(text, at, TARGET_FUTURE_WINDOW)) continue;
-      hits.push({
-        start: at,
-        end: at + 2,
-        action: "plan",
-        term: "标的",
-        strong: true,
-        weight: 0.95,
-      });
-    }
   }
 
   // 单独一个「s」= 卖 ——「龙江交通，5.12 s」
@@ -2146,8 +2138,12 @@ export function findTradeActionHits(
  *   1) 买卖动作与股票按分句绑定，不再把消息级动作复制给正文里的所有股票。
  *   2) 条件计划先过条件闸门，不能因为同句出现「买入/卖出」就立即成交。
  *   3) 同一股票在同一消息出现方向冲突时不成交，写入按股票区分的复核记录。
+ *
+ * 2026-12-03 v10：
+ *   1) 卖方机构标题、研报 PDF 与券商团队研究标题作为文档体裁证据。
+ *   2) 研究文档优先于正文「标的：」计划；裸「标的」不再产生计划信号。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-03.v9";
+export const SIGNAL_RULE_VERSION = "2026-12-03.v10";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
@@ -2262,6 +2258,18 @@ export function detectTradingSignals(
   const hasExperienceInstruction = EXPERIENCE_INSTRUCTION_MARKERS.some((marker) =>
     text.includes(marker),
   );
+
+  // A sell-side document is genre-first. Its body may contain "标的：" or
+  // "历史经验", but neither turns a research report into a plan/experience.
+  // A genuine first-person operation still falls through to the action path.
+  if (research && !firstPerson) {
+    return {
+      action: "research",
+      matched: research.matched,
+      confidence: research.confidence,
+      ruleVersion: SIGNAL_RULE_VERSION,
+    };
+  }
 
   /**
    * 计划/复盘什么时候压过买卖动作。
