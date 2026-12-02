@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Inter, Noto_Serif_SC, Playfair_Display } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
 import Providers from "@/components/providers";
@@ -7,37 +7,44 @@ import { SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME, SITE_TITLE, SITE_URL } from
 import { CursorGlow } from "@/components/cursor-glow";
 import { ClientErrorReporter } from "@/components/client-error-reporter";
 
-const geistSans = Geist({
+const geistSans = localFont({
+  src: "./fonts/GeistVF.woff2",
   variable: "--font-geist-sans",
-  subsets: ["latin"],
+  display: "swap",
+  weight: "100 900",
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: "./fonts/GeistMonoVF.woff2",
   variable: "--font-geist-mono",
-  subsets: ["latin"],
+  display: "swap",
+  weight: "100 900",
 });
 
 // Inter Variable Font - 用于数据/正文，减少 55% 体积
-const inter = Inter({
+const inter = localFont({
+  src: "./fonts/InterVariable.ttf",
   variable: "--font-inter",
-  subsets: ["latin"],
   display: "swap",
+  weight: "100 900",
   preload: true,
 });
 
 // Display font for editorial headlines (FT-style).
 // Noto Serif SC covers Chinese; Playfair Display covers Latin numbers / brand marks.
-const notoSerifSC = Noto_Serif_SC({
+const notoSerifSC = localFont({
+  src: "./fonts/NotoSerifSCVariable.ttf",
   variable: "--font-serif-cn",
-  subsets: ["latin"],
-  weight: ["400", "500", "700", "900"],
+  display: "swap",
+  weight: "400 900",
+  preload: false,
 });
 
-const playfair = Playfair_Display({
+const playfair = localFont({
+  src: "./fonts/PlayfairDisplayVariable.ttf",
   variable: "--font-display-latin",
-  subsets: ["latin"],
-  weight: ["400", "700", "900"],
-  style: ["normal", "italic"],
+  display: "swap",
+  weight: "400 900",
 });
 
 export const metadata: Metadata = {
