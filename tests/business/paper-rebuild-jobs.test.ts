@@ -398,12 +398,16 @@ test(
     const rebuilds: Array<Record<string, unknown>> = [];
     try {
       await db.paperRebuildJob.deleteMany({ where: { channelId } });
-      await enqueuePaperRebuild(db, {
-        channelId,
-        signalContextVersion: 4,
-        needsClassification: true,
-        reason: "integration-drain",
-      });
+      await enqueuePaperRebuild(
+        db,
+        {
+          channelId,
+          signalContextVersion: 4,
+          needsClassification: true,
+          reason: "integration-drain",
+        },
+        { now: new Date("2026-12-02T01:59:59.000Z") },
+      );
 
       const result = await drainPaperRebuildJobs({
         db,

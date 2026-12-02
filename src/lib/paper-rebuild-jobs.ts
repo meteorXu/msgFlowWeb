@@ -111,9 +111,10 @@ function retryAt(now: Date, retryDelayMs: number): Date {
 export async function enqueuePaperRebuild(
   db: DbClient,
   input: EnqueuePaperRebuildInput,
+  options: { now?: Date } = {},
 ): Promise<PaperRebuildJobRecord> {
   assertPositiveContext(input);
-  const now = new Date();
+  const now = options.now ?? new Date();
   const rows = await db.$queryRaw<PaperRebuildJobRecord[]>(Prisma.sql`
     INSERT INTO "PaperRebuildJob" (
       "id", "channelId", "signalContextVersion", "needsClassification",
