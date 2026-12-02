@@ -336,6 +336,7 @@ export interface PaperRejectedIntent {
   messageId: string | null;
   originalMessageId: string | null;
   channelId: string;
+  signalContextVersion: number;
   action: TradingAction;
   code: string | null;
   name: string | null;
@@ -344,7 +345,7 @@ export interface PaperRejectedIntent {
 }
 
 export function paperRejectionKey(rejection: PaperRejectedIntent): string {
-  return `${rejection.sourceTable}|${rejection.sourceId}|${rejection.parserVersion}|${rejection.reason}`;
+  return `${rejection.channelId}|${rejection.sourceTable}|${rejection.sourceId}|${rejection.parserVersion}|${rejection.signalContextVersion}|${rejection.reason}`;
 }
 
 /**
@@ -370,6 +371,7 @@ export interface PaperTradeLeg {
   messageId: string | null;
   originalMessageId: string | null;
   channelId: string;
+  signalContextVersion: number;
   /** Execution anchor: Message.ingestedAt or MessageHistory.ingestedAt only. */
   signalAt: Date | null;
   /** The trusted source of signalAt; null means no usable execution anchor. */
@@ -563,6 +565,7 @@ export interface PaperSourceMessage {
   messageId: string | null;
   originalMessageId: string | null;
   channelId: string;
+  signalContextVersion: number;
   channelName: string | null;
   kolNickname: string | null;
   content: string;
@@ -642,6 +645,35 @@ export async function loadEligibleChannelIds(channelIds?: readonly string[]): Pr
   return rows.map((row) => row.id);
 }
 
+export interface PaperLedgerDecisionIdentity {
+  channelId: string;
+  sourceTable: string;
+  sourceId: string;
+  parserVersion: string;
+  signalContextVersion: number;
+}
+
+/** Stable key for one channel-context ledger decision. */
+export function paperLedgerDecisionKey(identity: PaperLedgerDecisionIdentity): string {
+  return [
+    identity.channelId,
+    identity.sourceTable,
+    identity.sourceId,
+    identity.parserVersion,
+    identity.signalContextVersion,
+  ].join("|");
+}
+
+function sourceDecisionKey(row: PaperSourceMessage): string {
+  return paperLedgerDecisionKey({
+    channelId: row.channelId,
+    sourceTable: row.sourceTable,
+    sourceId: row.sourceId,
+    parserVersion: PARSER_VERSION,
+    signalContextVersion: row.signalContextVersion,
+  });
+}
+
 const defaultLoadActiveChannelIds = loadEligibleChannelIds;
 
 async function defaultLoadMessages(params: {
@@ -652,6 +684,13 @@ async function defaultLoadMessages(params: {
 }): Promise<PaperSourceMessage[]> {
   if (params.channelIds.length === 0) return [];
   const channelFilter = [...params.channelIds];
+  const channels = await prisma.channel.findMany({
+    where: { id: { in: channelFilter } },
+    select: { id: true, signalContextVersion: true },
+  });
+  const contextByChannel = new Map(
+    channels.map((channel) => [channel.id, channel.signalContextVersion]),
+  );
   const ledgerStart = paperLedgerLookbackStart(params.start);
   // The desk loads exactly what the durable classification ledger decided was
   // actionable, instead of scanning whole tables. Two consequences:
@@ -665,26 +704,74 @@ async function defaultLoadMessages(params: {
       ruleVersion: PARSER_VERSION,
       messageAt: { gte: ledgerStart, lte: params.end },
       action: { in: ["buy", "sell"] },
-      channelId: { in: channelFilter },
+      OR: channels.map((channel) => ({
+        channelId: channel.id,
+        signalContextVersion: channel.signalContextVersion,
+      })),
     },
-    select: { sourceTable: true, sourceId: true },
+    select: { sourceTable: true, sourceId: true, channelId: true, signalContextVersion: true },
   });
 
-  const liveIds = new Set<string>();
-  const historyIds = new Set<string>();
+  const sourceContextKey = (channelId: string, sourceId: string) => `${channelId}|${sourceId}`;
+  const liveContexts = new Map<string, number>();
+  const historyContexts = new Map<string, number>();
   for (const row of ledgerRows) {
-    if (row.sourceTable === "MessageHistory") historyIds.add(row.sourceId);
-    else liveIds.add(row.sourceId);
+    const target = row.sourceTable === "MessageHistory" ? historyContexts : liveContexts;
+    target.set(sourceContextKey(row.channelId, row.sourceId), row.signalContextVersion);
   }
 
   // Human overrides sit above the rules: an operator may have promoted a
   // message the engine called noise into a real buy or sell. Those messages are
   // absent from the buy/sell ledger above, so they are requested explicitly.
+  // Read overrides first, then resolve their canonical logical ids against the
+  // source tables. The old order scanned the first 5,000 messages and then
+  // looked for overrides, which silently lost every manual decision beyond the
+  // page. A message that has already been archived remains addressable by its
+  // originalMessageId and the archive row id.
   const overrideRows = await prisma.signalOverride.findMany({
     where: { kind: { in: ["buy", "sell"] } },
     select: { messageId: true },
   });
-  for (const row of overrideRows) liveIds.add(row.messageId);
+  const overrideIds = [...new Set(overrideRows.map((row) => row.messageId))];
+  if (overrideIds.length > 0) {
+    for (const chunk of chunkIdsForLedgerQuery(overrideIds)) {
+      const [live, archivedByOriginal, archivedById] = await Promise.all([
+        prisma.message.findMany({
+          where: {
+            channelId: { in: channelFilter },
+            id: { in: chunk },
+            createdAt: { gte: ledgerStart, lte: params.end },
+          },
+          select: { id: true, channelId: true, channel: { select: { signalContextVersion: true } } },
+        }),
+        prisma.messageHistory.findMany({
+          where: {
+            channelId: { in: channelFilter },
+            originalMessageId: { in: chunk },
+            messageCreatedAt: { gte: ledgerStart, lte: params.end },
+          },
+          select: { id: true, originalMessageId: true, channelId: true },
+        }),
+        prisma.messageHistory.findMany({
+          where: {
+            channelId: { in: channelFilter },
+            id: { in: chunk },
+            messageCreatedAt: { gte: ledgerStart, lte: params.end },
+          },
+          select: { id: true, originalMessageId: true, channelId: true },
+        }),
+      ]);
+      for (const row of live) {
+        liveContexts.set(sourceContextKey(row.channelId, row.id), row.channel.signalContextVersion);
+      }
+      for (const row of [...archivedByOriginal, ...archivedById]) {
+        historyContexts.set(
+          sourceContextKey(row.channelId, row.id),
+          contextByChannel.get(row.channelId) ?? 1,
+        );
+      }
+    }
+  }
 
   const rows: PaperSourceMessage[] = [];
   const liveLoaded = new Set<string>();
@@ -692,7 +779,7 @@ async function defaultLoadMessages(params: {
   let anchorlessCandidates = 0;
   let anchorlessLoaded = 0;
 
-  for (const chunk of chunkIdsForLedgerQuery([...liveIds])) {
+  for (const chunk of chunkIdsForLedgerQuery([...liveContexts.keys()].map((key) => key.slice(key.indexOf("|") + 1)))) {
     const found = await prisma.message.findMany({
       where: { id: { in: chunk }, createdAt: { gte: ledgerStart, lte: params.end } },
       select: {
@@ -701,7 +788,7 @@ async function defaultLoadMessages(params: {
         content: true,
         ingestedAt: true,
         createdAt: true,
-        channel: { select: { name: true, kolNickname: true } },
+        channel: { select: { name: true, kolNickname: true, signalContextVersion: true } },
         imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
       },
     });
@@ -718,12 +805,14 @@ async function defaultLoadMessages(params: {
       } else if (anchor.signalAt < params.start || anchor.signalAt > params.end) {
         continue;
       }
-      rows.push({
+      const source = {
         sourceTable: "Message",
         sourceId: row.id,
         messageId: row.id,
         originalMessageId: null,
         channelId: row.channelId,
+        signalContextVersion:
+          liveContexts.get(sourceContextKey(row.channelId, row.id)) ?? row.channel.signalContextVersion,
         channelName: row.channel.name,
         kolNickname: row.channel.kolNickname,
         content: row.content,
@@ -731,11 +820,12 @@ async function defaultLoadMessages(params: {
           .map((image) => image.ocrText?.trim())
           .filter((text): text is string => Boolean(text)),
         ...anchor,
-      });
+      } satisfies PaperSourceMessage;
+      rows.push(source);
     }
   }
 
-  for (const chunk of chunkIdsForLedgerQuery([...historyIds])) {
+  for (const chunk of chunkIdsForLedgerQuery([...historyContexts.keys()].map((key) => key.slice(key.indexOf("|") + 1)))) {
     const found = await prisma.messageHistory.findMany({
       where: {
         id: { in: chunk },
@@ -766,18 +856,23 @@ async function defaultLoadMessages(params: {
       } else if (anchor.signalAt < params.start || anchor.signalAt > params.end) {
         continue;
       }
-      rows.push({
+      const source = {
         sourceTable: "MessageHistory",
         sourceId: row.id,
         messageId: null,
         originalMessageId: row.originalMessageId,
         channelId: row.channelId,
+        signalContextVersion:
+          historyContexts.get(sourceContextKey(row.channelId, row.id))
+          ?? contextByChannel.get(row.channelId)
+          ?? 1,
         channelName: row.channelName,
         kolNickname: null,
         content: row.content,
         ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
         ...anchor,
-      });
+      } satisfies PaperSourceMessage;
+      rows.push(source);
     }
   }
 
@@ -788,7 +883,15 @@ async function defaultLoadMessages(params: {
     anchorlessPoolSaturated: false,
   });
 
-  return rows;
+  // Ledger rows are fetched only for the channel's current context. Overrides
+  // are intentionally allowed to resurrect an archived message, but their
+  // execution context is the current channel identity. Drop stale ledger rows
+  // that were requested before a concurrent context bump.
+  return rows.filter((row) => {
+    const context = contextByChannel.get(row.channelId);
+    if (context == null || row.signalContextVersion === context) return true;
+    return false;
+  });
 }
 
 /**
@@ -818,8 +921,11 @@ export async function resolveLedgerDecisions(params: {
   const loadLedger = async () => {
     const seen = new Set<string>();
     const rows: Array<{
+      channelId: string;
       sourceTable: string;
       sourceId: string;
+      ruleVersion: string;
+      signalContextVersion: number;
       messageId: string | null;
       originalMessageId: string | null;
       action: string | null;
@@ -828,15 +934,24 @@ export async function resolveLedgerDecisions(params: {
       const chunk = await prisma.signalClassification.findMany({
         where: { ruleVersion, sourceId: { in: ids } },
         select: {
+          channelId: true,
           sourceTable: true,
           sourceId: true,
+          ruleVersion: true,
+          signalContextVersion: true,
           messageId: true,
           originalMessageId: true,
           action: true,
         },
       });
       for (const row of chunk) {
-        const key = `${row.sourceTable}|${row.sourceId}`;
+        const key = paperLedgerDecisionKey({
+          channelId: row.channelId,
+          sourceTable: row.sourceTable,
+          sourceId: row.sourceId,
+          parserVersion: row.ruleVersion,
+          signalContextVersion: row.signalContextVersion,
+        });
         if (seen.has(key)) continue;
         seen.add(key);
         rows.push(row);
@@ -848,15 +963,24 @@ export async function resolveLedgerDecisions(params: {
       const chunk = await prisma.signalClassification.findMany({
         where: { ruleVersion, sourceTable: "MessageHistory", originalMessageId: { in: ids } },
         select: {
+          channelId: true,
           sourceTable: true,
           sourceId: true,
+          ruleVersion: true,
+          signalContextVersion: true,
           messageId: true,
           originalMessageId: true,
           action: true,
         },
       });
       for (const row of chunk) {
-        const key = `${row.sourceTable}|${row.sourceId}`;
+        const key = paperLedgerDecisionKey({
+          channelId: row.channelId,
+          sourceTable: row.sourceTable,
+          sourceId: row.sourceId,
+          parserVersion: row.ruleVersion,
+          signalContextVersion: row.signalContextVersion,
+        });
         if (seen.has(key)) continue;
         seen.add(key);
         rows.push(row);
@@ -891,25 +1015,35 @@ export async function resolveLedgerDecisions(params: {
   const byIdentity = new Map<string, LedgerAction>();
   for (const row of ledger) {
     const logicalId = row.originalMessageId ?? row.messageId ?? row.sourceId;
-    byIdentity.set(`${row.sourceTable}|${row.sourceId}`, row.action as LedgerAction);
-    if (logicalId && !byIdentity.has(`logical|${logicalId}`)) {
-      byIdentity.set(`logical|${logicalId}`, row.action as LedgerAction);
+    const identity = paperLedgerDecisionKey({
+      channelId: row.channelId,
+      sourceTable: row.sourceTable,
+      sourceId: row.sourceId,
+      parserVersion: row.ruleVersion,
+      signalContextVersion: row.signalContextVersion,
+    });
+    byIdentity.set(identity, row.action as LedgerAction);
+    if (logicalId) {
+      const logicalKey = `${row.channelId}|${row.signalContextVersion}|logical|${logicalId}`;
+      if (!byIdentity.has(logicalKey)) byIdentity.set(logicalKey, row.action as LedgerAction);
     }
   }
 
   for (const row of rows) {
     const logicalId = row.originalMessageId ?? row.sourceId;
+    const decisionKey = sourceDecisionKey(row);
+    const logicalKey = `${row.channelId}|${row.signalContextVersion}|logical|${logicalId}`;
     if (overrideByLogicalId.has(logicalId)) {
-      decisions.set(row.sourceId, overrideByLogicalId.get(logicalId) ?? null);
+      decisions.set(decisionKey, overrideByLogicalId.get(logicalId) ?? null);
       continue;
     }
-    const direct = byIdentity.get(`${row.sourceTable}|${row.sourceId}`);
-    const fallback = byIdentity.get(`logical|${logicalId}`);
+    const direct = byIdentity.get(decisionKey);
+    const fallback = byIdentity.get(logicalKey);
     // A direct row beats the logical fallback, but never erase an existing
     // verdict: a malformed duplicate must not turn a decided signal into null.
     const resolved = direct !== undefined ? direct : fallback;
-    if (resolved !== undefined || !decisions.has(row.sourceId)) {
-      decisions.set(row.sourceId, resolved === undefined ? null : resolved);
+    if (resolved !== undefined || !decisions.has(decisionKey)) {
+      decisions.set(decisionKey, resolved === undefined ? null : resolved);
     }
   }
 
@@ -984,6 +1118,7 @@ export async function collectTradeLegs(
       messageId: row.messageId,
       originalMessageId: row.originalMessageId,
       channelId: row.channelId,
+      signalContextVersion: row.signalContextVersion,
       action,
       code,
       name,
@@ -999,7 +1134,14 @@ export async function collectTradeLegs(
     intents: readonly PaperStockIntent[],
   ) => {
     for (const intent of intents) {
-      const key = `${row.sourceTable}|${row.sourceId}|${intent.code}|${action}`;
+      const key = [
+        row.channelId,
+        row.signalContextVersion,
+        row.sourceTable,
+        row.sourceId,
+        intent.code,
+        action,
+      ].join("|");
       if (emitted.has(key)) continue;
       emitted.add(key);
       legs.push({
@@ -1008,6 +1150,7 @@ export async function collectTradeLegs(
         messageId: row.messageId,
         originalMessageId: row.originalMessageId,
         channelId: row.channelId,
+        signalContextVersion: row.signalContextVersion,
         signalAt: at,
         anchorSource: row.anchorSource,
         action,
@@ -1020,10 +1163,14 @@ export async function collectTradeLegs(
   };
 
   for (const row of ordered) {
-    const action = decisions.get(row.sourceId) ?? null;
+    const action = decisions.get(sourceDecisionKey(row)) ?? null;
     if (action !== "buy" && action !== "sell") continue;
 
-    const logicalId = `${row.channelId}|${row.originalMessageId ?? row.sourceId}`;
+    const logicalId = [
+      row.channelId,
+      row.signalContextVersion,
+      row.originalMessageId ?? row.sourceId,
+    ].join("|");
     if (seenLogical.has(logicalId)) continue;
     seenLogical.add(logicalId);
 

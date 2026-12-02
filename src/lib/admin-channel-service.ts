@@ -2,6 +2,8 @@ import { prisma } from "@/lib/db";
 import { parseChatIds } from "@/lib/admin-channel-form";
 import { compensateChannelUnlisting } from "@/lib/subscription-compensation";
 import { normalizePollTier } from "@/lib/poll-tier";
+import { enqueuePaperRebuild } from "@/lib/paper-rebuild-jobs";
+import type { Prisma } from "@prisma/client";
 
 export class AdminChannelError extends Error {
   constructor(
@@ -30,6 +32,22 @@ type ChannelInput = {
   category?: unknown;
   pollTier?: unknown;
 };
+
+export interface ChannelSignalContextIdentity {
+  name: string;
+  kolNickname: string | null;
+}
+
+/**
+ * A channel name or KOL nickname is classifier input, not presentation-only
+ * metadata. Any change therefore starts a new immutable signal context.
+ */
+export function channelSignalContextChanged(
+  before: ChannelSignalContextIdentity,
+  after: ChannelSignalContextIdentity,
+): boolean {
+  return before.name !== after.name || before.kolNickname !== after.kolNickname;
+}
 
 type AdminChannelRow = {
   id: string;
@@ -167,32 +185,68 @@ export async function createAdminChannel(input: ChannelInput) {
 }
 
 export async function updateAdminChannel(id: string, input: ChannelInput, adminId?: string) {
-  // 检查是否从上架→下架
-  const existingChannel = await prisma.channel.findUnique({
-    where: { id },
-    select: { isListed: true },
-  });
-
   const data = normalizeAdminChannelInput(input, "update");
   await assertUniqueChatIds(data.feishuChatIds, id);
 
-  const updated = await prisma.channel.update({
-    where: { id },
-    data,
+  const result = await prisma.$transaction(async (tx) => {
+    // Lock the identity row before comparing it. Otherwise a concurrent
+    // classifier or admin update can commit between our read and write.
+    const existingRows = await tx.$queryRaw<Array<{
+      id: string;
+      name: string;
+      kolNickname: string | null;
+      isListed: boolean;
+      signalContextVersion: number;
+    }>>`
+      SELECT id, name, "kolNickname", "isListed", "signalContextVersion"
+      FROM "Channel"
+      WHERE id = ${id}
+      FOR UPDATE
+    `;
+    const existingChannel = existingRows[0];
+    if (!existingChannel) {
+      throw new AdminChannelError("VALIDATION", `Channel ${id} does not exist`);
+    }
+
+    const signalContextChanged = channelSignalContextChanged(existingChannel, data);
+    const updated = await tx.channel.update({
+      where: { id },
+      data: {
+        ...data,
+        ...(signalContextChanged
+          ? { signalContextVersion: { increment: 1 } }
+          : {}),
+      },
+    });
+    const rebuildJob = await enqueuePaperRebuild(tx as Prisma.TransactionClient, {
+      channelId: id,
+      signalContextVersion: updated.signalContextVersion,
+      needsClassification: signalContextChanged,
+      reason: signalContextChanged
+        ? `channel-identity-changed:${updated.signalContextVersion}`
+        : `channel-updated:${updated.signalContextVersion}`,
+    });
+    return {
+      channel: updated,
+      signalContextChanged,
+      wasListed: existingChannel.isListed,
+      rebuildJob,
+    };
   });
 
-  // 如果是下架操作，触发补偿逻辑
-  if (existingChannel?.isListed && !data.isListed && adminId) {
+  // Compensation is an independent side effect. Do it only after the channel
+  // update and rebuild request are durable, so its own transaction cannot
+  // discard a successful identity change.
+  if (result.wasListed && !result.channel.isListed && adminId) {
     try {
       const result = await compensateChannelUnlisting(id, adminId);
       console.log(`[Channel Unlisting] Channel ${id} unlisted. Compensated ${result.affectedUsers} users: refund=${result.totalRefund}, compensation=${result.totalCompensation}`);
     } catch (error) {
       console.error(`[Channel Unlisting] Failed to compensate channel ${id}:`, error);
-      // 不阻塞更新操作，仅记录错误
     }
   }
 
-  return updated;
+  return result;
 }
 
 export async function deleteAdminChannel(id: string) {

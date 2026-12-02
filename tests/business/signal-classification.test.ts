@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildChannelClassificationRunKey,
   captureSignalClassificationSnapshot,
+  parseChannelClassificationRunKey,
   classifySourceBatch,
   classifySourceRow,
   nextClassificationRunState,
@@ -23,6 +25,8 @@ function runRecord(overrides: Partial<ClassificationRunRecord> = {}): Classifica
     id: "run_1",
     runKey: "corpus-v4",
     ruleVersion: "test.v4",
+    channelId: null,
+    signalContextVersion: null,
     status: "paused",
     snapshotAt: at,
     messageMaxId: "msg_5",
@@ -57,6 +61,7 @@ function row(overrides: Partial<ClassificationSourceRow> = {}): ClassificationSo
     channelId: "ch_1",
     channelName: "测试频道",
     kolNickname: null,
+    signalContextVersion: 1,
     messageAt: at,
     content: "今天买入北方华创 002371",
     ocrTexts: [],
@@ -124,6 +129,15 @@ test("rule version is persisted on every outcome", () => {
     const decision = classifySourceRow(row({ content }), { ruleVersion: "test.v9" });
     assert.equal(decision.ruleVersion, "test.v9");
   }
+});
+
+test("classification persists the validated channel context version", () => {
+  const decision = classifySourceRow(row({ signalContextVersion: 7 }), {
+    ruleVersion: "test.v9",
+    signalContextVersion: 7,
+  });
+  assert.equal(decision.channelId, "ch_1");
+  assert.equal(decision.signalContextVersion, 7);
 });
 
 test("run state advances Message to MessageHistory when the batch limit lands on the final page", () => {
@@ -487,6 +501,155 @@ test("legacy classification run without a persisted boundary fails closed", asyn
   );
 });
 
+test("channel classification run keys round-trip only channel-scoped identities", () => {
+  const identity = { channelId: "ch_1", signalContextVersion: 7, ruleVersion: "rules.v9" };
+  const runKey = buildChannelClassificationRunKey(identity);
+  assert.equal(runKey, "channel-context:ch_1:7:rules.v9");
+  assert.deepEqual(parseChannelClassificationRunKey(`  ${runKey}  `), identity);
+  assert.equal(parseChannelClassificationRunKey("corpus-v4"), null);
+  assert.equal(parseChannelClassificationRunKey("channel-context:ch_1:0:rules.v9"), null);
+  assert.equal(parseChannelClassificationRunKey("channel-context:ch_1:1.5:rules.v9"), null);
+  assert.throws(() => buildChannelClassificationRunKey({ ...identity, channelId: " " }));
+  assert.throws(() => buildChannelClassificationRunKey({ ...identity, ruleVersion: " " }));
+  assert.throws(() => buildChannelClassificationRunKey({ ...identity, signalContextVersion: 0 }));
+});
+
+test("classification scope parameters must be supplied together", async () => {
+  await assert.rejects(
+    prepareSignalClassificationRun({ runKey: "channel-only", ruleVersion: "test.v4", channelId: "ch_1", db: {} as never }),
+    /provided together/,
+  );
+  await assert.rejects(
+    prepareSignalClassificationRun({ runKey: "context-only", ruleVersion: "test.v4", signalContextVersion: 1, db: {} as never }),
+    /provided together/,
+  );
+});
+
+test("preparation locks and validates the channel context inside its transaction", async () => {
+  const events: string[] = [];
+  const tx = {
+    async $queryRaw() {
+      events.push("lock");
+      return [{ id: "ch_1", signalContextVersion: 3 }];
+    },
+    signalClassificationRun: {
+      async findUnique() { events.push("find"); return null; },
+      async create({ data }: { data: Record<string, unknown> }) {
+        events.push("create");
+        return runRecord({ ...data, status: "running" } as Partial<ClassificationRunRecord>);
+      },
+    },
+  };
+  const db = {
+    async $transaction<T>(callback: (client: typeof tx) => Promise<T>) {
+      events.push("transaction");
+      return callback(tx);
+    },
+  } as never;
+
+  const run = await prepareSignalClassificationRun({
+    runKey: "channel-context:ch_1:3:test.v4",
+    ruleVersion: "test.v4",
+    channelId: "ch_1",
+    signalContextVersion: 3,
+    db,
+  });
+  assert.deepEqual(events, ["transaction", "lock", "find", "lock", "create"]);
+  assert.equal(run.channelId, "ch_1");
+  assert.equal(run.signalContextVersion, 3);
+});
+
+test("persisted classification run scope cannot be borrowed by another channel", async () => {
+  const persisted = runRecord({ channelId: "ch_1", signalContextVersion: 3 });
+  const tx = {
+    async $queryRaw() { return [{ id: "ch_1", signalContextVersion: 3 }]; },
+    signalClassificationRun: { async findUnique() { return persisted; } },
+  };
+  const db = {
+    async $transaction<T>(callback: (client: typeof tx) => Promise<T>) { return callback(tx); },
+  } as never;
+
+  await assert.rejects(
+    prepareSignalClassificationRun({
+      runKey: persisted.runKey,
+      ruleVersion: persisted.ruleVersion,
+      channelId: "ch_2",
+      signalContextVersion: 3,
+      db,
+    }),
+    /channel ch_2 resolved to ch_1/,
+  );
+});
+
+test("a canonical run key cannot resume a run persisted for another channel", async () => {
+  // The run key names ch_1, but the persisted record is ch_2. Preparation
+  // must reject the key/scope disagreement instead of trusting the key text.
+  const persisted = runRecord({ channelId: "ch_2", signalContextVersion: 3 });
+  const tx = { signalClassificationRun: { async findUnique() { return persisted; } } };
+  const db = {
+    async $transaction<T>(callback: (client: typeof tx) => Promise<T>) { return callback(tx); },
+    async $queryRaw() { return [{ id: "ch_2", signalContextVersion: 3 }]; },
+  } as never;
+
+  await assert.rejects(
+    prepareSignalClassificationRun({
+      runKey: "channel-context:ch_1:3:test.v4",
+      ruleVersion: persisted.ruleVersion,
+      channelId: "ch_2",
+      signalContextVersion: 3,
+      db,
+    }),
+    /does not match its channel scope/,
+  );
+});
+test("persisted classification run rejects a different signal context version", async () => {
+  const persisted = runRecord({ channelId: "ch_1", signalContextVersion: 3 });
+  const tx = {
+    async $queryRaw() { return [{ id: "ch_1", signalContextVersion: 4 }]; },
+    signalClassificationRun: { async findUnique() { return persisted; } },
+  };
+  const db = {
+    async $transaction<T>(callback: (client: typeof tx) => Promise<T>) { return callback(tx); },
+  } as never;
+
+  await assert.rejects(
+    prepareSignalClassificationRun({
+      runKey: "channel-context:ch_1:4:test.v4",
+      ruleVersion: persisted.ruleVersion,
+      channelId: "ch_1",
+      signalContextVersion: 4,
+      db,
+    }),
+    /belongs to signal context 3, not 4/,
+  );
+});
+test("classification batch rejects rows outside the requested channel", async () => {
+  const db = {
+    async $queryRaw(strings: TemplateStringsArray) {
+      if (!/FROM "Message" AS message/.test(strings.join("?"))) return [];
+      return [{ id: "msg_1", feishuMsgId: "fs_1", content: "buy 600519", messageAt: at, channelId: "ch_2", channelName: "other", kolNickname: null, signalContextVersion: 3, imagesJson: "[]" }];
+    },
+  };
+
+  await assert.rejects(
+    classifySourceBatch({ sourceTable: "Message", messageMaxId: "msg_9", snapshotAt: at, channelId: "ch_1", signalContextVersion: 3, db: db as never }),
+    /escaped channel scope ch_1/,
+  );
+});
+
+test("classification batch rejects a context change during the run", async () => {
+  const db = {
+    async $queryRaw(strings: TemplateStringsArray) {
+      if (!/FROM "Message" AS message/.test(strings.join("?"))) return [];
+      return [{ id: "msg_1", feishuMsgId: "fs_1", content: "buy 600519", messageAt: at, channelId: "ch_1", channelName: "one", kolNickname: null, signalContextVersion: 4, imagesJson: "[]" }];
+    },
+  };
+
+  await assert.rejects(
+    classifySourceBatch({ sourceTable: "Message", messageMaxId: "msg_9", snapshotAt: at, channelId: "ch_1", signalContextVersion: 3, db: db as never }),
+    /signal context changed during classification/,
+  );
+});
 test("batch loading bounds each source arm and preserves archive OCR ownership", async () => {
   const statements: Array<{ sql: string; values: unknown[] }> = [];
   const db = {
@@ -593,6 +756,7 @@ test("snapshot-live rows archived mid-run keep Message identity while using arch
           channelId: "ch_1",
           channelName: "one",
           kolNickname: null,
+          signalContextVersion: 1,
           imagesJson: "[]",
         }];
       }
@@ -634,6 +798,7 @@ test("context lookup runs once per channel with the channel bound as a constant"
       messageAt: at,
       channelId: "ch_1",
       channelName: "one",
+      signalContextVersion: 1,
       imagesJson: "[]",
     },
     {
@@ -644,6 +809,7 @@ test("context lookup runs once per channel with the channel bound as a constant"
       messageAt: at,
       channelId: "ch_2",
       channelName: "two",
+      signalContextVersion: 1,
       imagesJson: "[]",
     },
     {
@@ -654,6 +820,7 @@ test("context lookup runs once per channel with the channel bound as a constant"
       messageAt: at,
       channelId: "ch_1",
       channelName: "one",
+      signalContextVersion: 1,
       imagesJson: "[]",
     },
   ];

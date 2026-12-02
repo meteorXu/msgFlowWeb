@@ -1,12 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import {
-  clearOverride,
+  clearOverrideAndEnqueue,
   isOverrideKind,
-  setOverride,
+  setOverrideAndEnqueue,
 } from "@/lib/signal-overrides";
+import {
+  SignalOverrideTargetError,
+  resolveSignalOverrideTarget,
+} from "@/lib/signal-override-target";
 
 export const dynamic = "force-dynamic";
+
+function targetErrorResponse(error: unknown): NextResponse | null {
+  if (!(error instanceof SignalOverrideTargetError)) return null;
+  return NextResponse.json({ error: error.message }, { status: 404 });
+}
 
 /**
  * 管理员改判一条消息的信号分类。
@@ -40,9 +49,28 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    await setOverride(messageId, kind, userId);
-    return NextResponse.json({ ok: true, messageId, kind });
+    const target = await resolveSignalOverrideTarget(messageId);
+    const rebuildJob = await setOverrideAndEnqueue(
+      target.messageId,
+      kind,
+      userId,
+      target.channelId,
+    );
+    return NextResponse.json({
+      ok: true,
+      messageId: target.messageId,
+      channelId: target.channelId,
+      normalizedFromHistory: target.inputWasHistoryRow,
+      removedStaleOverride: target.removedStaleOverride,
+      rebuildJob,
+      refreshQueued: true,
+      // Compatibility alias: queued, not completed.
+      refreshScheduled: true,
+      kind,
+    });
   } catch (error) {
+    const response = targetErrorResponse(error);
+    if (response) return response;
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "failed" },
       { status: 500 },
@@ -66,9 +94,22 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
-    await clearOverride(messageId);
-    return NextResponse.json({ ok: true, messageId, cleared: true });
+    const target = await resolveSignalOverrideTarget(messageId);
+    const rebuildJob = await clearOverrideAndEnqueue(target.messageId, target.channelId);
+    return NextResponse.json({
+      ok: true,
+      messageId: target.messageId,
+      channelId: target.channelId,
+      normalizedFromHistory: target.inputWasHistoryRow,
+      removedStaleOverride: target.removedStaleOverride,
+      rebuildJob,
+      refreshQueued: true,
+      refreshScheduled: true,
+      cleared: true,
+    });
   } catch (error) {
+    const response = targetErrorResponse(error);
+    if (response) return response;
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "failed" },
       { status: 500 },

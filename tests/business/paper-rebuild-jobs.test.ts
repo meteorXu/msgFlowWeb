@@ -1,0 +1,357 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { Prisma, PrismaClient } from "@prisma/client";
+import {
+  assertPaperRebuildPersistAllowed,
+  completePaperRebuild,
+  drainPaperRebuildJobs,
+  enqueuePaperRebuild,
+  recoverExpiredPaperRebuildLeases,
+  renewPaperRebuildLease,
+  type PaperRebuildJobRecord,
+} from "@/lib/paper-rebuild-jobs";
+
+type QueryResolver = (query: Prisma.Sql) => unknown | Promise<unknown>;
+
+function fakeDb(resolver: QueryResolver) {
+  const calls: string[] = [];
+  const db = {
+    $queryRaw: async (query: Prisma.Sql) => {
+      calls.push(query.sql);
+      return resolver(query);
+    },
+  };
+  return { db: db as never, calls };
+}
+
+function job(overrides: Partial<PaperRebuildJobRecord> = {}): PaperRebuildJobRecord {
+  const now = new Date("2026-12-02T02:00:00.000Z");
+  return {
+    id: "job-1",
+    channelId: "ch-1",
+    signalContextVersion: 1,
+    needsClassification: false,
+    requestVersion: 1,
+    status: "pending",
+    attempts: 0,
+    availableAt: now,
+    claimedAt: null,
+    claimToken: null,
+    lastError: null,
+    lastReason: "test",
+    completedVersion: null,
+    createdAt: now,
+    updatedAt: now,
+    completedAt: null,
+    ...overrides,
+  };
+}
+
+function claim(overrides: Partial<PaperRebuildJobRecord> = {}) {
+  const row = job({
+    status: "processing",
+    claimedAt: new Date("2026-12-02T02:00:00.000Z"),
+    claimToken: "claim-1",
+    ...overrides,
+  });
+  return {
+    id: row.id,
+    channelId: row.channelId,
+    signalContextVersion: row.signalContextVersion,
+    needsClassification: row.needsClassification,
+    requestVersion: row.requestVersion,
+    claimToken: row.claimToken ?? "claim-1",
+  };
+}
+
+test("enqueue increments requestVersion and resets completed classification demand", async () => {
+  const { db, calls } = fakeDb(() => [job({ requestVersion: 2 })]);
+
+  await enqueuePaperRebuild(db, {
+    channelId: " ch-1 ",
+    signalContextVersion: 2,
+    needsClassification: false,
+    reason: "manual-override",
+  });
+
+  assert.equal(calls.length, 1);
+  const sql = calls[0] ?? "";
+  assert.match(sql, /ON CONFLICT \("channelId"\) DO UPDATE SET/);
+  assert.match(sql, /"requestVersion" = "PaperRebuildJob"\."requestVersion" \+ 1/);
+  assert.match(sql, /WHEN "PaperRebuildJob"\."status" = 'completed'[\s\S]*THEN EXCLUDED\."needsClassification"/);
+  assert.match(sql, /ELSE "PaperRebuildJob"\."needsClassification" OR EXCLUDED\."needsClassification"/);
+  assert.match(sql, /"completedVersion" = NULL,[\s\S]*"completedAt" = NULL/);
+});
+
+test("expired leases recover while stale tokens cannot renew or persist", async () => {
+  const recovered = fakeDb(() => [{ id: "job-1" }]);
+  assert.equal(
+    await recoverExpiredPaperRebuildLeases(recovered.db, {
+      now: new Date("2026-12-02T02:00:00.000Z"),
+      leaseMs: 60_000,
+    }),
+    1,
+  );
+  assert.match(recovered.calls[0] ?? "", /"claimedAt" < \?/);
+  assert.match(recovered.calls[0] ?? "", /"status" = 'pending'/);
+
+  const renew = fakeDb(() => []);
+  assert.equal(
+    await renewPaperRebuildLease(renew.db, {
+      id: "job-1",
+      claimToken: "old-token",
+      requestVersion: 1,
+    }),
+    false,
+  );
+  assert.match(renew.calls[0] ?? "", /"claimToken" = \?/);
+  assert.match(renew.calls[0] ?? "", /"requestVersion" = \?/);
+
+  const persist = fakeDb(() => []);
+  await assert.rejects(
+    assertPaperRebuildPersistAllowed(persist.db, {
+      ...claim({ requestVersion: 1 }),
+      claimToken: "old-token",
+    }),
+    /refusing to write derived state/,
+  );
+  assert.match(persist.calls[0] ?? "", /"claimedAt" >= \?/);
+  assert.match(persist.calls[0] ?? "", /FOR UPDATE/);
+});
+
+test("completion reports a newer request as requeued instead of overwriting it", async () => {
+  let query = 0;
+  const { db } = fakeDb(() => {
+    query += 1;
+    if (query === 1) return [];
+    return [job({ requestVersion: 2, status: "pending" })];
+  });
+
+  assert.equal(
+    await completePaperRebuild(db, {
+      id: "job-1",
+      claimToken: "claim-1",
+      requestVersion: 1,
+    }),
+    "requeued",
+  );
+});
+
+test("drain classifies only requested jobs and always performs a full rebuild", async () => {
+  const claims = [
+    job({ needsClassification: false, requestVersion: 1 }),
+    job({ needsClassification: true, signalContextVersion: 3, requestVersion: 2 }),
+  ];
+  const classifiedRuns: Array<Record<string, unknown>> = [];
+  const rebuilds: Array<Record<string, unknown>> = [];
+  let renewals = 0;
+
+  const { db } = fakeDb((query) => {
+    const sql = query.sql;
+    if (sql.includes("WITH candidate AS")) {
+      const row = claims.shift();
+      return row ? [row] : [];
+    }
+    if (sql.includes('SET "status" = \'pending\'') && sql.includes('"claimedAt" IS NOT NULL')) {
+      return [];
+    }
+    if (sql.includes('SET "claimedAt" =') && sql.includes('AND "claimToken" =')) {
+      renewals += 1;
+      return [{ id: "job-1" }];
+    }
+    if (sql.includes('SELECT "id"') && sql.includes("FOR UPDATE")) {
+      return [{ id: "job-1" }];
+    }
+    if (sql.includes('SET "status" = \'completed\'')) {
+      return [job({ status: "completed", requestVersion: 2 })];
+    }
+    throw new Error(`unexpected query in drain test: ${sql.slice(0, 120)}`);
+  });
+
+  const result = await drainPaperRebuildJobs({
+    db,
+    limit: 2,
+    heartbeatMs: 5,
+    now: new Date("2026-12-02T02:00:00.000Z"),
+    classify: (async (input: Record<string, unknown>) => {
+      classifiedRuns.push(input);
+      return { completed: true };
+    }) as never,
+    rebuild: (async (options: Record<string, unknown>) => {
+      rebuilds.push(options);
+      const guard = options.assertPersistAllowed as
+        | ((channelId: string, tx: never) => Promise<void>)
+        | undefined;
+      await guard?.("ch-1", db);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return { channels: [], errors: [] };
+    }) as never,
+  });
+
+  assert.equal(result.completed, 2);
+  assert.equal(result.requeued, 0);
+  assert.equal(result.failed, 0);
+  assert.equal(classifiedRuns.length, 1);
+  assert.equal(classifiedRuns[0]?.channelId, "ch-1");
+  assert.equal(classifiedRuns[0]?.signalContextVersion, 3);
+  assert.ok(rebuilds.every((run) => run.fullRebuild === true));
+  assert.ok(rebuilds.every((run) => run.channelIds instanceof Array && run.channelIds[0] === "ch-1"));
+  assert.ok(renewals > 0, "the live lease should be renewed while the rebuild runs");
+
+  const renewalsAfterDrain = renewals;
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(renewals, renewalsAfterDrain, "heartbeat timers must be cleared after each job");
+});
+
+const databaseAvailable = Boolean(process.env.DATABASE_URL);
+
+test(
+  "PostgreSQL queue round-trip preserves version and context fences",
+  { skip: !databaseAvailable },
+  async () => {
+    const db = new PrismaClient();
+    const channelId = `paper-rebuild-test-${randomUUID()}`;
+    const firstNow = new Date("2026-12-02T02:00:00.000Z");
+    try {
+      await db.paperRebuildJob.deleteMany({ where: { channelId } });
+
+      const first = await enqueuePaperRebuild(db, {
+        channelId,
+        signalContextVersion: 1,
+        needsClassification: false,
+        reason: "first",
+      });
+      assert.equal(first.requestVersion, 1);
+
+      const second = await enqueuePaperRebuild(db, {
+        channelId,
+        signalContextVersion: 2,
+        needsClassification: true,
+        reason: "second",
+      });
+      assert.equal(second.requestVersion, 2);
+      assert.equal(second.needsClassification, true);
+      assert.equal(second.signalContextVersion, 2);
+
+      const claimed = await db.$transaction(() =>
+        db.paperRebuildJob.update({
+          where: { channelId },
+          data: {
+            status: "processing",
+            claimedAt: firstNow,
+            claimToken: "claim-a",
+          },
+        }),
+      );
+      assert.equal(claimed.requestVersion, 2);
+
+      assert.equal(
+        await completePaperRebuild(db, {
+          id: claimed.id,
+          claimToken: "wrong-token",
+          requestVersion: 2,
+          now: firstNow,
+        }),
+        "stale_claim",
+      );
+
+      await assert.rejects(
+        assertPaperRebuildPersistAllowed(db, {
+          ...claim({ id: claimed.id, requestVersion: 2 }),
+          channelId,
+          claimToken: "wrong-token",
+          now: firstNow,
+        }),
+        /refusing to write derived state/,
+      );
+
+      assert.equal(
+        await completePaperRebuild(db, {
+          id: claimed.id,
+          claimToken: "claim-a",
+          requestVersion: 2,
+          now: firstNow,
+        }),
+        "completed",
+      );
+
+      const third = await enqueuePaperRebuild(db, {
+        channelId,
+        signalContextVersion: 3,
+        needsClassification: false,
+        reason: "third",
+      });
+      assert.equal(third.requestVersion, 3);
+      assert.equal(third.needsClassification, false, "completed rows must not retain old classification demand");
+
+      await db.paperRebuildJob.update({
+        where: { channelId },
+        data: {
+          status: "processing",
+          claimedAt: new Date(firstNow.getTime() - 120_000),
+          claimToken: "expired",
+        },
+      });
+      const recovered = await recoverExpiredPaperRebuildLeases(db, {
+        now: firstNow,
+        leaseMs: 60_000,
+      });
+      assert.ok(recovered >= 1);
+      const recoveredRow = await db.paperRebuildJob.findUniqueOrThrow({ where: { channelId } });
+      assert.equal(recoveredRow.status, "pending");
+      assert.equal(recoveredRow.claimToken, null);
+    } finally {
+      await db.paperRebuildJob.deleteMany({ where: { channelId } });
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  "PostgreSQL drain runs classification only when requested and rebuilds history",
+  { skip: !databaseAvailable },
+  async () => {
+    const db = new PrismaClient();
+    const channelId = `paper-rebuild-drain-${randomUUID()}`;
+    const classifications: Array<Record<string, unknown>> = [];
+    const rebuilds: Array<Record<string, unknown>> = [];
+    try {
+      await db.paperRebuildJob.deleteMany({ where: { channelId } });
+      await enqueuePaperRebuild(db, {
+        channelId,
+        signalContextVersion: 4,
+        needsClassification: true,
+        reason: "integration-drain",
+      });
+
+      const result = await drainPaperRebuildJobs({
+        db,
+        limit: 1,
+        heartbeatMs: 5,
+        classify: (async (input: Record<string, unknown>) => {
+          classifications.push(input);
+          return { completed: true };
+        }) as never,
+        rebuild: (async (options: Record<string, unknown>) => {
+          rebuilds.push(options);
+          const guard = options.assertPersistAllowed as
+            | ((channelId: string, tx: never) => Promise<void>)
+            | undefined;
+          await guard?.(channelId, db as never);
+          return { channels: [], errors: [] };
+        }) as never,
+      });
+
+      assert.equal(result.completed, 1);
+      assert.equal(classifications.length, 1);
+      assert.equal(classifications[0]?.channelId, channelId);
+      assert.ok(rebuilds.every((run) => run.fullRebuild === true));
+      const stored = await db.paperRebuildJob.findUniqueOrThrow({ where: { channelId } });
+      assert.equal(stored.status, "completed");
+    } finally {
+      await db.paperRebuildJob.deleteMany({ where: { channelId } });
+      await db.$disconnect();
+    }
+  },
+);

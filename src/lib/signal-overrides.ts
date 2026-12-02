@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
+import { enqueuePaperRebuild, type PaperRebuildJobRecord } from "@/lib/paper-rebuild-jobs";
 
 /**
  * 管理员对信号分类的人工改判。
@@ -127,4 +129,68 @@ export async function setOverride(
 /** 撤销一条消息的改判，回到规则判定。 */
 export async function clearOverride(messageId: string): Promise<void> {
   await prisma.signalOverride.deleteMany({ where: { messageId } });
+}
+
+interface OverrideQueueTarget {
+  channelId: string;
+  signalContextVersion: number;
+}
+
+async function lockOverrideChannel(
+  tx: Prisma.TransactionClient,
+  channelId: string,
+): Promise<OverrideQueueTarget> {
+  const rows = await tx.$queryRaw<OverrideQueueTarget[]>`
+    SELECT id AS "channelId", "signalContextVersion"
+    FROM "Channel"
+    WHERE id = ${channelId}
+    FOR SHARE
+  `;
+  const channel = rows[0];
+  if (!channel) throw new Error(`channel ${channelId} does not exist`);
+  return channel;
+}
+
+/**
+ * Persist a human decision and its derived-paper rebuild in one transaction.
+ * A classifier rerun is unnecessary: SignalOverride is the top layer and the
+ * paper ledger consumes it directly.
+ */
+export async function setOverrideAndEnqueue(
+  messageId: string,
+  kind: OverrideKind,
+  adminUserId: string,
+  channelId: string,
+): Promise<PaperRebuildJobRecord> {
+  return prisma.$transaction(async (tx) => {
+    const channel = await lockOverrideChannel(tx, channelId);
+    await tx.signalOverride.upsert({
+      where: { messageId },
+      update: { kind, createdBy: adminUserId },
+      create: { messageId, kind, createdBy: adminUserId },
+    });
+    return enqueuePaperRebuild(tx, {
+      channelId: channel.channelId,
+      signalContextVersion: channel.signalContextVersion,
+      needsClassification: false,
+      reason: `manual-override:${kind}:${messageId}`,
+    });
+  });
+}
+
+/** Clear a human decision and queue the same full paper replay atomically. */
+export async function clearOverrideAndEnqueue(
+  messageId: string,
+  channelId: string,
+): Promise<PaperRebuildJobRecord> {
+  return prisma.$transaction(async (tx) => {
+    const channel = await lockOverrideChannel(tx, channelId);
+    await tx.signalOverride.deleteMany({ where: { messageId } });
+    return enqueuePaperRebuild(tx, {
+      channelId: channel.channelId,
+      signalContextVersion: channel.signalContextVersion,
+      needsClassification: false,
+      reason: `manual-override-cleared:${messageId}`,
+    });
+  });
 }

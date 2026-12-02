@@ -1,6 +1,108 @@
 import type { PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db";
 
+export interface ClassificationReportScope {
+  ruleVersion: string;
+  channelId: string | null;
+  signalContextVersion: number | null;
+  messageMaxId: string;
+  historyMaxId: string;
+  snapshotAt: Date;
+}
+
+export interface ClassificationReportParams {
+  ruleVersion: string;
+  channelId?: string | null;
+  signalContextVersion?: number | null;
+  messageMaxId?: string | null;
+  historyMaxId?: string | null;
+  snapshotAt?: Date | null;
+  runKey?: string;
+  db?: PrismaClient;
+}
+
+/**
+ * Resolve one immutable report scope. A persisted run owns its rule/channel/
+ * context version; callers may repeat those values for confirmation, but may
+ * never replace them with a channel's current context during an audit.
+ */
+export async function resolveClassificationReportScope(
+  params: ClassificationReportParams,
+): Promise<ClassificationReportScope> {
+  const db = params.db ?? prisma;
+  let run: {
+    ruleVersion: string;
+    channelId: string | null;
+    signalContextVersion: number | null;
+    messageMaxId: string | null;
+    historyMaxId: string | null;
+    snapshotAt: Date;
+  } | null = null;
+
+  if (params.runKey) {
+    run = await db.signalClassificationRun.findUniqueOrThrow({
+      where: { runKey: params.runKey },
+      select: {
+        ruleVersion: true,
+        channelId: true,
+        signalContextVersion: true,
+        messageMaxId: true,
+        historyMaxId: true,
+        snapshotAt: true,
+      },
+    });
+    if (run.ruleVersion !== params.ruleVersion) {
+      throw new Error(
+        `classification run ${params.runKey} belongs to rule ${run.ruleVersion}, not ${params.ruleVersion}`,
+      );
+    }
+    if (params.channelId !== undefined && (params.channelId ?? null) !== run.channelId) {
+      throw new Error(
+        `classification run ${params.runKey} belongs to channel ${run.channelId ?? "<all>"}, not ${params.channelId ?? "<all>"}`,
+      );
+    }
+    if (
+      params.signalContextVersion !== undefined
+      && (params.signalContextVersion ?? null) !== run.signalContextVersion
+    ) {
+      throw new Error(
+        `classification run ${params.runKey} belongs to signal context ${run.signalContextVersion ?? "<all>"}, not ${params.signalContextVersion ?? "<all>"}`,
+      );
+    }
+    if (
+      (params.messageMaxId !== undefined && params.messageMaxId !== run.messageMaxId)
+      || (params.historyMaxId !== undefined && params.historyMaxId !== run.historyMaxId)
+      || (params.snapshotAt !== undefined && params.snapshotAt?.getTime() !== run.snapshotAt.getTime())
+    ) {
+      throw new Error(`classification run ${params.runKey} boundary does not match the report parameters`);
+    }
+  }
+
+  const channelId = run?.channelId ?? params.channelId ?? null;
+  const signalContextVersion = run?.signalContextVersion ?? params.signalContextVersion ?? null;
+  if ((channelId == null) !== (signalContextVersion == null)) {
+    throw new Error("channelId and signalContextVersion must be provided together");
+  }
+
+  const messageMaxId = run?.messageMaxId ?? params.messageMaxId;
+  const historyMaxId = run?.historyMaxId ?? params.historyMaxId;
+  const snapshotAt = run?.snapshotAt ?? params.snapshotAt;
+  if (!messageMaxId || !historyMaxId || !snapshotAt) {
+    throw new Error(
+      "messageMaxId, historyMaxId and snapshotAt are required for classification reporting",
+    );
+  }
+
+  return {
+    ruleVersion: params.ruleVersion,
+    channelId,
+    signalContextVersion,
+    messageMaxId,
+    historyMaxId,
+    snapshotAt,
+  };
+}
+
 export interface ClassificationSourceCount {
   sourceTable: "Message" | "MessageHistory";
   sourceRows: number;
@@ -56,6 +158,8 @@ export function resolveClassificationReportSource(
 
 export interface ClassificationReconciliation {
   ruleVersion: string;
+  channelId: string | null;
+  signalContextVersion: number | null;
   sources: ClassificationSourceCount[];
   totalSourceRows: number;
   totalNonEmptyRows: number;
@@ -77,35 +181,12 @@ function dayKey(value: Date): string {
  * Count source coverage independently from the ledger so the completion
  * proof is not derived by trusting the classification rows themselves.
  */
-export async function reconcileSignalClassifications(params: {
-  ruleVersion: string;
-  messageMaxId?: string | null;
-  historyMaxId?: string | null;
-  snapshotAt?: Date | null;
-  runKey?: string;
-  db?: PrismaClient;
-}): Promise<ClassificationReconciliation> {
+export async function reconcileSignalClassifications(
+  params: ClassificationReportParams,
+): Promise<ClassificationReconciliation> {
   const db = params.db ?? prisma;
-  let messageMaxId = params.messageMaxId;
-  let historyMaxId = params.historyMaxId;
-  let snapshotAt = params.snapshotAt;
-  if (
-    (messageMaxId === undefined || historyMaxId === undefined || snapshotAt === undefined)
-    && params.runKey
-  ) {
-    const run = await db.signalClassificationRun.findUniqueOrThrow({
-      where: { runKey: params.runKey },
-      select: { messageMaxId: true, historyMaxId: true, snapshotAt: true },
-    });
-    messageMaxId = run.messageMaxId;
-    historyMaxId = run.historyMaxId;
-    snapshotAt = run.snapshotAt;
-  }
-  if (!messageMaxId || !historyMaxId || !snapshotAt) {
-    throw new Error(
-      "messageMaxId, historyMaxId and snapshotAt are required for classification reconciliation",
-    );
-  }
+  const scope = await resolveClassificationReportScope(params);
+  const { messageMaxId, historyMaxId, snapshotAt, channelId, signalContextVersion } = scope;
   const ownedSources = db.$queryRaw<Array<{
     sourceTable: string;
     sourceId: string;
@@ -120,6 +201,7 @@ export async function reconcileSignalClassifications(params: {
            message.content
     FROM "Message" AS message
     WHERE message.id <= ${messageMaxId}
+      AND (${channelId}::text IS NULL OR message."channelId" = ${channelId})
     UNION ALL
     -- A row can be live at snapshot time, then archived before the runner
     -- reaches it. The classifier still owns the logical Message identity in
@@ -132,6 +214,7 @@ export async function reconcileSignalClassifications(params: {
     FROM "MessageHistory" AS history
     WHERE history."originalMessageId" <= ${messageMaxId}
       AND history."archivedAt" >= ${snapshotAt}
+      AND (${channelId}::text IS NULL OR history."channelId" = ${channelId})
       AND NOT EXISTS (
         SELECT 1 FROM "Message" AS current_message
         WHERE current_message.id = history."originalMessageId"
@@ -145,6 +228,7 @@ export async function reconcileSignalClassifications(params: {
     FROM "MessageHistory" AS history
     WHERE history.id <= ${historyMaxId}
       AND history."archivedAt" < ${snapshotAt}
+      AND (${channelId}::text IS NULL OR history."channelId" = ${channelId})
       AND NOT EXISTS (
         SELECT 1 FROM "Message" AS current_message
         WHERE current_message.id = history."originalMessageId"
@@ -167,7 +251,9 @@ export async function reconcileSignalClassifications(params: {
       JOIN "SignalClassification" AS ledger
         ON ledger."sourceTable" = source."sourceTable"
        AND ledger."sourceId" = source."sourceId"
+       AND ledger."channelId" = source."channelId"
        AND ledger."ruleVersion" = ${params.ruleVersion}
+       AND ledger."signalContextVersion" = ${signalContextVersion}
       GROUP BY ledger.outcome
     `,
   ]);
@@ -193,6 +279,8 @@ export async function reconcileSignalClassifications(params: {
 
   return {
     ruleVersion: params.ruleVersion,
+    channelId,
+    signalContextVersion,
     sources,
     totalSourceRows,
     totalNonEmptyRows,
@@ -250,35 +338,12 @@ export function buildLegacySignalClassificationCounts(
   };
 }
 
-export async function buildChannelMonthCoverage(params: {
-  ruleVersion: string;
-  messageMaxId?: string | null;
-  historyMaxId?: string | null;
-  snapshotAt?: Date | null;
-  runKey?: string;
-  db?: PrismaClient;
-}): Promise<ChannelClassificationCoverage[]> {
+export async function buildChannelMonthCoverage(
+  params: ClassificationReportParams,
+): Promise<ChannelClassificationCoverage[]> {
   const db = params.db ?? prisma;
-  let messageMaxId = params.messageMaxId;
-  let historyMaxId = params.historyMaxId;
-  let snapshotAt = params.snapshotAt;
-  if (
-    (messageMaxId === undefined || historyMaxId === undefined || snapshotAt === undefined)
-    && params.runKey
-  ) {
-    const run = await db.signalClassificationRun.findUniqueOrThrow({
-      where: { runKey: params.runKey },
-      select: { messageMaxId: true, historyMaxId: true, snapshotAt: true },
-    });
-    messageMaxId = run.messageMaxId;
-    historyMaxId = run.historyMaxId;
-    snapshotAt = run.snapshotAt;
-  }
-  if (!messageMaxId || !historyMaxId || !snapshotAt) {
-    throw new Error(
-      "messageMaxId, historyMaxId and snapshotAt are required for channel coverage",
-    );
-  }
+  const scope = await resolveClassificationReportScope(params);
+  const { messageMaxId, historyMaxId, snapshotAt, channelId, signalContextVersion } = scope;
   const rows = await db.$queryRaw<Array<{
     channelId: string;
     channelName: string | null;
@@ -295,6 +360,7 @@ export async function buildChannelMonthCoverage(params: {
              message."createdAt" AS "messageAt"
       FROM "Message" AS message
       WHERE message.id <= ${messageMaxId}
+        AND (${channelId}::text IS NULL OR message."channelId" = ${channelId})
       UNION ALL
       -- Keep coverage aligned with the classifier's logical ownership: a
       -- live-at-snapshot message archived during the run remains a Message
@@ -306,6 +372,7 @@ export async function buildChannelMonthCoverage(params: {
       FROM "MessageHistory" AS history
       WHERE history."originalMessageId" <= ${messageMaxId}
         AND history."archivedAt" >= ${snapshotAt}
+        AND (${channelId}::text IS NULL OR history."channelId" = ${channelId})
         AND NOT EXISTS (
           SELECT 1 FROM "Message" AS current_message
           WHERE current_message.id = history."originalMessageId"
@@ -318,6 +385,7 @@ export async function buildChannelMonthCoverage(params: {
       FROM "MessageHistory" AS history
       WHERE history.id <= ${historyMaxId}
         AND history."archivedAt" < ${snapshotAt}
+        AND (${channelId}::text IS NULL OR history."channelId" = ${channelId})
         AND NOT EXISTS (
           SELECT 1 FROM "Message" AS current_message
           WHERE current_message.id = history."originalMessageId"
@@ -328,7 +396,9 @@ export async function buildChannelMonthCoverage(params: {
       JOIN "SignalClassification" AS ledger
         ON ledger."sourceTable" = source."sourceTable"
        AND ledger."sourceId" = source."sourceId"
+       AND ledger."channelId" = source."channelId"
        AND ledger."ruleVersion" = ${params.ruleVersion}
+       AND ledger."signalContextVersion" = ${signalContextVersion}
     ), source_counts AS (
       SELECT "channelId", DATE_TRUNC('month', "messageAt") AS "month", COUNT(*)::bigint AS "sourceRows"
       FROM source
@@ -374,14 +444,7 @@ export async function buildChannelMonthCoverage(params: {
   }));
 }
 
-export async function buildSignalClassificationReport(params: {
-  ruleVersion: string;
-  messageMaxId?: string | null;
-  historyMaxId?: string | null;
-  snapshotAt?: Date | null;
-  runKey?: string;
-  db?: PrismaClient;
-}) {
+export async function buildSignalClassificationReport(params: ClassificationReportParams) {
   const [reconciliation, coverage] = await Promise.all([
     reconcileSignalClassifications(params),
     buildChannelMonthCoverage(params),

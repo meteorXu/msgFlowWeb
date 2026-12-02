@@ -136,15 +136,42 @@ test("the password never reaches the process argument list", () => {
   assert.ok(!allScripts.includes("sshpass -p"), "还有 sshpass -p 的用法");
 });
 
-test("the schema verifier guards the exact cursor identifiers", () => {
+test("the schema verifier guards cursor and channel-context identifiers", () => {
   const verifierPath = path.join(process.cwd(), "prisma", "verify-schema.mjs");
   assert.ok(existsSync(verifierPath), "prisma/verify-schema.mjs is missing");
   const verifier = readFileSync(verifierPath, "utf8");
 
   assert.ok(verifier.includes('"initialMessageCursor"'), "missing initialMessageCursor assertion");
   assert.ok(verifier.includes('"initialHistoryCursor"'), "missing initialHistoryCursor assertion");
-  assert.ok(verifier.includes('"initialmessagecursor"'), "missing lowercase collision assertion");
-  assert.ok(verifier.includes('"initialhistorycursor"'), "missing lowercase collision assertion");
+  assert.ok(verifier.includes('Channel: ["signalContextVersion"]'), "missing channel context column assertion");
+  assert.ok(
+    verifier.includes('"SignalClassification_channel_source_rule_context_key"'),
+    "missing channel-scoped classification index assertion",
+  );
+  assert.ok(
+    verifier.includes('"PaperSignal_channel_source_parser_context_key"'),
+    "missing channel-scoped paper-signal index assertion",
+  );
+  assert.ok(
+    verifier.includes("PaperRebuildJob_channelId_key"),
+    "missing paper rebuild channel uniqueness assertion",
+  );
+  assert.ok(
+    verifier.includes("PaperRebuildJob_status_availableAt_idx"),
+    "missing paper rebuild queue index assertion",
+  );
+  assert.ok(
+    verifier.includes("PaperRebuildJob_channelId_status_idx"),
+    "missing paper rebuild channel/status index assertion",
+  );
+  assert.ok(
+    verifier.includes("PaperRebuildJob: ["),
+    "missing paper rebuild column assertions",
+  );
+  assert.ok(
+    verifier.includes('"SignalOverride_messageId_fkey"'),
+    "missing archived-override foreign-key assertion",
+  );
   assert.ok(verifier.includes("information_schema.columns"), "verifier does not inspect real columns");
 });
 
@@ -190,6 +217,61 @@ test("the cursor repair migration quotes identifiers without dropping values", (
     "fallback history cursor column is not quoted",
   );
   assert.ok(!/\bDROP\s+(COLUMN|TABLE)\b/i.test(migration), "repair migration must preserve values");
+});
+
+test("the paper rebuild migration preserves quoted identifiers and queue indexes", () => {
+  const migrationPath = path.join(
+    process.cwd(),
+    "prisma",
+    "migrations",
+    "20261202000000_paper_rebuild_jobs",
+    "migration.sql",
+  );
+  assert.ok(existsSync(migrationPath), "paper rebuild queue migration is missing");
+  const migration = readFileSync(migrationPath, "utf8");
+
+  assert.ok(
+    migration.includes('CREATE TABLE IF NOT EXISTS "PaperRebuildJob"'),
+    "queue table name is not quoted",
+  );
+  assert.ok(
+    migration.includes('"requestVersion" INTEGER NOT NULL DEFAULT 1'),
+    "queue migration lost requestVersion",
+  );
+  assert.ok(
+    migration.includes('CREATE UNIQUE INDEX IF NOT EXISTS "PaperRebuildJob_channelId_key"'),
+    "queue migration lost one-row-per-channel identity",
+  );
+  assert.ok(
+    migration.includes('CREATE INDEX IF NOT EXISTS "PaperRebuildJob_status_availableAt_idx"'),
+    "queue migration lost the claim index",
+  );
+  assert.ok(
+    migration.includes('CREATE INDEX IF NOT EXISTS "PaperRebuildJob_channelId_status_idx"'),
+    "queue migration lost the channel/status index",
+  );
+});
+
+test("production installs and verifies the authenticated paper rebuild cron", () => {
+  assert.ok(deployScript.includes("test -f \"$STAGE/deploy/debian/msgflow-cron\""),
+    "deployment does not require the cron artifact");
+  assert.ok(deployScript.includes("install -m 644 -o root -g root \"$CRON_SRC\" /etc/cron.d/msgflow-cron.new"),
+    "cron is not installed atomically through a temporary file");
+  assert.ok(deployScript.includes("mv -f /etc/cron.d/msgflow-cron.new /etc/cron.d/msgflow-cron"),
+    "cron temporary file is not atomically promoted");
+  assert.ok(deployScript.includes("systemctl reload cron || systemctl restart cron"),
+    "cron is not reloaded after installation");
+  assert.ok(deployScript.includes("grep -Eq '^CRON_TZ=Asia/Shanghai$' \"$CRON_SRC\""),
+    "cron timezone is not validated before installation");
+  assert.ok(deployScript.includes("api/cron/paper?drain=1&limit=10"),
+    "paper rebuild drain cron row is missing");
+
+  assert.ok(verifyScript.includes("stat -c '%a %U %G' /etc/cron.d/msgflow-cron"),
+    "production cron permissions are not verified");
+  assert.ok(verifyScript.includes("api/cron/paper?drain=1&limit=1"),
+    "deployment does not exercise the authenticated paper drain");
+  assert.ok(verifyScript.includes("\"Authorization: Bearer ${CRON_SECRET}\""),
+    "paper drain verification does not present the cron secret");
 });
 
 test("the collector's workflow also verifies the host key", () => {

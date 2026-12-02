@@ -12,6 +12,7 @@ import {
   collectTradeLegs,
   computeFee,
   isEtfCode,
+  paperLedgerDecisionKey,
   paperLedgerLookbackStart,
   paperRejectionKey,
   paperSourceAnchor,
@@ -381,6 +382,7 @@ function source(overrides: Partial<PaperSourceMessage> = {}): PaperSourceMessage
     messageId: 'm1',
     originalMessageId: null,
     channelId: 'ch_1',
+    signalContextVersion: 1,
     channelName: '测试频道',
     kolNickname: null,
     content: '买入贵州茅台',
@@ -395,7 +397,16 @@ function source(overrides: Partial<PaperSourceMessage> = {}): PaperSourceMessage
 // The classification ledger is the sole source of truth; tests inject a fake
 // resolver so collectTradeLegs never touches the database.
 const BUY_ALL = (_params: { rows: readonly PaperSourceMessage[] }) =>
-  Promise.resolve<DecisionMap>(new Map(_params.rows.map((row) => [row.sourceId, 'buy' as const])));
+  Promise.resolve<DecisionMap>(new Map(_params.rows.map((row) => [
+    paperLedgerDecisionKey({
+      channelId: row.channelId,
+      sourceTable: row.sourceTable,
+      sourceId: row.sourceId,
+      parserVersion: PARSER_VERSION,
+      signalContextVersion: row.signalContextVersion,
+    }),
+    'buy' as const,
+  ])));
 
 function depsFor(
   rows: PaperSourceMessage[],
@@ -508,9 +519,16 @@ test('collectTradeLegs trades only what the ledger says, and an override can vet
   const { deps } = depsFor(rows, ['ch_1'], async (params) => {
     const map = new Map<string, 'buy' | 'sell' | null>();
     for (const row of params.rows) {
-      if (row.sourceId === 'a1') map.set(row.sourceId, 'buy');
-      else if (row.sourceId === 'a2') map.set(row.sourceId, null);
-      else map.set(row.sourceId, 'buy');
+      const key = paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      });
+      if (row.sourceId === 'a1') map.set(key, 'buy');
+      else if (row.sourceId === 'a2') map.set(key, null);
+      else map.set(key, 'buy');
     }
     return map;
   });
@@ -524,7 +542,16 @@ test('collectTradeLegs trades only what the ledger says, and an override can vet
 
 test('collectTradeLegs never re-detects: a row the ledger calls watch produces no leg', async () => {
   const { deps } = depsFor([source({ content: '买入贵州茅台' })], ['ch_1'], async (params) =>
-    new Map(params.rows.map((row) => [row.sourceId, 'watch' as const])),
+    new Map(params.rows.map((row) => [
+      paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      }),
+      'watch' as const,
+    ])),
   );
   const legs = await collectTradeLegs(
     { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
@@ -611,6 +638,7 @@ test('rejection identity is stable across replay', () => {
     messageId: 'm1',
     originalMessageId: null,
     channelId: 'ch_1',
+    signalContextVersion: 1,
     action: 'buy',
     code: '600519',
     name: '贵州茅台',
@@ -620,8 +648,80 @@ test('rejection identity is stable across replay', () => {
   assert.equal(paperRejectionKey(rejection), paperRejectionKey({ ...rejection }));
   assert.equal(
     paperRejectionKey(rejection),
-    `Message|m1|${PARSER_VERSION}|rejected_no_anchor`,
+    `ch_1|Message|m1|${PARSER_VERSION}|1|rejected_no_anchor`,
   );
+});
+
+test("ledger decision identity includes channel, source and context", () => {
+  const base = {
+    channelId: "ch_1",
+    sourceTable: "Message",
+    sourceId: "shared",
+    parserVersion: PARSER_VERSION,
+    signalContextVersion: 1,
+  };
+  const original = paperLedgerDecisionKey(base);
+
+  assert.equal(original, paperLedgerDecisionKey({ ...base }));
+  assert.notEqual(original, paperLedgerDecisionKey({ ...base, channelId: "ch_2" }));
+  assert.notEqual(original, paperLedgerDecisionKey({ ...base, signalContextVersion: 2 }));
+  assert.notEqual(original, paperLedgerDecisionKey({ ...base, sourceTable: "MessageHistory" }));
+  assert.notEqual(original, paperLedgerDecisionKey({ ...base, parserVersion: "next-rule" }));
+});
+
+test("collectTradeLegs keeps same source id isolated by channel", async () => {
+  const rows = [
+    source({ channelId: "ch_1", sourceId: "same", messageId: "same" }),
+    source({ channelId: "ch_2", sourceId: "same", messageId: "same" }),
+  ];
+  const { deps } = depsFor(rows, ["ch_1", "ch_2"], async (params) => {
+    const map: DecisionMap = new Map();
+    for (const row of params.rows) {
+      map.set(paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      }), row.channelId === "ch_1" ? "buy" : null);
+    }
+    return map;
+  });
+
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-11-01T00:00:00Z"), end: new Date("2026-12-01T00:00:00Z") },
+    deps,
+  );
+  assert.equal(legs.length, 1);
+  assert.equal(legs[0]!.channelId, "ch_1");
+  assert.equal(legs[0]!.sourceId, "same");
+});
+
+test("collectTradeLegs keeps same source id isolated by signal context", async () => {
+  const rows = [
+    source({ channelId: "ch_1", sourceId: "same", messageId: "same", signalContextVersion: 1 }),
+    source({ channelId: "ch_1", sourceId: "same", messageId: "same", signalContextVersion: 2 }),
+  ];
+  const { deps } = depsFor(rows, ["ch_1"], async (params) => {
+    const map: DecisionMap = new Map();
+    for (const row of params.rows) {
+      map.set(paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      }), row.signalContextVersion === 2 ? "buy" : null);
+    }
+    return map;
+  });
+
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-11-01T00:00:00Z"), end: new Date("2026-12-01T00:00:00Z") },
+    deps,
+  );
+  assert.equal(legs.length, 1);
+  assert.equal(legs[0]!.signalContextVersion, 2);
 });
 
 test('planFill refuses to guess a sealed board when high/low were not measured', () => {

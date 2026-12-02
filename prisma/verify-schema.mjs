@@ -1,31 +1,84 @@
 import { PrismaClient } from "@prisma/client";
 
-const tableName = "SignalClassificationRun";
-const expectedColumns = ["initialMessageCursor", "initialHistoryCursor"];
-const forbiddenColumns = ["initialmessagecursor", "initialhistorycursor"];
+const expectedColumns = {
+  PaperRebuildJob: [
+    "channelId",
+    "signalContextVersion",
+    "needsClassification",
+    "requestVersion",
+    "status",
+    "attempts",
+    "availableAt",
+    "claimedAt",
+    "claimToken",
+    "completedVersion",
+  ],
+  Channel: ["signalContextVersion"],
+  PaperSignal: ["signalContextVersion"],
+  PaperRejectedSignal: ["signalContextVersion"],
+  SignalClassification: ["signalContextVersion"],
+  SignalClassificationRun: [
+    "channelId",
+    "signalContextVersion",
+    "initialMessageCursor",
+    "initialHistoryCursor",
+  ],
+};
+const expectedIndexes = [
+  'PaperRebuildJob_channelId_key',
+  "PaperRebuildJob_status_availableAt_idx",
+  "PaperRebuildJob_channelId_status_idx",
+  "SignalClassification_channel_source_rule_context_key",
+  "PaperSignal_channel_source_parser_context_key",
+];
+const forbiddenIndexes = [
+  "SignalClassification_source_rule_context_key",
+  "PaperSignal_source_parser_context_key",
+];
+const forbiddenConstraints = ["SignalOverride_messageId_fkey"];
 
 const prisma = new PrismaClient();
 
 try {
-  const rows = await prisma.$queryRaw`
-    SELECT column_name
+  const columns = await prisma.$queryRaw`
+    SELECT table_name, column_name
     FROM information_schema.columns
     WHERE table_schema = current_schema()
-      AND table_name = ${tableName}
   `;
-  const actual = new Set(rows.map((row) => row.column_name));
+  const indexes = await prisma.$queryRaw`
+    SELECT indexname
+    FROM pg_indexes
+    WHERE schemaname = current_schema()
+  `;
+  const constraints = await prisma.$queryRaw`
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = '"SignalOverride"'::regclass
+  `;
+  const actualColumns = new Set(columns.map((row) => `${row.table_name}.${row.column_name}`));
+  const actualIndexes = new Set(indexes.map((row) => row.indexname));
+  const actualConstraints = new Set(constraints.map((row) => row.conname));
+  const missingColumns = Object.entries(expectedColumns).flatMap(([table, names]) =>
+    names.filter((name) => !actualColumns.has(`${table}.${name}`)).map((name) => `${table}.${name}`),
+  );
+  const missingIndexes = expectedIndexes.filter((name) => !actualIndexes.has(name));
+  const unexpectedIndexes = forbiddenIndexes.filter((name) => actualIndexes.has(name));
+  const unexpectedConstraints = forbiddenConstraints.filter((name) => actualConstraints.has(name));
   const failures = [
-    ...expectedColumns.filter((name) => !actual.has(name)).map((name) => `missing ${tableName}.${name}`),
-    ...forbiddenColumns.filter((name) => actual.has(name)).map((name) => `unexpected ${tableName}.${name}`),
+    ...missingColumns.map((name) => `missing ${name}`),
+    ...missingIndexes.map((name) => `missing index ${name}`),
+    ...unexpectedIndexes.map((name) => `unexpected index ${name}`),
+    ...unexpectedConstraints.map((name) => `unexpected constraint ${name}`),
   ];
 
-  console.log(`${tableName}: ${[...actual].sort().join(", ")}`);
+  console.log(`Checked columns: ${Object.entries(expectedColumns).map(([table, names]) => `${table}.${names.join("/")}`).join(", ")}`);
+  console.log(`Checked indexes: ${expectedIndexes.join(", ")}`);
 
   if (failures.length > 0) {
-    throw new Error(`Migrated schema identifier check failed: ${failures.join(", ")}`);
+    throw new Error(`Migrated schema context check failed: ${failures.join(", ")}`);
   }
 
-  console.log("Schema identifier verification passed.");
+  console.log("Schema context verification passed.");
 } finally {
   await prisma.$disconnect();
 }

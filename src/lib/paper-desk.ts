@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { type Prisma } from '@prisma/client';
 import {
   INITIAL_CAPITAL,
   PARSER_VERSION,
@@ -118,9 +119,18 @@ export function valuesMarketValue(
  * reconciled without heuristics.
  */
 export function orderKeyFor(leg: PaperTradeLeg, side: OrderSide): string {
-  // The parser version is part of the identity: a rule bump appends a new
-  // signal snapshot, and its orders must not collide with the old version.
-  return `${leg.sourceTable}|${leg.sourceId}|${leg.code}|${side}|${leg.parserVersion}`;
+  // The channel and its identity context are part of the key. Source ids and
+  // parser versions are not globally unique across channels, and a rename can
+  // legitimately produce a new decision for the same archived source row.
+  return [
+    leg.channelId,
+    leg.signalContextVersion,
+    leg.sourceTable,
+    leg.sourceId,
+    leg.code,
+    side,
+    leg.parserVersion,
+  ].join("|");
 }
 
 export interface PlannedOrderRecord {
@@ -639,6 +649,21 @@ export interface RunPaperDeskOptions {
   write?: boolean;
   /** Bounded channel concurrency; quote access is memoized across channels. */
   concurrency?: number;
+  /**
+   * Rebuild the selected channels from the current classification context.
+   * Incremental runs reconcile only their replay window; a full rebuild is the
+   * explicit operation used after a channel rename or manual override.
+   */
+  fullRebuild?: boolean;
+  /**
+   * Optional transactional guard for durable, channel-scoped rebuild jobs.
+   * It runs before the first derived-state mutation so an expired or superseded
+   * worker cannot partially overwrite a newer rebuild.
+   */
+  assertPersistAllowed?: (
+    channelId: string,
+    tx: Prisma.TransactionClient,
+  ) => Promise<void>;
 }
 
 export interface PaperDeskResult {
@@ -680,6 +705,8 @@ async function persistChannel(
   asOf: Date,
   windowStart: Date,
   rejections: readonly PaperRejectedIntent[],
+  fullRebuild = false,
+  assertPersistAllowed?: RunPaperDeskOptions["assertPersistAllowed"],
 ): Promise<{
   signals: number;
   orders: number;
@@ -696,6 +723,23 @@ async function persistChannel(
   );
 
   await prisma.$transaction(async (tx) => {
+    if (assertPersistAllowed) {
+      await assertPersistAllowed(channelId, tx);
+    }
+    if (fullRebuild) {
+      // All deletion predicates are channel-scoped. The order is the inverse
+      // dependency order: derived trades/lots first, orders and signal audit
+      // rows last, so a failed rebuild is retried from a coherent boundary.
+      await tx.paperOrder.deleteMany({ where: { channelId } });
+      await tx.paperSignal.deleteMany({ where: { channelId } });
+      await tx.paperRejectedSignal.deleteMany({ where: { channelId } });
+      await tx.paperLot.deleteMany({ where: { channelId } });
+      await tx.paperTrade.deleteMany({ where: { channelId } });
+      await tx.paperPosition.deleteMany({ where: { channelId } });
+      await tx.paperNav.deleteMany({ where: { channelId } });
+      await tx.paperScore.deleteMany({ where: { channelId } });
+    }
+
     for (const [rejectionKey, rejection] of uniqueRejections) {
       await tx.paperRejectedSignal.upsert({
         where: { rejectionKey },
@@ -705,6 +749,7 @@ async function persistChannel(
           messageId: rejection.messageId,
           originalMessageId: rejection.originalMessageId,
           channelId: rejection.channelId,
+          signalContextVersion: rejection.signalContextVersion,
           action: rejection.action,
           code: rejection.code,
           name: rejection.name,
@@ -718,6 +763,7 @@ async function persistChannel(
           messageId: rejection.messageId,
           originalMessageId: rejection.originalMessageId,
           channelId: rejection.channelId,
+          signalContextVersion: rejection.signalContextVersion,
           action: rejection.action,
           code: rejection.code,
           name: rejection.name,
@@ -737,10 +783,12 @@ async function persistChannel(
       if (leg.signalAt == null) continue;
       const signal = await tx.paperSignal.upsert({
         where: {
-          sourceTable_sourceId_parserVersion: {
+          channelId_sourceTable_sourceId_parserVersion_signalContextVersion: {
+            channelId: leg.channelId,
             sourceTable: leg.sourceTable,
             sourceId: leg.sourceId,
             parserVersion: PARSER_VERSION,
+            signalContextVersion: leg.signalContextVersion,
           },
         },
         update: {
@@ -759,6 +807,7 @@ async function persistChannel(
           messageId: leg.messageId,
           originalMessageId: leg.originalMessageId,
           channelId: leg.channelId,
+          signalContextVersion: leg.signalContextVersion,
           action: leg.action,
           parserVersion: PARSER_VERSION,
           signalAt: leg.signalAt,
@@ -821,7 +870,7 @@ async function persistChannel(
     // window and was produced by the current parser version. The PaperSignal
     // rows themselves are never deleted (they are the audit trace), and a
     // shorter replay window cannot touch orders from a longer earlier run.
-    const replayStart = windowStart;
+    const replayStart = fullRebuild ? new Date(0) : windowStart;
     const keptOrderKeys = simulation.orders
       .filter((order) => order.leg.signalAt != null)
       .map((order) => order.orderKey);
@@ -844,9 +893,11 @@ async function persistChannel(
     }
 
     // Rebuild the account snapshot; a crash cannot leave a channel empty.
-    await tx.paperPosition.deleteMany({ where: { channelId } });
-    await tx.paperLot.deleteMany({ where: { channelId } });
-    await tx.paperTrade.deleteMany({ where: { channelId } });
+    if (!fullRebuild) {
+      await tx.paperPosition.deleteMany({ where: { channelId } });
+      await tx.paperLot.deleteMany({ where: { channelId } });
+      await tx.paperTrade.deleteMany({ where: { channelId } });
+    }
     if (simulation.openLots.length > 0) {
       await tx.paperLot.createMany({
         data: simulation.openLots.map((lot) => ({
@@ -982,7 +1033,13 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
   const startedAt = new Date();
   const provider = options.provider ?? defaultMarketProvider;
   const asOf = options.asOf ?? startedAt;
-  const paperStart = options.paperStart ?? new Date(asOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000);
+  // A context-changing rebuild is not allowed to claim "full" while silently
+  // replaying only the rolling backfill window. Start at the beginning of the
+  // available history unless the caller explicitly supplies a narrower start.
+  const paperStart = options.paperStart
+    ?? (options.fullRebuild
+      ? new Date(0)
+      : new Date(asOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000));
   const write = options.write ?? true;
   const concurrency = Math.max(1, Math.min(8, Math.floor(options.concurrency ?? 4)));
 
@@ -1083,6 +1140,8 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
           asOf,
           paperStart,
           rejectionsByChannel.get(simulation.channelId) ?? [],
+          options.fullRebuild ?? false,
+          options.assertPersistAllowed,
         );
         result.signalsWritten += persisted.signals;
         result.ordersWritten += persisted.orders;

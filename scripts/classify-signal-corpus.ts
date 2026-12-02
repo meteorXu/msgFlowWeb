@@ -1,5 +1,8 @@
 import { prisma } from "../src/lib/db";
-import { runSignalClassification } from "../src/lib/signal-classification";
+import {
+  buildChannelClassificationRunKey,
+  runSignalClassification,
+} from "../src/lib/signal-classification";
 import { buildSignalClassificationReport } from "../src/lib/signal-classification-report";
 import { SIGNAL_RULE_VERSION } from "../src/lib/trading-signal";
 
@@ -10,7 +13,16 @@ function option(name: string, fallback: string): string {
 
 async function main() {
   const ruleVersion = option("rule-version", SIGNAL_RULE_VERSION);
-  const runKey = option("run-key", `full-${ruleVersion}`);
+  const channelId = option("channel-id", "").trim() || null;
+  const signalContextVersion = option("signal-context-version", "").trim()
+    ? Number(option("signal-context-version", ""))
+    : null;
+  const runKey = option(
+    "run-key",
+    channelId && signalContextVersion
+      ? buildChannelClassificationRunKey({ channelId, signalContextVersion, ruleVersion })
+      : `full-${ruleVersion}`,
+  );
   const batchSize = Number(option("batch-size", "250"));
   const maxBatches = Number(option("max-batches", "1000000"));
 
@@ -19,6 +31,8 @@ async function main() {
       phase: "check",
       runner: "classify-signal-corpus",
       ruleVersion,
+      channelId,
+      signalContextVersion,
       runKey,
       batchSize,
       maxBatches,
@@ -27,7 +41,14 @@ async function main() {
     return;
   }
 
-  const run = await runSignalClassification({ runKey, ruleVersion, batchSize, maxBatches });
+  const run = await runSignalClassification({
+    runKey,
+    ruleVersion,
+    channelId,
+    signalContextVersion,
+    batchSize,
+    maxBatches,
+  });
   console.log(JSON.stringify({ phase: "run", ...run }));
 
   if (!run.completed) {
@@ -35,7 +56,12 @@ async function main() {
     return;
   }
 
-  const report = await buildSignalClassificationReport({ ruleVersion, runKey });
+  const report = await buildSignalClassificationReport({
+    ruleVersion,
+    channelId,
+    signalContextVersion,
+    runKey,
+  });
   console.log(JSON.stringify({
     phase: "snapshot",
     runKey: run.runKey,

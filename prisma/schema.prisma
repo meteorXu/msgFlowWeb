@@ -50,6 +50,8 @@ model Channel {
   id              String         @id @default(cuid())
   name            String
   kolNickname     String?
+  /// Bumped when name/kolNickname change; rule decisions are vaulted by it.
+  signalContextVersion Int       @default(1)
   description     String?
   icon            String?
   isActive        Boolean        @default(true)
@@ -117,7 +119,6 @@ model Message {
   links             MessageLink[]
   artifacts         MessageArtifact[]
   stockFactEvidence StockFactEvidence[]
-  signalOverrides   SignalOverride[]
 
   @@index([channelId, createdAt(sort: Desc)])
   @@index([createdAt(sort: Desc)])
@@ -252,7 +253,6 @@ model SignalOverride {
   kind      String
   createdBy String // 管理员的用户 id
   createdAt DateTime @default(now())
-  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
 
   @@unique([messageId])
   @@index([kind])
@@ -450,6 +450,7 @@ model PaperSignal {
   messageId         String? // Message.id for live rows
   originalMessageId String? // MessageHistory.originalMessageId for archived rows
   channelId         String
+  signalContextVersion Int
   action            String
   matched           String?
   confidence        Float?
@@ -461,7 +462,7 @@ model PaperSignal {
   anchorAt          DateTime?
   createdAt         DateTime  @default(now())
 
-  @@unique([sourceTable, sourceId, parserVersion])
+  @@unique([channelId, sourceTable, sourceId, parserVersion, signalContextVersion], map: "PaperSignal_channel_source_parser_context_key")
   @@index([channelId, signalAt(sort: Desc)])
   @@index([messageId])
 }
@@ -477,6 +478,7 @@ model PaperRejectedSignal {
   messageId         String?
   originalMessageId String?
   channelId         String
+  signalContextVersion Int
   action            String
   code              String?
   name              String?
@@ -613,9 +615,36 @@ model PaperScore {
   @@unique([channelId, windowDays])
 }
 
+/// Durable, per-channel request to rebuild derived signal/paper state.
+/// `requestVersion` makes repeated requests monotonic; a worker completion is
+/// accepted only when the version it claimed is still current.
+model PaperRebuildJob {
+  id                   String    @id @default(cuid())
+  channelId            String    @unique
+  signalContextVersion Int
+  needsClassification  Boolean   @default(false)
+  requestVersion       Int       @default(1)
+  status               String    @default("pending")
+  attempts             Int       @default(0)
+  availableAt          DateTime  @default(now())
+  claimedAt            DateTime?
+  claimToken           String?
+  lastError            String?
+  lastReason           String?
+  completedVersion     Int?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  completedAt          DateTime?
+
+  @@index([status, availableAt])
+  @@index([channelId, status])
+}
+
 // Append-only classification ledger for the full Message/MessageHistory corpus.
-// A rule change creates a new row keyed by ruleVersion; it never overwrites an
-// earlier decision. SignalOverride remains the human layer above this ledger.
+// A rule change creates a row keyed by ruleVersion; a channel identity change
+// (name / KOL nickname) creates one keyed by signalContextVersion. It never
+// overwrites an earlier decision. SignalOverride remains the human layer above
+// this ledger.
 model SignalClassification {
   id                String   @id @default(cuid())
   sourceTable       String // "Message" | "MessageHistory"
@@ -634,10 +663,11 @@ model SignalClassification {
   contextJson       String? // JSON compact facts used for the decision
   exclusionCode     String? // only set when outcome = "excluded"
   ruleVersion       String
+  signalContextVersion Int // Channel.signalContextVersion that produced this row
   decidedAt         DateTime @default(now())
 
-  @@unique([sourceTable, sourceId, ruleVersion])
-  @@index([ruleVersion, outcome])
+  @@unique([channelId, sourceTable, sourceId, ruleVersion, signalContextVersion], map: "SignalClassification_channel_source_rule_context_key")
+  @@index([ruleVersion, signalContextVersion, outcome], map: "SignalClassification_rule_context_outcome_idx")
   @@index([channelId, messageAt(sort: Desc)])
   @@index([action, messageAt(sort: Desc)])
 }
@@ -648,6 +678,8 @@ model SignalClassificationRun {
   id                   String    @id @default(cuid())
   runKey               String    @unique
   ruleVersion          String
+  channelId            String?
+  signalContextVersion Int?
   status               String    @default("running") // running | paused | completed | failed
   /// Immutable ownership watermark captured once when the run is created.
   /// Live rows at that boundary remain Message sources even if archived now.
@@ -674,4 +706,5 @@ model SignalClassificationRun {
   completedAt          DateTime?
 
   @@index([ruleVersion, status])
+  @@index([channelId, status])
 }

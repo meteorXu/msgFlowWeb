@@ -120,6 +120,7 @@ jobs:
             set -e
             STAGE=/app/.deploy-staging/web-${{ github.sha }}
             test -f "$STAGE/deploy/debian/docker-compose.yml"
+            test -f "$STAGE/deploy/debian/msgflow-cron"
 
             # 服务器自有的东西:env / compose / 部署标记 / 依赖目录。
             # 同步源码时必须排除 —— rsync --delete 默认不会删被 exclude 的文件。
@@ -236,6 +237,22 @@ jobs:
             done
             "${COMPOSE[@]}" ps app < /dev/null
 
+            # Cron is a repository-owned deployment artifact. Install it through
+            # a same-directory temporary file so cron never observes a partial
+            # row. The authenticated paper drain is required for durable queue
+            # progress; a missing row would silently strand rebuild jobs.
+            CRON_SRC=/app/msgFlowWeb/deploy/debian/msgflow-cron
+            test -s "$CRON_SRC"
+            grep -Eq '^CRON_TZ=Asia/Shanghai$' "$CRON_SRC"
+            grep -Fq 'api/cron/paper?drain=1&limit=10' "$CRON_SRC"
+            grep -Fq 'Authorization: Bearer ${CRON_SECRET}' "$CRON_SRC"
+            install -m 644 -o root -g root "$CRON_SRC" /etc/cron.d/msgflow-cron.new
+            test -s /etc/cron.d/msgflow-cron.new
+            mv -f /etc/cron.d/msgflow-cron.new /etc/cron.d/msgflow-cron
+            systemctl reload cron || systemctl restart cron
+            systemctl is-active cron
+            echo ">>> cron installed and reloaded"
+
             # 构建后清一次,不给缓存留堆积空间
             docker builder prune -af < /dev/null 2>&1 | tail -2
             df -h / | tail -1
@@ -250,10 +267,8 @@ jobs:
             ls -dt /app/backups/deploy-* 2>/dev/null | tail -n +4 | xargs -r rm -rf
             ls -dt /app/.deploy-staging/web-* 2>/dev/null | tail -n +4 | xargs -r rm -rf
 
-            # 装上磁盘维护脚本并立刻跑一次。
-            # /etc/cron.d/msgflow-cron 不在这里改 —— 那是手工安装的文件,
-            # 线上可能已经有仓库之外的条目,覆盖它风险太大;日更的那一条
-            # 由人工安装 cron 文件时带上去。
+            # 装上磁盘维护脚本并立刻跑一次。cron 文件已由本脚本在部署阶段
+            # 从仓库原子安装并 reload;这里只负责安装配套的维护脚本。
             install -m 755 -o root -g root /app/msgFlowWeb/deploy/debian/disk-maintenance.sh /usr/local/sbin/msgflow-disk-maintenance
             /usr/local/sbin/msgflow-disk-maintenance || true
             df -h / | tail -1
@@ -299,6 +314,19 @@ jobs:
             docker exec msgflow-web node scripts/run-classify-signal-corpus.cjs --check \
               | grep -q '"databaseTouched":false'
             echo ">>> 容器内分类预检通过"
+            test -f /etc/cron.d/msgflow-cron
+            test "$(stat -c '%a %U %G' /etc/cron.d/msgflow-cron)" = "644 root root"
+            grep -Eq '^CRON_TZ=Asia/Shanghai$' /etc/cron.d/msgflow-cron
+            grep -Fq 'api/cron/paper?drain=1&limit=10' /etc/cron.d/msgflow-cron
+            grep -Fq 'Authorization: Bearer ${CRON_SECRET}' /etc/cron.d/msgflow-cron
+            set -a
+            . /app/msgflowweb.env
+            set +a
+            curl -fsS --max-time 1800 \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              'http://127.0.0.1:3000/api/cron/paper?drain=1&limit=1' \
+              | grep -q '"drain":true'
+            echo ">>> authenticated paper rebuild drain verified"
             test "$(curl -ksS -o /dev/null -w '%{http_code}' https://www.msgflow.vip/)" = "200"
             # 标记写在全部校验通过之后 —— 之前标记先写、校验后做，
             # 部署失败时 .deployed_commit 会指向一个根本没上线的版本。

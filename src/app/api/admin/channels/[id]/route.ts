@@ -23,8 +23,17 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   try {
     const { id } = await params;
     const result = await updateAdminChannel(id, await req.json(), adminId);
+    const signalContextVersion = result.channel.signalContextVersion;
+
     await notifyTradingChannelSync(`channel-updated:${id}`);
-    return Response.json(result);
+    return Response.json({
+      ...result,
+      signalContextVersion,
+      refreshQueued: true,
+      // Kept for older admin clients. It means a durable job was queued, not
+      // that the historical rebuild has already completed.
+      refreshScheduled: true,
+    });
   } catch (error) {
     const response = adminChannelErrorResponse(error);
     if (response) return response;

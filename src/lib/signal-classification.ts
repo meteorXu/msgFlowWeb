@@ -8,7 +8,12 @@ import {
   type TradingSignal,
 } from "@/lib/trading-signal";
 import { resolveClassificationReportSource } from "@/lib/signal-classification-report";
+import { parseChannelClassificationRunKey } from "@/lib/signal-classification-key";
 export { resolveClassificationReportSource } from "@/lib/signal-classification-report";
+export {
+  buildChannelClassificationRunKey,
+  parseChannelClassificationRunKey,
+} from "@/lib/signal-classification-key";
 
 export type ClassificationSourceTable = "Message" | "MessageHistory";
 export type ClassificationOutcome = "classified" | "unresolved" | "excluded";
@@ -28,6 +33,7 @@ export interface ClassificationSourceRow {
   channelId: string;
   channelName: string | null;
   kolNickname: string | null;
+  signalContextVersion: number;
   messageAt: Date;
   content: string;
   ocrTexts: readonly string[];
@@ -51,6 +57,7 @@ export interface ClassificationDecision {
   contextJson: string;
   exclusionCode: string | null;
   ruleVersion: string;
+  signalContextVersion: number;
   decidedAt: Date;
 }
 
@@ -97,10 +104,11 @@ function compactContext(row: ClassificationSourceRow, text: string, signal: Trad
  */
 export function classifySourceRow(
   row: ClassificationSourceRow,
-  options: { ruleVersion?: string; decidedAt?: Date } = {},
+  options: { ruleVersion?: string; decidedAt?: Date; signalContextVersion?: number } = {},
 ): ClassificationDecision {
   const ruleVersion = options.ruleVersion ?? SIGNAL_RULE_VERSION;
   const decidedAt = options.decidedAt ?? new Date();
+  const signalContextVersion = options.signalContextVersion ?? row.signalContextVersion;
   const text = appendUniqueOcrText(row.content, [...row.ocrTexts]);
   const common = {
     sourceTable: row.sourceTable,
@@ -112,6 +120,7 @@ export function classifySourceRow(
     channelName: row.channelName,
     messageAt: row.messageAt,
     ruleVersion,
+    signalContextVersion,
     decidedAt,
   };
 
@@ -157,6 +166,42 @@ export interface ClassificationBatchResult {
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
+interface ChannelContextRow {
+  id: string;
+  signalContextVersion: number;
+}
+
+/**
+ * Lock the channel identity row for the lifetime of a classification batch.
+ *
+ * A channel update also locks this row before incrementing the context
+ * version. PostgreSQL therefore serializes the two writers: either the batch
+ * sees the old version and finishes before the update, or the update wins and
+ * this query rejects the stale batch before any ledger rows are written.
+ */
+async function lockChannelSignalContext(
+  db: DbClient,
+  channelId: string,
+  expectedSignalContextVersion: number,
+): Promise<void> {
+  const rows = await db.$queryRaw<ChannelContextRow[]>`
+    SELECT id, "signalContextVersion"
+    FROM "Channel"
+    WHERE id = ${channelId}
+    FOR SHARE
+  `;
+  const channel = rows[0];
+  if (!channel) throw new Error(`channel ${channelId} does not exist`);
+  if (channel.id !== channelId) {
+    throw new Error(`channel ${channelId} resolved to ${channel.id}`);
+  }
+  if (channel.signalContextVersion !== expectedSignalContextVersion) {
+    throw new Error(
+      `channel ${channelId} signal context changed; expected ${expectedSignalContextVersion}, current ${channel.signalContextVersion}`,
+    );
+  }
+}
+
 export interface ClassificationSnapshotBoundary {
   messageMaxId: string;
   historyMaxId: string;
@@ -167,6 +212,8 @@ export interface ClassificationRunRecord {
   id: string;
   runKey: string;
   ruleVersion: string;
+  channelId: string | null;
+  signalContextVersion: number | null;
   status: string;
   snapshotAt: Date;
   messageMaxId: string | null;
@@ -242,18 +289,55 @@ export async function captureSignalClassificationSnapshot(
 export async function prepareSignalClassificationRun(params: {
   runKey: string;
   ruleVersion: string;
+  channelId?: string | null;
+  signalContextVersion?: number | null;
   initialMessageCursor?: string | null;
   initialHistoryCursor?: string | null;
   db?: PrismaClient;
 }): Promise<ClassificationRunRecord> {
   const db = params.db ?? prisma;
+  const channelId = params.channelId ?? null;
+  const signalContextVersion = params.signalContextVersion ?? null;
+  if ((channelId == null) !== (signalContextVersion == null)) {
+    throw new Error("channelId and signalContextVersion must be provided together");
+  }
+  const keyScope = parseChannelClassificationRunKey(params.runKey);
+  if (
+    keyScope
+    && (
+      keyScope.ruleVersion !== params.ruleVersion
+      || keyScope.channelId !== channelId
+      || keyScope.signalContextVersion !== signalContextVersion
+    )
+  ) {
+    throw new Error(`classification run key ${params.runKey} does not match its channel scope`);
+  }
   return db.$transaction(async (tx) => {
+    // Serialize the run boundary with the same channel row lock used by each
+    // batch. A rename that races this preparation must either finish first (so
+    // this run is rejected) or wait until the run boundary is committed.
+    if (channelId != null && signalContextVersion != null) {
+      await lockChannelSignalContext(tx, channelId, signalContextVersion);
+    }
     const existing = await tx.signalClassificationRun.findUnique({
       where: { runKey: params.runKey },
     });
     if (existing && existing.ruleVersion !== params.ruleVersion) {
       throw new Error(
         `classification run ${params.runKey} belongs to ${existing.ruleVersion}, not ${params.ruleVersion}`,
+      );
+    }
+    if (existing && existing.channelId !== channelId) {
+      throw new Error(
+        `classification run ${params.runKey} belongs to channel ${existing.channelId ?? "<all>"}, not ${channelId ?? "<all>"}`,
+      );
+    }
+    if (
+      existing
+      && existing.signalContextVersion !== signalContextVersion
+    ) {
+      throw new Error(
+        `classification run ${params.runKey} belongs to signal context ${existing.signalContextVersion ?? "<all>"}, not ${signalContextVersion ?? "<all>"}`,
       );
     }
     if (existing?.status === "completed") return existing;
@@ -274,6 +358,8 @@ export async function prepareSignalClassificationRun(params: {
       data: {
         runKey: params.runKey,
         ruleVersion: params.ruleVersion,
+        channelId,
+        signalContextVersion,
         snapshotAt: boundary.snapshotAt,
         messageMaxId: boundary.messageMaxId,
         historyMaxId: boundary.historyMaxId,
@@ -285,6 +371,23 @@ export async function prepareSignalClassificationRun(params: {
       },
     });
   }, { timeout: CLASSIFICATION_PREPARE_TIMEOUT_MS });
+}
+
+async function assertChannelSignalContext(
+  db: Pick<PrismaClient, "channel">,
+  channelId: string,
+  expectedSignalContextVersion: number,
+): Promise<void> {
+  const channel = await db.channel.findUnique({
+    where: { id: channelId },
+    select: { id: true, signalContextVersion: true },
+  });
+  if (!channel) throw new Error(`channel ${channelId} does not exist`);
+  if (channel.signalContextVersion !== expectedSignalContextVersion) {
+    throw new Error(
+      `channel ${channelId} signal context changed; expected ${expectedSignalContextVersion}, current ${channel.signalContextVersion}`,
+    );
+  }
 }
 
 export interface ClassificationSourceIdentity {
@@ -319,6 +422,7 @@ interface SourceBatchRow {
   channelId: string;
   channelName: string | null;
   kolNickname: string | null;
+  signalContextVersion: number;
   ocrTexts: string[];
 }
 
@@ -327,6 +431,7 @@ async function loadMessageBatch(
   cursor: string | null,
   take: number,
   boundary: ClassificationSnapshotBoundary,
+  channelId: string | null,
 ): Promise<SourceBatchRow[]> {
   // MessageImage cascades with Message, while MessageHistory keeps its own
   // imagesJson snapshot. That means OCR must be read from each source of truth:
@@ -344,6 +449,7 @@ async function loadMessageBatch(
       channelId: string;
       channelName: string | null;
       kolNickname: string | null;
+      signalContextVersion: number;
       imagesJson: string | null;
     }>>`
       SELECT message.id,
@@ -354,6 +460,7 @@ async function loadMessageBatch(
              message."channelId",
              channel.name AS "channelName",
              channel."kolNickname" AS "kolNickname",
+             channel."signalContextVersion" AS "signalContextVersion",
              COALESCE((
                SELECT JSON_AGG(JSON_BUILD_OBJECT(
                  'ocrText', image."ocrText",
@@ -366,6 +473,7 @@ async function loadMessageBatch(
       FROM "Message" AS message
       LEFT JOIN "Channel" AS channel ON channel.id = message."channelId"
       WHERE message.id <= ${boundary.messageMaxId}
+        AND (${channelId}::text IS NULL OR message."channelId" = ${channelId})
         AND (${cursor}::text IS NULL OR message.id > ${cursor})
       ORDER BY message.id ASC
       LIMIT ${take}
@@ -379,6 +487,7 @@ async function loadMessageBatch(
       channelId: string;
       channelName: string | null;
       kolNickname: string | null;
+      signalContextVersion: number;
       imagesJson: string | null;
     }>>`
       SELECT history.id,
@@ -389,10 +498,12 @@ async function loadMessageBatch(
              history."channelId",
              history."channelName",
              channel."kolNickname" AS "kolNickname",
+             channel."signalContextVersion" AS "signalContextVersion",
              history."imagesJson"
       FROM "MessageHistory" AS history
       LEFT JOIN "Channel" AS channel ON channel.id = history."channelId"
       WHERE history."originalMessageId" <= ${boundary.messageMaxId}
+        AND (${channelId}::text IS NULL OR history."channelId" = ${channelId})
         AND history."archivedAt" >= ${boundary.snapshotAt}
         AND (${cursor}::text IS NULL OR history.id > ${cursor})
         AND NOT EXISTS (
@@ -422,6 +533,7 @@ async function loadMessageBatch(
     channelId: row.channelId,
     channelName: row.channelName,
     kolNickname: row.kolNickname,
+    signalContextVersion: row.signalContextVersion,
     ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
   }));
 }
@@ -431,6 +543,7 @@ async function loadHistoryBatch(
   cursor: string | null,
   take: number,
   boundary: ClassificationSnapshotBoundary,
+  channelId: string | null,
 ): Promise<SourceBatchRow[]> {
   const rows = await db.$queryRaw<Array<{
     id: string;
@@ -441,6 +554,7 @@ async function loadHistoryBatch(
     channelId: string;
     channelName: string | null;
     kolNickname: string | null;
+    signalContextVersion: number;
     imagesJson: string | null;
   }>>`
     SELECT history.id,
@@ -451,10 +565,12 @@ async function loadHistoryBatch(
            history."channelId",
            history."channelName",
            channel."kolNickname" AS "kolNickname",
+           channel."signalContextVersion" AS "signalContextVersion",
            history."imagesJson"
     FROM "MessageHistory" AS history
     LEFT JOIN "Channel" AS channel ON channel.id = history."channelId"
     WHERE history.id <= ${boundary.historyMaxId}
+      AND (${channelId}::text IS NULL OR history."channelId" = ${channelId})
       AND (${cursor}::text IS NULL OR history.id > ${cursor})
       AND history."archivedAt" < ${boundary.snapshotAt}
       AND NOT EXISTS (
@@ -475,6 +591,7 @@ async function loadHistoryBatch(
     channelId: row.channelId,
     channelName: row.channelName,
     kolNickname: row.kolNickname,
+    signalContextVersion: row.signalContextVersion,
     ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
   }));
 }
@@ -580,6 +697,8 @@ export async function classifySourceBatch(params: {
   cursor?: string | null;
   batchSize?: number;
   ruleVersion?: string;
+  channelId?: string | null;
+  signalContextVersion?: number | null;
   messageMaxId?: string | null;
   historyMaxId?: string | null;
   snapshotAt?: Date | null;
@@ -589,6 +708,11 @@ export async function classifySourceBatch(params: {
   const batchSize = Math.max(1, Math.min(2_000, Math.floor(params.batchSize ?? 250)));
   const ruleVersion = params.ruleVersion ?? SIGNAL_RULE_VERSION;
   const cursor = params.cursor ?? null;
+  const channelId = params.channelId ?? null;
+  const expectedSignalContextVersion = params.signalContextVersion ?? null;
+  if ((channelId == null) !== (expectedSignalContextVersion == null)) {
+    throw new Error("channelId and signalContextVersion must be provided together");
+  }
   if (params.sourceTable === "Message" && (params.messageMaxId == null || !params.snapshotAt)) {
     throw new Error("messageMaxId and snapshotAt are required for a Message classification batch");
   }
@@ -609,12 +733,24 @@ export async function classifySourceBatch(params: {
   // there may be another page, and a second empty query makes resume state
   // ambiguous when a worker stops exactly at a page boundary.
   const loaded = params.sourceTable === "Message"
-    ? await loadMessageBatch(db, cursor, batchSize + 1, boundary)
-    : await loadHistoryBatch(db, cursor, batchSize + 1, boundary);
+    ? await loadMessageBatch(db, cursor, batchSize + 1, boundary, channelId)
+    : await loadHistoryBatch(db, cursor, batchSize + 1, boundary, channelId);
   const done = loaded.length <= batchSize;
   const rows = loaded.slice(0, batchSize);
   if (rows.length === 0) {
     return { scanned: 0, inserted: 0, skippedEmpty: 0, nextCursor: cursor, done: true };
+  }
+
+  if (channelId != null && rows.some((row) => row.channelId !== channelId)) {
+    throw new Error(`classification batch escaped channel scope ${channelId}`);
+  }
+  if (
+    expectedSignalContextVersion != null
+    && rows.some((row) => row.signalContextVersion !== expectedSignalContextVersion)
+  ) {
+    throw new Error(
+      `channel ${channelId} signal context changed during classification; expected ${expectedSignalContextVersion}`,
+    );
   }
 
   const contexts = await loadContextByChannel(db, rows, boundary);
@@ -628,11 +764,16 @@ export async function classifySourceBatch(params: {
     channelId: row.channelId,
     channelName: row.channelName,
     kolNickname: row.kolNickname,
+    signalContextVersion: expectedSignalContextVersion ?? row.signalContextVersion,
     messageAt: row.messageAt,
     content: row.content,
     ocrTexts: row.ocrTexts,
     context: contexts.get(row.id) ?? "",
-  }, { ruleVersion, decidedAt }));
+  }, {
+    ruleVersion,
+    decidedAt,
+    signalContextVersion: expectedSignalContextVersion ?? row.signalContextVersion,
+  }));
 
   const inserted = await db.signalClassification.createMany({
     data: decisions,
@@ -651,6 +792,8 @@ export async function classifySourceBatch(params: {
 export interface ClassificationRunOptions {
   runKey: string;
   ruleVersion?: string;
+  channelId?: string | null;
+  signalContextVersion?: number | null;
   initialMessageCursor?: string | null;
   initialHistoryCursor?: string | null;
   batchSize?: number;
@@ -667,6 +810,8 @@ function positiveInteger(value: number | undefined, fallback: number, maximum?: 
 export interface ClassificationRunResult {
   runKey: string;
   ruleVersion: string;
+  channelId: string | null;
+  signalContextVersion: number | null;
   snapshotAt: Date;
   messageMaxId: string | null;
   historyMaxId: string | null;
@@ -709,14 +854,21 @@ export async function runSignalClassification(
   const run = await prepareSignalClassificationRun({
     runKey: options.runKey,
     ruleVersion,
+    channelId: options.channelId,
+    signalContextVersion: options.signalContextVersion,
     initialMessageCursor: options.initialMessageCursor,
     initialHistoryCursor: options.initialHistoryCursor,
     db,
   });
+  if (run.channelId != null && run.signalContextVersion != null) {
+    await assertChannelSignalContext(db, run.channelId, run.signalContextVersion);
+  }
   if (run.status === "completed") {
     return {
       runKey: run.runKey,
       ruleVersion: run.ruleVersion,
+      channelId: run.channelId,
+      signalContextVersion: run.signalContextVersion,
       snapshotAt: run.snapshotAt,
       messageMaxId: run.messageMaxId,
       historyMaxId: run.historyMaxId,
@@ -757,11 +909,16 @@ export async function runSignalClassification(
         // process dies between these writes, the batch is rolled back and can
         // be retried instead of being skipped or counted twice.
         const persisted = await db.$transaction(async (tx) => {
+          if (run.channelId != null && run.signalContextVersion != null) {
+            await lockChannelSignalContext(tx, run.channelId, run.signalContextVersion);
+          }
           const result = await classifySourceBatch({
             sourceTable,
             cursor: current,
             batchSize,
             ruleVersion,
+            channelId: run.channelId,
+            signalContextVersion: run.signalContextVersion,
             messageMaxId,
             historyMaxId,
             snapshotAt,
@@ -848,9 +1005,14 @@ export async function runSignalClassification(
   const finalRun = await db.signalClassificationRun.findUniqueOrThrow({
     where: { runKey: options.runKey },
   });
+  if (finalRun.channelId != null && finalRun.signalContextVersion != null) {
+    await assertChannelSignalContext(db, finalRun.channelId, finalRun.signalContextVersion);
+  }
   return {
     runKey: finalRun.runKey,
     ruleVersion: finalRun.ruleVersion,
+    channelId: finalRun.channelId,
+    signalContextVersion: finalRun.signalContextVersion,
     snapshotAt: finalRun.snapshotAt,
     messageMaxId: finalRun.messageMaxId,
     historyMaxId: finalRun.historyMaxId,
