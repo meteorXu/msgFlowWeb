@@ -26,6 +26,7 @@ import {
   type ClosedTrade,
   type LedgerEntry,
   type MinuteBar,
+  type PaperTradeLeg,
   type PaperSourceMessage,
   type PaperRejectedIntent,
 } from '@/lib/paper-trading';
@@ -33,9 +34,11 @@ import {
   PAPER_PERSIST_TRANSACTION_MAX_WAIT_MS,
   PAPER_PERSIST_TRANSACTION_TIMEOUT_MS,
   createMarketMemo,
+  simulateChannelLegs,
   summarizePaperSignalAction,
   valuesMarketValue,
 } from '@/lib/paper-desk';
+import { QuoteSourceUnavailableError } from '@/lib/paper-market';
 import {
   SIGNAL_RULE_VERSION,
   findTradeActionHits,
@@ -853,4 +856,42 @@ test('planFill refuses to guess a sealed board when high/low were not measured',
     totalValue: INITIAL_CAPITAL,
   });
   assert.equal(reopened.status, 'filled');
+});
+
+test('a total quote-source outage is rejected explicitly, not treated as a holiday', async () => {
+  const unavailable = new QuoteSourceUnavailableError('all', 'all providers failed');
+  const leg: PaperTradeLeg = {
+    sourceTable: 'Message',
+    sourceId: 'msg-quote-outage',
+    messageId: 'msg-quote-outage',
+    originalMessageId: null,
+    channelId: 'ch-quote-outage',
+    signalContextVersion: 1,
+    signalAt: new Date('2026-12-02T01:35:00.000Z'),
+    anchorSource: 'ingested_at',
+    action: 'buy',
+    code: '600519',
+    name: 'Test Stock',
+    parserVersion: PARSER_VERSION,
+    anchorMissing: false,
+  };
+  const simulation = await simulateChannelLegs(
+    'ch-quote-outage',
+    [leg],
+    {
+      bars: async () => { throw unavailable; },
+      prevClose: async () => 100,
+      dailyClose: async () => 100,
+      latestPrice: async () => 101,
+    },
+    {
+      asOf: new Date('2026-12-02T02:00:00.000Z'),
+      windowStart: new Date('2026-09-03T02:00:00.000Z'),
+    },
+  );
+
+  assert.equal(simulation.orders.length, 1);
+  assert.equal(simulation.orders[0]?.status, 'rejected_no_quote');
+  assert.equal(simulation.orders[0]?.rejectReason, 'quote_source_unavailable');
+  assert.equal(simulation.orders[0]?.qty, 0);
 });

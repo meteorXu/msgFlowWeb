@@ -27,6 +27,7 @@ import {
   fetchFiveMinuteBars,
   fetchLatestIntradayPrice,
   fetchPrevClose,
+  isQuoteSourceUnavailableError,
 } from "@/lib/paper-market";
 
 /**
@@ -39,8 +40,9 @@ import {
  *   2. Minute bars cover roughly the last 28 trading days. Older signals fall
  *      back to that day's close and stay marked unverifiable instead of
  *      inventing an opening price.
- *   3. The whole window is replayed from the initial capital. Re-running is
- *      idempotent and does not depend on previous incremental state.
+ *   3. The configured replay window (90 days by default) is rebuilt from the
+ *      initial capital. Re-running is idempotent and does not depend on
+ *      previous incremental state.
  */
 
 export interface PaperMarketProvider {
@@ -103,6 +105,15 @@ export function createMarketMemo(provider: PaperMarketProvider) {
 }
 
 type MarketMemo = ReturnType<typeof createMarketMemo>;
+
+async function quoteOrNull<T>(load: () => Promise<T | null>): Promise<T | null> {
+  try {
+    return await load();
+  } catch (error) {
+    if (isQuoteSourceUnavailableError(error)) return null;
+    throw error;
+  }
+}
 
 /**
  * Value open positions at the prices visible at the decision instant. A code
@@ -260,8 +271,8 @@ async function planLegOrder(
   // which makes the 30% single-stock cap drift away from the intended rule.
   const valuations = await Promise.all(
     [...state.positions.entries()].map(async ([code, held]) => {
-      const live = sameDay ? await memo.latestPrice(code) : null;
-      const visibleClose = live ?? (await memo.prevClose(code, tradeDate));
+      const live = sameDay ? await quoteOrNull(() => memo.latestPrice(code)) : null;
+      const visibleClose = live ?? (await quoteOrNull(() => memo.prevClose(code, tradeDate)));
       return [code, visibleClose ?? held.avgCost] as const;
     }),
   );
@@ -271,12 +282,31 @@ async function planLegOrder(
   const positionPrice = valuationByCode.get(leg.code) ?? position?.avgCost ?? 0;
   const existingPositionValue = (position?.qty ?? 0) * positionPrice;
 
-  const anchorPrice = sameDay ? await memo.latestPrice(leg.code) : null;
-  const bars = await memo.bars(leg.code, tradeDate, endDate);
+  const anchorPrice = sameDay ? await quoteOrNull(() => memo.latestPrice(leg.code)) : null;
+  let bars: MinuteBar[];
+  try {
+    bars = await memo.bars(leg.code, tradeDate, endDate);
+  } catch (error) {
+    if (!isQuoteSourceUnavailableError(error)) throw error;
+    return {
+      leg,
+      side,
+      orderKey,
+      qty: 0,
+      fillPrice: null,
+      fee: 0,
+      status: "rejected_no_quote",
+      rejectReason: "quote_source_unavailable",
+      anchorPrice,
+      nextBarOpen: null,
+      tradingDate: tradeDate,
+      fillAt: null,
+    };
+  }
   const nextBar = pickNextBar(bars, beijingMinuteLabel(leg.signalAt));
 
   if (nextBar) {
-    const prevClose = (await memo.prevClose(leg.code, tradeDate)) ?? 0;
+    const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradeDate))) ?? 0;
     const plan = planFill({
       side,
       bar: nextBar,
@@ -322,7 +352,7 @@ async function planLegOrder(
     };
   }
 
-  const daily = await memo.dailyClose(leg.code, tradeDate);
+  const daily = await quoteOrNull(() => memo.dailyClose(leg.code, tradeDate));
   if (daily == null || daily <= 0) {
     return {
       leg,
@@ -348,7 +378,7 @@ async function planLegOrder(
     volume: 1,
     ohlcComplete: false,
   };
-  const prevClose = (await memo.prevClose(leg.code, tradeDate)) ?? 0;
+  const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradeDate))) ?? 0;
   const plan = planFill({
     side,
     bar: synthetic,
@@ -498,9 +528,17 @@ async function computeNav(
     let marketValue = 0;
     let pricedAny = false;
     for (const [code, position] of positions) {
-      const close = await memo.dailyClose(code, day);
-      if (close != null) pricedAny = true;
-      marketValue += position.qty * (close ?? position.avgCost);
+      try {
+        const close = await memo.dailyClose(code, day);
+        if (close != null) pricedAny = true;
+        marketValue += position.qty * (close ?? position.avgCost);
+      } catch (error) {
+        if (!isQuoteSourceUnavailableError(error)) throw error;
+        // A source outage must not be mistaken for a market holiday. Keep the
+        // account visible at cost until another day/source supplies a close.
+        pricedAny = true;
+        marketValue += position.qty * position.avgCost;
+      }
     }
 
     // A weekday with no position is still a trading day for the account, but a
@@ -626,7 +664,13 @@ export async function simulateChannelLegs(
   const positions: PaperPositionState[] = [];
   for (const [code, position] of state.positions) {
     const lastLabel = nav.length > 0 ? nav[nav.length - 1]!.tradingDate : beijingDateLabel(asOf);
-    const lastPrice = await memo.dailyClose(code, lastLabel);
+    let lastPrice: number | null;
+    try {
+      lastPrice = await memo.dailyClose(code, lastLabel);
+    } catch (error) {
+      if (!isQuoteSourceUnavailableError(error)) throw error;
+      lastPrice = position.avgCost;
+    }
     if (position.qty > 0) {
       positions.push({ code, name: position.name, qty: position.qty, avgCost: position.avgCost, lastPrice });
     }
@@ -925,7 +969,7 @@ async function persistChannel(
     // window and was produced by the current parser version. The PaperSignal
     // rows themselves are never deleted (they are the audit trace), and a
     // shorter replay window cannot touch orders from a longer earlier run.
-    const replayStart = fullRebuild ? new Date(0) : windowStart;
+    const replayStart = windowStart;
     const keptOrderKeys = simulation.orders
       .filter((order) => order.leg.signalAt != null)
       .map((order) => order.orderKey);
@@ -1083,9 +1127,7 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
   // replaying only the rolling backfill window. Start at the beginning of the
   // available history unless the caller explicitly supplies a narrower start.
   const paperStart = options.paperStart
-    ?? (options.fullRebuild
-      ? new Date(0)
-      : new Date(asOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000));
+    ?? new Date(asOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000);
   const write = options.write ?? true;
   const concurrency = Math.max(1, Math.min(8, Math.floor(options.concurrency ?? 4)));
 

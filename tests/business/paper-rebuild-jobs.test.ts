@@ -208,6 +208,7 @@ test("completion reports a newer request as requeued instead of overwriting it",
 });
 
 test("drain classifies only requested jobs and always performs a full rebuild", async () => {
+  const rebuildAsOf = new Date("2026-12-02T02:00:00.000Z");
   const claims = [
     job({ needsClassification: false, requestVersion: 1 }),
     job({ needsClassification: true, signalContextVersion: 3, requestVersion: 2 }),
@@ -242,7 +243,7 @@ test("drain classifies only requested jobs and always performs a full rebuild", 
     db,
     limit: 2,
     heartbeatMs: 5,
-    now: new Date("2026-12-02T02:00:00.000Z"),
+    now: rebuildAsOf,
     classify: (async (input: Record<string, unknown>) => {
       classifiedRuns.push(input);
       return { completed: true };
@@ -264,7 +265,16 @@ test("drain classifies only requested jobs and always performs a full rebuild", 
   assert.equal(classifiedRuns.length, 1);
   assert.equal(classifiedRuns[0]?.channelId, "ch-1");
   assert.equal(classifiedRuns[0]?.signalContextVersion, 3);
+  assert.equal(rebuilds.length, 2);
   assert.ok(rebuilds.every((run) => run.fullRebuild === true));
+  assert.ok(rebuilds.every((run) => (run.asOf as Date).getTime() === rebuildAsOf.getTime()));
+  assert.ok(
+    rebuilds.every(
+      (run) =>
+        (run.paperStart as Date).getTime() ===
+        rebuildAsOf.getTime() - 90 * 86_400_000,
+    ),
+  );
   assert.ok(rebuilds.every((run) => run.channelIds instanceof Array && run.channelIds[0] === "ch-1"));
   assert.ok(renewals > 0, "the live lease should be renewed while the rebuild runs");
 
@@ -383,6 +393,7 @@ test(
   async () => {
     const db = new PrismaClient();
     const channelId = `paper-rebuild-drain-${randomUUID()}`;
+    const rebuildAsOf = new Date("2026-12-02T02:00:00.000Z");
     const classifications: Array<Record<string, unknown>> = [];
     const rebuilds: Array<Record<string, unknown>> = [];
     try {
@@ -398,6 +409,7 @@ test(
         db,
         limit: 1,
         heartbeatMs: 5,
+        now: rebuildAsOf,
         classify: (async (input: Record<string, unknown>) => {
           classifications.push(input);
           return { completed: true };
@@ -415,7 +427,13 @@ test(
       assert.equal(result.completed, 1);
       assert.equal(classifications.length, 1);
       assert.equal(classifications[0]?.channelId, channelId);
-      assert.ok(rebuilds.every((run) => run.fullRebuild === true));
+      assert.equal(rebuilds.length, 1);
+      assert.equal(rebuilds[0]?.fullRebuild, true);
+      assert.equal((rebuilds[0]?.asOf as Date).getTime(), rebuildAsOf.getTime());
+      assert.equal(
+        (rebuilds[0]?.paperStart as Date).getTime(),
+        rebuildAsOf.getTime() - 90 * 86_400_000,
+      );
       const stored = await db.paperRebuildJob.findUniqueOrThrow({ where: { channelId } });
       assert.equal(stored.status, "completed");
     } finally {

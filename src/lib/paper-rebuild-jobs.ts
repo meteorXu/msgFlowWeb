@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { runPaperDesk } from "@/lib/paper-desk";
+import { PAPER_BACKFILL_DAYS, runPaperDesk } from "@/lib/paper-desk";
 import {
   buildChannelClassificationRunKey,
   runSignalClassification,
@@ -407,8 +407,9 @@ export async function drainPaperRebuildJobs(
   );
   const classify = options.classify ?? runSignalClassification;
   const rebuild = options.rebuild ?? runPaperDesk;
+  const rebuildAsOf = currentNow();
   const result: DrainPaperRebuildJobsResult = {
-    recoveredLeases: await recoverExpiredPaperRebuildLeases(db, { now: currentNow() }),
+    recoveredLeases: await recoverExpiredPaperRebuildLeases(db, { now: rebuildAsOf }),
     claimed: 0,
     completed: 0,
     requeued: 0,
@@ -472,6 +473,10 @@ export async function drainPaperRebuildJobs(
       }
       await rebuild({
         channelIds: [claim.channelId],
+        asOf: rebuildAsOf,
+        paperStart: new Date(
+          rebuildAsOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000,
+        ),
         fullRebuild: true,
         deps: { loadActiveChannelIds: async () => [claim.channelId] },
         assertPersistAllowed: async (channelId, tx) => {

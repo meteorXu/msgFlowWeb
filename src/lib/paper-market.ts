@@ -1,195 +1,458 @@
 /**
- * 模拟盘用的行情取数。
+ * Market-data access for the paper-trading desk.
  *
- * 只用两个已验证可达的源（在服务器与本机都实取过）：
- *   东财 push2his /stock/kline, klt=5  → 5 分钟 OHLC（真实 high/low，可证明封板）
- *   东财 push2his /stock/kline, klt=101 → 复权日线（取昨收）
- *
- * 为什么不再用 trends2：它每个分钟只给一个成交价，没有 high/low。
- * 「一字板买不进」必须由整根 K 线的 low 是否贴住涨停价来证明，
- * 只有单一价格时无法区分「封死」与「盘中打开过」，只能拒单。
- *
- * 实测（2026-11-26）：klt=5 覆盖约 28 个交易日（end 参数生效），
- * klt=1 只返回当日 240 根并忽略 end。模拟盘评分窗口是近 30 天，
- * 所以 5 分钟线正好可用；更早的分钟级数据不可得。
- *
- * 不走 push2.eastmoney.com —— 它在生产服务器上 502。
+ * EastMoney is primary; Tencent and Sina are independent fallbacks.
  */
 
-const EM_KLINE_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get";
-const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36";
+const EM_KLINE_URL = 'https://push2his.eastmoney.com/api/qt/stock/kline/get';
+const TENCENT_KLINE_URL = 'https://ifzq.gtimg.cn/appstock/app';
+const SINA_KLINE_URL = 'https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketData.getKLineData';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
+const PROVIDER_BLOCK_MS = 60_000;
 
-/** 5 分钟线的默认粒度。成交价取信号之后第一根 5 分钟线的开盘价。 */
+type QuoteSource = 'eastmoney' | 'tencent' | 'sina';
+
 export const BAR_MINUTES = 5;
 
 export interface MinuteBar {
-  /** "YYYY-MM-DD HH:mm"（北京时间） */
   time: string;
   open: number;
   high: number;
   low: number;
   close: number;
   volume: number;
-  /**
-   * Whether high/low are measured. 5 分钟 K 线自带 high/low，所以为 true；
-   * 若某天源退化只给单一价格，这里会标 false，上层按不可证拒单。
-   */
   ohlcComplete: boolean;
 }
 
-/** 600519 → 1.600519；000001/300308 → 0.xxxxxx。北交所与沪市 68x 走 1。 */
-export function toEastmoneySecid(code: string): string {
-  const normalized = code.trim();
-  if (/^(6|5|9|68)/.test(normalized)) return `1.${normalized}`;
-  return `0.${normalized}`;
+export interface DailyBar {
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
 }
 
-async function fetchJson(url: string, timeoutMs = 12_000): Promise<unknown> {
+export class QuoteSourceUnavailableError extends Error {
+  readonly source: string;
+
+  constructor(source: string, message: string) {
+    super(source + ' ' + message);
+    this.name = 'QuoteSourceUnavailableError';
+    this.source = source;
+  }
+}
+
+export function isQuoteSourceUnavailableError(
+  error: unknown,
+): error is QuoteSourceUnavailableError {
+  return error instanceof QuoteSourceUnavailableError;
+}
+
+const providerBlockedUntil = new Map<QuoteSource, number>();
+
+function assertProviderAvailable(source: QuoteSource): void {
+  const blockedUntil = providerBlockedUntil.get(source) ?? 0;
+  if (blockedUntil > Date.now()) {
+    throw new QuoteSourceUnavailableError(source, 'circuit_open');
+  }
+}
+
+function markProviderFailure(source: QuoteSource): void {
+  providerBlockedUntil.set(source, Date.now() + PROVIDER_BLOCK_MS);
+}
+
+function providerFailure(source: QuoteSource, error: unknown): QuoteSourceUnavailableError {
+  markProviderFailure(source);
+  return new QuoteSourceUnavailableError(
+    source,
+    error instanceof Error ? error.message : String(error),
+  );
+}
+
+export function __resetQuoteSourceCircuitForTests(): void {
+  providerBlockedUntil.clear();
+}
+
+async function fetchJson(url: string, referer: string): Promise<unknown> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), 12_000);
   try {
     const response = await fetch(url, {
-      headers: { "User-Agent": UA, Referer: "https://quote.eastmoney.com/" },
-      cache: "no-store",
+      headers: { 'User-Agent': UA, Referer: referer },
+      cache: 'no-store',
       signal: controller.signal,
     });
-    if (!response.ok) return null;
-    return await response.json();
-  } catch {
-    return null;
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    try {
+      return await response.json();
+    } catch (error) {
+      throw new Error(
+        'invalid JSON: ' + (error instanceof Error ? error.message : String(error)),
+      );
+    }
   } finally {
     clearTimeout(timer);
   }
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
 function num(value: unknown): number | null {
-  const parsed = typeof value === "number" ? value : Number(value);
+  const parsed = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-interface KlineRow {
-  time: string;
-  open: number;
-  close: number;
-  high: number;
-  low: number;
-  volume: number;
+function normalizeDate(value: string): string {
+  const trimmed = value.trim();
+  if (/^\d{8}$/.test(trimmed)) {
+    return trimmed.slice(0, 4) + '-' + trimmed.slice(4, 6) + '-' + trimmed.slice(6, 8);
+  }
+  return trimmed.slice(0, 10);
 }
 
-/** kline 的字段顺序：时间, 开, 收, 高, 低, 量, 额 */
-function parseKlineRows(raw: unknown): KlineRow[] {
-  if (!Array.isArray(raw)) return [];
-  const rows: KlineRow[] = [];
-  for (const entry of raw) {
-    if (typeof entry !== "string") continue;
-    const parts = entry.split(",");
+function normalizeTencentMinuteTime(value: string): string {
+  const trimmed = value.trim();
+  if (/^\d{12}$/.test(trimmed)) {
+    return (
+      trimmed.slice(0, 4) + '-' + trimmed.slice(4, 6) + '-' + trimmed.slice(6, 8) +
+      ' ' + trimmed.slice(8, 10) + ':' + trimmed.slice(10, 12)
+    );
+  }
+  return trimmed.slice(0, 16).replace('T', ' ');
+}
+
+function marketPrefix(code: string): 'bj' | 'sh' | 'sz' {
+  if (/^(4|8|920)/.test(code)) return 'bj';
+  if (/^(5|6)/.test(code)) return 'sh';
+  return 'sz';
+}
+
+export function toEastmoneySecid(code: string): string {
+  const normalized = code.trim();
+  return /^(5|6)/.test(normalized) ? '1.' + normalized : '0.' + normalized;
+}
+
+function tencentSymbol(code: string): string {
+  const normalized = code.trim();
+  return marketPrefix(normalized) + normalized;
+}
+
+function sinaSymbol(code: string): string {
+  return tencentSymbol(code);
+}
+
+export function parseEastmoneyRows(payload: unknown): DailyBar[] {
+  const root = asRecord(payload);
+  const data = asRecord(root?.data);
+  const klines = data?.klines;
+  if (!Array.isArray(klines)) throw new Error('missing data.klines');
+  const rows: DailyBar[] = [];
+  for (const entry of klines) {
+    if (typeof entry !== 'string') continue;
+    const parts = entry.split(',');
     const open = num(parts[1]);
     const close = num(parts[2]);
     const high = num(parts[3]);
     const low = num(parts[4]);
     const volume = num(parts[5]) ?? 0;
-    if (open === null || close === null || high === null || low === null) continue;
-    if (open <= 0 || high <= 0 || low <= 0) continue;
-    rows.push({ time: (parts[0] ?? "").trim(), open, close, high, low, volume });
+    if (open == null || close == null || high == null || low == null) continue;
+    if (open <= 0 || close <= 0 || high <= 0 || low <= 0) continue;
+    rows.push({
+      time: (parts[0] ?? '').trim().slice(0, 16),
+      open,
+      close,
+      high,
+      low,
+      volume,
+    });
+  }
+  if (klines.length > 0 && rows.length === 0) throw new Error('malformed kline rows');
+  return rows;
+}
+
+export function parseTencentMinuteRows(payload: unknown): MinuteBar[] {
+  const root = asRecord(payload);
+  const data = asRecord(root?.data);
+  if (!data) throw new Error('missing data');
+  const symbolNode = asRecord(
+    Object.values(data).find((value) => asRecord(value)?.m5 != null),
+  );
+  if (!symbolNode || !Array.isArray(symbolNode.m5)) throw new Error('missing m5 rows');
+  const rows: MinuteBar[] = [];
+  for (const raw of symbolNode.m5) {
+    const row = asRecord(raw)?.value ?? raw;
+    if (!Array.isArray(row)) continue;
+    const time = typeof row[0] === 'string' ? normalizeTencentMinuteTime(row[0]) : '';
+    const open = num(row[1]);
+    const close = num(row[2]);
+    const high = num(row[3]);
+    const low = num(row[4]);
+    const volume = num(row[5]) ?? 0;
+    if (!time || open == null || close == null || high == null || low == null) continue;
+    if (open <= 0 || close <= 0 || high <= 0 || low <= 0) continue;
+    rows.push({ time, open, high, low, close, volume, ohlcComplete: true });
+  }
+  if (symbolNode.m5.length > 0 && rows.length === 0) {
+    throw new Error('malformed m5 rows');
   }
   return rows;
 }
 
+export function parseTencentDailyRows(payload: unknown): DailyBar[] {
+  const root = asRecord(payload);
+  const data = asRecord(root?.data);
+  if (!data) throw new Error('missing data');
+  const symbolNode = asRecord(
+    Object.values(data).find((value) => {
+      const node = asRecord(value);
+      return node != null && (Array.isArray(node.day) || Array.isArray(node.qfqday));
+    }),
+  );
+  if (!symbolNode) throw new Error('missing day rows');
+  const raw =
+    Array.isArray(symbolNode.qfqday) && symbolNode.qfqday.length > 0
+      ? symbolNode.qfqday
+      : symbolNode.day;
+  if (!Array.isArray(raw)) throw new Error('missing day rows');
+  const rows: DailyBar[] = [];
+  for (const value of raw) {
+    const row = asRecord(value)?.value ?? value;
+    if (!Array.isArray(row)) continue;
+    const time = typeof row[0] === 'string' ? normalizeDate(row[0]) : '';
+    const open = num(row[1]);
+    const close = num(row[2]);
+    const high = num(row[3]);
+    const low = num(row[4]);
+    const volume = num(row[5]) ?? 0;
+    if (!time || open == null || close == null || high == null || low == null) continue;
+    if (open <= 0 || close <= 0 || high <= 0 || low <= 0) continue;
+    rows.push({ time, open, close, high, low, volume });
+  }
+  if (raw.length > 0 && rows.length === 0) throw new Error('malformed day rows');
+  return rows;
+}
+
+export function parseSinaKlineRows(payload: unknown): MinuteBar[] {
+  if (!Array.isArray(payload)) throw new Error('missing kline rows');
+  const rows: MinuteBar[] = [];
+  for (const value of payload) {
+    const row = asRecord(value);
+    if (!row) continue;
+    const time = typeof row.day === 'string' ? row.day.slice(0, 16).replace('T', ' ') : '';
+    const open = num(row.open);
+    const close = num(row.close);
+    const high = num(row.high);
+    const low = num(row.low);
+    const volume = num(row.volume) ?? 0;
+    if (!time || open == null || close == null || high == null || low == null) continue;
+    if (open <= 0 || close <= 0 || high <= 0 || low <= 0) continue;
+    rows.push({ time, open, high, low, close, volume, ohlcComplete: true });
+  }
+  if (payload.length > 0 && rows.length === 0) throw new Error('malformed kline rows');
+  return rows;
+}
+
+interface QuoteLoader<T> {
+  source: QuoteSource;
+  load: () => Promise<T[]>;
+}
+
 /**
- * 取某只股票在指定区间内的 5 分钟 K 线（含真实 high/low）。
- *
- * 参数用「日期区间」而不是单日，因为模拟盘一条信号可能跨越整天：
- * 信号在 14:55 到达时，下一根 K 线要到次日 09:35 才出现。
+ * A valid empty response is different from an unavailable provider. Keep trying
+ * after an empty response, but fail the whole lookup if any provider errored
+ * and no later provider supplied usable data.
  */
-export async function fetchFiveMinuteBars(
+async function loadFirstAvailable<T>(
+  kind: string,
+  loaders: readonly QuoteLoader<T>[],
+): Promise<T[]> {
+  const failures: string[] = [];
+  let sawValidEmpty = false;
+  let sawFailure = false;
+  for (const entry of loaders) {
+    try {
+      assertProviderAvailable(entry.source);
+      const rows = await entry.load();
+      if (rows.length > 0) return rows;
+      sawValidEmpty = true;
+    } catch (error) {
+      sawFailure = true;
+      const failure =
+        isQuoteSourceUnavailableError(error) && error.source === entry.source
+          ? error
+          : providerFailure(entry.source, error);
+      failures.push(entry.source + ': ' + failure.message);
+    }
+  }
+  if (!sawFailure && sawValidEmpty) return [];
+  throw new QuoteSourceUnavailableError(
+    'all',
+    kind + ' unavailable' + (failures.length > 0 ? ': ' + failures.join('; ') : ''),
+  );
+}
+
+function shiftDateLabel(label: string, days: number): string {
+  const date = new Date(normalizeDate(label) + 'T00:00:00.000Z');
+  return new Date(date.getTime() + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+function inDateRange(time: string, startDate: string, endDate: string): boolean {
+  const day = normalizeDate(time);
+  return day >= normalizeDate(startDate) && day <= normalizeDate(endDate);
+}
+
+async function loadEastmoneyMinute(
   code: string,
   startDate: string,
   endDate: string,
 ): Promise<MinuteBar[]> {
   const secid = toEastmoneySecid(code);
   const url =
-    `${EM_KLINE_URL}?secid=${secid}&fields1=f1,f2,f3,f4,f5&fields2=f51,f52,f53,f54,f55,f56,f57` +
-    `&klt=5&fqt=0&beg=${startDate.replace(/-/g, "")}&end=${endDate.replace(/-/g, "")}&lmt=8000`;
-  const payload = (await fetchJson(url)) as { data?: { klines?: unknown } } | null;
-  return parseKlineRows(payload?.data?.klines).map((row) => ({
-    time: row.time.slice(0, 16),
-    open: row.open,
-    high: row.high,
-    low: row.low,
-    close: row.close,
-    volume: row.volume,
-    ohlcComplete: true,
-  }));
+    EM_KLINE_URL + '?secid=' + secid +
+    '&fields1=f1,f2,f3,f4,f5&fields2=f51,f52,f53,f54,f55,f56,f57' +
+    '&klt=5&fqt=0&beg=' + startDate.replace(/-/g, '') +
+    '&end=' + endDate.replace(/-/g, '') + '&lmt=8000';
+  const payload = await fetchJson(url, 'https://quote.eastmoney.com/');
+  return parseEastmoneyRows(payload)
+    .filter((row) => inDateRange(row.time, startDate, endDate))
+    .map((row) => ({ ...row, time: row.time.slice(0, 16), ohlcComplete: true }));
 }
 
-/** 兼容旧调用：取某一天的 5 分钟线。 */
-export async function fetchMinuteBars(code: string, tradingDate: string): Promise<MinuteBar[]> {
-  return fetchFiveMinuteBars(code, tradingDate, tradingDate);
+async function loadTencentMinute(
+  code: string,
+  startDate: string,
+  endDate: string,
+): Promise<MinuteBar[]> {
+  const symbol = tencentSymbol(code);
+  const url = TENCENT_KLINE_URL + '/kline/mkline?param=' + symbol + ',m5,,800';
+  const payload = await fetchJson(url, 'https://gu.qq.com/');
+  return parseTencentMinuteRows(payload)
+    .filter((row) => inDateRange(row.time, startDate, endDate));
 }
 
-/** 取当日 1 分钟线的成交价序列，只用于「抓取时刻的最新价」这一类点位展示。 */
+async function loadSinaMinute(
+  code: string,
+  startDate: string,
+  endDate: string,
+): Promise<MinuteBar[]> {
+  const url =
+    SINA_KLINE_URL + '?symbol=' + sinaSymbol(code) +
+    '&scale=5&ma=5&datalen=1023';
+  const payload = await fetchJson(url, 'https://finance.sina.com.cn/');
+  return parseSinaKlineRows(payload)
+    .filter((row) => inDateRange(row.time, startDate, endDate));
+}
+
+async function loadEastmoneyDaily(
+  code: string,
+  startDate: string,
+  endDate: string,
+): Promise<DailyBar[]> {
+  const secid = toEastmoneySecid(code);
+  const url =
+    EM_KLINE_URL + '?secid=' + secid +
+    '&fields1=f1,f2,f3,f4,f5&fields2=f51,f52,f53,f54,f55,f56,f57' +
+    '&klt=101&fqt=0&beg=' + startDate.replace(/-/g, '') +
+    '&end=' + endDate.replace(/-/g, '') + '&lmt=8000';
+  const payload = await fetchJson(url, 'https://quote.eastmoney.com/');
+  return parseEastmoneyRows(payload)
+    .filter((row) => inDateRange(row.time, startDate, endDate))
+    .map((row) => ({ ...row, time: normalizeDate(row.time) }));
+}
+
+async function loadTencentDaily(
+  code: string,
+  startDate: string,
+  endDate: string,
+): Promise<DailyBar[]> {
+  const symbol = tencentSymbol(code);
+  const url =
+    TENCENT_KLINE_URL + '/fqkline/get?param=' + symbol + ',day,' +
+    normalizeDate(startDate) + ',' + normalizeDate(endDate) + ',800,bfq';
+  const payload = await fetchJson(url, 'https://gu.qq.com/');
+  return parseTencentDailyRows(payload)
+    .filter((row) => inDateRange(row.time, startDate, endDate));
+}
+
+async function loadSinaDaily(
+  code: string,
+  startDate: string,
+  endDate: string,
+): Promise<DailyBar[]> {
+  const url =
+    SINA_KLINE_URL + '?symbol=' + sinaSymbol(code) +
+    '&scale=240&ma=5&datalen=1023';
+  const payload = await fetchJson(url, 'https://finance.sina.com.cn/');
+  return parseSinaKlineRows(payload)
+    .filter((row) => inDateRange(row.time, startDate, endDate))
+    .map((row) => ({ ...row, time: normalizeDate(row.time) }));
+}
+
+async function fetchDailyBars(
+  code: string,
+  startDate: string,
+  endDate: string,
+): Promise<DailyBar[]> {
+  return loadFirstAvailable('daily bars', [
+    { source: 'eastmoney', load: () => loadEastmoneyDaily(code, startDate, endDate) },
+    { source: 'tencent', load: () => loadTencentDaily(code, startDate, endDate) },
+    { source: 'sina', load: () => loadSinaDaily(code, startDate, endDate) },
+  ]);
+}
+
+export async function fetchFiveMinuteBars(
+  code: string,
+  startDate: string,
+  endDate: string,
+): Promise<MinuteBar[]> {
+  return loadFirstAvailable('five-minute bars', [
+    { source: 'eastmoney', load: () => loadEastmoneyMinute(code, startDate, endDate) },
+    { source: 'tencent', load: () => loadTencentMinute(code, startDate, endDate) },
+    { source: 'sina', load: () => loadSinaMinute(code, startDate, endDate) },
+  ]);
+}
+
 export async function fetchLatestIntradayPrice(code: string): Promise<number | null> {
-  const secid = toEastmoneySecid(code);
-  const url =
-    `${EM_KLINE_URL}?secid=${secid}&fields1=f1,f2,f3,f4,f5&fields2=f51,f52,f53,f54,f55,f56,f57` +
-    `&klt=1&fqt=0&end=20500101&lmt=300`;
-  const payload = (await fetchJson(url)) as { data?: { klines?: unknown } } | null;
-  const rows = parseKlineRows(payload?.data?.klines);
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    const close = rows[i]!.close;
-    if (close > 0) return close;
+  const today = beijingDateLabel(new Date());
+  const bars = await fetchFiveMinuteBars(code, today, today);
+  for (let index = bars.length - 1; index >= 0; index -= 1) {
+    const close = bars[index]?.close;
+    if (close != null && close > 0) return close;
   }
   return null;
 }
 
-/**
- * 取指定日期之前最近一根日线的收盘价（当「昨收」）。
- * 复权口径与 5 分钟线一致（fqt=0，不复权）；只把它当涨跌停基准，
- * 不参与成交价计算。实取核对过 fqt=0/1 在此口径下一致。
- */
 export async function fetchPrevClose(code: string, beforeDate: string): Promise<number | null> {
-  const secid = toEastmoneySecid(code);
-  const url =
-    `${EM_KLINE_URL}?secid=${secid}&fields1=f1,f2,f3,f4,f5&fields2=f51,f52,f53,f54,f55,f56,f57` +
-    `&klt=101&fqt=0&end=${beforeDate.replace(/-/g, "")}&lmt=3`;
-  const payload = (await fetchJson(url)) as { data?: { klines?: unknown } } | null;
-  const rows = parseKlineRows(payload?.data?.klines);
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    if (rows[i]!.time.slice(0, 10) === beforeDate) continue;
-    const close = rows[i]!.close;
-    if (close > 0) return close;
+  const endDate = normalizeDate(beforeDate);
+  const bars = await fetchDailyBars(code, shiftDateLabel(endDate, -20), endDate);
+  for (let index = bars.length - 1; index >= 0; index -= 1) {
+    const row = bars[index];
+    if (!row || row.time >= endDate) continue;
+    if (row.close > 0) return row.close;
   }
   return null;
 }
 
-/** 北京时间 "YYYY-MM-DD HH:mm"，用于从分钟线里挑「信号之后第一根」。 */
+export async function fetchDailyClose(code: string, date: string): Promise<number | null> {
+  const endDate = normalizeDate(date);
+  const bars = await fetchDailyBars(code, shiftDateLabel(endDate, -20), endDate);
+  for (let index = bars.length - 1; index >= 0; index -= 1) {
+    const row = bars[index];
+    if (!row || row.time > endDate) continue;
+    if (row.close > 0) return row.close;
+  }
+  return null;
+}
+
 export function beijingMinuteLabel(at: Date): string {
-  return new Date(at.getTime() + 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+  return new Date(at.getTime() + 8 * 3600_000).toISOString().slice(0, 16).replace('T', ' ');
 }
 
 export function beijingDateLabel(at: Date): string {
   return new Date(at.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
-}
-
-/**
- * 取指定日期（或之前最近一个交易日）的日线收盘价。
- *
- * 两个用途，都不涉及「挑分钟线」：
- *   - 信号早于 5 分钟线覆盖窗口（约 28 个交易日）时，退化为按当日收盘价成交；
- *   - 每日净值需要一个收盘估值价。
- * 日线 klt=101 能回溯多年，是唯一覆盖 90 天回填的源。
- */
-export async function fetchDailyClose(code: string, date: string): Promise<number | null> {
-  const secid = toEastmoneySecid(code);
-  const url =
-    `${EM_KLINE_URL}?secid=${secid}&fields1=f1,f2,f3,f4,f5&fields2=f51,f52,f53,f54,f55,f56,f57` +
-    `&klt=101&fqt=0&end=${date.replace(/-/g, "")}&lmt=5`;
-  const payload = (await fetchJson(url)) as { data?: { klines?: unknown } } | null;
-  const rows = parseKlineRows(payload?.data?.klines);
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    if (rows[i]!.time.slice(0, 10) > date) continue;
-    const close = rows[i]!.close;
-    if (close > 0) return close;
-  }
-  return null;
 }
