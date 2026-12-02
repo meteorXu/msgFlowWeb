@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAnyBearerSecret } from "@/lib/bearer-auth";
 import { PAPER_BACKFILL_DAYS, runPaperDesk } from "@/lib/paper-desk";
-import { drainPaperRebuildJobs } from "@/lib/paper-rebuild-jobs";
+import {
+  drainPaperRebuildJobs,
+  enqueueAllPaperRebuilds,
+} from "@/lib/paper-rebuild-jobs";
+import { SIGNAL_RULE_VERSION } from "@/lib/trading-signal";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 1800;
@@ -14,11 +18,13 @@ function clampDays(raw: string | null): number {
 
 /**
  * POST /api/cron/paper?drain=1&limit=10
+ * POST /api/cron/paper?enqueueAll=1
  * POST /api/cron/paper?days=90&channels=id1,id2&write=1
  *
  * `drain=1` consumes durable rebuild jobs created by admin channel edits and
- * manual overrides. The legacy full replay remains available for an explicit
- * operational backfill.
+ * manual overrides. `enqueueAll=1` queues every subscribable KOL channel for a
+ * full classification plus replay without draining in the same request. The
+ * legacy rolling-window replay remains available for explicit diagnostics.
  */
 async function handle(req: NextRequest) {
   const authError = requireAnyBearerSecret(req, [
@@ -29,6 +35,27 @@ async function handle(req: NextRequest) {
   if (authError) return authError;
 
   const params = req.nextUrl.searchParams;
+  if (params.get("enqueueAll") === "1") {
+    try {
+      const result = await enqueueAllPaperRebuilds(undefined, {
+        reason: `all-channel-backfill:${SIGNAL_RULE_VERSION}:90d`,
+        needsClassification: true,
+      });
+      return NextResponse.json({
+        ok: true,
+        enqueueAll: true,
+        ruleVersion: SIGNAL_RULE_VERSION,
+        ...result,
+      });
+    } catch (error) {
+      console.error("Paper rebuild all-channel enqueue failed:", error);
+      return NextResponse.json(
+        { ok: false, error: error instanceof Error ? error.message : "failed" },
+        { status: 500 },
+      );
+    }
+  }
+
   if (params.get("drain") === "1") {
     const requestedLimit = Number(params.get("limit"));
     const limit = Number.isFinite(requestedLimit)

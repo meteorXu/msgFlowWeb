@@ -6,6 +6,7 @@ import {
   assertPaperRebuildPersistAllowed,
   completePaperRebuild,
   drainPaperRebuildJobs,
+  enqueueAllPaperRebuilds,
   enqueuePaperRebuild,
   recoverExpiredPaperRebuildLeases,
   renewPaperRebuildLease,
@@ -82,6 +83,74 @@ test("enqueue increments requestVersion and resets completed classification dema
   assert.match(sql, /WHEN "PaperRebuildJob"\."status" = 'completed'[\s\S]*THEN EXCLUDED\."needsClassification"/);
   assert.match(sql, /ELSE "PaperRebuildJob"\."needsClassification" OR EXCLUDED\."needsClassification"/);
   assert.match(sql, /"completedVersion" = NULL,[\s\S]*"completedAt" = NULL/);
+});
+
+test("enqueueAll covers every subscribable KOL channel with current context and full classification", async () => {
+  const channels = [
+    { id: "ch-a", signalContextVersion: 3 },
+    { id: "ch-b", signalContextVersion: 7 },
+  ];
+  const rawQueries: Prisma.Sql[] = [];
+  let channelQuery: unknown;
+  const db = {
+    channel: {
+      findMany: async (args: unknown) => {
+        channelQuery = args;
+        return channels;
+      },
+    },
+    $queryRaw: async (query: Prisma.Sql) => {
+      rawQueries.push(query);
+      return [
+        job({
+          channelId: String(query.values[1]),
+          signalContextVersion: Number(query.values[2]),
+          needsClassification: Boolean(query.values[3]),
+          lastReason: String(query.values[5]),
+        }),
+      ];
+    },
+  };
+
+  const result = await enqueueAllPaperRebuilds(db as never, {
+    reason: "all-channel-backfill:test:90d",
+    needsClassification: true,
+  });
+
+  assert.equal(result.eligibleChannels, 2);
+  assert.equal(result.enqueuedJobs, 2);
+  assert.equal(rawQueries.length, 2);
+  assert.deepEqual(
+    result.jobs.map((row) => ({
+      channelId: row.channelId,
+      signalContextVersion: row.signalContextVersion,
+      needsClassification: row.needsClassification,
+      lastReason: row.lastReason,
+    })),
+    [
+      {
+        channelId: "ch-a",
+        signalContextVersion: 3,
+        needsClassification: true,
+        lastReason: "all-channel-backfill:test:90d",
+      },
+      {
+        channelId: "ch-b",
+        signalContextVersion: 7,
+        needsClassification: true,
+        lastReason: "all-channel-backfill:test:90d",
+      },
+    ],
+  );
+  assert.deepEqual(channelQuery, {
+    where: { isActive: true, isListed: true, category: null },
+    select: { id: true, signalContextVersion: true },
+    orderBy: { id: "asc" },
+  });
+  for (const query of rawQueries) {
+    assert.match(query.sql, /ON CONFLICT \("channelId"\) DO UPDATE SET/);
+    assert.match(query.sql, /"requestVersion" = "PaperRebuildJob"\."requestVersion" \+ 1/);
+  }
 });
 
 test("expired leases recover while stale tokens cannot renew or persist", async () => {

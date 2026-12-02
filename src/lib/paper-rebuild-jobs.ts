@@ -40,6 +40,17 @@ export interface EnqueuePaperRebuildInput {
   reason: string;
 }
 
+export interface EnqueueAllPaperRebuildsOptions {
+  reason?: string;
+  needsClassification?: boolean;
+}
+
+export interface EnqueueAllPaperRebuildsResult {
+  eligibleChannels: number;
+  enqueuedJobs: number;
+  jobs: PaperRebuildJobRecord[];
+}
+
 export interface PaperRebuildClaim {
   id: string;
   channelId: string;
@@ -143,6 +154,50 @@ export async function enqueuePaperRebuild(
   const job = rows[0];
   if (!job) throw new Error("paper rebuild enqueue returned no row");
   return job;
+}
+
+/**
+ * Queue every subscribable KOL channel for a context-safe full replay.
+ *
+ * This intentionally includes channels with no recent messages: a full rebuild
+ * is also the operation that clears stale scores, NAV rows, and orders that no
+ * longer belong to the current rule/context. The caller only enqueues; the
+ * durable cron drain classifies against the current rule version and rebuilds
+ * one channel per leased job.
+ */
+export async function enqueueAllPaperRebuilds(
+  db: DbClient = prisma,
+  options: EnqueueAllPaperRebuildsOptions = {},
+): Promise<EnqueueAllPaperRebuildsResult> {
+  const channels = await db.channel.findMany({
+    where: {
+      isActive: true,
+      isListed: true,
+      category: null,
+    },
+    select: { id: true, signalContextVersion: true },
+    orderBy: { id: "asc" },
+  });
+  const reason = (
+    options.reason ?? `all-channel-backfill:${SIGNAL_RULE_VERSION}:90d`
+  ).slice(0, 500);
+  const needsClassification = options.needsClassification ?? true;
+  const jobs: PaperRebuildJobRecord[] = [];
+  for (const channel of channels) {
+    jobs.push(
+      await enqueuePaperRebuild(db, {
+        channelId: channel.id,
+        signalContextVersion: channel.signalContextVersion,
+        needsClassification,
+        reason,
+      }),
+    );
+  }
+  return {
+    eligibleChannels: channels.length,
+    enqueuedJobs: jobs.length,
+    jobs,
+  };
 }
 
 /** Return expired worker leases to pending without touching fresh claims. */
