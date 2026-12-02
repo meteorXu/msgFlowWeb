@@ -47,33 +47,66 @@ model Admin {
 }
 
 model Channel {
-  id              String         @id @default(cuid())
-  name            String
-  kolNickname     String?
+  id                              String                   @id @default(cuid())
+  name                            String
+  kolNickname                     String?
   /// Bumped when name/kolNickname change; rule decisions are vaulted by it.
-  signalContextVersion Int       @default(1)
-  description     String?
-  icon            String?
-  isActive        Boolean        @default(true)
-  isListed        Boolean        @default(true) // 用户端是否上架展示/可订阅
-  ocrEnabled      Boolean        @default(true) // 是否对该频道图片做 OCR；false 则 worker 跳过 OCR，仅保留结构化图片记录
-  feishuChatIds   String
-  webhooks        String? // JSON array of webhook URLs
-  monthlyCost     Int            @default(10)
-  weight          Int            @default(5) // 推荐权重，值越大展示越靠前
-  initTime        String? // 同步起始时间，格式：YYYY-MM-DD HH:MM:SS
-  category        String? // "research" | "kol" | "macro" | null; header 智库专栏筛选用
-  investmentStyle String? // AI提炼的投资风格标签，如"短线游资"、"中长线价值"、"题材追踪"、"宏观策略"
-  pollTier        String         @default("normal") // 拉取档位 fast|normal|slow；决定 worker 多久拉一次这个频道
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-  subscriptions   Subscription[]
-  channelStars    ChannelStar[]
-  messages        Message[]
-  llmUsages       LLMUsage[]
+  signalContextVersion            Int                      @default(1)
+  description                     String?
+  /// Provenance for description: manual | experience. NULL is legacy/unknown.
+  descriptionSource               String?
+  descriptionRuleVersion          String?
+  descriptionSignalContextVersion Int?
+  descriptionGeneratedAt          DateTime?
+  descriptionGenerationError      String?
+  icon                            String?
+  isActive                        Boolean                  @default(true)
+  isListed                        Boolean                  @default(true) // 用户端是否上架展示/可订阅
+  ocrEnabled                      Boolean                  @default(true) // 是否对该频道图片做 OCR；false 则 worker 跳过 OCR，仅保留结构化图片记录
+  feishuChatIds                   String
+  webhooks                        String? // JSON array of webhook URLs
+  monthlyCost                     Int                      @default(10)
+  weight                          Int                      @default(5) // 推荐权重，值越大展示越靠前
+  initTime                        String? // 同步起始时间，格式：YYYY-MM-DD HH:MM:SS
+  category                        String? // "research" | "kol" | "macro" | null; header 智库专栏筛选用
+  investmentStyle                 String? // AI提炼的投资风格标签，如"短线游资"、"中长线价值"、"题材追踪"、"宏观策略"
+  pollTier                        String                   @default("normal") // 拉取档位 fast|normal|slow；决定 worker 多久拉一次这个频道
+  createdAt                       DateTime                 @default(now())
+  updatedAt                       DateTime                 @updatedAt
+  subscriptions                   Subscription[]
+  channelStars                    ChannelStar[]
+  messages                        Message[]
+  llmUsages                       LLMUsage[]
+  profileEvidences                ChannelProfileEvidence[]
 
   @@index([isListed, isActive, weight])
   @@index([category, isActive, isListed, weight])
+}
+
+// Immutable source snapshots used to generate a channel profile description.
+// Keeping the original message ids and classifier facts here makes generated
+// descriptions reproducible even after a rule/context upgrade.
+model ChannelProfileEvidence {
+  id                   String   @id @default(cuid())
+  channelId            String
+  classificationId     String?
+  sourceTable          String
+  sourceId             String
+  messageId            String?
+  originalMessageId    String?
+  feishuMsgId          String?
+  messageAt            DateTime
+  excerpt              String
+  matchedJson          String?
+  evidenceJson         String?
+  contextJson          String?
+  ruleVersion          String
+  signalContextVersion Int
+  createdAt            DateTime @default(now())
+  channel              Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, sourceTable, sourceId, ruleVersion, signalContextVersion], map: "ChannelProfileEvidence_source_context_key")
+  @@index([channelId, ruleVersion, signalContextVersion, messageAt(sort: Desc)], map: "ChannelProfileEvidence_channel_context_time_idx")
 }
 
 model Subscription {
@@ -444,23 +477,23 @@ model PageEvent {
 }
 
 model PaperSignal {
-  id                String    @id @default(cuid())
-  sourceTable       String // Message or MessageHistory
-  sourceId          String // stable row id in the source table
-  messageId         String? // Message.id for live rows
-  originalMessageId String? // MessageHistory.originalMessageId for archived rows
-  channelId         String
+  id                   String    @id @default(cuid())
+  sourceTable          String // Message or MessageHistory
+  sourceId             String // stable row id in the source table
+  messageId            String? // Message.id for live rows
+  originalMessageId    String? // MessageHistory.originalMessageId for archived rows
+  channelId            String
   signalContextVersion Int
-  action            String
-  matched           String?
-  confidence        Float?
-  parserVersion     String
-  signalAt          DateTime
+  action               String
+  matched              String?
+  confidence           Float?
+  parserVersion        String
+  signalAt             DateTime
   /// Which trusted timestamp produced signalAt. The paper desk only accepts
   /// ingested_at; nullable preserves legacy rows written before provenance.
-  anchorSource      String?
-  anchorAt          DateTime?
-  createdAt         DateTime  @default(now())
+  anchorSource         String?
+  anchorAt             DateTime?
+  createdAt            DateTime  @default(now())
 
   @@unique([channelId, sourceTable, sourceId, parserVersion, signalContextVersion], map: "PaperSignal_channel_source_parser_context_key")
   @@index([channelId, signalAt(sort: Desc)])
@@ -471,21 +504,21 @@ model PaperSignal {
 /// Keeping these rows makes missing crawl anchors and unsupported targets
 /// visible to operators instead of silently reducing the scorecard sample.
 model PaperRejectedSignal {
-  id                String   @id @default(cuid())
-  rejectionKey      String   @unique
-  sourceTable       String
-  sourceId          String
-  messageId         String?
-  originalMessageId String?
-  channelId         String
+  id                   String   @id @default(cuid())
+  rejectionKey         String   @unique
+  sourceTable          String
+  sourceId             String
+  messageId            String?
+  originalMessageId    String?
+  channelId            String
   signalContextVersion Int
-  action            String
-  code              String?
-  name              String?
-  parserVersion     String
-  reason            String
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  action               String
+  code                 String?
+  name                 String?
+  parserVersion        String
+  reason               String
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
   @@index([channelId, reason, createdAt(sort: Desc)])
   @@index([sourceTable, sourceId])
@@ -646,25 +679,25 @@ model PaperRebuildJob {
 // overwrites an earlier decision. SignalOverride remains the human layer above
 // this ledger.
 model SignalClassification {
-  id                String   @id @default(cuid())
-  sourceTable       String // "Message" | "MessageHistory"
-  sourceId          String // stable id of the source row
-  messageId         String? // Message.id for live rows
-  originalMessageId String? // MessageHistory.originalMessageId for archived rows
-  feishuMsgId       String?
-  channelId         String
-  channelName       String?
-  messageAt         DateTime
-  outcome           String // "classified" | "unresolved" | "excluded"
-  action            String? // 9 TradingAction values; null for unresolved/excluded
-  confidence        Float?
-  matchedJson       String? // JSON string[] of matched rule terms
-  evidenceJson      String? // JSON compact ranges: [{start,end,term}]
-  contextJson       String? // JSON compact facts used for the decision
-  exclusionCode     String? // only set when outcome = "excluded"
-  ruleVersion       String
+  id                   String   @id @default(cuid())
+  sourceTable          String // "Message" | "MessageHistory"
+  sourceId             String // stable id of the source row
+  messageId            String? // Message.id for live rows
+  originalMessageId    String? // MessageHistory.originalMessageId for archived rows
+  feishuMsgId          String?
+  channelId            String
+  channelName          String?
+  messageAt            DateTime
+  outcome              String // "classified" | "unresolved" | "excluded"
+  action               String? // 9 TradingAction values; null for unresolved/excluded
+  confidence           Float?
+  matchedJson          String? // JSON string[] of matched rule terms
+  evidenceJson         String? // JSON compact ranges: [{start,end,term}]
+  contextJson          String? // JSON compact facts used for the decision
+  exclusionCode        String? // only set when outcome = "excluded"
+  ruleVersion          String
   signalContextVersion Int // Channel.signalContextVersion that produced this row
-  decidedAt         DateTime @default(now())
+  decidedAt            DateTime @default(now())
 
   @@unique([channelId, sourceTable, sourceId, ruleVersion, signalContextVersion], map: "SignalClassification_channel_source_rule_context_key")
   @@index([ruleVersion, signalContextVersion, outcome], map: "SignalClassification_rule_context_outcome_idx")

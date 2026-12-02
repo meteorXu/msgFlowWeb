@@ -54,6 +54,11 @@ type AdminChannelRow = {
   name: string;
   kolNickname: string | null;
   description: string | null;
+  descriptionSource: string | null;
+  descriptionRuleVersion: string | null;
+  descriptionSignalContextVersion: number | null;
+  descriptionGeneratedAt: Date | null;
+  descriptionGenerationError: string | null;
   icon: string | null;
   isActive: boolean;
   isListed: boolean;
@@ -68,6 +73,7 @@ type AdminChannelRow = {
   updatedAt: Date;
   subscriberCount: bigint;
   messageCount: bigint;
+  evidenceCount: bigint;
   latestMessageAt: Date | null;
 };
 
@@ -131,6 +137,11 @@ export async function listAdminChannels() {
       c.name,
       c."kolNickname",
       c.description,
+      c."descriptionSource",
+      c."descriptionRuleVersion",
+      c."descriptionSignalContextVersion",
+      c."descriptionGeneratedAt",
+      c."descriptionGenerationError",
       c.icon,
       c."isActive",
       c."isListed",
@@ -145,6 +156,7 @@ export async function listAdminChannels() {
       c."updatedAt",
       COALESCE(subs."subscriberCount", 0)::bigint AS "subscriberCount",
       COALESCE(msgs."messageCount", 0)::bigint AS "messageCount",
+      COALESCE(profiles."evidenceCount", 0)::bigint AS "evidenceCount",
       latest."latestMessageAt"
     FROM "Channel" c
     LEFT JOIN (
@@ -158,6 +170,11 @@ export async function listAdminChannels() {
       FROM "Message"
       GROUP BY "channelId"
     ) msgs ON msgs."channelId" = c.id
+    LEFT JOIN (
+      SELECT "channelId", COUNT(*) AS "evidenceCount"
+      FROM "ChannelProfileEvidence"
+      GROUP BY "channelId"
+    ) profiles ON profiles."channelId" = c.id
     LEFT JOIN LATERAL (
       SELECT m."createdAt" AS "latestMessageAt"
       FROM "Message" m
@@ -172,8 +189,10 @@ export async function listAdminChannels() {
     ...channel,
     subscriberCount: Number(channel.subscriberCount),
     messageCount: Number(channel.messageCount),
+    evidenceCount: Number(channel.evidenceCount),
     createdAt: channel.createdAt.toISOString(),
     updatedAt: channel.updatedAt.toISOString(),
+    descriptionGeneratedAt: channel.descriptionGeneratedAt?.toISOString() ?? null,
     latestMessageAt: channel.latestMessageAt?.toISOString() ?? null,
   }));
 }
@@ -181,7 +200,12 @@ export async function listAdminChannels() {
 export async function createAdminChannel(input: ChannelInput) {
   const data = normalizeAdminChannelInput(input, "create");
   await assertUniqueChatIds(data.feishuChatIds);
-  return prisma.channel.create({ data });
+  return prisma.channel.create({
+    data: {
+      ...data,
+      ...(data.description ? { descriptionSource: "manual" } : {}),
+    },
+  });
 }
 
 export async function updateAdminChannel(id: string, input: ChannelInput, adminId?: string) {
@@ -195,10 +219,11 @@ export async function updateAdminChannel(id: string, input: ChannelInput, adminI
       id: string;
       name: string;
       kolNickname: string | null;
+      description: string | null;
       isListed: boolean;
       signalContextVersion: number;
     }>>`
-      SELECT id, name, "kolNickname", "isListed", "signalContextVersion"
+      SELECT id, name, "kolNickname", description, "isListed", "signalContextVersion"
       FROM "Channel"
       WHERE id = ${id}
       FOR UPDATE
@@ -209,10 +234,20 @@ export async function updateAdminChannel(id: string, input: ChannelInput, adminI
     }
 
     const signalContextChanged = channelSignalContextChanged(existingChannel, data);
+    const descriptionChanged = existingChannel.description !== data.description;
     const updated = await tx.channel.update({
       where: { id },
       data: {
         ...data,
+        ...(descriptionChanged
+          ? {
+              descriptionSource: "manual",
+              descriptionRuleVersion: null,
+              descriptionSignalContextVersion: null,
+              descriptionGeneratedAt: null,
+              descriptionGenerationError: null,
+            }
+          : {}),
         ...(signalContextChanged
           ? { signalContextVersion: { increment: 1 } }
           : {}),

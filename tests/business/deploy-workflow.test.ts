@@ -143,7 +143,31 @@ test("the schema verifier guards cursor and channel-context identifiers", () => 
 
   assert.ok(verifier.includes('"initialMessageCursor"'), "missing initialMessageCursor assertion");
   assert.ok(verifier.includes('"initialHistoryCursor"'), "missing initialHistoryCursor assertion");
-  assert.ok(verifier.includes('Channel: ["signalContextVersion"]'), "missing channel context column assertion");
+  for (const column of [
+    "signalContextVersion",
+    "descriptionSource",
+    "descriptionRuleVersion",
+    "descriptionSignalContextVersion",
+    "descriptionGeneratedAt",
+    "descriptionGenerationError",
+  ]) {
+    assert.ok(
+      verifier.includes(`"${column}"`),
+      `missing channel column assertion: ${column}`,
+    );
+  }
+  assert.ok(
+    verifier.includes("ChannelProfileEvidence: ["),
+    "missing channel profile evidence table assertion",
+  );
+  assert.ok(
+    verifier.includes('"ChannelProfileEvidence_source_context_key"'),
+    "missing channel profile evidence unique index assertion",
+  );
+  assert.ok(
+    verifier.includes('"ChannelProfileEvidence_channel_context_time_idx"'),
+    "missing channel profile evidence time index assertion",
+  );
   assert.ok(
     verifier.includes('"SignalClassification_channel_source_rule_context_key"'),
     "missing channel-scoped classification index assertion",

@@ -30,6 +30,11 @@ interface Channel {
   name: string;
   kolNickname: string | null;
   description: string | null;
+  descriptionSource: string | null;
+  descriptionRuleVersion: string | null;
+  descriptionSignalContextVersion: number | null;
+  descriptionGeneratedAt: string | null;
+  descriptionGenerationError: string | null;
   icon: string | null;
   isActive: boolean;
   isListed: boolean;
@@ -42,6 +47,7 @@ interface Channel {
   pollTier: string;
   subscriberCount?: number;
   messageCount?: number;
+  evidenceCount?: number;
   latestMessageAt?: string | null;
 }
 
@@ -909,6 +915,35 @@ export default function AdminChannelsPage() {
                       {channel.description && (
                         <p className="font-serif-cn text-xs text-ink-soft line-clamp-1 mb-2">
                           {channel.description}
+                        </p>
+                      )}
+                      <div className="mb-2 flex flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider">
+                        <span className="border border-ink/15 bg-ink/[0.03] px-1.5 py-0.5 text-ink-mute">
+                          {channel.descriptionSource === "manual"
+                            ? "Manual"
+                            : channel.descriptionSource === "experience"
+                              ? "Experience"
+                              : "Legacy"}
+                        </span>
+                        {channel.descriptionSource === "experience" && (
+                          <span className="border border-ink/15 px-1.5 py-0.5 text-ink-mute">
+                            Evidence {channel.evidenceCount ?? 0}
+                          </span>
+                        )}
+                        {channel.descriptionGeneratedAt && (
+                          <span className="text-ink-pale">
+                            {formatZhCnDateTime(channel.descriptionGeneratedAt, {
+                              month: "2-digit",
+                              day: "2-digit",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        )}
+                      </div>
+                      {channel.descriptionGenerationError && (
+                        <p className="mb-2 border-l-2 border-amber-500 pl-2 font-mono text-[10px] leading-relaxed text-amber-700">
+                          {channel.descriptionGenerationError}
                         </p>
                       )}
                       <div className="font-mono text-[11px] text-ink-mute space-y-0.5">

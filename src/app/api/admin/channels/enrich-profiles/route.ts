@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyAdminToken } from "@/lib/admin-auth";
 import { enrichChannelProfiles } from "@/lib/channel-profile-enrichment";
-import { prisma } from "@/lib/db";
 
 /**
  * POST /api/admin/channels/enrich-profiles
@@ -26,10 +25,7 @@ export async function POST(req: Request) {
     );
 
     // 补完资料后让采集侧重新分组 —— 档位可能也跟着变了。
-    const notReady = await prisma.channel.count({
-      where: { isActive: true, OR: [{ description: null }, { description: "" }] },
-    });
-    if (notReady === 0) {
+    if (result.remaining === 0) {
       const { notifyTradingChannelSync } = await import("@/lib/trading-channel-sync");
       await notifyTradingChannelSync("channel-profiles-enriched");
     }
