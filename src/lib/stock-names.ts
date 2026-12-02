@@ -20,6 +20,12 @@ export interface StockHit {
   pinyin: string;
 }
 
+/** A stock hit tied back to its exact source span. */
+export interface StockMention extends StockHit {
+  start: number;
+  end: number;
+}
+
 interface StockRow {
   code: string;
   name: string;
@@ -194,6 +200,82 @@ export function findStockInText(text: string): StockHit | null {
     if (candidates.length === 1) return candidates[0];
   }
   return null;
+}
+
+/**
+ * Position-aware stock mentions used by clause binding.
+ *
+ * The older helpers answer "which stocks occur in this message". Paper trading
+ * additionally needs to know where each occurrence sits so an action can only
+ * be inherited by stocks in the same clause. Keep the older APIs unchanged for
+ * classification callers that only need a boolean/first/all-stock result.
+ */
+export function findStockMentionsInText(text: string): StockMention[] {
+  if (!text) return [];
+
+  const candidates: StockMention[] = [];
+  const add = (row: StockRow, start: number, end: number) => {
+    if (start < 0 || end <= start || end > text.length) return;
+    candidates.push({
+      code: row.code,
+      name: row.name,
+      pinyin: row.pinyin ?? "",
+      start,
+      end,
+    });
+  };
+
+  // Explicit six-digit codes have unambiguous positions.
+  for (const match of text.matchAll(/\d{6}/g)) {
+    const row = BY_CODE.get(match[0]);
+    if (row) add(row, match.index ?? 0, (match.index ?? 0) + match[0].length);
+  }
+
+  // Chinese prefix + pinyin initials, e.g. 新华cm / 三维tx.
+  for (const match of text.matchAll(SEGMENT_RE)) {
+    const at = match.index ?? 0;
+    const chinese = match[1];
+    const letters = match[2].toUpperCase();
+    for (let len = Math.min(4, chinese.length); len >= 2; len -= 1) {
+      const prefix = chinese.slice(-len);
+      const matched = (BY_PREFIX.get(prefix) ?? []).filter(
+        (row) => (row.pinyin ?? "").toUpperCase().slice(prefix.length) === letters,
+      );
+      if (matched.length !== 1) continue;
+      add(matched[0], at + chinese.length - len, at + match[0].length);
+      break;
+    }
+  }
+
+  // Full names and unique abbreviations. Long candidates are emitted first and
+  // overlapping shorter prefixes are discarded below.
+  for (const run of text.matchAll(/[一-龥]{2,}/g)) {
+    const value = run[0];
+    const base = run.index ?? 0;
+    for (let len = Math.min(4, value.length); len >= 2; len -= 1) {
+      for (let i = 0; i + len <= value.length; i += 1) {
+        const token = value.slice(i, i + len);
+        if (len === 2 && COMMON_TOKENS.has(token)) continue;
+        const matched = BY_PREFIX.get(token) ?? [];
+        if (matched.length !== 1) continue;
+        add(matched[0], base + i, base + i + len);
+      }
+    }
+  }
+
+  candidates.sort((a, b) => {
+    if (a.start !== b.start) return a.start - b.start;
+    return (b.end - b.start) - (a.end - a.start);
+  });
+
+  const mentions: StockMention[] = [];
+  let coveredUntil = -1;
+  for (const candidate of candidates) {
+    if (candidate.start < coveredUntil) continue;
+    mentions.push(candidate);
+    coveredUntil = candidate.end;
+  }
+  return mentions;
 }
 
 /** 这段文字里出现过的所有股票。 */

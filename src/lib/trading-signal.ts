@@ -72,6 +72,14 @@ export interface TradingHighlightRange {
   action: TradingAction;
 }
 
+/** A concrete buy/sell word tied to its source span. */
+export interface TradeActionHit {
+  start: number;
+  end: number;
+  action: "buy" | "sell";
+  term: string;
+}
+
 /**
  * 词表：每项带权重。
  *
@@ -1154,7 +1162,11 @@ const INTENT_MARKER_WORD_PREFIXES = ["需", "必", "只", "很", "太", "真", "
  * 「只要买入就赚钱」「如果站不稳就减仓」这类，
  * 判成买卖会把「市场怎么想」当成「我要做」。
  */
-const CONDITIONAL_MARKERS = ["只要", "如果", "假如", "要是", "除非", "万一", "倘若"];
+const CONDITIONAL_MARKERS = [
+  "只要", "如果", "假如", "要是", "除非", "万一", "倘若",
+  "等跌到", "等到", "回踩", "站稳", "突破",
+  "若是", "若回踩", "若跌破", "若突破", "若站上", "若不能",
+];
 
 /**
  * 第一人称的实盘措辞 —— 出现这些就是本人在这段话里讲自己的操作。
@@ -1180,10 +1192,12 @@ function hasStockNear(text: string, index: number, radius = 16): boolean {
 }
 
 /** 中文语境里的句子/分句边界（换行也算）。 */
-const CLAUSE_BREAKS = ["\n", "\r", "\u3002", "\uFF1B", "\uFF01", "\uFF1F", "?", "!"] as const;
+const CLAUSE_BREAKS = [
+  "\n", "\r", "\u3002", "\uFF1B", "\uFF01", "\uFF1F", "\uFF0C", ",", "?", "!",
+] as const;
 
 /** 取出某个位置所在的「句」。边界是换行和句末标点。 */
-function clauseRangeAt(text: string, index: number): [number, number] {
+export function tradeClauseRangeAt(text: string, index: number): [number, number] {
   let start = 0;
   for (const ch of CLAUSE_BREAKS) {
     const at = text.lastIndexOf(ch, index - 1);
@@ -1198,6 +1212,20 @@ function clauseRangeAt(text: string, index: number): [number, number] {
 }
 
 /**
+ * A clause is conditional only when a condition marker appears before its
+ * trade actions. Examples such as "宁德时代等跌到10元再买入" must not become
+ * an immediate buy even though findTermHits intentionally filters that action.
+ */
+export function isConditionalTradeClause(
+  text: string,
+  start: number,
+  end: number,
+): boolean {
+  const clause = text.slice(Math.max(0, start), Math.min(text.length, end));
+  return CONDITIONAL_MARKERS.some((marker) => clause.includes(marker));
+}
+
+/**
  * 弱信号用：同一句里有没有股票指代。
  *
  * 2026-11-20 实测：强动作（买入/卖出）的标的全句覆盖只有 68.6%，
@@ -1206,7 +1234,7 @@ function clauseRangeAt(text: string, index: number): [number, number] {
  * 「谐波减速器」这种跨句误配就是靠这一条挡掉的。
  */
 function hasStockInClause(text: string, index: number): boolean {
-  const [start, end] = clauseRangeAt(text, index);
+  const [start, end] = tradeClauseRangeAt(text, index);
   if (end <= start) return hasStockNear(text, index);
   return findStockInText(text.slice(start, end)) !== null;
 }
@@ -1218,9 +1246,9 @@ function hasStockInClause(text: string, index: number): boolean {
  * 「都卖了?」是在确认，不是动作。
  */
 function isQuestionAt(text: string, index: number): boolean {
-  const [start, end] = clauseRangeAt(text, index);
+  const [start, end] = tradeClauseRangeAt(text, index);
   if (end <= start) return false;
-  // clauseRangeAt 的 end 指向句末标点本身，不含标点 —— 这里要把它补回来，
+  // tradeClauseRangeAt 的 end 指向句末标点本身，不含标点 —— 这里要把它补回来，
   // 否则「这是满仓了又？」这种整句问句的 ? 被切掉，永远判不出问句。
   const tail = text[end] === "？" || text[end] === "?" ? text[end] : "";
   const clause = (text.slice(start, end) + tail).trim();
@@ -1444,9 +1472,9 @@ function hasIntentMarkerBefore(text: string, index: number, termEnd: number): bo
  * 这段话是不是在讲假设/泛指（「只要…就…」「如果…就…」）。
  */
 function hasConditionalMarkerBefore(text: string, index: number): boolean {
-  const from = Math.max(0, index - 8);
-  const window = text.slice(from, index);
-  return CONDITIONAL_MARKERS.some((marker) => window.endsWith(marker));
+  const [start] = tradeClauseRangeAt(text, index);
+  const window = text.slice(start, index);
+  return CONDITIONAL_MARKERS.some((marker) => window.includes(marker));
 }
 
 /**
@@ -1996,9 +2024,17 @@ function findTermHits(
  *   - 过去时（说的是昨天的事，归复盘，不归当日的买卖）
  */
 function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
+  // Buy and sell are semantic actions, not proof of a broker menu. A real
+  // menu must contain several menu words and at least one UI control word.
+  const brokerMenuWordCount = BROKER_MENU_WORDS.filter((word) =>
+    text.includes(word),
+  ).length;
+  const brokerMenu =
+    brokerMenuWordCount >= 3 &&
+    BROKER_MENU_WORDS.slice(2).some((word) => text.includes(word));
   const brokerUi =
     BROKER_UI_MARKERS.some((marker) => text.includes(marker)) ||
-    BROKER_MENU_WORDS.filter((word) => text.includes(word)).length >= 2;
+    brokerMenu;
   // 行情软件截图：表头里的「持仓/均价/量比」是界面文字，不是本人持仓
   const screenshot =
     SCREENSHOT_MARKERS.filter((marker) => text.includes(marker)).length >= 2;
@@ -2020,7 +2056,7 @@ function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
     }
     // 「有人集体减仓」「很多人只知道割肉」—— 泛指别人，不是本人操作
     if (hit.action === "sell" || hit.action === "buy") {
-      const [clauseStart] = clauseRangeAt(text, hit.start);
+      const [clauseStart] = tradeClauseRangeAt(text, hit.start);
       const head = text.slice(clauseStart, hit.start);
       if (GENERIC_TRADE_SUBJECTS.some((word) => head.includes(word)) && !head.includes("我")) {
         return false;
@@ -2047,6 +2083,34 @@ function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
 }
 
 /**
+ * Position-aware buy/sell hits for downstream ledger binding.
+ *
+ * Classification decides whether a message passes the trade gate. Once it
+ * does, the paper desk still needs to know which clause contains each action;
+ * applying the message-level verdict to every stock would turn an unrelated
+ * "买入" elsewhere in a long post into an order for every mentioned target.
+ */
+export function findTradeActionHits(
+  rawText: string,
+  ctx: SignalContext = {},
+): TradeActionHit[] {
+  const raw = normalizeHtmlWhitespace(rawText ?? "");
+  if (!raw || isForeignSignalSpeaker(raw, ctx.kolNickname)) return [];
+  const text = prepareSignalText(raw, ctx.channelName, ctx.kolNickname);
+  if (!text.trim()) return [];
+  return findTermHits(text, ctx.reference ?? new Date(), ctx.context)
+    .filter((hit): hit is TermHit & { action: "buy" | "sell" } =>
+      hit.action === "buy" || hit.action === "sell",
+    )
+    .map((hit) => ({
+      start: hit.start,
+      end: hit.end,
+      action: hit.action,
+      term: hit.term,
+    }));
+}
+
+/**
  * 规则版本号。词表或门禁一改就要递增，写进每条分类结果里，
  * 这样"这条消息是按哪一版权重判的"永远可追溯。
  *
@@ -2056,7 +2120,7 @@ function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
  *   研报二档词收紧（「电话会」要上下文、「深度」要成词、新闻里「投资建议」不算）；
  *   去掉「一层/二层/三层」（研报「第一层逻辑」误判板异动）；
  *   关注/仓位/板异动的边界（关注到此事、截图表头、空头持仓、仓位管理）；
- *   问句判定补回被 clauseRangeAt 切掉的句末问号；
+ *   问句判定补回被 tradeClauseRangeAt 切掉的句末问号；
  *   同词重复不再叠加权重。
  *
  * 2026-11-25  v5：
@@ -2077,8 +2141,13 @@ function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
  *   1) 配置 KOL 昵称后，开头的明确异名发言人整条不属于任何信号。
  *   2) 卖方研报增加执业编号、投资建议/风险提示小节、团队署名等结构证据。
  *   3) 「半路0.5的先进数通」按仓位理解，0.5 不被误当成股价。
+ *
+ * 2026-12-03  v9：
+ *   1) 买卖动作与股票按分句绑定，不再把消息级动作复制给正文里的所有股票。
+ *   2) 条件计划先过条件闸门，不能因为同句出现「买入/卖出」就立即成交。
+ *   3) 同一股票在同一消息出现方向冲突时不成交，写入按股票区分的复核记录。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-03.v8";
+export const SIGNAL_RULE_VERSION = "2026-12-03.v9";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {

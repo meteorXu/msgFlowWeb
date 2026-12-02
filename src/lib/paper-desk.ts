@@ -706,6 +706,32 @@ function chunked<T>(items: readonly T[], size: number): T[][] {
   return chunks;
 }
 
+export type PaperSignalAction = OrderSide | "mixed";
+
+/** A source message with both directions is one signal, not two. */
+export function summarizePaperSignalAction(
+  actions: readonly OrderSide[],
+): PaperSignalAction {
+  let hasBuy = false;
+  let hasSell = false;
+  for (const action of actions) {
+    if (action === "buy") hasBuy = true;
+    if (action === "sell") hasSell = true;
+  }
+  if (hasBuy && hasSell) return "mixed";
+  return hasSell ? "sell" : "buy";
+}
+
+function paperSignalIdentity(leg: PaperTradeLeg): string {
+  return [
+    leg.channelId,
+    leg.signalContextVersion,
+    leg.sourceTable,
+    leg.sourceId,
+    leg.parserVersion,
+  ].join("|");
+}
+
 async function persistChannel(
   simulation: ChannelSimulation,
   asOf: Date,
@@ -780,31 +806,46 @@ async function persistChannel(
       rejectedSignals += 1;
     }
 
+    const signalGroups = new Map<string, {
+      leg: PaperTradeLeg;
+      actions: OrderSide[];
+    }>();
     for (const order of simulation.orders) {
-      const leg = order.leg;
       // An anchorless row is an audit-only signal: it has no trustworthy
       // execution instant, so it must never be stamped into the timeline and
       // never counted as a written order. Its rejection is already reported by
       // `rejected_no_anchor` in the run summary.
-      if (leg.signalAt == null) continue;
+      if (order.leg.signalAt == null) continue;
+      const identity = paperSignalIdentity(order.leg);
+      const group = signalGroups.get(identity);
+      if (group) group.actions.push(order.side);
+      else signalGroups.set(identity, { leg: order.leg, actions: [order.side] });
+    }
+
+    const signalIds = new Map<string, string>();
+    for (const [identity, group] of signalGroups) {
+      const leg = group.leg;
+      const signalAt = leg.signalAt;
+      if (signalAt == null) continue;
+      const action = summarizePaperSignalAction(group.actions);
       const signal = await tx.paperSignal.upsert({
         where: {
           channelId_sourceTable_sourceId_parserVersion_signalContextVersion: {
             channelId: leg.channelId,
             sourceTable: leg.sourceTable,
             sourceId: leg.sourceId,
-            parserVersion: PARSER_VERSION,
+            parserVersion: leg.parserVersion,
             signalContextVersion: leg.signalContextVersion,
           },
         },
         update: {
-          action: leg.action,
+          action,
           channelId: leg.channelId,
           messageId: leg.messageId,
           originalMessageId: leg.originalMessageId,
-          signalAt: leg.signalAt,
+          signalAt,
           anchorSource: leg.anchorSource,
-          anchorAt: leg.signalAt,
+          anchorAt: signalAt,
           matched: null,
         },
         create: {
@@ -814,18 +855,26 @@ async function persistChannel(
           originalMessageId: leg.originalMessageId,
           channelId: leg.channelId,
           signalContextVersion: leg.signalContextVersion,
-          action: leg.action,
-          parserVersion: PARSER_VERSION,
-          signalAt: leg.signalAt,
+          action,
+          parserVersion: leg.parserVersion,
+          signalAt,
           anchorSource: leg.anchorSource,
-          anchorAt: leg.signalAt,
+          anchorAt: signalAt,
         },
         select: { id: true },
       });
+      signalIds.set(identity, signal.id);
       signals += 1;
+    }
 
+    for (const order of simulation.orders) {
+      const leg = order.leg;
+      const signalAt = leg.signalAt;
+      if (signalAt == null) continue;
+      const signalId = signalIds.get(paperSignalIdentity(leg));
+      if (!signalId) continue;
       await tx.paperOrder.upsert({
-        where: { signalId_code_side: { signalId: signal.id, code: leg.code, side: order.side } },
+        where: { signalId_code_side: { signalId, code: leg.code, side: order.side } },
         update: {
           orderKey: order.orderKey,
           channelId,
@@ -841,10 +890,10 @@ async function persistChannel(
           fillAt: order.fillAt,
           tradingDate: order.tradingDate,
           anchorSource: leg.anchorSource,
-          anchorAt: leg.signalAt,
+          anchorAt: signalAt,
         },
         create: {
-          signalId: signal.id,
+          signalId,
           orderKey: order.orderKey,
           channelId,
           code: leg.code,
@@ -861,7 +910,7 @@ async function persistChannel(
           fillAt: order.fillAt,
           tradingDate: order.tradingDate,
           anchorSource: leg.anchorSource,
-          anchorAt: leg.signalAt,
+          anchorAt: signalAt,
         },
       });
       orders += 1;

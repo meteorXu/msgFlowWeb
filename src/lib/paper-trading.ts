@@ -1,10 +1,13 @@
 import { prisma } from "@/lib/db";
-import { findStocksInText } from "@/lib/stock-names";
-import { extractSuccessfulOcrFromJson } from "@/lib/text-normalize";
+import { findStockMentionsInText, findStocksInText } from "@/lib/stock-names";
+import { extractSuccessfulOcrFromJson, normalizeHtmlWhitespace } from "@/lib/text-normalize";
 import {
   SIGNAL_RULE_VERSION,
+  findTradeActionHits,
   isForeignSignalSpeaker,
+  isConditionalTradeClause,
   prepareSignalText,
+  tradeClauseRangeAt,
   type TradingAction,
 } from "@/lib/trading-signal";
 
@@ -247,6 +250,26 @@ export interface PaperIntentAnalysis {
   etfs: PaperStockIntent[];
 }
 
+export interface PaperActionIntent extends PaperStockIntent {
+  action: "buy" | "sell";
+}
+
+export type PaperIntentIssueReason =
+  | "rejected_no_action"
+  | "rejected_conditional"
+  | "rejected_ambiguous_action";
+
+export interface PaperIntentIssue extends PaperStockIntent {
+  reason: PaperIntentIssueReason;
+  action: TradingAction;
+}
+
+export interface PaperActionAnalysis {
+  executable: PaperActionIntent[];
+  issues: PaperIntentIssue[];
+  etfs: PaperStockIntent[];
+}
+
 function findEtfCodesInText(content: string): PaperStockIntent[] {
   const out: PaperStockIntent[] = [];
   const seen = new Set<string>();
@@ -307,6 +330,109 @@ export function sliceIntents(
   return analyzePaperIntents(content, channelName, kolNickname).executable;
 }
 
+/**
+ * Bind each target to the buy/sell action in its own clause. The message-level
+ * classification is only a hard gate; it must never be copied onto every stock
+ * in a multi-clause post.
+ */
+export function analyzePaperActionIntents(
+  content: string,
+  channelName: string | null | undefined,
+  kolNickname: string | null | undefined,
+  ledgerAction: TradingAction,
+): PaperActionAnalysis {
+  if (isForeignSignalSpeaker(content, kolNickname)) {
+    return { executable: [], issues: [], etfs: [] };
+  }
+
+  const normalized = normalizeHtmlWhitespace(content ?? "");
+  const text = prepareSignalText(normalized, channelName, kolNickname);
+  const targetAnalysis = analyzePaperIntents(normalized, channelName, kolNickname);
+  if (!text.trim()) return { executable: [], issues: [], etfs: targetAnalysis.etfs };
+
+  const actions = findTradeActionHits(normalized, { channelName, kolNickname });
+  const executableByAction = new Map<string, PaperActionIntent>();
+  const executableActionsByCode = new Map<string, Set<OrderSide>>();
+  const conflictedCodes = new Set<string>();
+  const issues: PaperIntentIssue[] = [];
+  const seenIssue = new Set<string>();
+
+  for (const mention of findStockMentionsInText(text)) {
+    if (isEtfCode(mention.code)) continue;
+    const [start, end] = tradeClauseRangeAt(text, mention.start);
+    const clauseActions = actions.filter(
+      (hit) => hit.start >= start && hit.end <= end,
+    );
+    const uniqueActions = [...new Set(clauseActions.map((hit) => hit.action))];
+
+    if (isConditionalTradeClause(text, start, end)) {
+      const reason = "rejected_conditional" as const;
+      const issueKey = `${mention.code}|${reason}`;
+      if (!seenIssue.has(issueKey)) {
+        seenIssue.add(issueKey);
+        issues.push({
+          code: mention.code,
+          name: mention.name,
+          reason,
+          action: clauseActions[0]?.action ?? ledgerAction,
+        });
+      }
+      continue;
+    }
+
+    if (uniqueActions.length === 1) {
+      const action = uniqueActions[0];
+      const key = `${mention.code}|${action}`;
+      if (!executableByAction.has(key)) {
+        executableByAction.set(key, {
+          code: mention.code,
+          name: mention.name,
+          action,
+        });
+      }
+      const seenActions = executableActionsByCode.get(mention.code) ?? new Set<OrderSide>();
+      seenActions.add(action);
+      executableActionsByCode.set(mention.code, seenActions);
+      if (seenActions.size > 1) conflictedCodes.add(mention.code);
+      continue;
+    }
+
+    const reason: PaperIntentIssueReason = uniqueActions.length > 1
+      ? "rejected_ambiguous_action"
+      : "rejected_no_action";
+    const issueKey = `${mention.code}|${reason}`;
+    if (seenIssue.has(issueKey)) continue;
+    seenIssue.add(issueKey);
+    issues.push({
+      code: mention.code,
+      name: mention.name,
+      reason,
+      action: clauseActions[0]?.action ?? ledgerAction,
+    });
+  }
+
+  for (const code of conflictedCodes) {
+    const reason = "rejected_ambiguous_action" as const;
+    const issueKey = `${code}|${reason}`;
+    if (!seenIssue.has(issueKey)) {
+      const stock = [...executableByAction.values()].find((intent) => intent.code === code);
+      seenIssue.add(issueKey);
+      issues.push({
+        code,
+        name: stock?.name ?? code,
+        reason,
+        action: ledgerAction,
+      });
+    }
+  }
+
+  const executable = [...executableByAction.values()].filter(
+    (intent) => !conflictedCodes.has(intent.code),
+  );
+
+  return { executable, issues, etfs: targetAnalysis.etfs };
+}
+
 export function isEtfCode(code: string): boolean {
   return /^(51|52|56|58|59|15[89])/.test(code);
 }
@@ -333,7 +459,8 @@ export function paperLedgerLookbackStart(start: Date): Date {
 export type PaperRejectionReason =
   | "rejected_no_anchor"
   | "rejected_no_target"
-  | "rejected_etf_only";
+  | "rejected_etf_only"
+  | PaperIntentIssueReason;
 
 export interface PaperRejectedIntent {
   sourceTable: "Message" | "MessageHistory";
@@ -350,7 +477,16 @@ export interface PaperRejectedIntent {
 }
 
 export function paperRejectionKey(rejection: PaperRejectedIntent): string {
-  return `${rejection.channelId}|${rejection.sourceTable}|${rejection.sourceId}|${rejection.parserVersion}|${rejection.signalContextVersion}|${rejection.reason}`;
+  return [
+    rejection.channelId,
+    rejection.sourceTable,
+    rejection.sourceId,
+    rejection.parserVersion,
+    rejection.signalContextVersion,
+    rejection.action,
+    rejection.code ?? "-",
+    rejection.reason,
+  ].join("|");
 }
 
 /**
@@ -1134,11 +1270,11 @@ export async function collectTradeLegs(
 
   const pushLegs = (
     row: PaperSourceMessage,
-    action: TradingAction,
     at: Date,
-    intents: readonly PaperStockIntent[],
+    intents: readonly PaperActionIntent[],
   ) => {
     for (const intent of intents) {
+      const action = intent.action;
       const key = [
         row.channelId,
         row.signalContextVersion,
@@ -1185,20 +1321,32 @@ export async function collectTradeLegs(
       continue;
     }
 
-    const intents = analyzePaperIntents(content, row.channelName, row.kolNickname);
+    const intents = analyzePaperActionIntents(
+      content,
+      row.channelName,
+      row.kolNickname,
+      action,
+    );
+    for (const issue of intents.issues) {
+      reportRejection(row, issue.action, issue.reason, issue.code, issue.name);
+    }
     if (intents.executable.length === 0) {
       const etf = intents.etfs[0];
-      if (etf) reportRejection(row, action, "rejected_etf_only", etf.code, etf.name);
-      else reportRejection(row, action, "rejected_no_target");
+      if (etf && intents.issues.length === 0) {
+        reportRejection(row, action, "rejected_etf_only", etf.code, etf.name);
+      } else if (intents.issues.length === 0) {
+        reportRejection(row, action, "rejected_no_target");
+      }
       continue;
     }
     if (row.signalAt == null) {
-      const first = intents.executable[0]!;
-      reportRejection(row, action, "rejected_no_anchor", first.code, first.name);
+      for (const intent of intents.executable) {
+        reportRejection(row, intent.action, "rejected_no_anchor", intent.code, intent.name);
+      }
       continue;
     }
 
-    pushLegs(row, action, row.signalAt, intents.executable);
+    pushLegs(row, row.signalAt, intents.executable);
   }
 
   return legs;

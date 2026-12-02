@@ -7,6 +7,7 @@ import {
   MIN_TRADES_FOR_RANKING,
   PAPER_ANCHOR_LOOKBACK_MS,
   PARSER_VERSION,
+  analyzePaperActionIntents,
   analyzePaperIntents,
   buildLedger,
   collectTradeLegs,
@@ -32,9 +33,14 @@ import {
   PAPER_PERSIST_TRANSACTION_MAX_WAIT_MS,
   PAPER_PERSIST_TRANSACTION_TIMEOUT_MS,
   createMarketMemo,
+  summarizePaperSignalAction,
   valuesMarketValue,
 } from '@/lib/paper-desk';
-import { SIGNAL_RULE_VERSION, type TradingAction } from '@/lib/trading-signal';
+import {
+  SIGNAL_RULE_VERSION,
+  findTradeActionHits,
+  type TradingAction,
+} from '@/lib/trading-signal';
 
 type DecisionMap = Map<string, TradingAction | null>;
 
@@ -83,6 +89,81 @@ test('target extraction keeps ordinary stocks and ETFs visible separately', () =
   const analysis = analyzePaperIntents('买入贵州茅台和沪深300ETF 510300');
   assert.ok(analysis.executable.some((intent) => intent.code === '600519'));
   assert.ok(analysis.etfs.some((intent) => intent.code === '510300'));
+});
+
+test('action extraction treats 半路0.5 as a half-position buy of 先进数通', () => {
+  const analysis = analyzePaperActionIntents(
+    '我半路0.5的先进数通',
+    null,
+    null,
+    'buy',
+  );
+  assert.deepEqual(analysis.executable, [
+    { code: '300541', name: '先进数通', action: 'buy' },
+  ]);
+  assert.deepEqual(analysis.issues, []);
+});
+
+test('each stock inherits only the action in its own clause', () => {
+  const analysis = analyzePaperActionIntents(
+    '买入贵州茅台，宁德时代等跌到10元再买入，中际旭创卖出',
+    null,
+    null,
+    'buy',
+  );
+  assert.deepEqual(analysis.executable, [
+    { code: '600519', name: '贵州茅台', action: 'buy' },
+    { code: '300308', name: '中际旭创', action: 'sell' },
+  ]);
+  assert.deepEqual(analysis.issues, [
+    { code: '300750', name: '宁德时代', reason: 'rejected_conditional', action: 'buy' },
+  ]);
+});
+
+test('a stock in a separate clause never inherits the preceding trade action', () => {
+  const analysis = analyzePaperActionIntents(
+    '买入贵州茅台，宁德时代怎么看',
+    null,
+    null,
+    'buy',
+  );
+  assert.deepEqual(analysis.executable, [
+    { code: '600519', name: '贵州茅台', action: 'buy' },
+  ]);
+  assert.deepEqual(analysis.issues, [
+    { code: '300750', name: '宁德时代', reason: 'rejected_no_action', action: 'buy' },
+  ]);
+});
+
+test('conflicting executable directions for the same stock are not traded', () => {
+  const analysis = analyzePaperActionIntents(
+    '买入贵州茅台，贵州茅台卖出',
+    null,
+    null,
+    'buy',
+  );
+  assert.deepEqual(analysis.executable, []);
+  assert.deepEqual(analysis.issues, [
+    { code: '600519', name: '贵州茅台', reason: 'rejected_ambiguous_action', action: 'buy' },
+  ]);
+});
+
+test('paper signal summaries preserve mixed-direction source messages', () => {
+  assert.equal(summarizePaperSignalAction(['buy']), 'buy');
+  assert.equal(summarizePaperSignalAction(['sell', 'sell']), 'sell');
+  assert.equal(summarizePaperSignalAction(['buy', 'sell']), 'mixed');
+});
+
+test('normal mixed-direction prose is not mistaken for a broker menu', () => {
+  const hits = findTradeActionHits('买入贵州茅台，中际旭创卖出');
+  assert.deepEqual(hits.map((hit) => hit.action), ['buy', 'sell']);
+
+  // The real screenshot guard remains in place when menu-control words are
+  // present together with several menu labels.
+  assert.deepEqual(
+    findTradeActionHits('买入 卖出 撤单 持仓 查询 委托 贵州茅台'),
+    [],
+  );
 });
 
 test('KOL headers are not scanned as stock targets', () => {
@@ -658,7 +739,7 @@ test('rejection identity is stable across replay', () => {
   assert.equal(paperRejectionKey(rejection), paperRejectionKey({ ...rejection }));
   assert.equal(
     paperRejectionKey(rejection),
-    `ch_1|Message|m1|${PARSER_VERSION}|1|rejected_no_anchor`,
+    `ch_1|Message|m1|${PARSER_VERSION}|1|buy|600519|rejected_no_anchor`,
   );
 });
 
