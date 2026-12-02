@@ -86,12 +86,29 @@ const FEISHU_PLACEHOLDERS = new Set([
   "图片",
 ]);
 
-export function stripFeishuPlaceholder(text: string): string {
-  return String(text ?? "")
+export function stripFeishuPlaceholder(text: string, hasImages = false): string {
+  const lines = String(text ?? "")
     .split(/\r?\n/)
     .filter((line) => !FEISHU_PLACEHOLDERS.has(line.trim()))
-    .join("\n")
-    .trim();
+    .map((line) => (hasImages ? stripTrailingImageMarker(line) : line));
+  return lines.join("\n").trim();
+}
+
+/**
+ * 行尾的「图片」—— 飞书给那张图的占位符，和文字同一行。
+ *
+ * 只在这条消息确实带图时才删：「他给我发了一张图片」这种正常中文不能动，
+ * 所以量词搭配（「一张图片」）也保留。
+ */
+const IMAGE_MARKER_WORD_GUARDS = new Set(["张", "个", "幅", "份", "些", "这", "那", "一", "两", "几"]);
+
+function stripTrailingImageMarker(line: string): string {
+  const trimmed = line.trimEnd();
+  if (!trimmed.endsWith("图片")) return line;
+  const head = trimmed.slice(0, -"图片".length).trimEnd();
+  if (!head) return line;
+  if (IMAGE_MARKER_WORD_GUARDS.has(head[head.length - 1]!)) return line;
+  return head;
 }
 
 export interface OcrImageEntry {
@@ -233,7 +250,14 @@ function reflowOcrBlock(block: string): string {
 }
 
 export function appendUniqueOcrText(content: string | null | undefined, ocrTexts: (string | null | undefined)[]): string {
-  let merged = stripFeishuPlaceholder(stripHtmlMarkup(normalizeHtmlWhitespace(content ?? ""))).trim();
+  const usableTexts = ocrTexts.filter((text): text is string => Boolean(text && text.trim()));
+  // 带图的消息，正文行尾的「图片」是飞书的图片占位符 —— 展示前清掉。
+  // 判据是「这条消息确实有图」：有 OCR 文字就说明有图 ✓；
+  // 没有 OCR 文字的（识别失败/还没识别）由采集端入库时清理 ✓。
+  let merged = stripFeishuPlaceholder(
+    stripHtmlMarkup(normalizeHtmlWhitespace(content ?? "")),
+    usableTexts.length > 0,
+  ).trim();
   let mergedCompact = compactForDuplicateCheck(merged);
 
   for (const rawText of ocrTexts) {

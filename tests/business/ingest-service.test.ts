@@ -27,6 +27,20 @@ test("getIngestRequestMetrics counts structured links and images", () => {
   });
 });
 
+test("appendUniqueOcrText drops the trailing image marker of a message that has images", () => {
+  // 飞书把「图片」占位符追加在正文行尾（同一行），采集端入库前已清；
+  // 这里再兜一层，历史数据在展示层立刻就干净了。
+  const merged = appendUniqueOcrText("荷兰首相称出口限制图片", ["图里的正文"]);
+  assert.equal(merged, "荷兰首相称出口限制\n图里的正文");
+});
+
+test("appendUniqueOcrText keeps a normal 图片 that is not an image placeholder", () => {
+  // 没有 OCR 文字 → 这条消息没有图 → 正文里的「图片」是正常中文
+  assert.equal(appendUniqueOcrText("他给我发了一张图片", []), "他给我发了一张图片");
+  // 有图，但「一张图片」是量词搭配，也不能删
+  assert.equal(appendUniqueOcrText("他给我发了一张图片", ["图里的正文"]), "他给我发了一张图片\n图里的正文");
+});
+
 test("ingest transaction timeout defaults safely and accepts an explicit bound", () => {
   assert.equal(resolveIngestTransactionTimeoutMs(undefined), 15_000);
   assert.equal(resolveIngestTransactionTimeoutMs("20000"), 20_000);
