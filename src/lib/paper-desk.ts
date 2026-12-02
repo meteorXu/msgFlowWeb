@@ -60,6 +60,12 @@ export const defaultMarketProvider: PaperMarketProvider = {
 export const PAPER_SCORE_WINDOWS = [30, 90] as const;
 export const PAPER_BACKFILL_DAYS = 90;
 
+// A full channel replay writes its complete ledger in one transaction. Large
+// channels can contain thousands of audit rows; the NAV series is written in
+// one batch, while this budget leaves room for the remaining idempotent upserts.
+export const PAPER_PERSIST_TRANSACTION_TIMEOUT_MS = 300_000;
+export const PAPER_PERSIST_TRANSACTION_MAX_WAIT_MS = 30_000;
+
 const MINUTE_COVERAGE_DAYS = 25;
 
 function shiftDateLabel(label: string, days: number): string {
@@ -951,35 +957,23 @@ async function persistChannel(
       });
     }
 
+    // The replay always computes the channel's complete NAV snapshot. Replacing
+    // the series in two statements avoids one database round trip per trading
+    // date, which was the dominant cause of interactive-transaction expiry.
+    await tx.paperNav.deleteMany({ where: { channelId } });
     if (simulation.nav.length > 0) {
-      await tx.paperNav.deleteMany({
-        where: { channelId, tradingDate: { notIn: simulation.nav.map((point) => point.tradingDate) } },
+      await tx.paperNav.createMany({
+        data: simulation.nav.map((point) => ({
+          channelId,
+          tradingDate: point.tradingDate,
+          cash: point.cash,
+          marketValue: point.marketValue,
+          totalValue: point.totalValue,
+          dayPnl: point.dayPnl,
+          cumPnl: point.cumPnl,
+          positionCount: point.positionCount,
+        })),
       });
-      for (const point of simulation.nav) {
-        await tx.paperNav.upsert({
-          where: { channelId_tradingDate: { channelId, tradingDate: point.tradingDate } },
-          update: {
-            cash: point.cash,
-            marketValue: point.marketValue,
-            totalValue: point.totalValue,
-            dayPnl: point.dayPnl,
-            cumPnl: point.cumPnl,
-            positionCount: point.positionCount,
-          },
-          create: {
-            channelId,
-            tradingDate: point.tradingDate,
-            cash: point.cash,
-            marketValue: point.marketValue,
-            totalValue: point.totalValue,
-            dayPnl: point.dayPnl,
-            cumPnl: point.cumPnl,
-            positionCount: point.positionCount,
-          },
-        });
-      }
-    } else {
-      await tx.paperNav.deleteMany({ where: { channelId } });
     }
 
     for (const score of simulation.scores) {
@@ -1013,7 +1007,10 @@ async function persistChannel(
         },
       });
     }
-  }, { timeout: 120_000, maxWait: 10_000 });
+  }, {
+    timeout: PAPER_PERSIST_TRANSACTION_TIMEOUT_MS,
+    maxWait: PAPER_PERSIST_TRANSACTION_MAX_WAIT_MS,
+  });
 
   return {
     signals,

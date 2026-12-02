@@ -67,6 +67,8 @@ const MAX_CONTEXT_CHARS = 4_000;
 // transaction that creates the immutable run boundary. Keep an explicit budget
 // so a cold cache or a growing corpus cannot inherit Prisma's 5s default.
 const CLASSIFICATION_PREPARE_TIMEOUT_MS = 60_000;
+const CLASSIFICATION_BATCH_TIMEOUT_MS = 60_000;
+const CLASSIFICATION_BATCH_MAX_WAIT_MS = 30_000;
 
 function findEvidence(text: string, terms: readonly string[]): ClassificationEvidence[] {
   const ranges: ClassificationEvidence[] = [];
@@ -967,7 +969,10 @@ export async function runSignalClassification(
             messageLedgerCount: nextMessageLedgerCount,
             historyLedgerCount: nextHistoryLedgerCount,
           };
-        }, { timeout: 30_000 });
+        }, {
+          timeout: CLASSIFICATION_BATCH_TIMEOUT_MS,
+          maxWait: CLASSIFICATION_BATCH_MAX_WAIT_MS,
+        });
         batches += 1;
         messageCursor = persisted.state.messageCursor;
         historyCursor = persisted.state.historyCursor;

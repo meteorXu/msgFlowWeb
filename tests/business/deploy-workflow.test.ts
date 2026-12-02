@@ -265,6 +265,14 @@ test("production installs and verifies the authenticated paper rebuild cron", ()
     "cron timezone is not validated before installation");
   assert.ok(deployScript.includes("api/cron/paper?drain=1&limit=10"),
     "paper rebuild drain cron row is missing");
+  const cronPath = path.join(process.cwd(), "deploy", "debian", "msgflow-cron");
+  const cron = readFileSync(cronPath, "utf8");
+  const drainLines = cron.split("\n").filter((line) =>
+    /api\/cron\/paper\?drain=1/.test(line) && !line.trimStart().startsWith("#"),
+  );
+  assert.equal(drainLines.length, 1, "paper drain must have exactly one scheduler row");
+  assert.ok(drainLines[0]?.includes("/usr/bin/flock -n /run/msgflow-paper-drain.lock"),
+    "paper drain must hold a host-wide non-blocking lock so cron ticks cannot overlap");
 
   assert.ok(verifyScript.includes("stat -c '%a %U %G' /etc/cron.d/msgflow-cron"),
     "production cron permissions are not verified");

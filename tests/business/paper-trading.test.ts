@@ -28,7 +28,12 @@ import {
   type PaperSourceMessage,
   type PaperRejectedIntent,
 } from '@/lib/paper-trading';
-import { createMarketMemo, valuesMarketValue } from '@/lib/paper-desk';
+import {
+  PAPER_PERSIST_TRANSACTION_MAX_WAIT_MS,
+  PAPER_PERSIST_TRANSACTION_TIMEOUT_MS,
+  createMarketMemo,
+  valuesMarketValue,
+} from '@/lib/paper-desk';
 import { SIGNAL_RULE_VERSION, type TradingAction } from '@/lib/trading-signal';
 
 type DecisionMap = Map<string, TradingAction | null>;
@@ -51,6 +56,11 @@ test('configuration keeps the agreed fixed-capital rules', () => {
   assert.equal(ORDER_NOTIONAL, 100_000);
   assert.equal(MAX_POSITION_RATIO, 0.3);
   assert.equal(MIN_TRADES_FOR_RANKING, 10);
+});
+
+test('paper persistence leaves enough budget for a full-history channel transaction', () => {
+  assert.equal(PAPER_PERSIST_TRANSACTION_TIMEOUT_MS, 300_000);
+  assert.equal(PAPER_PERSIST_TRANSACTION_MAX_WAIT_MS, 30_000);
 });
 
 test('fees use minimum commission and sell-side stamp duty', () => {
