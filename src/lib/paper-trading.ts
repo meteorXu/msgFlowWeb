@@ -7,6 +7,7 @@ import {
   findTradeActionHits,
   isForeignSignalSpeaker,
   isConditionalTradeClause,
+  isQuestionClauseAt,
   prepareSignalText,
   tradeClauseRangeAt,
   type TradingAction,
@@ -366,6 +367,12 @@ export function analyzePaperActionIntents(
   kolNickname: string | null | undefined,
   ledgerAction: TradingAction,
 ): PaperActionAnalysis {
+  // The paper desk consumes confirmed trades only. Research, plans, reviews,
+  // watch/position notes and experience must not create rejection rows for
+  // every stock mentioned in their body.
+  if (ledgerAction !== "buy" && ledgerAction !== "sell") {
+    return { executable: [], issues: [], etfs: [] };
+  }
   if (isForeignSignalSpeaker(content, kolNickname)) {
     return { executable: [], issues: [], etfs: [] };
   }
@@ -389,6 +396,13 @@ export function analyzePaperActionIntents(
       (hit) => hit.start >= start && hit.end <= end,
     );
     const uniqueActions = [...new Set(clauseActions.map((hit) => hit.action))];
+
+    // A question about a stock is not a confirmed intent. Without this guard
+    // a stale/manual buy verdict creates an auditable "no action" rejection
+    // for an ordinary question such as "襄阳能加点不".
+    if (clauseActions.length === 0 && isQuestionClauseAt(text, mention.start)) {
+      continue;
+    }
 
     if (isConditionalTradeClause(text, start, end)) {
       const reason = "rejected_conditional" as const;

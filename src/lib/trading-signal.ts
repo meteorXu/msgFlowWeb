@@ -1,4 +1,8 @@
-import { findStockInText, hasStockReference } from "@/lib/stock-names";
+import {
+  findStockInText,
+  findStockMentionsInText,
+  hasStockReference,
+} from "@/lib/stock-names";
 import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
 
 /**
@@ -598,11 +602,34 @@ function findExperienceEvidence(text: string): string[] {
   const matched = [
     ...EXPERIENCE_MARKERS.filter((marker) => text.includes(marker)),
     ...POSITION_DOCTRINE_TERMS.filter((marker) => text.includes(marker)),
+    ...findStructuredExperienceEvidence(text),
   ];
   const summaries = EXPERIENCE_SUMMARY_MARKERS.filter((marker) => text.includes(marker));
   const hasInstruction = EXPERIENCE_INSTRUCTION_MARKERS.some((marker) => text.includes(marker));
   if (summaries.length > 0 && hasInstruction) matched.push(...summaries);
   return Array.from(new Set(matched));
+}
+
+/**
+ * Structural experience evidence: a reusable method can be expressed without
+ * first-person slogans. Examples are a level/price followed by an action, or
+ * the paired rhythm "冲高卖点 / 分歧低吸". These are methods, not an assertion
+ * that the KOL bought or sold a specific stock today.
+ */
+function findStructuredExperienceEvidence(text: string): string[] {
+  const matched: string[] = [];
+  const technicalMethod =
+    /(?:回踩|跌到|跌破|站上|突破|守住|靠近|压力位|支撑位)[^。\n；;]{0,30}(?:[0-9]+(?:\.[0-9]+)?|[一二三四五六七八九十]{1,3}日(?:均线|线)?)[^。\n；;]{0,30}(?:加仓|减仓|买入|卖出|低吸|取关|加|减)/;
+  const rhythmSell =
+    /(?:冲高|拉高|高潮|一致|亢奋)[^。\n；;]{0,24}(?:卖点|卖出|减仓|兑现|落袋|止盈)/;
+  const rhythmBuy =
+    /(?:分歧|回踩|恐慌|急跌|冰点)[^。\n；;]{0,24}(?:低吸|买点|买入|加仓|上车)/;
+  const technical = text.match(technicalMethod)?.[0]?.trim();
+  if (technical) matched.push(technical);
+  if (rhythmSell.test(text) && rhythmBuy.test(text)) {
+    matched.push("冲高卖点/分歧低吸方法");
+  }
+  return matched;
 }
 
 /** 截图里出现两个以上就是行情软件界面，表头不是持仓状态。 */
@@ -762,7 +789,7 @@ const WEEKDAY_REVIEW_RE = /周[一二三四五六日天末][^\n]{0,8}?(复盘|�
  *   - 而且日期要落在参考日往后的 0~3 天内，否则是回顾不是计划
  */
 const DATE_PLAN_RE =
-  /(\d{1,2})\s*[.\-/月]\s*(\d{1,2})\s*[日号]?\s*(策略|思路|计划|标的|打法)/g;
+  /(\d{1,2})\s*[.\-/月]\s*(\d{1,2})\s*[日号]?\s*(策略|思路|计划|标的|打法|预期)/g;
 
 /** 计划词跟在日期后面，最多允许隔这几个字符（"11.10  策略"）。 */
 const DATE_PLAN_GAP = 2;
@@ -1031,7 +1058,7 @@ export function isForeignSignalSpeaker(
 }
 
 const QUESTION_TAIL_RE =
-  /(?:有没有|要不要|能不能|该不该|是不是|会不会|怎么|如何|什么|哪[个只些]|吗|呢|嘛)\s*[？?][ \tA-Za-z]{0,4}$|[？?][ \tA-Za-z]{0,4}$|(?:哪些|什么|多少|几个|哪只|哪位)[\s ]*$/;
+  /(?:有没有|要不要|能不能|该不该|是不是|会不会|怎么|如何|什么|哪[个只些]|吗|呢|嘛)\s*[？?][ \tA-Za-z]{0,4}$|[？?][ \tA-Za-z]{0,4}$|(?:哪些|什么|多少|几个|哪只|哪位)[\s ]*$|(?:能|可以|行|好|该|要|会|买|加|减|上|下|看|做|关注)[^，,。；;！!\n\r]{0,24}(?<!得)不\s*$/;
 
 /**
  * 只由栏目名构成的标题消息。
@@ -1193,6 +1220,7 @@ const CONDITIONAL_MARKERS = [
   "只要", "如果", "假如", "要是", "除非", "万一", "倘若",
   "等跌到", "等到", "回踩", "站稳", "突破",
   "若是", "若回踩", "若跌破", "若突破", "若站上", "若不能",
+  "的话",
 ];
 
 /**
@@ -1272,7 +1300,7 @@ function hasStockInClause(text: string, index: number): boolean {
  * 「益通-5%有没有人抄底？」问别人抄不抄，不是自己抄了。
  * 「都卖了?」是在确认，不是动作。
  */
-function isQuestionAt(text: string, index: number): boolean {
+export function isQuestionClauseAt(text: string, index: number): boolean {
   const [start, end] = tradeClauseRangeAt(text, index);
   if (end <= start) return false;
   // tradeClauseRangeAt 的 end 指向句末标点本身，不含标点 —— 这里要把它补回来，
@@ -1459,6 +1487,13 @@ export function prepareSignalText(
   text = maskQuotedHeads(text);
   text = maskQuoteSections(text);
   text = maskAllMatches(text, FORWARD_QUOTE_TAIL_RE);
+  // A stock alias followed by a sector qualifier names a theme, not that listed
+  // company. Mask only the alias, preserving offsets and action words.
+  for (const mention of findStockMentionsInText(text)) {
+    if (/^[\s　]*(?:板块|行业|概念|赛道|产业链|题材|方向)/.test(text.slice(mention.end))) {
+      text = maskRange(text, mention.start, mention.end);
+    }
+  }
   return text;
 }
 
@@ -1902,7 +1937,7 @@ function findTermHits(
       if (!free) continue;
       if (isNegated(text, at, action, at + term.length)) continue;
       // 问句是在问别人，不是自己的操作（「都卖了?」「有没有人抄底？」）
-      if (isQuestionAt(text, at)) continue;
+      if (isQuestionClauseAt(text, at)) continue;
       // 「追加关注 / 增加关注 / 更加关注」里的「加关注」只是子串巧合
       if (term === "加关注" && isJiaguanzhuInsideCompound(text, at)) continue;
       // 新闻语境的「关注到 / 关注度 / 引发关注」不是关注动作
@@ -1942,6 +1977,23 @@ function findTermHits(
         (action === "buy" || action === "sell") &&
         hasConditionalMarkerBefore(text, at)
       ) {
+        // A conditional action with an explicit target is still useful as a
+        // plan, but it must never become an immediate paper order.
+        // The subject may sit before a comma while the condition and action
+        // sit after it: "冰山冷热，建议高开的话取关". Keep this a plan, but
+        // allow a short nearby target window so the punctuation does not erase
+        // the conditional context.
+        if (hasStockInClause(text, at) || hasStockNear(text, at, 24)) {
+          hits.push({
+            start: at,
+            end: at + term.length,
+            action: "plan",
+            term,
+            strong,
+            weight: 1,
+          });
+          for (let i = at; i < at + term.length; i += 1) taken[i] = true;
+        }
         continue;
       }
       // 意图词后面的买卖动作 → 改判成计划（「要减仓的思路」不是卖出）
@@ -2142,8 +2194,15 @@ export function findTradeActionHits(
  * 2026-12-03 v10：
  *   1) 卖方机构标题、研报 PDF 与券商团队研究标题作为文档体裁证据。
  *   2) 研究文档优先于正文「标的：」计划；裸「标的」不再产生计划信号。
+ *
+ * 2026-12-03 v11：
+ *   1) 裸「不」句尾疑问不再触发弱买入。
+ *   2) 日期 + 「预期」作为盘前计划标题。
+ *   3) 带明确标的的「如果/的话」条件动作只进计划，不成交。
+ *   4) 价格/均线方法和冲高卖点、分歧低吸等节奏方法归个人经验。
+ *   5) 「机器人板块」等题材短语不再绑定机器人 300024。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-03.v10";
+export const SIGNAL_RULE_VERSION = "2026-12-03.v11";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {

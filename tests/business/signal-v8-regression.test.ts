@@ -5,6 +5,7 @@ import {
   detectTradingSignals,
 } from '@/lib/trading-signal';
 import {
+  analyzePaperActionIntents,
   analyzePaperIntents,
   sliceIntents,
 } from '@/lib/paper-trading';
@@ -126,4 +127,94 @@ test('v8: 模拟盘只提取配置昵称本人或无发言人头消息中的标�
     sliceIntents('今天买入北方华创 002371', contextName, nickname),
     [{ code: '002371', name: '北方华创' }],
   );
+});
+
+test('v11: 裸「不」结尾的疑问句不是买入信号', () => {
+  const text = '天空飘过一朵云\n襄阳能加点不';
+  assert.equal(detectTradingSignals(text), null);
+  assert.deepEqual(analyzePaperActionIntents(text, null, null, 'buy'), {
+    executable: [],
+    issues: [],
+    etfs: [],
+  });
+});
+
+test('v11: 日期预期是盘前计划，不进入模拟盘', () => {
+  const text = '叶震哥助理\n11月17日预期：\n关注左侧的低吸做T点';
+  const signal = detectTradingSignals(text, {
+    reference: new Date('2026-11-16T00:00:00+08:00'),
+  });
+  assert.equal(signal?.action, 'plan');
+  assert.equal(signal?.ruleVersion, SIGNAL_RULE_VERSION);
+  assert.deepEqual(analyzePaperActionIntents(text, null, null, 'plan'), {
+    executable: [],
+    issues: [],
+    etfs: [],
+  });
+});
+
+test('v11: 「的话」条件计划不得成为可执行交易', () => {
+  const text = '——冰山冷热，建议大幅高开的话完成取关。';
+  const signal = detectTradingSignals(text);
+  assert.equal(signal?.action, 'plan');
+  assert.equal(signal?.ruleVersion, SIGNAL_RULE_VERSION);
+  assert.deepEqual(analyzePaperActionIntents(text, null, null, 'plan'), {
+    executable: [],
+    issues: [],
+    etfs: [],
+  });
+});
+
+test('v11: 无执行目标的回踩价格方法归个人经验', () => {
+  const text = '回踩10日7.76附近就加。';
+  const signal = detectTradingSignals(text);
+  assert.equal(signal?.action, 'experience');
+  assert.equal(signal?.ruleVersion, SIGNAL_RULE_VERSION);
+  assert.deepEqual(analyzePaperActionIntents(text, null, null, 'experience'), {
+    executable: [],
+    issues: [],
+    etfs: [],
+  });
+});
+
+test('v11: 「机器人板块」不再被当成机器人 300024 的可执行买入', () => {
+  const text = '机器人板块今天冲高更多是卖点...下周分歧还能低吸。';
+  const signal = detectTradingSignals(text);
+  assert.equal(signal?.action, 'experience');
+  assert.equal(signal?.ruleVersion, SIGNAL_RULE_VERSION);
+  assert.deepEqual(analyzePaperActionIntents(text, null, null, 'experience'), {
+    executable: [],
+    issues: [],
+    etfs: [],
+  });
+});
+
+test('v11: 华西卖方资料即使带动作词也保持研报体裁', () => {
+  const samples = [
+    [
+      '【华西电子卜灿华团队】',
+      '华西电子行业周报',
+      '投资建议：关注先进数通',
+      '风险提示：行业需求不及预期',
+      '具体信息欢迎联系华西电子团队卜灿华(SAC：S1120524120006)',
+    ].join('\n'),
+    [
+      '【华西电子卜灿华团队】',
+      '电子行业跟踪报告',
+      '投资建议：维持板块推荐评级',
+      '风险提示：下游需求波动',
+      '具体信息欢迎联系华西电子团队卜灿华(SAC：S1120524120006)',
+    ].join('\n'),
+  ];
+
+  for (const text of samples) {
+    const signal = detectTradingSignals(text);
+    assert.equal(signal?.action, 'research');
+    assert.equal(signal?.ruleVersion, SIGNAL_RULE_VERSION);
+    assert.deepEqual(analyzePaperActionIntents(text, null, null, 'research'), {
+      executable: [],
+      issues: [],
+      etfs: [],
+    });
+  }
 });
