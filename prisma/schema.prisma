@@ -547,6 +547,12 @@ model PaperOrder {
   /// order row can be audited without a join.
   anchorSource String?
   anchorAt     DateTime?
+  /// Execution-market provenance. A fill is valid only when the provider,
+  /// interval and bar timestamp prove the strict next-one-minute-bar-open rule.
+  quoteSource          String?
+  barIntervalMinutes   Int?
+  fillBarAt            DateTime?
+  marketSemantics      String?
   createdAt    DateTime  @default(now())
 
   /// One source signal can produce at most one order per stock and side.

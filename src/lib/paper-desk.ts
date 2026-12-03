@@ -24,10 +24,11 @@ import {
   beijingDateLabel,
   beijingMinuteLabel,
   fetchDailyClose,
-  fetchFiveMinuteBars,
+  fetchOneMinuteBars,
   fetchLatestIntradayPrice,
   fetchPrevClose,
   isQuoteSourceUnavailableError,
+  type QuoteSource,
 } from "@/lib/paper-market";
 
 /**
@@ -35,11 +36,11 @@ import {
  * positions, a daily NAV series and a public scorecard.
  *
  * Invariants:
- *   1. A fill uses the first 5-minute bar strictly after the signal. The bar
- *      containing the signal is never used, so the replay cannot look ahead.
- *   2. Minute bars cover roughly the last 28 trading days. Older signals fall
- *      back to that day's close and stay marked unverifiable instead of
- *      inventing an opening price.
+ *   1. A fill uses the first trustworthy 1-minute bar strictly after the signal.
+ *      The bar containing the signal is never used, so the replay cannot look
+ *      ahead.
+ *   2. There is no coarser-bar or daily-close fallback. When a strict 1-minute
+ *      bar cannot be proved, the order is rejected as unverifiable.
  *   3. The configured replay window (90 days by default) is rebuilt from the
  *      initial capital. Re-running is idempotent and does not depend on
  *      previous incremental state.
@@ -53,7 +54,7 @@ export interface PaperMarketProvider {
 }
 
 export const defaultMarketProvider: PaperMarketProvider = {
-  bars: fetchFiveMinuteBars,
+  bars: fetchOneMinuteBars,
   prevClose: fetchPrevClose,
   dailyClose: fetchDailyClose,
   latestPrice: fetchLatestIntradayPrice,
@@ -67,8 +68,29 @@ export const PAPER_BACKFILL_DAYS = 90;
 // one batch, while this budget leaves room for the remaining idempotent upserts.
 export const PAPER_PERSIST_TRANSACTION_TIMEOUT_MS = 300_000;
 export const PAPER_PERSIST_TRANSACTION_MAX_WAIT_MS = 30_000;
+export const PAPER_MARKET_SEMANTICS = "next_one_minute_bar_open";
 
-const MINUTE_COVERAGE_DAYS = 25;
+function isTrustworthyOneMinuteBar(bar: MinuteBar): boolean {
+  return (
+    bar.barIntervalMinutes === 1 &&
+    (bar.quoteSource === "tencent" || bar.quoteSource === "sina" || bar.quoteSource === "eastmoney")
+  );
+}
+
+/** Settled shares are all shares bought before the sell's Beijing trading day. */
+function settledSharesFor(state: RunningState, code: string, tradeDate: string): number {
+  let settled = 0;
+  for (const entry of state.entries) {
+    if (entry.code !== code) continue;
+    if (entry.side === "buy") {
+      if (beijingDateLabel(entry.at) < tradeDate) settled += entry.qty;
+    } else {
+      // Sells already applied earlier in this replay consumed settled shares.
+      settled -= entry.qty;
+    }
+  }
+  return Math.max(0, Math.floor(settled));
+}
 
 function shiftDateLabel(label: string, days: number): string {
   const base = Date.parse(`${label}T00:00:00.000Z`);
@@ -164,6 +186,10 @@ export interface PlannedOrderRecord {
   nextBarOpen: number | null;
   tradingDate: string;
   fillAt: Date | null;
+  quoteSource?: QuoteSource | null;
+  barIntervalMinutes?: number | null;
+  fillBarAt?: Date | null;
+  marketSemantics?: string | null;
 }
 
 export interface PaperNavPoint {
@@ -264,7 +290,9 @@ async function planLegOrder(
   const tradeDate = beijingDateLabel(leg.signalAt);
   const endDate = shiftDateLabel(tradeDate, 10);
   const position = state.positions.get(leg.code);
-  const availableShares = side === "sell" ? (position?.qty ?? 0) : 0;
+  const existingPositionShares = position?.qty ?? 0;
+  const availableShares =
+    side === "sell" ? settledSharesFor(state, leg.code, tradeDate) : 0;
   const sameDay = tradeDate === todayLabel;
   // Size the order against the account as it was valued when the signal was
   // visible. Using average cost would understate winners and overstate losers,
@@ -303,9 +331,11 @@ async function planLegOrder(
       fillAt: null,
     };
   }
-  const nextBar = pickNextBar(bars, beijingMinuteLabel(leg.signalAt));
+  const oneMinuteBars = bars.filter(isTrustworthyOneMinuteBar);
+  const nextBar = pickNextBar(oneMinuteBars, beijingMinuteLabel(leg.signalAt));
 
   if (nextBar) {
+    const fillBarAt = beijingLabelToDate(nextBar.time);
     const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradeDate))) ?? 0;
     const plan = planFill({
       side,
@@ -314,6 +344,7 @@ async function planLegOrder(
       code: leg.code,
       name: leg.name,
       availableShares,
+      existingPositionShares,
       totalValue,
       existingPositionValue,
       availableCash: state.cash,
@@ -331,78 +362,35 @@ async function planLegOrder(
       nextBarOpen: nextBar.open,
       tradingDate: nextBar.time.slice(0, 10),
       fillAt: plan.status === "filled" ? beijingLabelToDate(nextBar.time) : null,
+      quoteSource: nextBar.quoteSource,
+      barIntervalMinutes: nextBar.barIntervalMinutes,
+      fillBarAt,
+      marketSemantics: PAPER_MARKET_SEMANTICS,
     };
   }
 
-  const coverageStart = shiftDateLabel(todayLabel, -MINUTE_COVERAGE_DAYS);
-  if (tradeDate >= coverageStart) {
-    return {
-      leg,
-      side,
-      orderKey,
-      qty: 0,
-      fillPrice: null,
-      fee: 0,
-      status: "rejected_no_quote",
-      rejectReason: "no_bar_after_signal",
-      anchorPrice,
-      nextBarOpen: null,
-      tradingDate: tradeDate,
-      fillAt: null,
-    };
-  }
-
-  const daily = await quoteOrNull(() => memo.dailyClose(leg.code, tradeDate));
-  if (daily == null || daily <= 0) {
-    return {
-      leg,
-      side,
-      orderKey,
-      qty: 0,
-      fillPrice: null,
-      fee: 0,
-      status: "rejected_no_quote",
-      rejectReason: "no_daily_close",
-      anchorPrice,
-      nextBarOpen: null,
-      tradingDate: tradeDate,
-      fillAt: null,
-    };
-  }
-  const synthetic: MinuteBar = {
-    time: `${tradeDate} 15:00`,
-    open: daily,
-    high: daily,
-    low: daily,
-    close: daily,
-    volume: 1,
-    ohlcComplete: false,
-  };
-  const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradeDate))) ?? 0;
-  const plan = planFill({
-    side,
-    bar: synthetic,
-    prevClose,
-    code: leg.code,
-    name: leg.name,
-    availableShares,
-    totalValue,
-    existingPositionValue,
-    availableCash: state.cash,
-  });
   return {
     leg,
     side,
     orderKey,
-    qty: plan.qty,
-    fillPrice: plan.status === "filled" ? plan.fillPrice : null,
-    fee: plan.fee,
-    status: plan.status,
-    rejectReason: plan.status === "filled" ? null : plan.status,
+    qty: 0,
+    fillPrice: null,
+    fee: 0,
+    status: "rejected_unverifiable_market",
+    rejectReason:
+      bars.length === 0
+        ? "empty_one_minute_bars"
+        : oneMinuteBars.length === 0
+          ? "no_strict_one_minute_bar"
+          : "no_bar_after_signal",
     anchorPrice,
     nextBarOpen: null,
     tradingDate: tradeDate,
-    fillAt: plan.status === "filled" ? beijingLabelToDate(synthetic.time) : null,
+    fillAt: null,
+    quoteSource: null,
+    barIntervalMinutes: null,
+    fillBarAt: null,
+    marketSemantics: null,
   };
 }
 
@@ -935,6 +923,10 @@ async function persistChannel(
           tradingDate: order.tradingDate,
           anchorSource: leg.anchorSource,
           anchorAt: signalAt,
+          quoteSource: order.quoteSource ?? null,
+          barIntervalMinutes: order.barIntervalMinutes ?? null,
+          fillBarAt: order.fillBarAt ?? null,
+          marketSemantics: order.marketSemantics ?? null,
         },
         create: {
           signalId,
@@ -955,6 +947,10 @@ async function persistChannel(
           tradingDate: order.tradingDate,
           anchorSource: leg.anchorSource,
           anchorAt: signalAt,
+          quoteSource: order.quoteSource ?? null,
+          barIntervalMinutes: order.barIntervalMinutes ?? null,
+          fillBarAt: order.fillBarAt ?? null,
+          marketSemantics: order.marketSemantics ?? null,
         },
       });
       orders += 1;

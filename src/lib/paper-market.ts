@@ -1,7 +1,8 @@
 /**
  * Market-data access for the paper-trading desk.
  *
- * EastMoney is primary; Tencent and Sina are independent fallbacks.
+ * Tencent and Sina provide the longest unauthenticated one-minute coverage;
+ * EastMoney remains an independent final fallback.
  */
 
 const EM_KLINE_URL = 'https://push2his.eastmoney.com/api/qt/stock/kline/get';
@@ -10,9 +11,9 @@ const SINA_KLINE_URL = 'https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketData.
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 const PROVIDER_BLOCK_MS = 60_000;
 
-type QuoteSource = 'eastmoney' | 'tencent' | 'sina';
+export type QuoteSource = 'eastmoney' | 'tencent' | 'sina';
 
-export const BAR_MINUTES = 5;
+export const BAR_MINUTES = 1;
 
 export interface MinuteBar {
   time: string;
@@ -22,6 +23,10 @@ export interface MinuteBar {
   close: number;
   volume: number;
   ohlcComplete: boolean;
+  /** Provider that actually supplied this bar, not the preferred provider. */
+  quoteSource?: QuoteSource;
+  /** Resolved K-line interval. Paper execution currently requires 1. */
+  barIntervalMinutes?: number;
 }
 
 export interface DailyBar {
@@ -180,11 +185,11 @@ export function parseTencentMinuteRows(payload: unknown): MinuteBar[] {
   const data = asRecord(root?.data);
   if (!data) throw new Error('missing data');
   const symbolNode = asRecord(
-    Object.values(data).find((value) => asRecord(value)?.m5 != null),
+    Object.values(data).find((value) => asRecord(value)?.m1 != null),
   );
-  if (!symbolNode || !Array.isArray(symbolNode.m5)) throw new Error('missing m5 rows');
+  if (!symbolNode || !Array.isArray(symbolNode.m1)) throw new Error('missing m1 rows');
   const rows: MinuteBar[] = [];
-  for (const raw of symbolNode.m5) {
+  for (const raw of symbolNode.m1) {
     const row = asRecord(raw)?.value ?? raw;
     if (!Array.isArray(row)) continue;
     const time = typeof row[0] === 'string' ? normalizeTencentMinuteTime(row[0]) : '';
@@ -197,8 +202,8 @@ export function parseTencentMinuteRows(payload: unknown): MinuteBar[] {
     if (open <= 0 || close <= 0 || high <= 0 || low <= 0) continue;
     rows.push({ time, open, high, low, close, volume, ohlcComplete: true });
   }
-  if (symbolNode.m5.length > 0 && rows.length === 0) {
-    throw new Error('malformed m5 rows');
+  if (symbolNode.m1.length > 0 && rows.length === 0) {
+    throw new Error('malformed m1 rows');
   }
   return rows;
 }
@@ -315,12 +320,18 @@ async function loadEastmoneyMinute(
   const url =
     EM_KLINE_URL + '?secid=' + secid +
     '&fields1=f1,f2,f3,f4,f5&fields2=f51,f52,f53,f54,f55,f56,f57' +
-    '&klt=5&fqt=0&beg=' + startDate.replace(/-/g, '') +
+    '&klt=1&fqt=0&beg=' + startDate.replace(/-/g, '') +
     '&end=' + endDate.replace(/-/g, '') + '&lmt=8000';
   const payload = await fetchJson(url, 'https://quote.eastmoney.com/');
   return parseEastmoneyRows(payload)
     .filter((row) => inDateRange(row.time, startDate, endDate))
-    .map((row) => ({ ...row, time: row.time.slice(0, 16), ohlcComplete: true }));
+    .map((row) => ({
+      ...row,
+      time: row.time.slice(0, 16),
+      ohlcComplete: true,
+      quoteSource: 'eastmoney' as const,
+      barIntervalMinutes: BAR_MINUTES,
+    }));
 }
 
 async function loadTencentMinute(
@@ -329,10 +340,15 @@ async function loadTencentMinute(
   endDate: string,
 ): Promise<MinuteBar[]> {
   const symbol = tencentSymbol(code);
-  const url = TENCENT_KLINE_URL + '/kline/mkline?param=' + symbol + ',m5,,800';
+  const url = TENCENT_KLINE_URL + '/kline/mkline?param=' + symbol + ',m1,,800';
   const payload = await fetchJson(url, 'https://gu.qq.com/');
   return parseTencentMinuteRows(payload)
-    .filter((row) => inDateRange(row.time, startDate, endDate));
+    .filter((row) => inDateRange(row.time, startDate, endDate))
+    .map((row) => ({
+      ...row,
+      quoteSource: 'tencent' as const,
+      barIntervalMinutes: BAR_MINUTES,
+    }));
 }
 
 async function loadSinaMinute(
@@ -342,10 +358,15 @@ async function loadSinaMinute(
 ): Promise<MinuteBar[]> {
   const url =
     SINA_KLINE_URL + '?symbol=' + sinaSymbol(code) +
-    '&scale=5&ma=5&datalen=1023';
+    '&scale=1&ma=5&datalen=1023';
   const payload = await fetchJson(url, 'https://finance.sina.com.cn/');
   return parseSinaKlineRows(payload)
-    .filter((row) => inDateRange(row.time, startDate, endDate));
+    .filter((row) => inDateRange(row.time, startDate, endDate))
+    .map((row) => ({
+      ...row,
+      quoteSource: 'sina' as const,
+      barIntervalMinutes: BAR_MINUTES,
+    }));
 }
 
 async function loadEastmoneyDaily(
@@ -405,21 +426,23 @@ async function fetchDailyBars(
   ]);
 }
 
-export async function fetchFiveMinuteBars(
+export async function fetchOneMinuteBars(
   code: string,
   startDate: string,
   endDate: string,
 ): Promise<MinuteBar[]> {
-  return loadFirstAvailable('five-minute bars', [
-    { source: 'eastmoney', load: () => loadEastmoneyMinute(code, startDate, endDate) },
+  // Tencent and Sina currently have the longest unauthenticated 1-minute
+  // coverage from the production network. EastMoney remains a final fallback.
+  return loadFirstAvailable('one-minute bars', [
     { source: 'tencent', load: () => loadTencentMinute(code, startDate, endDate) },
     { source: 'sina', load: () => loadSinaMinute(code, startDate, endDate) },
+    { source: 'eastmoney', load: () => loadEastmoneyMinute(code, startDate, endDate) },
   ]);
 }
 
 export async function fetchLatestIntradayPrice(code: string): Promise<number | null> {
   const today = beijingDateLabel(new Date());
-  const bars = await fetchFiveMinuteBars(code, today, today);
+  const bars = await fetchOneMinuteBars(code, today, today);
   for (let index = bars.length - 1; index >= 0; index -= 1) {
     const close = bars[index]?.close;
     if (close != null && close > 0) return close;

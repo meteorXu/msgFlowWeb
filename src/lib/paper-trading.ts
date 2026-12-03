@@ -46,6 +46,10 @@ export type OrderStatus =
   | "rejected_suspended"
   | "rejected_no_quote"
   | "rejected_no_position"
+  /** The code is held, but shares bought today are not T+1 sellable yet. */
+  | "rejected_t_plus_one"
+  /** No trustworthy strict one-minute bar exists after the signal. */
+  | "rejected_unverifiable_market"
   | "rejected_risk_cap"
   | "rejected_insufficient_cash"
   | "rejected_lot"
@@ -67,6 +71,10 @@ export interface MinuteBar {
    * 退化为单一价（日线收盘近似）时为 false，封板无法证明，按不可验证拒单。
    */
   ohlcComplete: boolean;
+  /** Provider provenance copied from the quote fetcher. */
+  quoteSource?: "eastmoney" | "tencent" | "sina";
+  /** Actual interval supplied by the provider. Paper execution requires 1. */
+  barIntervalMinutes?: number;
 }
 
 export interface FillPlan {
@@ -145,6 +153,8 @@ export function planFill(params: {
   code: string;
   name: string;
   availableShares: number;
+  /** Total position size, including shares bought on the sell's trading day. */
+  existingPositionShares?: number;
   totalValue: number;
   /** Cost value already held in this code; counts against the 30% cap. */
   existingPositionValue?: number;
@@ -201,8 +211,12 @@ export function planFill(params: {
   }
 
   if (side === "sell") {
-    if (availableShares <= 0) {
+    const existingPositionShares = params.existingPositionShares ?? availableShares;
+    if (existingPositionShares <= 0) {
       return { side, qty: 0, fillPrice: bar.open, fee: 0, status: "rejected_no_position" };
+    }
+    if (availableShares <= 0) {
+      return { side, qty: 0, fillPrice: bar.open, fee: 0, status: "rejected_t_plus_one" };
     }
     const qty = roundLotShares("sell", availableShares);
     if (qty <= 0) {

@@ -31,6 +31,7 @@ import {
   type PaperRejectedIntent,
 } from '@/lib/paper-trading';
 import {
+  PAPER_MARKET_SEMANTICS,
   PAPER_PERSIST_TRANSACTION_MAX_WAIT_MS,
   PAPER_PERSIST_TRANSACTION_TIMEOUT_MS,
   createMarketMemo,
@@ -385,6 +386,32 @@ test('planFill rejects a sell without a position and fills only the supported po
   assert.equal(filled.status, 'filled');
   assert.equal(filled.qty, 150);
   assert.equal(filled.fee, 20);
+
+  const sameDayOnly = planFill({
+    side: 'sell',
+    bar: bar({ open: 100, high: 100.5, low: 99.5 }),
+    prevClose: 100,
+    code: '600519',
+    name: 'Test Stock',
+    availableShares: 0,
+    existingPositionShares: 200,
+    totalValue: INITIAL_CAPITAL,
+  });
+  assert.equal(sameDayOnly.status, 'rejected_t_plus_one');
+  assert.equal(sameDayOnly.qty, 0);
+
+  const oldAndToday = planFill({
+    side: 'sell',
+    bar: bar({ open: 100, high: 100.5, low: 99.5 }),
+    prevClose: 100,
+    code: '600519',
+    name: 'Test Stock',
+    availableShares: 100,
+    existingPositionShares: 300,
+    totalValue: INITIAL_CAPITAL,
+  });
+  assert.equal(oldAndToday.status, 'filled');
+  assert.equal(oldAndToday.qty, 100);
 });
 
 function closeTo(actual: number, expected: number, epsilon = 1e-9) {
@@ -894,4 +921,146 @@ test('a total quote-source outage is rejected explicitly, not treated as a holid
   assert.equal(simulation.orders[0]?.status, 'rejected_no_quote');
   assert.equal(simulation.orders[0]?.rejectReason, 'quote_source_unavailable');
   assert.equal(simulation.orders[0]?.qty, 0);
+});
+
+function paperLeg(overrides: Partial<PaperTradeLeg>): PaperTradeLeg {
+  return {
+    sourceTable: 'Message',
+    sourceId: 'source-1',
+    messageId: 'message-1',
+    originalMessageId: null,
+    channelId: 'paper-market-semantics',
+    signalContextVersion: 1,
+    signalAt: new Date('2026-12-02T01:30:00.000Z'),
+    anchorSource: 'ingested_at',
+    action: 'buy',
+    code: '600519',
+    name: 'Test Stock',
+    parserVersion: PARSER_VERSION,
+    anchorMissing: false,
+    ...overrides,
+  };
+}
+
+function strictOneMinuteBar(
+  time: string,
+  overrides: Partial<MinuteBar> = {},
+): MinuteBar {
+  return bar({
+    time,
+    quoteSource: 'tencent',
+    barIntervalMinutes: 1,
+    ...overrides,
+  });
+}
+
+test('paper execution rejects five-minute or untagged bars instead of falling back', async () => {
+  const leg = paperLeg({ sourceId: 'five-minute-signal' });
+  const simulation = await simulateChannelLegs(
+    leg.channelId,
+    [leg],
+    {
+      bars: async () => [
+        bar({
+          time: '2026-12-02 09:31',
+          quoteSource: 'tencent',
+          barIntervalMinutes: 5,
+        }),
+      ],
+      prevClose: async () => 100,
+      dailyClose: async () => 100,
+      latestPrice: async () => 100,
+    },
+    {
+      asOf: new Date('2026-12-02T07:00:00.000Z'),
+      windowStart: new Date('2026-12-02T00:00:00.000Z'),
+    },
+  );
+
+  assert.equal(simulation.orders.length, 1);
+  assert.equal(simulation.orders[0]?.status, 'rejected_unverifiable_market');
+  assert.equal(simulation.orders[0]?.rejectReason, 'no_strict_one_minute_bar');
+  assert.equal(simulation.orders[0]?.qty, 0);
+  assert.equal(simulation.orders[0]?.quoteSource, null);
+});
+
+test('paper execution never invents a fill when no later minute bar exists', async () => {
+  const leg = paperLeg({ sourceId: 'missing-next-bar-signal' });
+  const simulation = await simulateChannelLegs(
+    leg.channelId,
+    [leg],
+    {
+      bars: async () => [strictOneMinuteBar('2026-12-02 09:30')],
+      prevClose: async () => 100,
+      dailyClose: async () => 100,
+      latestPrice: async () => 100,
+    },
+    {
+      asOf: new Date('2026-12-02T07:00:00.000Z'),
+      windowStart: new Date('2026-12-02T00:00:00.000Z'),
+    },
+  );
+
+  assert.equal(simulation.orders.length, 1);
+  assert.equal(simulation.orders[0]?.status, 'rejected_unverifiable_market');
+  assert.equal(simulation.orders[0]?.rejectReason, 'no_bar_after_signal');
+  assert.equal(simulation.orders[0]?.fillPrice, null);
+});
+
+test('same-day sells respect T+1 and a next-day sell consumes settled shares', async () => {
+  const channelId = 'paper-t-plus-one';
+  const legs: PaperTradeLeg[] = [
+    paperLeg({
+      channelId,
+      sourceId: 'day-one-buy',
+      action: 'buy',
+      signalAt: new Date('2026-12-02T01:30:00.000Z'),
+    }),
+    paperLeg({
+      channelId,
+      sourceId: 'day-one-sell',
+      action: 'sell',
+      signalAt: new Date('2026-12-02T01:31:00.000Z'),
+    }),
+    paperLeg({
+      channelId,
+      sourceId: 'day-two-sell',
+      action: 'sell',
+      signalAt: new Date('2026-12-03T01:31:00.000Z'),
+    }),
+  ];
+  const bars = [
+    strictOneMinuteBar('2026-12-02 09:31'),
+    strictOneMinuteBar('2026-12-02 09:32'),
+    strictOneMinuteBar('2026-12-03 09:32'),
+  ];
+  const simulation = await simulateChannelLegs(
+    channelId,
+    legs,
+    {
+      bars: async () => bars,
+      prevClose: async () => 100,
+      dailyClose: async () => 100,
+      latestPrice: async () => 100,
+    },
+    {
+      asOf: new Date('2026-12-03T07:00:00.000Z'),
+      windowStart: new Date('2026-12-02T00:00:00.000Z'),
+    },
+  );
+
+  assert.deepEqual(
+    simulation.orders.map((order) => [order.side, order.status, order.qty]),
+    [
+      ['buy', 'filled', 1000],
+      ['sell', 'rejected_t_plus_one', 0],
+      ['sell', 'filled', 1000],
+    ],
+  );
+
+  const buy = simulation.orders[0]!;
+  assert.equal(buy.quoteSource, 'tencent');
+  assert.equal(buy.barIntervalMinutes, 1);
+  assert.equal(buy.fillBarAt?.toISOString(), '2026-12-02T01:31:00.000Z');
+  assert.equal(buy.marketSemantics, PAPER_MARKET_SEMANTICS);
 });
