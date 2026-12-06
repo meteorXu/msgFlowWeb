@@ -3,13 +3,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Radio, RefreshCw } from "lucide-react";
 import type { NewsFeedResult, NewsItem } from "@/lib/news-feed";
+import { beijingHm } from "@/components/report-kit";
+
+/**
+ * 时间一律用北京时间、不用 `toLocaleTimeString`。
+ *
+ * 两条理由：
+ *  1. 水合一致 —— 条目现在由服务端渲染，`toLocaleTimeString` 按访问者时区
+ *     输出，服务端和浏览器会不一致，React 报 hydration mismatch。
+ *  2. 业务正确 —— A 股快讯的「几点几分」应当是北京时间，海外访客看到的
+ *     也该是同一个钟点。
+ */
 import { cn } from "@/lib/utils";
 
 /**
  * 7×24 快讯流。新闻感优先:细时间轴 + 大标题 + 弱化元信息,
  * 配色沿用站内 slate/sky。
+ *
+ * `initial` 是服务端渲染时给的首页数据 —— 有了它就不必再取一次、也不必显示
+ * 加载态。`initial` 为空（服务端查询失败）时退回客户端取数，页面仍可用。
  */
-export function NewsTimeline() {
+export function NewsTimeline({ initial = null }: { initial?: NewsFeedResult | null }) {
   // 展开状态按条目 id 记录:正文超过一屏高度时折叠,点击展开。
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const isExpanded = (id: string) => expandedIds.has(id);
@@ -21,13 +35,15 @@ export function NewsTimeline() {
       return next;
     });
   };
-  const [items, setItems] = useState<NewsItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<NewsItem[]>(initial?.items ?? []);
+  const [loading, setLoading] = useState(initial === null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(false);
-  const cursorRef = useRef<string | null>(null);
+  const [hasMore, setHasMore] = useState(initial?.hasMore ?? false);
+  const cursorRef = useRef<string | null>(initial?.nextCursor ?? null);
+  // effect 里要判断「首屏是否已由服务端给过」—— 用 ref 读，避免把它列进依赖。
+  const hadInitial = useRef(initial !== null);
 
   const load = useCallback(async (before: string | null, append: boolean) => {
     const qs = new URLSearchParams({ limit: "30" });
@@ -45,6 +61,11 @@ export function NewsTimeline() {
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
+      // 首屏已由服务端渲染 → 不重复取一遍，只记一个「更新于」。
+      if (hadInitial.current) {
+        setUpdatedAt(new Date().toISOString());
+        return;
+      }
       try {
         setLoading(true);
         setError(null);
@@ -97,17 +118,7 @@ export function NewsTimeline() {
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-slate-400">
-          {updatedAt && (
-            <span>
-              更新于{" "}
-              {new Date(updatedAt).toLocaleTimeString("zh-CN", {
-                hour: "2-digit",
-                minute: "2-digit",
-                second: "2-digit",
-                hour12: false,
-              })}
-            </span>
-          )}
+          {updatedAt && <span>更新于 {beijingHm(updatedAt)}</span>}
           <button
             type="button"
             onClick={() => void load(null, false).catch(() => undefined)}
@@ -153,11 +164,7 @@ export function NewsTimeline() {
                 className="font-mono text-[11px] tabular-nums text-slate-400"
                 dateTime={item.createdAt}
               >
-                {new Date(item.createdAt).toLocaleTimeString("zh-CN", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  hour12: false,
-                })}
+                {beijingHm(item.createdAt)}
               </time>
               <div className="mt-1">
                 {item.title && (

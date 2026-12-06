@@ -41,4 +41,11 @@ export const PUBLIC_ROUTES = [
     priority: 0.8,
     changeFrequency: "weekly" as const,
   },
+  // 站内唯一有真实内容的公开页（其余三个是产品介绍落地页）。
+  // 快讯持续更新，收录它才能拿到长尾搜索流量，所以单独给更高频率。
+  {
+    path: "/news",
+    priority: 0.8,
+    changeFrequency: "hourly" as const,
+  },
 ];
