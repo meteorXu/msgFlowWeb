@@ -6,7 +6,6 @@ import { LinkifiedText } from "@/components/linkified-text";
 import {
   DigestBlock,
   EvidenceTimeline,
-  GOLD,
   ConfirmedBadge,
   NoiseBadge,
   OverrideBadge,
@@ -205,10 +204,7 @@ export function IntradayReportCard({
     >
       {/* 头部 */}
       <header className="px-5 py-6 sm:px-7" style={{ background: TEAL }}>
-        <p className="font-mono text-[11px] uppercase tracking-[0.3em] text-white/60">
-          盘中交易 · 各频道当日动作
-        </p>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+        <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
           当日买卖明细
         </h1>
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-white/70">
@@ -228,7 +224,7 @@ export function IntradayReportCard({
           <section>
             <SectionHead
               no="01"
-              title="盘中动作 · LLM 汇总"
+              title="盘中动作"
               note={digestNote ?? `更新于 ${beijingStamp(digest.updatedAt)}`}
             />
             {/* grouped：一个频道一个序号，同频道的要点合成一段 */}
@@ -236,7 +232,7 @@ export function IntradayReportCard({
           </section>
         ) : digestPending ? (
           <section>
-            <SectionHead no="01" title="盘中动作 · LLM 汇总" note="尚未生成" />
+            <SectionHead no="01" title="盘中动作" note="尚未生成" />
             <div className="rounded-lg border border-dashed border-ink/15 bg-paper px-5 py-6 text-center text-[13px] leading-6 text-ink-mute">
               {digestPending}
             </div>
@@ -250,8 +246,8 @@ export function IntradayReportCard({
         <section>
           <SectionHead
             no={evidenceNo}
-            title="交易证据 · 时间线"
-            note={`${evidenceRows.length} 条 · 点一行跳到下面的频道明细`}
+            title="交易证据"
+            note={`${evidenceRows.length} 条`}
           />
           <div className="max-h-[420px] overflow-y-auto rounded-lg border border-ink/10 bg-paper md:max-h-[320px]">
             <EvidenceTimeline
@@ -319,15 +315,12 @@ export function IntradayReportCard({
         <section>
           <SectionHead
             no={channelNo}
-            title="频道明细 · 谁动了手"
+            title="频道明细"
             note={`${channels.length} 个频道 · 共 ${shownCount} 条`}
           />
           {channels.length === 0 ? (
             <div className="rounded-lg border border-ink/10 bg-paper p-8 text-center text-sm text-ink-mute">
               这个时段里没有匹配的交易信号。
-              <p className="mt-2 text-xs text-ink-pale">
-                {isToday ? "开盘后各频道一动手，这里就会出现。" : "上一场没有识别到买卖动作。"}
-              </p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -405,16 +398,8 @@ export function IntradayReportCard({
       </div>
 
       {/* 页脚 */}
-      <footer className="px-5 py-4 sm:px-7" style={{ background: TEAL }}>
-        <p className="text-[11px] leading-5 text-white/75">
-          <span className="font-medium" style={{ color: GOLD }}>
-            本图数据：
-          </span>
-          各频道原始消息 · 命中标记来自信号识别词表 · 自动整理，仅作盘中参考。
-        </p>
-        <p className="mt-1.5 text-[10px] leading-5 text-white/55">
-          疑似噪音由模型判定并保留原文，仅供参考；本页不构成投资建议。
-        </p>
+      <footer className="px-5 py-3.5 sm:px-7" style={{ background: TEAL }}>
+        <p className="text-[10px] leading-5 text-white/55">仅供盘中参考，不构成投资建议。</p>
       </footer>
     </article>
   );

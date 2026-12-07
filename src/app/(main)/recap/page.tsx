@@ -58,13 +58,10 @@ export default function RecapPage() {
     <div className="mx-auto w-full max-w-5xl px-1 py-2 sm:px-2 sm:py-4">
       <div className="mb-5 text-center">
         <h1 className="text-xl font-bold text-ink">盘后复盘</h1>
-        <p className="mt-1 text-sm text-ink-mute">
-          公开行情事实 + 各群 KOL 讨论，整理成一份每日复盘
-        </p>
         {data?.isPreviousTradingDay && (
           <p className="mx-auto mt-3 inline-block rounded-full border border-ink/15 bg-paper px-3 py-1 font-mono text-[11px] text-ink-mute">
             上一交易日 · {data.date} 收盘
-            {data.weekday ? ` ${data.weekday}` : ""} · 群内观点每 3 小时更新
+            {data.weekday ? ` ${data.weekday}` : ""}
           </p>
         )}
         {data?.asOf ? (
@@ -89,8 +86,7 @@ export default function RecapPage() {
 
       {!loading && !error && notReady && (
         <div className="rounded-xl border border-ink/10 bg-paper p-8 text-center text-sm text-ink-mute">
-          今日盘后复盘尚未生成（收盘 15:00 后开放）。
-          <p className="mt-2 text-xs text-ink-pale">每天 15:30 由定时任务自动生成。</p>
+          今日复盘尚未生成，收盘后更新。
         </div>
       )}
 

@@ -150,10 +150,7 @@ export function DailyRecapReportView({
     <article id={cardId} className="overflow-hidden rounded-xl border border-ink/10 bg-paper shadow-sm">
       {/* 头部 */}
       <header className="px-5 py-6 sm:px-7" style={{ background: TEAL }}>
-        <p className="font-mono text-[11px] uppercase tracking-[0.3em] text-white/60">
-          盘后复盘 · A股每日观察
-        </p>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">{data.title}</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">{data.title}</h1>
         {data.subtitle && (
           <p className="mt-2 max-w-3xl font-serif-cn text-[13px] leading-6 text-white/80">
             {data.subtitle}
@@ -234,7 +231,7 @@ export function DailyRecapReportView({
 
         {/* 02 指数仪表盘 */}
         <section>
-          <SectionHead no="02" title="指数仪表盘" note={`数据截至 ${data.date} 收盘`} />
+          <SectionHead no="02" title="指数仪表盘" />
           <div className="grid gap-3 sm:grid-cols-3">
             {data.indices.map((i) => (
               <div key={i.code} className="rounded-lg border border-ink/10 bg-paper p-4">
@@ -285,7 +282,6 @@ export function DailyRecapReportView({
             <SectionHead
               no="03"
               title="阶段对比 · 近 6 个交易日情绪轨迹"
-              note="自建情绪评分 0–100 · 末位为当日"
             />
             <div className="rounded-lg border border-ink/10 bg-paper p-4">
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
@@ -323,7 +319,7 @@ export function DailyRecapReportView({
 
         {/* 04 涨跌主线 */}
         <section>
-          <SectionHead no="04" title="涨跌主线 · 今天最强 / 最弱" note="按板块涨幅与资金反馈综合梳理" />
+          <SectionHead no="04" title="涨跌主线 · 今天最强 / 最弱" />
           <div className="grid gap-3 md:grid-cols-2">
             {[
               { side: data.strongLine, tone: "up" as const },
@@ -370,7 +366,7 @@ export function DailyRecapReportView({
 
         {/* 05 多空线索 */}
         <section>
-          <SectionHead no="05" title="多空线索" note="修复力度回暖，确认仍需时间" />
+          <SectionHead no="05" title="多空线索" />
           <div className="grid gap-3 sm:grid-cols-3">
             {[
               { title: "支撑项", items: data.longShort.support, color: GOLD },
@@ -403,7 +399,7 @@ export function DailyRecapReportView({
 
         {/* 06 活跃与承压方向 */}
         <section>
-          <SectionHead no="06" title="今日活跃与承压方向" note="按涨停 / 跌停家数聚合" />
+          <SectionHead no="06" title="今日活跃与承压方向" />
           <div className="grid gap-3 md:grid-cols-2">
             {[
               { title: "活跃方向", list: data.activeSectors, up: true },
@@ -437,7 +433,7 @@ export function DailyRecapReportView({
 
         {/* 07 情绪力度观察 */}
         <section>
-          <SectionHead no="07" title="情绪力度观察" note="涨跌停口径含沪深京" />
+          <SectionHead no="07" title="情绪力度观察" />
           <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
             <div className="rounded-lg border border-ink/10 bg-paper p-4 text-center">
               <p className="font-mono text-2xl font-bold" style={{ color: GOLD }}>
@@ -470,7 +466,7 @@ export function DailyRecapReportView({
 
         {/* 08 主力净流入榜 */}
         <section>
-          <SectionHead no="08" title="主力净流入榜" note="东方财富资金流向口径" />
+          <SectionHead no="08" title="主力净流入榜" />
           <div className="rounded-lg border border-ink/10 bg-paper">
             <RankTable
               rows={data.mainInflowTop}
@@ -483,7 +479,7 @@ export function DailyRecapReportView({
 
         {/* 09 成交额榜 */}
         <section>
-          <SectionHead no="09" title="成交额榜" note="高成交代表关注度，也代表分歧" />
+          <SectionHead no="09" title="成交额榜" />
           <div className="rounded-lg border border-ink/10 bg-paper">
             <RankTable
               rows={data.turnoverTop}
@@ -496,7 +492,7 @@ export function DailyRecapReportView({
 
         {/* 10 涨停梯队 */}
         <section>
-          <SectionHead no="10" title="涨停梯队与市场高度" note="收盘封板口径" />
+          <SectionHead no="10" title="涨停梯队与市场高度" />
           <div className="rounded-lg border border-ink/10 bg-paper p-4">
             {data.limitUpGroups.length === 0 ? (
               <p className="py-4 text-center text-xs text-ink-mute">今日无涨停数据</p>
@@ -527,7 +523,7 @@ export function DailyRecapReportView({
 
         {/* 11 次日观察重点 */}
         <section>
-          <SectionHead no="11" title="次日观察重点 · 明天怎么看" note="仅为市场复盘，不构成投资建议" />
+          <SectionHead no="11" title="次日观察" />
           <div className="grid gap-3 md:grid-cols-3">
             {[
               { title: "指数与量能", items: data.tomorrowFocus.indexEmotion },
@@ -558,7 +554,7 @@ export function DailyRecapReportView({
           <section>
             <SectionHead
               no="12"
-              title="群内观点 · 各家在聊什么"
+              title="群内观点"
               note={
                 data.kolUpdatedAt
                   ? `更新于 ${new Date(data.kolUpdatedAt).toLocaleString("zh-CN", {
@@ -567,7 +563,7 @@ export function DailyRecapReportView({
                       hour: "2-digit",
                       minute: "2-digit",
                       hour12: false,
-                    })} · 收盘后每 3 小时刷新`
+                    })}`
                   : undefined
               }
             />
@@ -593,15 +589,8 @@ export function DailyRecapReportView({
       </div>
 
       {/* 页脚 */}
-      <footer className="px-5 py-4 sm:px-7" style={{ background: TEAL }}>
-        <p className="text-[11px] leading-5 text-white/75">
-          <span className="font-medium" style={{ color: GOLD }}>
-            本图数据：
-          </span>
-          东方财富公开行情接口 · {data.date} 15:00 收盘 · 自动整理，仅作盘后复盘。
-        </p>
-        <p className="mt-1.5 text-[10px] leading-5 text-white/55">{data.dataNote}</p>
-        <p className="mt-1.5 text-[10px] leading-5 text-white/55">{data.disclaimer}</p>
+      <footer className="px-5 py-3.5 sm:px-7" style={{ background: TEAL }}>
+        <p className="text-[10px] leading-5 text-white/55">仅供复盘参考，不构成投资建议。</p>
       </footer>
     </article>
   );

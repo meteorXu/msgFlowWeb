@@ -166,7 +166,7 @@ export function IntradayFeed({
   /**
    * 交易证据：按时间线排（早的在前）。
    *
-   * 行的内容：时间 | 频道 | 命中标记 | 原文（截断）。
+   * 行的内容：时间 | 频道 | 召回证据 | 原文（截断）。
    */
   const evidenceRows = useMemo<EvidenceRow[]>(() => {
     const rows: EvidenceRow[] = [];
@@ -432,9 +432,6 @@ export function IntradayFeed({
                 className="h-3.5 w-3.5 accent-[#0f4c4e] disabled:opacity-40"
               />
               自动刷新
-              {isHistorical ? (
-                <span className="text-[10px] text-ink-pale">（历史归档不变）</span>
-              ) : null}
             </label>
 
             <button
@@ -454,11 +451,11 @@ export function IntradayFeed({
             </span>
           </div>
         </div>
-        <p className="mt-2 px-0.5 text-[11px] text-ink-pale">
-          每 15 秒拉一次最新信号，消息一落库这里就会更新。
-          {pollError ? `（${pollError}）` : ""}
-          {overrideError ? `（${overrideError}）` : ""}
-        </p>
+        {pollError || overrideError ? (
+          <p className="mt-2 px-0.5 text-[11px] text-red-600">
+            {pollError ?? overrideError}
+          </p>
+        ) : null}
       </div>
 
     </div>

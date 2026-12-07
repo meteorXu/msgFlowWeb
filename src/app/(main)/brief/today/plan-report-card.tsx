@@ -4,7 +4,6 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import {
   DigestBlock,
   EvidenceTable,
-  GOLD,
   OverrideBadge,
   OverrideMenu,
   SectionHead,
@@ -23,7 +22,7 @@ import type { MovedPlanMessage, PlanChannelGroup } from "@/lib/plan-messages";
  * 盘前计划卡片。
  *
  * 版式对齐「盘后复盘」：深青主色 + 金色点缀 + 编号章节
- *   01 计划要点（LLM 汇总，按频道）→ 02 证据（按频道的命中标记与原文）
+ *   01 计划要点（LLM 汇总，按频道）→ 02 证据（按频道的召回证据与原文）
  *
  * 原文不再单独占一节 —— 它就在证据区里，点一行能跳回原消息。
  */
@@ -121,10 +120,7 @@ export function PlanReportCard({
     >
       {/* 头部 */}
       <header className="px-5 py-6 sm:px-7" style={{ background: TEAL }}>
-        <p className="font-mono text-[11px] uppercase tracking-[0.3em] text-white/60">
-          盘前计划 · 各频道次日计划
-        </p>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+        <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
           明日计划与复盘
         </h1>
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-white/70">
@@ -141,14 +137,14 @@ export function PlanReportCard({
           <section>
             <SectionHead
               no="01"
-              title="计划要点 · LLM 汇总"
+              title="计划要点"
               note={`更新于 ${beijingStamp(digest.updatedAt)}`}
             />
             <DigestBlock digest={digest} grouped />
           </section>
         ) : digestPending ? (
           <section>
-            <SectionHead no="01" title="计划要点 · LLM 汇总" note="尚未生成" />
+            <SectionHead no="01" title="计划要点" note="尚未生成" />
             <div className="rounded-lg border border-dashed border-ink/15 bg-paper px-5 py-6 text-center text-[13px] leading-6 text-ink-mute">
               {digestPending}
             </div>
@@ -162,15 +158,12 @@ export function PlanReportCard({
         <section>
           <SectionHead
             no={evidenceNo}
-            title="证据 · 命中标记与原文"
-            note={`${groups.length} 个频道 · 共 ${shownCount} 条 · 原文截断 60 字`}
+            title="证据"
+            note={`${groups.length} 个频道 · ${shownCount} 条`}
           />
           {groups.length === 0 ? (
             <div className="rounded-lg border border-ink/10 bg-paper p-8 text-center text-sm text-ink-mute">
               这个窗口里没有匹配的内容。
-              <p className="mt-2 text-xs text-ink-pale">
-                窗口 {windowLabel} · 计划通常在收盘后到次日开盘前发布
-              </p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -277,16 +270,8 @@ export function PlanReportCard({
       </div>
 
       {/* 页脚 */}
-      <footer className="px-5 py-4 sm:px-7" style={{ background: TEAL }}>
-        <p className="text-[11px] leading-5 text-white/75">
-          <span className="font-medium" style={{ color: GOLD }}>
-            本图数据：
-          </span>
-          各频道原始消息 · 命中标记来自信号识别词表 · 自动整理，仅作盘前参考。
-        </p>
-        <p className="mt-1.5 text-[10px] leading-5 text-white/55">
-          疑似噪音由模型判定并保留原文，仅供参考；本页不构成投资建议。
-        </p>
+      <footer className="px-5 py-3.5 sm:px-7" style={{ background: TEAL }}>
+        <p className="text-[10px] leading-5 text-white/55">仅供盘前参考，不构成投资建议。</p>
       </footer>
     </article>
   );

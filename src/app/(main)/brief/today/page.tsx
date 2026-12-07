@@ -111,9 +111,6 @@ export default async function BriefTodayPage({
       {missingArchive ? (
         <p className="rounded-xl border border-amber-200/70 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {requested} 这一天没有盘前计划的归档。
-          <span className="ml-1 text-amber-800/80">
-            归档是在每个交易日 09:00 落库的，更早的日期没有留档。
-          </span>
         </p>
       ) : null}
 

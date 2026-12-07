@@ -158,20 +158,13 @@ export default async function IntradayPage({
 
       {outsideSession ? (
         <p className="rounded-xl border border-ink/10 bg-paper-tint px-4 py-3 text-sm text-ink-mute">
-          当前不在交易时段（09:25–15:00），今日盘中还没有内容。
-          <span className="ml-1 text-ink-pale">
-            上一场的记录已归档，可在下方「回看」按日期查看；今日开盘后
-            汇总会随盘中信号滚动更新（09:30 / 10:30 / … / 14:30）。
-          </span>
+          当前不在交易时段，今日暂无盘中内容。
         </p>
       ) : null}
 
       {missingArchive ? (
         <p className="rounded-xl border border-amber-200/70 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {requested} 这一天没有盘中交易的归档。
-          <span className="ml-1 text-amber-800/80">
-            归档是在每个交易日收盘后（15:05）落库的，更早的日期没有留档。
-          </span>
         </p>
       ) : null}
 
