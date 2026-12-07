@@ -5,7 +5,7 @@ import { SITE_NAME, SITE_URL } from "@/lib/site-metadata";
 export const metadata: Metadata = {
   title: "机构智库与个股情报档案",
   description:
-    "MsgFlow 今日智库聚合买方、卖方、产业链和事件点评信源，为个股沉淀事实验证链、证据时间线和可复盘研究底稿。",
+    "MsgFlow 今日智库聚合买方、卖方、产业链和事件点评信源，把研报与 KOL 买卖、盘前计划、复盘、个人经验分开归类，为个股沉淀可追溯的事实验证链和研究底稿。",
   alternates: { canonical: `${SITE_URL}/research-intelligence` },
 };
 
@@ -23,6 +23,7 @@ export default function ResearchIntelligencePage() {
         "个股页自动沉淀事实账本，每条事实保留来源频道、消息时间、原文链接和证据摘要。",
         "事实状态分为待跟踪、已验证、风险敞口和存在反证，适合跟踪观点是否兑现。",
         "近 7 天热库优先展示，历史归档按需补全，兼顾首屏速度和研究深度。",
+        "研报与 KOL 的买卖、盘前计划、复盘、个人经验使用不同分类；研报本身不会因为出现股票名称就自动进入模拟盘。",
       ]}
       features={[
         {
@@ -59,6 +60,11 @@ export default function ResearchIntelligencePage() {
           title: "为复盘保留状态",
           body:
             "待跟踪、已验证、风险敞口、存在反证这些状态让研究结论可以被复盘，而不是每天重新读一遍零散消息。",
+        },
+        {
+          title: "区分研究观点与交易动作",
+          body:
+            "卖方资料、转载研报和个人经验保留研究价值，但只有最终确认的买入/卖出信号进入模拟盘，避免把研究对象误当成交动作。",
         },
       ]}
       faq={[

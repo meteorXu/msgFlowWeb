@@ -284,6 +284,9 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
           <section className="rounded-lg border border-sky-200 bg-sky-50/60 px-4 py-3 text-xs leading-6 text-sky-950">
             <p className="font-medium">盈亏是怎么算出来的</p>
             <p>
+              模拟盘只消费最终确认的买入/卖出信号；人工改判为买入或卖出同样生效。盘前计划、复盘、研报、关注、仓位、板异动、个人经验和噪音不建仓。
+            </p>
+            <p>
               数据来自模拟盘 FIFO 已平仓账本：毛盈亏 =（卖出成交价 - 买入成交价）× 数量；净盈亏 = 毛盈亏 - 买入费用 - 卖出费用；收益率 = 净盈亏 ÷（买入价 × 数量 + 买入费用）。
             </p>
             <p>

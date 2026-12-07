@@ -2,10 +2,10 @@ export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.msgflo
 
 export const SITE_NAME = "海鲸 Whale";
 
-export const SITE_TITLE = "海鲸 Whale｜A股盘前简报与机构智库";
+export const SITE_TITLE = "海鲸 Whale｜A股信号分类、盘前计划与频道战绩";
 
 export const SITE_DESCRIPTION =
-  "海鲸 Whale 聚合A股盘前策略、卖方研报、产业链异动、机构调研和短线情绪温度，帮助投资者把碎片化市场信息压缩成可追踪、可复盘的金融研究底稿。";
+  "海鲸 Whale 聚合A股 KOL 与机构消息，按盘前计划、复盘、买入/卖出、研报、个人经验等类别组织；规则负责召回，上下文与 LLM 复核减少误判，人工可改判，只有最终确认的买卖信号进入可追溯的频道模拟盘战绩。";
 
 export const SITE_KEYWORDS = [
   "A股盘前早知道",
@@ -18,6 +18,11 @@ export const SITE_KEYWORDS = [
   "财经智库",
   "投资研究",
   "股票研报查询",
+  "KOL信号分类",
+  "盘前计划",
+  "频道模拟盘战绩",
+  "频道评分",
+  "个人经验",
 ];
 
 export const PUBLIC_ROUTES = [

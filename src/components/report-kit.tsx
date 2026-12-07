@@ -323,7 +323,7 @@ export interface EvidenceOverride {
 }
 
 /**
- * 证据表：时间 | 频道 | 命中标记 | 原文（截断）。每一行都能跳回原消息。
+ * 证据表：时间 | 频道 | 召回证据 | 原文（截断）。每一行都能跳回原消息。
  *
  * showChannel=false 用于「按频道分组展示」的场景 —— 频道已经在分组标题上了。
  */
@@ -346,20 +346,20 @@ export function EvidenceTable({
   if (rows.length === 0) {
     return (
       <p className="px-4 py-6 text-center text-xs text-ink-mute">
-        这一页还没有命中任何标记
+        这个窗口还没有可展示的分类证据
       </p>
     );
   }
   return (
     // 窄屏：一行一块卡片（时间 + 原文），不再横向滚动；
-    // 宽屏：完整表格（时间 | 频道 | 命中标记 | 原文 | 操作）。
+    // 宽屏：完整表格（时间 | 频道 | 召回证据 | 原文 | 操作）。
     <div className="overflow-x-auto">
       <table className="block w-full text-sm md:table md:min-w-[620px]">
         <thead className="hidden md:table-header-group">
           <tr className="border-b border-ink/10 text-left text-[11px] uppercase tracking-wider text-ink-mute">
             <th className="px-4 py-2 font-normal">时间</th>
             {showChannel ? <th className="px-2 py-2 font-normal">频道</th> : null}
-            <th className="px-2 py-2 font-normal">命中标记</th>
+            <th className="px-2 py-2 font-normal">召回证据</th>
             <th className="px-4 py-2 font-normal">原文</th>
             {hasActions ? <th className="px-4 py-2 font-normal">操作</th> : null}
           </tr>
@@ -392,7 +392,7 @@ export function EvidenceTable({
                   </Link>
                 </td>
               ) : null}
-              {/* 命中标记 —— 窄屏收起 */}
+              {/* 召回证据 —— 窄屏收起 */}
               <td className="hidden md:table-cell md:px-2 md:py-2">
                 {row.matched.length === 0 ? (
                   <span className="text-xs text-ink-pale">—</span>
@@ -462,14 +462,14 @@ export function EvidenceTable({
 }
 
 /**
- * 交易证据：按时间线排的证据行（时间 | 频道 | 命中标记 | 原文）。
+ * 交易证据：按时间线排的证据行（时间 | 频道 | 召回证据 | 原文）。
  *
  * 整行可点 —— 用来跳到下面「频道明细」里那一条。
  */
 export function EvidenceTimeline({
   rows,
   onSelect,
-  emptyText = "这一页还没有命中任何标记",
+  emptyText = "这个窗口还没有可展示的分类证据",
 }: {
   rows: EvidenceRow[];
   onSelect?: (row: EvidenceRow) => void;
@@ -486,8 +486,8 @@ export function EvidenceTimeline({
             type="button"
             onClick={() => onSelect?.(row)}
             className={cn(
-              // 窄屏：时间/渠道 一行 → 原文独占一行 → 命中标记另起一行
-              // 宽屏：时间 | 渠道 | 命中标记 | 原文 | 徽标 横排
+              // 窄屏：时间/渠道 一行 → 原文独占一行 → 召回证据另起一行
+              // 宽屏：时间 | 渠道 | 召回证据 | 原文 | 徽标 横排
               "flex w-full flex-col gap-1 px-4 py-2 text-left transition hover:bg-paper-tint md:flex-row md:items-start md:gap-3",
               row.noise && "opacity-60",
             )}
@@ -512,7 +512,7 @@ export function EvidenceTimeline({
               {row.content}
             </span>
 
-            {/* 命中标记 —— 窄屏收成一行小标签，不跟正文抢宽度 */}
+            {/* 召回证据 —— 窄屏收成一行小标签，不跟正文抢宽度 */}
             <span className="order-3 flex flex-wrap gap-1 md:w-24 md:shrink-0 md:pt-0.5">
               {row.matched.slice(0, 3).map((word) => (
                 <span

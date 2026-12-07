@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowRight, ClipboardList, Flame, MessageCircleQuestion, Radio, Stethoscope } from "lucide-react";
+import { ArrowRight, BarChart3, ClipboardList, Flame, MessageCircleQuestion, Radio, Stethoscope } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
@@ -39,7 +39,7 @@ const homeJsonLd = {
         "@type": "Offer",
         price: "0",
         priceCurrency: "CNY",
-        description: "注册后可使用 AI 个股体检、盘后复盘、问海鲸等功能。",
+        description: "注册后可使用信号分类、盘前计划、频道模拟盘战绩、AI 个股体检、盘后复盘和问海鲸等功能。",
       },
     },
   ],
@@ -47,6 +47,7 @@ const homeJsonLd = {
 
 const AI_FEATURES = [
   { icon: Stethoscope, name: "个股 AI 体检", desc: "输入你手里的票,AI 把一线大佬 / 机构最近怎么看它,提炼成一张人话卡片。" },
+  { icon: BarChart3, name: "频道模拟盘战绩", desc: "只消费最终确认的买卖信号，人工改判同样生效；逐笔可回源，样本不足不参与排名。" },
   { icon: ClipboardList, name: "盘后复盘", desc: "今天发生了啥、明天看什么,一张看得懂、能分享的复盘卡。" },
   { icon: Flame, name: "今日题材", desc: "今天最热的题材,一图讲清楚为什么火、涉及哪些股。" },
   { icon: MessageCircleQuestion, name: "问海鲸", desc: "盘面问题随便问,AI 基于一线情报,用大白话回答并注明来源。" },
@@ -83,10 +84,10 @@ export default async function LandingPage() {
           <div className="hero-content glass-panel mx-auto w-full max-w-4xl rounded-2xl p-8 shadow-custom-lg md:p-12">
             <Brand size="xl" showSlogan className="mb-6 items-center drop-shadow-[0_0_24px_rgba(8,145,178,0.5)]" />
             <h1 className="mx-auto max-w-3xl font-serif-cn text-display-md font-bold tracking-display leading-display text-slate-900">
-              一线大佬、机构的盘面情报,AI 帮你看懂
+              一线 KOL 与机构情报，按信号分类、按频道复盘
             </h1>
             <p className="mx-auto mt-5 max-w-2xl text-base leading-8 text-slate-600 md:text-lg">
-              海鲸聚合几十个一线 KOL / 机构群的实时讨论、研报与产业链动向,用 AI 翻译成你看得懂、能分享的人话卡片。
+              海鲸把实时讨论、盘前计划、复盘、研报和个人经验分开归类；规则先召回，LLM 复核误判，人工可改判。最终确认的买入/卖出信号进入模拟盘，战绩可逐笔回到原始消息。
             </p>
             <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
               <Link href="/register">
@@ -136,9 +137,9 @@ export default async function LandingPage() {
               <Radio className="h-6 w-6" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-semibold text-white">还有:一线情报实时流 + 盘前早知道</h3>
+              <h3 className="font-semibold text-white">还有：分类证据流、盘前计划与频道战绩</h3>
               <p className="mt-1 text-sm leading-6 text-slate-300">
-                订阅你关注的频道,实时看一线信源;每天开盘前还有 AI 生成的《盘前早知道》。
+                订阅你关注的频道，实时看一线信源；每天盘前按 00:00、08:00、09:30 形成计划汇总，并在频道页查看可追溯到原始消息的模拟盘战绩。
               </p>
             </div>
           </div>

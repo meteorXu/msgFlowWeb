@@ -4,7 +4,7 @@ import { SITE_NAME, SITE_URL } from "@/lib/site-metadata";
 
 export const metadata: Metadata = {
   title: "A股直播间消息流与频道订阅",
-  description: "海鲸消息流按频道展示A股实时消息、OCR图片文字、链接资料和订阅内容，帮助用户追踪大V、机构、题材和产业链信息流。",
+  description: "海鲸消息流按频道展示A股实时消息、OCR图片文字、链接资料和信号分类，把盘前计划、复盘、买卖、研报与个人经验分开归类，并保留原文证据。",
   alternates: { canonical: `${SITE_URL}/live-market-feed` },
 };
 
@@ -13,7 +13,7 @@ export default function LiveMarketFeedPage() {
     <PublicSeoPage
       eyebrow={`${SITE_NAME} / Live Market Feed`}
       title="直播间消息流：按频道追踪A股信源、OCR和链接资料"
-      description="消息流是海鲸的信息入口，按频道展示来自大V、机构、题材和研究信源的消息。系统将文本、图片OCR、链接资料和订阅状态统一入库，让用户在同一页面追踪消息脉络。"
+      description="消息流是海鲸的信息入口，按频道展示来自大V、机构、题材和研究信源的消息。系统把文本、图片OCR、链接资料和订阅状态统一入库，并将盘前计划、复盘、买卖、研报、个人经验等类别分开呈现，让用户能沿原文证据追踪消息脉络。"
       primaryHref="/zhibojian"
       primaryLabel="进入直播间"
       secondaryHref="/research-intelligence"
@@ -22,6 +22,7 @@ export default function LiveMarketFeedPage() {
         "频道化展示，适合长期跟踪大V、机构、题材和产业链信源。",
         "图片消息先入库，OCR异步补充，避免识别失败阻塞消息展示。",
         "支持订阅、常看频道、未读提示和用户行为分析，方便持续复盘。",
+        "信号由规则召回、上下文判断和 LLM 复核共同处理，管理员可对单条消息改判；只有最终确认的买卖信号进入模拟盘。",
       ]}
       features={[
         {
@@ -39,6 +40,11 @@ export default function LiveMarketFeedPage() {
           title: "按时间回溯",
           description: "消息按时间顺序展示，便于还原观点出现顺序、催化变化和盘中传播路径。",
         },
+        {
+          icon: "line",
+          title: "分类与模拟盘边界",
+          description: "盘前计划、复盘、买卖、研报和个人经验分开归类；模拟盘只消费最终确认的买入/卖出信号。",
+        },
       ]}
       sections={[
         {
@@ -52,6 +58,10 @@ export default function LiveMarketFeedPage() {
         {
           title: "从用户兴趣反推内容体验",
           body: "后台分析会统计页面停留、点击路径、设备分布和频道兴趣，用于优化展示，而不是直接干预频道权重。",
+        },
+        {
+          title: "分类不是最终成交",
+          body: "规则负责召回，LLM 负责否决误判，人工改判最终生效。样本不足的频道只展示数据，不展示虚假排名。",
         },
       ]}
       faq={[
