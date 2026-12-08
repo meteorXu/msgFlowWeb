@@ -104,7 +104,7 @@ export const TERM_WEIGHTS: Record<string, number> = {
   半路: 1, 半路买入: 1, 半路加仓: 1,
   // 卖出侧
   卖出: 1, 卖掉: 1, 卖了: 1, 再卖: 1, 减仓: 1, 清仓: 1, 出手: 1, 离场: 1,
-  下车: 1, 兑现: 1, 落袋: 1, 止盈: 1, 解套: 1, 减掉: 1, 减一点: 1, 卖掉一半: 1,
+  下车: 1, 兑现: 1, 落袋: 1, 止盈: 1, 减掉: 1, 减一点: 1, 卖掉一半: 1,
   // 减一半 —— "乐鑫科技减一半"（2026-11-10 09:33）
   减一半: 1, 减了一半: 1,
   // 卖出口语（2026-11-19 审计：这些说法在盘前计划里大量出现）
@@ -153,7 +153,7 @@ export const TERM_ACTIONS: Record<string, TradingAction> = {
   半路: "buy", 半路买入: "buy", 半路加仓: "buy",
   卖出: "sell", 卖掉: "sell", 卖了: "sell", 再卖: "sell", 减仓: "sell", 清仓: "sell",
   出手: "sell", 离场: "sell", 下车: "sell", 兑现: "sell", 落袋: "sell", 止盈: "sell",
-  解套: "position", 减掉: "sell", 减一点: "sell", 卖掉一半: "sell",
+  减掉: "sell", 减一点: "sell", 卖掉一半: "sell",
   减一半: "sell", 减了一半: "sell",
   // 卖出口语
   割肉: "sell", 割了: "sell", 出掉: "sell", 清了: "sell", 清掉: "sell", 走了: "sell",
@@ -567,7 +567,7 @@ const EXPERIENCE_MARKERS: string[] = [
   "总结出", "总结就是", "我自己总结", "复盘下来",
   "教了", "我讲过", "我说的",
   "学会这个", "学会方法", "这个方法", "这套方法", "方法论", "心法", "铁律",
-  "口诀", "盲猜", "下次还是", "每次都", "次次都", "规律就是",
+  "口诀", "盲猜", "下次还是", "次次都", "规律就是",
   "记住", "牢记", "血的教训", "交学费", "不要犯", "别再", "以后别再",
 ];
 
@@ -575,7 +575,7 @@ const EXPERIENCE_MARKERS: string[] = [
 const EXPERIENCE_SUMMARY_MARKERS: string[] = ["给大家总结", "总结一下"];
 
 const EXPERIENCE_INSTRUCTION_MARKERS: string[] = [
-  "以后", "后面", "下次", "方法", "规律", "节点", "铁律", "学会", "别再",
+  "以后", "下次", "方法", "规律", "节点", "铁律", "学会", "别再",
   "记住", "注意", "处理", "应对", "仓位管理", "经验", "教训",
 ];
 
@@ -607,7 +607,18 @@ function findExperienceEvidence(text: string): string[] {
   const summaries = EXPERIENCE_SUMMARY_MARKERS.filter((marker) => text.includes(marker));
   const hasInstruction = EXPERIENCE_INSTRUCTION_MARKERS.some((marker) => text.includes(marker));
   if (summaries.length > 0 && hasInstruction) matched.push(...summaries);
-  return Array.from(new Set(matched));
+  return Array.from(new Set(matched)).filter((evidence) => {
+    let offset = 0;
+    let seen = false;
+    while (offset < text.length) {
+      const index = text.indexOf(evidence, offset);
+      if (index < 0) return !seen;
+      seen = true;
+      if (!isQuestionClauseAt(text, index)) return true;
+      offset = index + evidence.length;
+    }
+    return !seen;
+  });
 }
 
 /**
@@ -621,11 +632,55 @@ function findStructuredExperienceEvidence(text: string): string[] {
   const technicalMethod =
     /(?:回踩|跌到|跌破|站上|突破|守住|靠近|压力位|支撑位)[^。\n；;]{0,30}(?:[0-9]+(?:\.[0-9]+)?|[一二三四五六七八九十]{1,3}日(?:均线|线)?)[^。\n；;]{0,30}(?:加仓|减仓|买入|卖出|低吸|取关|加|减)/;
   const rhythmSell =
-    /(?:冲高|拉高|高潮|一致|亢奋)[^。\n；;]{0,24}(?:卖点|卖出|减仓|兑现|落袋|止盈)/;
+    /(?:冲高|拉高|高潮|一致|亢奋)[^。\n；;]{0,24}(?:卖点|卖出|减仓|兑现|落袋|止盈|卸货)/;
   const rhythmBuy =
-    /(?:分歧|回踩|恐慌|急跌|冰点)[^。\n；;]{0,24}(?:低吸|买点|买入|加仓|上车)/;
+    /(?:分歧|回踩|恐慌|急跌|冰点|调整)[^。\n；;]{0,24}(?:低吸|买点|买入|加仓|上车|接回)/;
+  const methodPoint =
+    /(?:这里|这个位置|当前位置|该位置|水下|这种|这类|短线票|题材票|强势票|弱势票|高位票)[^。\n；;]{0,24}(?:都是|就是|又是个|也是个|也是|属于|适合作为|适合当作)[^。\n；;]{0,8}(?:低吸点|买点|离场点|卖出点|减仓点|止盈点|止损点|卖点)/;
+  const standalonePoint =
+    /(?:至少|至少也|本来|通常|一般|原则上|正常)[^。\n；;]{0,8}(?:是|属于|作为|当作)[^。\n；;]{0,8}(?:低吸点|买点|离场点|卖出点|减仓点|止盈点|止损点|卖点)/;
+  const conditionalMethod =
+    /(?:如果|若|一旦|跌破|遇阻|冲高)[^。\n；;]{0,35}(?:止盈|止损|减仓|离场|低吸|接回)[^。\n；;]{0,18}(?:策略|原则|方法|体系|纪律|处理|自洽)/;
+  const actionAsMethod =
+    /(?:止盈|止损|减仓|离场|低吸|接回)[^。\n；;]{0,10}(?:的话|的时候|时)[^。\n；;]{0,24}(?:策略|原则|方法|体系|纪律|处理|自洽|适当)/;
+  const methodByRule =
+    /(?:按|按照)[^。\n；;]{0,18}(?:止盈|止损|减仓|离场|低吸|接回)/;
+  const explicitNoTradeMethod =
+    /(?:暂时不|暂不|不要|不打算|不考虑)[^。\n；;]{0,12}(?:减仓|止盈|止损|低吸|卖出|买入)(?:[^。\n；;]{0,12}(?:操作|动作|相关))?/;
+  const reclaimFailureMethod =
+    /(?:收不回来|站不回去|守不住|上不去|突破不了)[^。\n；;]{0,18}(?:继续)?(?:减仓|止损|离场|止盈)/;
+  const waitForOpportunityMethod =
+    /(?:踏空|等)[^。\n；;]{0,36}(?:冰点|低位|回调|调整)[^。\n；;]{0,36}(?:大仓位|重仓|满仓)?(?:做多|杀进去|买入|建仓)/;
+  const reduceFirstMethod =
+    /(?:先|肯定|优先)[^。\n；;]{0,8}(?:减仓|止盈|卖出)[^。\n；;]{0,8}(?:再说|再讲|再处理)/;
+  const decisionBasisMethod =
+    /(?:买入|卖出|交易|操作)[^。\n；;]{0,16}(?:基于|依据|看)[^。\n；;]{0,24}(?:逻辑|模式|战法|纪律|体系|规则|感觉)/;
+  const emotionalSellMethod =
+    /(?:特别想买|想炫耀|冲动|兴奋|贪婪)[^。\n；;]{0,24}(?:的时候|时)[^。\n；;]{0,28}(?:就可以|应该|适合|该)[^。\n；;]{0,8}(?:卖出|卖了|减仓|止盈)/;
+  const cycleTimingMethod =
+    /(?:本来|通常|一般)?这种[^。\n；;]{0,20}(?:第[一二三四五六七八九十0-9]+天)[^。\n；;]{0,12}(?:低吸|买|卖|减仓)[^。\n；;]{0,12}(?:合适|比较好|适合)/;
   const technical = text.match(technicalMethod)?.[0]?.trim();
   if (technical) matched.push(technical);
+  const point = text.match(methodPoint)?.[0]?.trim() ?? text.match(standalonePoint)?.[0]?.trim();
+  if (point) matched.push(point);
+  const conditional = text.match(conditionalMethod)?.[0]?.trim() ?? text.match(actionAsMethod)?.[0]?.trim();
+  if (conditional) matched.push(conditional);
+  const ruleBased = text.match(methodByRule)?.[0]?.trim();
+  if (ruleBased) matched.push(ruleBased);
+  const noTrade = text.match(explicitNoTradeMethod)?.[0]?.trim();
+  if (noTrade) matched.push(noTrade);
+  const reclaimFailure = text.match(reclaimFailureMethod)?.[0]?.trim();
+  if (reclaimFailure) matched.push(reclaimFailure);
+  const waitForOpportunity = text.match(waitForOpportunityMethod)?.[0]?.trim();
+  if (waitForOpportunity) matched.push(waitForOpportunity);
+  const reduceFirst = text.match(reduceFirstMethod)?.[0]?.trim();
+  if (reduceFirst) matched.push(reduceFirst);
+  const decisionBasis = text.match(decisionBasisMethod)?.[0]?.trim();
+  if (decisionBasis) matched.push(decisionBasis);
+  const emotionalSell = text.match(emotionalSellMethod)?.[0]?.trim();
+  if (emotionalSell) matched.push(emotionalSell);
+  const cycleTiming = text.match(cycleTimingMethod)?.[0]?.trim();
+  if (cycleTiming) matched.push(cycleTiming);
   if (rhythmSell.test(text) && rhythmBuy.test(text)) {
     matched.push("冲高卖点/分歧低吸方法");
   }
@@ -710,7 +765,42 @@ export const PLAN_TERMS: Record<string, number> = {
   次日计划: 1,
   后天思路: 1,
   后天计划: 1,
+  // 盘中计划语域（2026-12-09 全量人工改判复核）：这些短语描述“准备怎么做”
+  // 或“当前计划如何管理持仓”，不是本人已经成交的操作。
+  今日思路: 1,
+  早上思路: 1,
+  短线方面: 1,
+  减仓为主: 1,
+  持股为主: 1,
+  控仓看看: 1,
+  处理手里: 1,
+  低吸做T: 1,
+  冲高减仓: 1,
+  拉高减仓: 1,
+  冲高减一点: 1,
+  暂时没看到买点: 1,
+  暂时没看到合适的买点: 1,
 };
+
+/**
+ * 这些短语本身就是计划语域，不能只作为“计划权重”参与词频竞争。
+ * 例如“中京今天减仓为主”里的“减仓”是管理计划，不是已成交卖出。
+ */
+const PLAN_SEMANTIC_TERMS = [
+  "今日思路",
+  "早上思路",
+  "短线方面",
+  "减仓为主",
+  "持股为主",
+  "控仓看看",
+  "处理手里",
+  "低吸做T",
+  "冲高减仓",
+  "拉高减仓",
+  "冲高减一点",
+  "暂时没看到买点",
+  "暂时没看到合适的买点",
+] as const;
 
 /**
  * 需要上下文才算数的词。
@@ -974,7 +1064,21 @@ const CHATLOG_PREFIX_ALT_RE =
  * 这种被采集器拼上日期前缀的写法。昵称不是正文：`全英格尔` 里的「格尔」
  * 会被股票简称扫描误认成「格尔软件」。这里只遮头部，保留后续正文的偏移。
  */
-const KOL_HEADER_TIMESTAMP = String.raw`(?:20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2})\s+\d{1,2}:\d{2}(?::\d{2})?`;
+const KOL_HEADER_TIMESTAMP = String.raw`(?:(?:20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2})|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2})\s+\d{1,2}:\d{2}(?::\d{2})?`;
+
+/**
+ * A chat log can contain several speakers in one stored message. When the
+ * channel has an explicit KOL nickname, only that speaker's block is evidence.
+ * A bare `name:` line is treated as a speaker only when at least two such
+ * labels occur, so normal prose such as `标的一：...` is not masked by itself.
+ */
+const SPEAKER_BLOCK_HEAD_RE = new RegExp(
+  String.raw`(?:^|\n)(?:👑\s*)?([^\s/：:【】]{1,24})(?:(?:\s*[:：])|(?:\s+${KOL_HEADER_TIMESTAMP}))\s*`,
+  'g',
+);
+const ATTRIBUTION_ONLY_HEAD_LABELS = new Set([
+  '博主说', '转自', '援引', '原文', '摘录', '转发',
+]);
 const KOL_HEADER_PREFIX_RE = new RegExp(
   String.raw`^\s*(?:(?:${KOL_HEADER_TIMESTAMP}\s*\/\s*)+)?(?:👑\s*)?[^\s/：:]{1,24}\s+${KOL_HEADER_TIMESTAMP}\s*(?:\/\s*)?`,
 );
@@ -1021,6 +1125,67 @@ function normalizeSpeakerIdentity(value: string): string {
 }
 
 /**
+ * 当前频道里应当被当作“本人”的唯一身份。
+ *
+ * 管理端未显式填写 KOL 昵称时，channelName 就是默认昵称。身份解析必须和
+ * 管理端 UI 的默认值保持一致，否则未配置昵称的频道会漏掉异名发言人的过滤。
+ */
+export function resolveSignalSpeakerIdentity(
+  channelName?: string | null,
+  kolNickname?: string | null,
+): string {
+  return normalizeSpeakerIdentity(kolNickname?.trim() || channelName?.trim() || '');
+}
+
+function maskForeignSpeakerBlocks(
+  text: string,
+  channelName?: string | null,
+  kolNickname?: string | null,
+): string {
+  const expected = resolveSignalSpeakerIdentity(channelName, kolNickname);
+  if (!expected) return text;
+
+  const heads: Array<{ start: number; label: string; strong: boolean }> = [];
+  SPEAKER_BLOCK_HEAD_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SPEAKER_BLOCK_HEAD_RE.exec(text)) !== null) {
+    const markerOffset = match[0].startsWith('\n') ? 1 : 0;
+    const label = match[1]?.trim();
+    if (!label) continue;
+    const normalizedLabel = normalizeSpeakerIdentity(label);
+    const strong = new RegExp(String.raw`\s+${KOL_HEADER_TIMESTAMP}\s*$`, 'u').test(match[0].trimEnd());
+    // Attribution phrases introduce quoted prose; they are not participant
+    // identities. Document genre handling owns those prefixes.
+    if (!strong && ATTRIBUTION_ONLY_HEAD_LABELS.has(normalizedLabel)) continue;
+    heads.push({
+      start: match.index + markerOffset,
+      label,
+      strong,
+    });
+  }
+
+  const distinctLabels = new Set(heads.map((head) => normalizeSpeakerIdentity(head.label)));
+  const allowBareLabels = distinctLabels.size >= 2;
+  const effectiveHeads = heads.filter((head) => head.strong || allowBareLabels);
+  if (effectiveHeads.length === 0) return text;
+
+  let out = text;
+  for (let i = 0; i < effectiveHeads.length; i += 1) {
+    const head = effectiveHeads[i];
+    const normalizedLabel = normalizeSpeakerIdentity(head.label);
+    // A normalized nickname can be glued to a timestamp (`name2026-...`).
+    // The first head is the stored message owner when it starts with the
+    // configured nickname; never mask that block or its following body.
+    if (normalizedLabel === expected || (head.start === 0 && normalizedLabel.startsWith(expected))) {
+      continue;
+    }
+    const end = effectiveHeads[i + 1]?.start ?? text.length;
+    out = maskRange(out, head.start, end);
+  }
+  return out;
+}
+
+/**
  * Extract only an explicit speaker header at the start of a message. A broker
  * title such as 【华西电子卜灿华团队】 has no timestamp and is intentionally
  * not treated as a speaker.
@@ -1048,9 +1213,10 @@ export function extractSignalSpeaker(rawText: string): string | null {
  */
 export function isForeignSignalSpeaker(
   rawText: string,
+  channelName?: string | null,
   kolNickname?: string | null,
 ): boolean {
-  const expected = normalizeSpeakerIdentity(kolNickname?.trim() ?? '');
+  const expected = resolveSignalSpeakerIdentity(channelName, kolNickname);
   if (!expected) return false;
   const detected = extractSignalSpeaker(rawText);
   if (!detected) return false;
@@ -1059,6 +1225,10 @@ export function isForeignSignalSpeaker(
 
 const QUESTION_TAIL_RE =
   /(?:有没有|要不要|能不能|该不该|是不是|会不会|怎么|如何|什么|哪[个只些]|吗|呢|嘛)\s*[？?][ \tA-Za-z]{0,4}$|[？?][ \tA-Za-z]{0,4}$|(?:哪些|什么|多少|几个|哪只|哪位)[\s ]*$|(?:能|可以|行|好|该|要|会|买|加|减|上|下|看|做|关注)[^，,。；;！!\n\r]{0,24}(?<!得)不\s*$/;
+
+/** 没有问号的反问句也能表达「这也能叫有把握？」。 */
+const RHETORICAL_QUESTION_RE =
+  /(?:能有多大|哪来的|凭什么|难道|怎么会|有什么(?:信心|理由|逻辑|底气)?|谁给(?:你)?[^，,。；;！!\n\r]{0,8}(?:信心|勇气|理由))[^，,。；;！!\n\r]{0,48}(?:买|卖|加仓|减仓|低吸|追涨|上车|下车|做多|做空|持有)/;
 
 /**
  * 只由栏目名构成的标题消息。
@@ -1230,8 +1400,7 @@ const CONDITIONAL_MARKERS = [
  * 但它不是研报，是实盘记录。
  */
 const FIRST_PERSON_TRADE_MARKERS = [
-  "我的操作", "我的仓位", "我的计划", "我今天", "我准备", "我买了", "我卖了",
-  "我这边", "我这次", "我打算", "我的账户",
+  "我的操作", "我的仓位", "我买了", "我卖了", "我这次", "我的账户",
 ];
 
 /**
@@ -1308,7 +1477,7 @@ export function isQuestionClauseAt(text: string, index: number): boolean {
   const tail = text[end] === "？" || text[end] === "?" ? text[end] : "";
   const clause = (text.slice(start, end) + tail).trim();
   if (!clause) return false;
-  return QUESTION_TAIL_RE.test(clause);
+  return QUESTION_TAIL_RE.test(clause) || RHETORICAL_QUESTION_RE.test(clause);
 }
 
 /** 把 [start, end) 换成等长空格（保留换行），偏移不变。 */
@@ -1464,7 +1633,8 @@ export function prepareSignalText(
   channelName?: string | null,
   kolNickname?: string | null,
 ): string {
-  let text = maskAllMatches(raw, INTERACTION_PREFIX_RE);
+  let text = maskForeignSpeakerBlocks(raw, channelName, kolNickname);
+  text = maskAllMatches(text, INTERACTION_PREFIX_RE);
   text = maskAllMatches(text, CHATLOG_PREFIX_RE);
   text = maskAllMatches(text, CHATLOG_PREFIX_ALT_RE);
   text = maskAllMatches(text, KOL_HEADER_PREFIX_RE);
@@ -1544,6 +1714,20 @@ function hasConditionalMarkerBefore(text: string, index: number): boolean {
  */
 function hasFirstPersonTrade(text: string): boolean {
   return FIRST_PERSON_TRADE_MARKERS.some((marker) => text.includes(marker));
+}
+
+/**
+ * 明确的第一人称已执行动作，比「我的操作」这类泛称更强。
+ *
+ * 转述前缀通常让整条内容归 research；但「博主说：我买了…」这种带直接
+ * 完成体动作的记录，仍然描述了 KOL 本人已经发生的成交，不能被前缀吞掉。
+ * 保留泛称不在这里放行，避免把「博主说：我的操作是…」重新误判为成交。
+ */
+const EXPLICIT_FIRST_PERSON_EXECUTED_RE =
+  /我(?:今天|早盘|盘中|尾盘|刚才|已经)?(?:买了|卖了|低吸了|加仓了|减仓了|清仓了|止盈了|止损了|割肉了|上车了|下车了|买了点|卖了点)/;
+
+function hasExplicitFirstPersonExecutedTrade(text: string): boolean {
+  return EXPLICIT_FIRST_PERSON_EXECUTED_RE.test(text);
 }
 
 /**
@@ -2139,7 +2323,7 @@ export function findTradeActionHits(
   ctx: SignalContext = {},
 ): TradeActionHit[] {
   const raw = normalizeHtmlWhitespace(rawText ?? "");
-  if (!raw || isForeignSignalSpeaker(raw, ctx.kolNickname)) return [];
+  if (!raw || isForeignSignalSpeaker(raw, ctx.channelName, ctx.kolNickname)) return [];
   const text = prepareSignalText(raw, ctx.channelName, ctx.kolNickname);
   if (!text.trim()) return [];
   return findTermHits(text, ctx.reference ?? new Date(), ctx.context)
@@ -2201,8 +2385,17 @@ export function findTradeActionHits(
  *   3) 带明确标的的「如果/的话」条件动作只进计划，不成交。
  *   4) 价格/均线方法和冲高卖点、分歧低吸等节奏方法归个人经验。
  *   5) 「机器人板块」等题材短语不再绑定机器人 300024。
+ *
+ * 2026-12-08 v12：
+ *   1) 第一人称只认已执行事实；「我的计划 / 我准备 / 我打算」不再压过盘前计划。
+ *   2) 点位方法、条件止盈、先卸货后接回、明确不做交易动作等可复用表述归个人经验。
+ *
+ * 2026-12-09 v13：
+ *   1) 未配置 KOL 昵称时，channelName 作为默认身份参与异名发言人过滤。
+ *   2) “今日思路 / 减仓为主 / 冲高减仓 / 低吸做T”等计划语域优先于动作词。
+ *   3) 删除“解套”和裸“我今天 / 我这边”这类不能证明本人成交的弱证据。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-03.v11";
+export const SIGNAL_RULE_VERSION = "2026-12-09.v13";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
@@ -2231,7 +2424,7 @@ export function detectTradingSignals(
 ): TradingSignal | null {
   const raw = normalizeHtmlWhitespace(rawText ?? "");
   if (!raw) return null;
-  if (isForeignSignalSpeaker(raw, ctx.kolNickname)) return null;
+  if (isForeignSignalSpeaker(raw, ctx.channelName, ctx.kolNickname)) return null;
 
   // 互动/回复类前缀、聊天记录昵称、回复引文 —— 整段换成等长空格，不删字符。
   //
@@ -2246,7 +2439,10 @@ export function detectTradingSignals(
 
   // 体裁先定：别人的话、文档小节、早午评论，正文里的买卖词说的是文中的事。
   const genre = detectDocumentGenre(text);
-  if (genre) {
+  if (
+    genre &&
+    !(REPOST_GENRE_LABELS.includes(genre) && hasExplicitFirstPersonExecutedTrade(text))
+  ) {
     return {
       action: "research",
       matched: [genre],
@@ -2326,6 +2522,22 @@ export function detectTradingSignals(
       action: "research",
       matched: research.matched,
       confidence: research.confidence,
+      ruleVersion: SIGNAL_RULE_VERSION,
+    };
+  }
+
+  // 计划语域是整段文本的断言类型，不能和“减仓”“低吸”这类动作词按权重相加。
+  // 但明确的本人已执行事实优先：例如“我的操作：早上低吸了北方华创，仓位三成”。
+  const planSemanticMatches = PLAN_SEMANTIC_TERMS.filter((term) => text.includes(term));
+  const hasExecutedFirstPersonTrade =
+    hasExplicitFirstPersonExecutedTrade(text) || (firstPerson && tradeScore > 0);
+  if (planSemanticMatches.length > 0 && !hasExecutedFirstPersonTrade) {
+    return {
+      action: "plan",
+      matched: planSemanticMatches,
+      confidence: Math.round(
+        Math.min(1, (planSemanticMatches.length + planScore + reviewScore) / 1.6) * 100,
+      ) / 100,
       ruleVersion: SIGNAL_RULE_VERSION,
     };
   }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   SIGNAL_RULE_VERSION,
@@ -83,6 +84,15 @@ test('v8: 配置昵称后，明确异名发言人的买卖与研报整条跳过'
     detectTradingSignals('别的老师 11-29 09:10\n' + researchSample, context),
     null,
   );
+});
+
+test('v8: 本人昵称与时间戳紧贴时保留转述中的已执行事实', () => {
+  const context = { channelName: '壹霆', kolNickname: '趋势不简单' };
+  const signal = detectTradingSignals(
+    '趋势不简单2026-11-1710:03:14\n\n博主说：我买了一百股的蘅东光后面做观察仓',
+    context,
+  );
+  assert.equal(signal?.action, 'buy');
 });
 
 test('v8: 配置昵称本人发言和无明确发言人头仍走正常分类', () => {
@@ -216,5 +226,101 @@ test('v11: 华西卖方资料即使带动作词也保持研报体裁', () => {
       issues: [],
       etfs: [],
     });
+  }
+});
+
+test('v12: 结构化方法与已执行事实使用不同的判断边界', () => {
+  const cases = [
+    // 2026-11-26 13:30, cmwvk6oqb0j64bmb99gjn1uti: 当前点位是方法示例，不是当日成交。
+    ['中京电子这里又是个低吸点。', 'experience'],
+    // 2026-12-01 09:27, cmx40prog0niiba5l44fnnugw: 弱市水下离场是可复用纪律。
+    ['情绪，天圣制药+1.38%，证通电子大单一字，宁波东力-1.18%，D头不强 克来机电跌停，九阳股份跌停，真视通跌停，K头强 竞价情绪空方胜 今天情绪的关键是九阳，竞价跌停，开盘要是封死跌停，基本确认高位退潮，短线票水下都是离场点 要是开盘反核超预期，才能稳住空头，不然震荡过后还是容易回封跌停', 'experience'],
+    // 2026-12-03 11:08, cmx70cu9o6wwvflj0qn1l7gs9: 条件止盈是策略，不是已执行卖出。
+    ['“唯产品论”研究院:又把移动平均带三类买卖点给忘了啊，对于长飞光纤就是观察中期均线组的压制性，如果遇阻是要减仓止盈策略的（直接穿过去，还是有难度的）。', 'experience'],
+    // 2026-12-03, cmx6z7svs6veyflj0ubzzsvby: “跌破后按规则止盈”是方法。
+    ['格兰投研：茂莱当题材炒就行了 涨多了就卖一点儿 主涨段盯着15分钟级别布林中轨 跌破就按三位一体正常止盈', 'experience'],
+    // 2026-12-03 09:36, cmx6vwmhi0nsxei02txqutqr9: 冲高卸货、调整接回是一组节奏方法。
+    ['【老师】: 华胜天成：板块二阶段第六天，有分歧调整预期。冲高先卸货拿下这轮价值，等后续调整，再低吸接回。', 'experience'],
+    // 2026-12-03, cmx6x10iq0q36ei02wtcaxkw9: 明确不做减仓是当前判断方法。
+    ['无敌雷神 感觉市场情绪非常好，可能还有中阳线，所以暂时不做减仓相关的操作', 'experience'],
+    // 2026-12-03 11:21, cmx6z6itz6vdqflj0sdhr0oqm: “至少也是减仓点”是点位判断。
+    ['对，至少也是减仓点。回复@同同知行要合一：卖了花生，早盘第一次拉起来就该卖', 'experience'],
+    // 2026-12-03 09:50, cmx6wk2di0p0wei02vxffh7zx: “止盈的话”是在讲处理原则。
+    ['梅花庄止盈的话，适当自洽一点吧，圈内没法给这么细的指导，因为每个人的成本都不一样，所以只能够趋势稍微看长一点，但这样也难免中间会有一些波动，所以你要结合自己的内心感受去让自己做的舒服，我认为物理AI还没有结束。', 'experience'],
+    // 2026-11-17 10:03, cmwk1t08v05a9l1g68dzlz871: 转述中仍有明确的本人已买入事实。
+    ['博主说：我买了一百股的蘅东光后面做观察仓', 'buy'],
+    // 2026-12-03 14:51, cmx775v8o7alaflj0wodbyc48: 明确的本人卖出动作。
+    ['【老师】金螳螂割肉了。', 'sell'],
+  ] as const;
+
+  for (const [text, expected] of cases) {
+    const signal = detectTradingSignals(text);
+    assert.equal(signal?.action, expected, text.slice(0, 36));
+    assert.equal(signal?.ruleVersion, SIGNAL_RULE_VERSION);
+  }
+});
+
+test('v12: 第一人称计划不压过盘前计划，真实操作仍压过标题', () => {
+  const planned = detectTradingSignals('明日思路\n我的计划是低吸北方华创 002371');
+  assert.equal(planned?.action, 'plan');
+  assert.equal(planned?.ruleVersion, SIGNAL_RULE_VERSION);
+
+  const executed = detectTradingSignals('我的操作：早上低吸了北方华创，仓位三成');
+  assert.equal(executed?.action, 'buy');
+  assert.equal(executed?.ruleVersion, SIGNAL_RULE_VERSION);
+});
+
+test('v13: 117 条人工改判中的 18 条高风险边界全部命中', () => {
+  const fixture = JSON.parse(
+    readFileSync(
+      'docs/kol-signal-overrides/2026-12-08-current/override-records.json',
+      'utf8',
+    ),
+  ) as {
+    records: Array<{
+      auditIndex: number;
+      channelName: string;
+      kolNickname: string | null;
+      source: { content: string };
+    }>;
+  };
+  const recordsByAuditIndex = new Map(
+    fixture.records.map((record) => [record.auditIndex, record]),
+  );
+  const expectedByIndex: Record<number, string | null> = {
+    14: 'buy',
+    16: null,
+    23: 'plan',
+    25: 'plan',
+    32: null,
+    44: 'plan',
+    62: 'plan',
+    63: 'plan',
+    64: 'plan',
+    71: 'plan',
+    72: 'plan',
+    74: 'plan',
+    84: 'plan',
+    87: 'plan',
+    90: null,
+    108: null,
+    109: null,
+    113: null,
+  };
+
+  for (const [indexText, expected] of Object.entries(expectedByIndex)) {
+    const index = Number(indexText);
+    const record = recordsByAuditIndex.get(index);
+    assert.ok(record, `missing audit record ${index}`);
+    const signal = detectTradingSignals(record.source.content, {
+      channelName: record.channelName,
+      kolNickname: record.kolNickname,
+    });
+    assert.equal(
+      signal?.action ?? null,
+      expected,
+      `record ${index}: ${record.source.content.slice(0, 80)}`,
+    );
+    if (signal) assert.equal(signal.ruleVersion, SIGNAL_RULE_VERSION);
   }
 });

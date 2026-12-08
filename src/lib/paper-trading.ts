@@ -311,7 +311,7 @@ export function analyzePaperIntents(
   channelName?: string | null,
   kolNickname?: string | null,
 ): PaperIntentAnalysis {
-  if (isForeignSignalSpeaker(content, kolNickname)) {
+  if (isForeignSignalSpeaker(content, channelName, kolNickname)) {
     return { executable: [], etfs: [] };
   }
 
@@ -373,7 +373,7 @@ export function analyzePaperActionIntents(
   if (ledgerAction !== "buy" && ledgerAction !== "sell") {
     return { executable: [], issues: [], etfs: [] };
   }
-  if (isForeignSignalSpeaker(content, kolNickname)) {
+  if (isForeignSignalSpeaker(content, channelName, kolNickname)) {
     return { executable: [], issues: [], etfs: [] };
   }
 
