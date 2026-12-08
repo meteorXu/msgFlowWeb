@@ -108,6 +108,16 @@ test('action extraction treats 半路0.5 as a half-position buy of 先进数通'
   assert.deepEqual(analysis.issues, []);
 });
 
+test('paper action extraction resolves both shorthand targets in one sell clause', () => {
+  const text = '\u76db\u5251 \u4e2d\u4eac\u6e05\u4e86\u8be6\u7ec6\u5fae\u4fe1pp93658';
+  const analysis = analyzePaperActionIntents(text, null, null, 'sell');
+  assert.deepEqual(analysis.executable, [
+    { code: '603324', name: '\u76db\u5251\u79d1\u6280', action: 'sell' },
+    { code: '002579', name: '\u4e2d\u4eac\u7535\u5b50', action: 'sell' },
+  ]);
+  assert.deepEqual(analysis.issues, []);
+});
+
 test('each stock inherits only the action in its own clause', () => {
   const analysis = analyzePaperActionIntents(
     '买入贵州茅台，宁德时代等跌到10元再买入，中际旭创卖出',
@@ -1005,6 +1015,132 @@ test('paper execution never invents a fill when no later minute bar exists', asy
   assert.equal(simulation.orders[0]?.status, 'rejected_unverifiable_market');
   assert.equal(simulation.orders[0]?.rejectReason, 'no_bar_after_signal');
   assert.equal(simulation.orders[0]?.fillPrice, null);
+});
+
+test('a limit-down sell queues intraday and fills when the board reopens', async () => {
+  const channelId = 'paper-limit-down-reopen';
+  const legs = [
+    paperLeg({
+      channelId,
+      sourceId: 'limit-down-buy',
+      code: '603324',
+      name: '\u76db\u5251\u79d1\u6280',
+      action: 'buy',
+      signalAt: new Date('2026-12-02T01:30:00.000Z'),
+    }),
+    paperLeg({
+      channelId,
+      sourceId: 'limit-down-sell',
+      code: '603324',
+      name: '\u76db\u5251\u79d1\u6280',
+      action: 'sell',
+      signalAt: new Date('2026-12-03T01:48:00.000Z'),
+    }),
+  ];
+  const bars = [
+    strictOneMinuteBar('2026-12-02 09:31', {
+      open: 39.1,
+      high: 39.5,
+      low: 39,
+      close: 39.1,
+    }),
+    strictOneMinuteBar('2026-12-03 09:49', {
+      open: 35.19,
+      high: 35.19,
+      low: 35.19,
+      close: 35.19,
+    }),
+    strictOneMinuteBar('2026-12-03 10:19', {
+      open: 35.19,
+      high: 35.73,
+      low: 35.19,
+      close: 35.7,
+    }),
+  ];
+  const simulation = await simulateChannelLegs(
+    channelId,
+    legs,
+    {
+      bars: async () => bars,
+      prevClose: async () => 39.1,
+      dailyClose: async () => 39.1,
+      latestPrice: async () => 39.1,
+    },
+    {
+      asOf: new Date('2026-12-03T07:00:00.000Z'),
+      windowStart: new Date('2026-12-02T00:00:00.000Z'),
+    },
+  );
+
+  const sell = simulation.orders[1]!;
+  assert.equal(sell.status, 'filled');
+  assert.equal(sell.fillPrice, 35.19);
+  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T02:19:00.000Z');
+  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T02:19:00.000Z');
+  assert.equal(simulation.positions.some((position) => position.code === '603324'), false);
+});
+
+test('a fully sealed limit-down sell stays rejected and keeps the position', async () => {
+  const channelId = 'paper-limit-down-sealed';
+  const legs = [
+    paperLeg({
+      channelId,
+      sourceId: 'sealed-buy',
+      code: '603324',
+      name: '\u76db\u5251\u79d1\u6280',
+      action: 'buy',
+      signalAt: new Date('2026-12-02T01:30:00.000Z'),
+    }),
+    paperLeg({
+      channelId,
+      sourceId: 'sealed-sell',
+      code: '603324',
+      name: '\u76db\u5251\u79d1\u6280',
+      action: 'sell',
+      signalAt: new Date('2026-12-03T01:48:00.000Z'),
+    }),
+  ];
+  const bars = [
+    strictOneMinuteBar('2026-12-02 09:31', {
+      open: 39.1,
+      high: 39.5,
+      low: 39,
+      close: 39.1,
+    }),
+    strictOneMinuteBar('2026-12-03 09:49', {
+      open: 35.19,
+      high: 35.19,
+      low: 35.19,
+      close: 35.19,
+    }),
+    strictOneMinuteBar('2026-12-03 10:19', {
+      open: 35.19,
+      high: 35.19,
+      low: 35.19,
+      close: 35.19,
+    }),
+  ];
+  const simulation = await simulateChannelLegs(
+    channelId,
+    legs,
+    {
+      bars: async () => bars,
+      prevClose: async () => 39.1,
+      dailyClose: async () => 39.1,
+      latestPrice: async () => 39.1,
+    },
+    {
+      asOf: new Date('2026-12-03T07:00:00.000Z'),
+      windowStart: new Date('2026-12-02T00:00:00.000Z'),
+    },
+  );
+
+  const sell = simulation.orders[1]!;
+  assert.equal(sell.status, 'rejected_limit_down');
+  assert.equal(sell.fillAt, null);
+  assert.equal(sell.fillBarAt, null);
+  assert.equal(sell.nextBarOpen, 35.19);
+  assert.equal(simulation.positions.some((position) => position.code === '603324'), true);
 });
 
 test('same-day sells respect T+1 and a next-day sell consumes settled shares', async () => {

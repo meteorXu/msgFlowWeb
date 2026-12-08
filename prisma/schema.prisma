@@ -549,6 +549,7 @@ model PaperOrder {
   anchorAt     DateTime?
   /// Execution-market provenance. A fill is valid only when the provider,
   /// interval and bar timestamp prove the strict next-one-minute-bar-open rule.
+  /// `fillBarAt` is written only for filled orders; rejected orders keep it null.
   quoteSource          String?
   barIntervalMinutes   Int?
   fillBarAt            DateTime?

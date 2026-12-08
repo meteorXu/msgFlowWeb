@@ -7,7 +7,6 @@ import {
   collectTradeLegs,
   loadEligibleChannelIds,
   paperRejectionKey,
-  pickNextBar,
   planFill,
   scoreClosedTrades,
   type ClosedTrade,
@@ -36,9 +35,11 @@ import {
  * positions, a daily NAV series and a public scorecard.
  *
  * Invariants:
- *   1. A fill uses the first trustworthy 1-minute bar strictly after the signal.
- *      The bar containing the signal is never used, so the replay cannot look
- *      ahead.
+ *   1. A fill uses the first trustworthy 1-minute bar strictly after the signal
+ *      that is executable. A sell blocked at limit-down waits within its first
+ *      execution day for a minute where the board has reopened; it never looks
+ *      at a later trading day to invent a fill. The bar containing the signal
+ *      is never used, so the replay cannot look ahead.
  *   2. There is no coarser-bar or daily-close fallback. When a strict 1-minute
  *      bar cannot be proved, the order is rejected as unverifiable.
  *   3. The configured replay window (90 days by default) is rebuilt from the
@@ -74,6 +75,14 @@ function isTrustworthyOneMinuteBar(bar: MinuteBar): boolean {
   return (
     bar.barIntervalMinutes === 1 &&
     (bar.quoteSource === "tencent" || bar.quoteSource === "sina" || bar.quoteSource === "eastmoney")
+  );
+}
+
+function isDeferredLimitRejection(status: OrderStatus): boolean {
+  return (
+    status === 'rejected_limit_up' ||
+    status === 'rejected_limit_down' ||
+    status === 'rejected_unverifiable_limit'
   );
 }
 
@@ -332,14 +341,20 @@ async function planLegOrder(
     };
   }
   const oneMinuteBars = bars.filter(isTrustworthyOneMinuteBar);
-  const nextBar = pickNextBar(oneMinuteBars, beijingMinuteLabel(leg.signalAt));
+  const barsAfterSignal = oneMinuteBars.filter(
+    (bar) => bar.time > beijingMinuteLabel(leg.signalAt!),
+  );
 
-  if (nextBar) {
-    const fillBarAt = beijingLabelToDate(nextBar.time);
+  if (barsAfterSignal.length > 0) {
+    const tradingDay = barsAfterSignal[0].time.slice(0, 10);
+    const executionBars = barsAfterSignal.filter(
+      (bar) => bar.time.slice(0, 10) === tradingDay,
+    );
+    let selectedBar = executionBars[0]!;
     const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradeDate))) ?? 0;
-    const plan = planFill({
+    let plan = planFill({
       side,
-      bar: nextBar,
+      bar: selectedBar,
       prevClose,
       code: leg.code,
       name: leg.name,
@@ -349,6 +364,32 @@ async function planLegOrder(
       existingPositionValue,
       availableCash: state.cash,
     });
+    const firstBlocked: { bar: MinuteBar; plan: ReturnType<typeof planFill> } | null =
+      isDeferredLimitRejection(plan.status) ? { bar: selectedBar, plan } : null;
+    for (let index = 1; index < executionBars.length && firstBlocked; index += 1) {
+      selectedBar = executionBars[index]!;
+      plan = planFill({
+        side,
+        bar: selectedBar,
+        prevClose,
+        code: leg.code,
+        name: leg.name,
+        availableShares,
+        existingPositionShares,
+        totalValue,
+        existingPositionValue,
+        availableCash: state.cash,
+      });
+      if (!isDeferredLimitRejection(plan.status)) break;
+    }
+    if (firstBlocked && isDeferredLimitRejection(plan.status)) {
+      selectedBar = firstBlocked.bar;
+      plan = firstBlocked.plan;
+    }
+
+    const nextBar = selectedBar;
+    const fillBarAt =
+      plan.status === 'filled' ? beijingLabelToDate(selectedBar.time) : null;
     return {
       leg,
       side,
@@ -359,8 +400,8 @@ async function planLegOrder(
       status: plan.status,
       rejectReason: plan.status === "filled" ? null : plan.status,
       anchorPrice,
-      nextBarOpen: nextBar.open,
-      tradingDate: nextBar.time.slice(0, 10),
+      nextBarOpen: selectedBar.open,
+      tradingDate: selectedBar.time.slice(0, 10),
       fillAt: plan.status === "filled" ? beijingLabelToDate(nextBar.time) : null,
       quoteSource: nextBar.quoteSource,
       barIntervalMinutes: nextBar.barIntervalMinutes,
