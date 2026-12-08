@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Prisma } from "@prisma/client";
+import {
+  paperNumber,
+  paperNumberOrZero,
+  paperNumberRequired,
+} from "@/lib/paper-number";
 import {
   PAPER_PERFORMANCE_DEFAULT_LIMIT,
   PAPER_PERFORMANCE_MAX_LIMIT,
@@ -14,6 +20,18 @@ import {
   scoreWindowForDays,
   summarizePaperPositionEntries,
 } from "@/lib/paper-performance";
+
+test("paper numeric boundaries convert Prisma decimals without leaking strings", () => {
+  assert.equal(paperNumber(new Prisma.Decimal("123.45")), 123.45);
+  assert.equal(paperNumber("123.45"), 123.45);
+  assert.equal(paperNumber(123.45), 123.45);
+  assert.equal(paperNumber(null), null);
+  assert.equal(paperNumber("not-a-number"), null);
+  assert.equal(paperNumber(Number.NaN), null);
+  assert.equal(paperNumberOrZero("not-a-number"), 0);
+  assert.equal(paperNumberRequired(new Prisma.Decimal("9.99"), "test"), 9.99);
+  assert.throws(() => paperNumberRequired("bad", "test"), /test is not a finite number/);
+});
 
 test("paper performance parameters only expose the two score windows", () => {
   assert.deepEqual(normalizePaperPerformanceParams(new URLSearchParams("days=90&limit=75")), {

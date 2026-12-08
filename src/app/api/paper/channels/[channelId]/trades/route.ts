@@ -15,6 +15,11 @@ import {
   summarizePaperPositionEntries,
   type PaperPerformanceResponse,
 } from "@/lib/paper-performance";
+import {
+  paperNumber,
+  paperNumberOrZero,
+  paperNumberRequired,
+} from "@/lib/paper-number";
 import { loadPaperScoreboard } from "@/lib/paper-scoreboard";
 
 export const dynamic = "force-dynamic";
@@ -170,8 +175,8 @@ export async function GET(
     const hasMore = rows.length > query.limit;
     const pageRows = hasMore ? rows.slice(0, query.limit) : rows;
     const tradeCount = totals._count._all;
-    const totalBuyFees = totals._sum.buyFee ?? 0;
-    const totalSellFees = totals._sum.sellFee ?? 0;
+    const totalBuyFees = paperNumberOrZero(totals._sum.buyFee);
+    const totalSellFees = paperNumberOrZero(totals._sum.sellFee);
     const entryTimings = summarizePaperPositionEntries(lots);
     const response: PaperPerformanceResponse = {
       channelId,
@@ -181,14 +186,14 @@ export async function GET(
         trades: tradeCount,
         wins,
         winRate: tradeCount > 0 ? wins / tradeCount : null,
-        totalGrossPnl: totals._sum.grossPnl ?? 0,
+        totalGrossPnl: paperNumberOrZero(totals._sum.grossPnl),
         totalBuyFees,
         totalSellFees,
         totalFees: totalBuyFees + totalSellFees,
-        totalPnl: totals._sum.pnl ?? 0,
-        averagePnl: totals._avg.pnl ?? null,
-        largestWin: largestWin._max.pnl ?? null,
-        largestLoss: largestLoss._min.pnl ?? null,
+        totalPnl: paperNumberOrZero(totals._sum.pnl),
+        averagePnl: paperNumber(totals._avg.pnl),
+        largestWin: paperNumber(largestWin._max.pnl),
+        largestLoss: paperNumber(largestLoss._min.pnl),
         profitFactor: score.profitFactor,
         expectancy: score.expectancy,
         maxDrawdown: score.maxDrawdown,
@@ -199,21 +204,44 @@ export async function GET(
         rank: score.rank,
         updatedAt: score.updatedAt,
       },
-      trades: pageRows.map((trade) => ({
-        ...trade,
-        returnRate: paperTradeReturnRate(trade.entryPrice, trade.qty, trade.buyFee, trade.pnl),
-        entryAt: trade.entryAt.toISOString(),
-        exitAt: trade.exitAt.toISOString(),
-      })),
-      openPositions: positions.map((position) => ({
-        ...position,
-        unrealizedPnl: paperPositionUnrealizedPnl(position.qty, position.avgCost, position.lastPrice),
-        returnRate: paperPositionReturnRate(position.avgCost, position.lastPrice),
-        openedAt: entryTimings.get(position.code)?.openedAt.toISOString() ?? null,
-        lastEntryAt: entryTimings.get(position.code)?.lastEntryAt.toISOString() ?? null,
-        entryBatches: entryTimings.get(position.code)?.entryBatches ?? 0,
-        updatedAt: position.updatedAt.toISOString(),
-      })),
+      trades: pageRows.map((trade) => {
+        const entryPrice = paperNumberRequired(trade.entryPrice, "PaperTrade.entryPrice");
+        const exitPrice = paperNumberRequired(trade.exitPrice, "PaperTrade.exitPrice");
+        const buyFee = paperNumberRequired(trade.buyFee, "PaperTrade.buyFee");
+        const pnl = paperNumberRequired(trade.pnl, "PaperTrade.pnl");
+        return {
+          id: trade.id,
+          code: trade.code,
+          name: trade.name,
+          qty: trade.qty,
+          entryPrice,
+          exitPrice,
+          grossPnl: paperNumberRequired(trade.grossPnl, "PaperTrade.grossPnl"),
+          buyFee,
+          sellFee: paperNumberRequired(trade.sellFee, "PaperTrade.sellFee"),
+          pnl,
+          returnRate: paperTradeReturnRate(entryPrice, trade.qty, buyFee, pnl),
+          entryAt: trade.entryAt.toISOString(),
+          exitAt: trade.exitAt.toISOString(),
+        };
+      }),
+      openPositions: positions.map((position) => {
+        const avgCost = paperNumberRequired(position.avgCost, "PaperPosition.avgCost");
+        const lastPrice = paperNumber(position.lastPrice);
+        return {
+          code: position.code,
+          name: position.name,
+          qty: position.qty,
+          avgCost,
+          lastPrice,
+          unrealizedPnl: paperPositionUnrealizedPnl(position.qty, avgCost, lastPrice),
+          returnRate: paperPositionReturnRate(avgCost, lastPrice),
+          openedAt: entryTimings.get(position.code)?.openedAt.toISOString() ?? null,
+          lastEntryAt: entryTimings.get(position.code)?.lastEntryAt.toISOString() ?? null,
+          entryBatches: entryTimings.get(position.code)?.entryBatches ?? 0,
+          updatedAt: position.updatedAt.toISOString(),
+        };
+      }),
       nextCursor:
         hasMore && pageRows.length > 0
           ? encodePaperPerformanceCursor({

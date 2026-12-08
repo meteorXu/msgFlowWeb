@@ -1,5 +1,6 @@
 import { cachedJson } from "@/lib/cache";
 import { prisma } from "@/lib/db";
+import { paperNumber } from "@/lib/paper-number";
 
 export const PAPER_SCOREBOARD_CACHE_KEY = "api:paper:scoreboard:v1";
 export const PAPER_SCOREBOARD_CACHE_TTL_SECONDS = 60;
@@ -153,7 +154,10 @@ export async function loadPaperScoreboard(channelId?: string): Promise<PaperScor
         windowDays: { in: [...PAPER_SCOREBOARD_WINDOWS] },
       },
     });
-    return buildScoreboardRows(channels, scores);
+    return buildScoreboardRows(
+      channels,
+      scores.map((score) => ({ ...score, totalPnl: paperNumber(score.totalPnl) })),
+    );
   });
 }
 

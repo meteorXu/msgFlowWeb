@@ -534,11 +534,11 @@ model PaperOrder {
   name         String
   side         String
   qty          Int
-  anchorPrice  Float?
-  fetchPrice   Float?
-  nextBarOpen  Float?
-  fillPrice    Float?
-  fee          Float     @default(0)
+  anchorPrice  Decimal?  @db.Decimal(18, 3)
+  fetchPrice   Decimal?  @db.Decimal(18, 3)
+  nextBarOpen  Decimal?  @db.Decimal(18, 3)
+  fillPrice    Decimal?  @db.Decimal(18, 3)
+  fee          Decimal   @default(0) @db.Decimal(18, 2)
   status       String
   rejectReason String?
   fillAt       DateTime?
@@ -573,8 +573,8 @@ model PaperLot {
   code              String
   name              String
   qty               Int
-  entryPrice        Float
-  entryFeeRemaining Float    @default(0)
+  entryPrice        Decimal @db.Decimal(18, 3)
+  entryFeeRemaining Decimal @default(0) @db.Decimal(18, 2)
   entryAt           DateTime
   orderKey          String
   updatedAt         DateTime
@@ -591,12 +591,12 @@ model PaperTrade {
   code          String
   name          String
   qty           Int
-  entryPrice    Float
-  exitPrice     Float
-  grossPnl      Float
-  buyFee        Float
-  sellFee       Float
-  pnl           Float
+  entryPrice    Decimal @db.Decimal(18, 3)
+  exitPrice     Decimal @db.Decimal(18, 3)
+  grossPnl      Decimal @db.Decimal(18, 2)
+  buyFee        Decimal @db.Decimal(18, 2)
+  sellFee       Decimal @db.Decimal(18, 2)
+  pnl           Decimal @db.Decimal(18, 2)
   entryAt       DateTime
   exitAt        DateTime
   entryOrderKey String?
@@ -615,8 +615,8 @@ model PaperPosition {
   code      String
   name      String
   qty       Int
-  avgCost   Float
-  lastPrice Float?
+  avgCost   Decimal  @db.Decimal(18, 3)
+  lastPrice Decimal? @db.Decimal(18, 3)
   updatedAt DateTime
 
   @@unique([channelId, code])
@@ -626,11 +626,11 @@ model PaperNav {
   id            String   @id @default(cuid())
   channelId     String
   tradingDate   String
-  cash          Float
-  marketValue   Float
-  totalValue    Float
-  dayPnl        Float    @default(0)
-  cumPnl        Float    @default(0)
+  cash          Decimal @db.Decimal(18, 2)
+  marketValue   Decimal @db.Decimal(18, 2)
+  totalValue    Decimal @db.Decimal(18, 2)
+  dayPnl        Decimal @default(0) @db.Decimal(18, 2)
+  cumPnl        Decimal @default(0) @db.Decimal(18, 2)
   positionCount Int      @default(0)
   createdAt     DateTime @default(now())
 
@@ -647,7 +647,7 @@ model PaperScore {
   profitFactor Float?
   expectancy   Float?
   maxDrawdown  Float?
-  totalPnl     Float?
+  totalPnl     Decimal? @db.Decimal(18, 2)
   orphanSells  Int      @default(0)
   rankable     Boolean  @default(false)
   updatedAt    DateTime
