@@ -227,9 +227,6 @@ export function PlanReportCard({
               <p className="text-[12px] font-semibold text-amber-900">
                 非计划内容（含人工改判） · {movedMessages.length} 条
               </p>
-              <p className="mt-1 text-[11px] leading-5 text-amber-800/80">
-                这些消息不属于盘前计划（买卖、噪音、个人经验等）—— 撤销改判或改回「盘前计划」就放回来。
-              </p>
               <ul className="mt-3 space-y-2">
                 {movedMessages.map((message) => (
                   <li
@@ -269,10 +266,6 @@ export function PlanReportCard({
       )}
       </div>
 
-      {/* 页脚 */}
-      <footer className="px-5 py-3.5 sm:px-7" style={{ background: TEAL }}>
-        <p className="text-[10px] leading-5 text-white/55">仅供盘前参考，不构成投资建议。</p>
-      </footer>
     </article>
   );
 }

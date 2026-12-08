@@ -178,7 +178,7 @@ export function DailyRecapReportView({
       <div className="space-y-7 p-5 sm:p-7">
         {/* 01 今日定调 */}
         <section>
-          <SectionHead no="01" title="今日定调 · 三个核心结论" />
+          <SectionHead no="01" title="今日定调" />
           <div className="grid gap-3 sm:grid-cols-3">
             {data.conclusions.length === 0 && (
               <p className="text-sm text-ink-mute sm:col-span-3">本次未生成核心结论</p>
@@ -243,7 +243,6 @@ export function DailyRecapReportView({
                   {i.change > 0 ? "+" : ""}
                   {i.change.toFixed(2)} · {pct(i.changePct)}
                 </p>
-                <p className="mt-1 text-[10px] text-ink-pale">收盘价 · 日涨跌</p>
               </div>
             ))}
             <div className="rounded-lg border border-ink/10 bg-paper p-4">
@@ -281,7 +280,7 @@ export function DailyRecapReportView({
           <section>
             <SectionHead
               no="03"
-              title="阶段对比 · 近 6 个交易日情绪轨迹"
+              title="情绪轨迹"
             />
             <div className="rounded-lg border border-ink/10 bg-paper p-4">
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
@@ -319,7 +318,7 @@ export function DailyRecapReportView({
 
         {/* 04 涨跌主线 */}
         <section>
-          <SectionHead no="04" title="涨跌主线 · 今天最强 / 最弱" />
+          <SectionHead no="04" title="涨跌主线" />
           <div className="grid gap-3 md:grid-cols-2">
             {[
               { side: data.strongLine, tone: "up" as const },
@@ -492,7 +491,7 @@ export function DailyRecapReportView({
 
         {/* 10 涨停梯队 */}
         <section>
-          <SectionHead no="10" title="涨停梯队与市场高度" />
+          <SectionHead no="10" title="涨停梯队" />
           <div className="rounded-lg border border-ink/10 bg-paper p-4">
             {data.limitUpGroups.length === 0 ? (
               <p className="py-4 text-center text-xs text-ink-mute">今日无涨停数据</p>
@@ -587,11 +586,6 @@ export function DailyRecapReportView({
           </section>
         )}
       </div>
-
-      {/* 页脚 */}
-      <footer className="px-5 py-3.5 sm:px-7" style={{ background: TEAL }}>
-        <p className="text-[10px] leading-5 text-white/55">仅供复盘参考，不构成投资建议。</p>
-      </footer>
     </article>
   );
 }

@@ -263,11 +263,6 @@ export function IntradayReportCard({
               <p className="text-[12px] font-semibold text-amber-900">
                 这一段里的非买卖内容 · {movedMessages.length} 条
               </p>
-              <p className="mt-1 text-[11px] leading-5 text-amber-800/80">
-                这些消息不是当场的买卖，所以不在上面的盘中动作里 ——
-                但它们确实发在这个时段里，放出来免得看着像丢了。
-                {isAdmin ? "被人工改判成噪音的也在里面，撤销改判就放回来。" : ""}
-              </p>
               <ul className="mt-3 space-y-2">
                 {movedMessages.map((message) => (
                   <li
@@ -397,10 +392,6 @@ export function IntradayReportCard({
       )}
       </div>
 
-      {/* 页脚 */}
-      <footer className="px-5 py-3.5 sm:px-7" style={{ background: TEAL }}>
-        <p className="text-[10px] leading-5 text-white/55">仅供盘中参考，不构成投资建议。</p>
-      </footer>
     </article>
   );
 }

@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
-import { beijingStamp } from "@/components/report-kit";
 import { DailyRecapReportView } from "@/components/daily-recap-report";
 import type { DailyRecapReport } from "@/lib/daily-recap-types";
 
@@ -64,11 +63,6 @@ export default function RecapPage() {
             {data.weekday ? ` ${data.weekday}` : ""}
           </p>
         )}
-        {data?.asOf ? (
-          <p className="mx-auto mt-2 inline-block rounded-full border border-ink/10 bg-paper-tint px-3 py-1 font-mono text-[11px] text-ink-mute">
-            更新于 {beijingStamp(data.asOf)}
-          </p>
-        ) : null}
       </div>
 
       {loading && (
