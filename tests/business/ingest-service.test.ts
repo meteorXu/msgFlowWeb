@@ -179,6 +179,11 @@ test("reflowOcrText joins narrow-column lines that were cut mid-sentence", () =>
   );
 });
 
+test("reflowOcrText keeps a speaker header with seconds on its own line", () => {
+  const ocr = "\u5929\u5730\u7384\u9ec4 12-08 19:10:58\n\u65b0\u624b\u5982\u679c\u76f4\u63a5\u8fdb\u8fd9\u91cc\uff0c\u771f\u662f\u5e78\u8fd0";
+  assert.equal(reflowOcrText(ocr), ocr);
+});
+
 test("reflowOcrText leaves tables, lists and English alone", () => {
   // 表格（制表符）、条目列表、英文短行 —— 接起来反而毁了结构。
   const table = "证券代码\t公司简称\t市值\n600000\t浦发银行\t100亿";

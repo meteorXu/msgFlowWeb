@@ -155,6 +155,7 @@ const TIMESTAMP_LINE_RE = /(?:\d{1,2}:\d{2}|\d{1,2}[-/月]\d{1,2}日?)\s*$/;
 const TIMESTAMP_LINE_START_RE = /^(?:\d{1,2}:\d{2}|\d{1,2}[-/月]\d{1,2}日?)/;
 
 /** 窄列文字的行长区间：比它短是标签/表格，比它长是整行。 */
+const CLOCK_WITH_SECONDS_RE = /\d{1,2}(?::\d{2}){2}\s*$/;
 const NARROW_LINE_MIN = 4;
 const NARROW_LINE_MAX = 40;
 
@@ -175,7 +176,7 @@ function canReflowJoin(prev: string, next: string): boolean {
   if (HARD_LINE_END_RE.test(prev.trim())) return false;
   if (LIST_LINE_START_RE.test(next.trim())) return false;
   // 界面上的时间戳是一行，不跟正文接
-  if (TIMESTAMP_LINE_RE.test(prev.trim())) return false;
+  if (TIMESTAMP_LINE_RE.test(prev.trim()) || CLOCK_WITH_SECONDS_RE.test(prev.trim())) return false;
   if (TIMESTAMP_LINE_START_RE.test(next.trim())) return false;
   // 冒号结尾的多半是引出一串条目，接上去反而乱
   if (/[：:]$/.test(prev.trim())) return false;
