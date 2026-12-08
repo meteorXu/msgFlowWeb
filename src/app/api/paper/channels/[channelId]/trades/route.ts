@@ -13,6 +13,7 @@ import {
   paperTradeReturnRate,
   scoreWindowForDays,
   summarizePaperPositionEntries,
+  summarizeUnfilledSellIntents,
   type PaperPerformanceResponse,
 } from "@/lib/paper-performance";
 import {
@@ -178,6 +179,35 @@ export async function GET(
     const totalBuyFees = paperNumberOrZero(totals._sum.buyFee);
     const totalSellFees = paperNumberOrZero(totals._sum.sellFee);
     const entryTimings = summarizePaperPositionEntries(lots);
+    const openPositionCodes = positions.map((position) => position.code);
+    const openPositionOpenedAt = new Map(
+      openPositionCodes.map((code) => [code, entryTimings.get(code)?.openedAt ?? null]),
+    );
+    const unfilledSellOrderRows = openPositionCodes.length
+      ? await prisma.paperOrder.findMany({
+          where: {
+            channelId,
+            code: { in: openPositionCodes },
+            side: "sell",
+            status: { not: "filled" },
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            side: true,
+            status: true,
+            rejectReason: true,
+            createdAt: true,
+            anchorAt: true,
+          },
+        })
+      : [];
+    const unfilledSellIntents = summarizeUnfilledSellIntents(
+      unfilledSellOrderRows,
+      openPositionOpenedAt,
+    );
     const response: PaperPerformanceResponse = {
       channelId,
       channelName: channel.name,
@@ -242,6 +272,7 @@ export async function GET(
           updatedAt: position.updatedAt.toISOString(),
         };
       }),
+      unfilledSellIntents,
       nextCursor:
         hasMore && pageRows.length > 0
           ? encodePaperPerformanceCursor({

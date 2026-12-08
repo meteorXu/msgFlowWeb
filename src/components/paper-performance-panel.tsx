@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRight, LineChart, Loader2, Target, TrendingUp } from "lucide-react";
+import { AlertCircle, ArrowRight, LineChart, Loader2, Target, TrendingUp } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -9,6 +9,7 @@ import type {
   PaperPerformancePosition,
   PaperPerformanceResponse,
   PaperPerformanceTrade,
+  PaperPerformanceUnfilledSellIntent,
   PaperPerformanceWindow,
 } from "@/lib/paper-performance";
 
@@ -101,7 +102,32 @@ function TradeRow({ trade }: { trade: PaperPerformanceTrade }) {
   );
 }
 
-function PositionRow({ position }: { position: PaperPerformancePosition }) {
+function unfilledSellReason(intent: PaperPerformanceUnfilledSellIntent): string {
+  switch (intent.status) {
+    case "rejected_limit_down":
+      return "跌停无法卖出";
+    case "rejected_suspended":
+      return "停牌无法卖出";
+    case "rejected_t_plus_one":
+      return "T+1 可卖数量不足";
+    case "rejected_no_quote":
+      return "缺少可用成交报价";
+    case "rejected_unverifiable_limit":
+      return "涨跌停状态无法核实";
+    case "rejected_lot":
+      return "可卖数量不足一手";
+    default:
+      return intent.rejectReason ? `规则未成交：${intent.rejectReason}` : "规则未成交";
+  }
+}
+
+function PositionRow({
+  position,
+  unfilledSellIntent,
+}: {
+  position: PaperPerformancePosition;
+  unfilledSellIntent?: PaperPerformanceUnfilledSellIntent;
+}) {
   return (
     <div className="grid gap-3 border-b border-gray-100 px-4 py-3 text-sm last:border-b-0 md:grid-cols-[minmax(120px,1.4fr)_100px_100px_100px_110px_90px] md:items-center">
       <div>
@@ -116,6 +142,18 @@ function PositionRow({ position }: { position: PaperPerformancePosition }) {
           </p>
         ) : (
           <p className="mt-1 text-[11px] text-gray-400">建仓时间暂无记录</p>
+        )}
+        {unfilledSellIntent ? (
+          <div className="mt-2 flex items-start gap-1.5 text-[11px] leading-5 text-amber-700">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              卖出意图未成交 · {unfilledSellReason(unfilledSellIntent)}
+              <br />
+              <span className="text-amber-600/80">{formatDate(unfilledSellIntent.createdAt)}</span>
+            </span>
+          </div>
+        ) : (
+          <p className="mt-2 text-[11px] leading-5 text-gray-400">暂无未成交卖出记录</p>
         )}
       </div>
       <div className="flex justify-between md:block">
@@ -194,6 +232,7 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
               ...next,
               trades: [...current.trades, ...next.trades],
               openPositions: current.openPositions,
+              unfilledSellIntents: current.unfilledSellIntents,
             }
           : next,
       );
@@ -305,7 +344,14 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
                   按最新可用价格计算浮动盈亏，不计入已实现盈亏。
                 </p>
               </div>
-              <Badge variant="secondary">{data.openPositions.length} 个</Badge>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">{data.openPositions.length} 个</Badge>
+                {data.unfilledSellIntents.length > 0 && (
+                  <Badge className="border-amber-300 bg-amber-50 text-amber-700" variant="outline">
+                    {data.unfilledSellIntents.length} 笔卖出未成交
+                  </Badge>
+                )}
+              </div>
             </div>
             {data.openPositions.length > 0 ? (
               <>
@@ -318,7 +364,13 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
                   <span>收益率</span>
                 </div>
                 {data.openPositions.map((position) => (
-                  <PositionRow key={position.code} position={position} />
+                  <PositionRow
+                    key={position.code}
+                    position={position}
+                    unfilledSellIntent={data.unfilledSellIntents.find(
+                      (intent) => intent.code === position.code,
+                    )}
+                  />
                 ))}
               </>
             ) : (

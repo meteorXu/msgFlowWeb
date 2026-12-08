@@ -19,6 +19,7 @@ import {
   paperTradeReturnRate,
   scoreWindowForDays,
   summarizePaperPositionEntries,
+  summarizeUnfilledSellIntents,
 } from "@/lib/paper-performance";
 
 test("paper numeric boundaries convert Prisma decimals without leaking strings", () => {
@@ -114,4 +115,92 @@ test("paper position entry timing is derived from the remaining FIFO lots", () =
     lastEntryAt: latest,
     entryBatches: 2,
   });
+});
+
+test("unfilled sell intents explain open positions without including orphan sells", () => {
+  const older = new Date("2026-12-03T01:47:00.000Z");
+  const latest = new Date("2026-12-03T02:05:00.000Z");
+  const intents = summarizeUnfilledSellIntents(
+    [
+      {
+        id: "sell-open-old",
+        code: "603324",
+        name: "盛剑科技",
+        side: "sell",
+        status: "rejected_limit_down",
+        rejectReason: "limit_down_locked",
+        createdAt: older,
+        anchorAt: older,
+      },
+      {
+        id: "sell-open-latest",
+        code: "603324",
+        name: "盛剑科技",
+        side: "sell",
+        status: "rejected_t_plus_one",
+        rejectReason: "no_settled_shares",
+        createdAt: latest,
+        anchorAt: latest,
+      },
+      {
+        id: "sell-orphan",
+        code: "002579",
+        name: "中京电子",
+        side: "sell",
+        status: "rejected_no_position",
+        rejectReason: "no_position",
+        createdAt: latest,
+        anchorAt: latest,
+      },
+      {
+        id: "sell-filled",
+        code: "600519",
+        name: "贵州茅台",
+        side: "sell",
+        status: "filled",
+        rejectReason: null,
+        createdAt: latest,
+        anchorAt: latest,
+      },
+    ],
+    new Map([
+      ["603324", new Date("2026-12-03T01:30:00.000Z")],
+      ["600519", null],
+      ["000001", null],
+    ]),
+  );
+
+  assert.deepEqual(intents, [
+    {
+      id: "sell-open-latest",
+      code: "603324",
+      name: "盛剑科技",
+      status: "rejected_t_plus_one",
+      rejectReason: "no_settled_shares",
+      createdAt: "2026-12-03T02:05:00.000Z",
+      anchorAt: "2026-12-03T02:05:00.000Z",
+    },
+  ]);
+});
+
+test("unfilled sell intents ignore orders created before the current position opened", () => {
+  const beforeReopen = new Date("2026-12-03T01:40:00.000Z");
+  const openedAt = new Date("2026-12-04T01:30:00.000Z");
+  const intents = summarizeUnfilledSellIntents(
+    [
+      {
+        id: "sell-before-reopen",
+        code: "601398",
+        name: "ICBC",
+        side: "sell",
+        status: "rejected_limit_down",
+        rejectReason: "limit_down_locked",
+        createdAt: beforeReopen,
+        anchorAt: beforeReopen,
+      },
+    ],
+    new Map([["601398", openedAt]]),
+  );
+
+  assert.deepEqual(intents, []);
 });

@@ -41,6 +41,27 @@ export interface PaperPerformancePosition {
   updatedAt: string;
 }
 
+export interface PaperPerformanceUnfilledSellIntent {
+  id: string;
+  code: string;
+  name: string;
+  status: string;
+  rejectReason: string | null;
+  createdAt: string;
+  anchorAt: string | null;
+}
+
+export interface PaperSellOrderSnapshot {
+  id: string;
+  code: string;
+  name: string;
+  side: string;
+  status: string;
+  rejectReason: string | null;
+  createdAt: Date;
+  anchorAt: Date | null;
+}
+
 export interface PaperPositionEntryTiming {
   openedAt: Date;
   lastEntryAt: Date;
@@ -77,6 +98,7 @@ export interface PaperPerformanceResponse {
   summary: PaperPerformanceSummary;
   trades: PaperPerformanceTrade[];
   openPositions: PaperPerformancePosition[];
+  unfilledSellIntents: PaperPerformanceUnfilledSellIntent[];
   nextCursor: string | null;
   hasMore: boolean;
 }
@@ -195,6 +217,60 @@ export function summarizePaperPositionEntries(
     });
   }
   return timings;
+}
+
+/**
+ * Show non-filled sell orders that explain why an open position is still held.
+ * Orphan sells and orders for stocks with no current position stay out of this
+ * position-level disclosure; they are represented by the orphan-sell summary.
+ */
+export function summarizeUnfilledSellIntents(
+  orders: ReadonlyArray<PaperSellOrderSnapshot>,
+  openPositions: ReadonlyMap<string, Date | null>,
+): PaperPerformanceUnfilledSellIntent[] {
+  const latestByCode = new Map<
+    string,
+    PaperPerformanceUnfilledSellIntent & { createdAtMs: number }
+  >();
+
+  for (const order of orders) {
+    if (
+      order.side !== "sell" ||
+      order.status === "filled" ||
+      order.status === "rejected_no_position" ||
+      !openPositions.has(order.code)
+    ) {
+      continue;
+    }
+    const createdAtMs = order.createdAt.getTime();
+    if (!Number.isFinite(createdAtMs)) continue;
+    const openedAt = openPositions.get(order.code);
+    if (openedAt && createdAtMs < openedAt.getTime()) continue;
+    const current = latestByCode.get(order.code);
+    if (current && current.createdAtMs >= createdAtMs) continue;
+    latestByCode.set(order.code, {
+      id: order.id,
+      code: order.code,
+      name: order.name,
+      status: order.status,
+      rejectReason: order.rejectReason,
+      createdAt: order.createdAt.toISOString(),
+      anchorAt: order.anchorAt?.toISOString() ?? null,
+      createdAtMs,
+    });
+  }
+
+  return [...latestByCode.values()]
+    .sort((left, right) => right.createdAtMs - left.createdAtMs)
+    .map((intent) => ({
+      id: intent.id,
+      code: intent.code,
+      name: intent.name,
+      status: intent.status,
+      rejectReason: intent.rejectReason,
+      createdAt: intent.createdAt,
+      anchorAt: intent.anchorAt,
+    }));
 }
 
 export function scoreWindowForDays<T extends Pick<PaperScoreboardWindow, "windowDays">>(
