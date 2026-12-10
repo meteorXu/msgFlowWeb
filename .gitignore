@@ -75,3 +75,7 @@ tmp_inspect_*.js
 .patch_*.txt
 $null
 [{]'
+
+# loose patch/diff scratch files
+*.patch
+*.diff
