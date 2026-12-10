@@ -1067,8 +1067,9 @@ const CHATLOG_PREFIX_ALT_RE =
 const KOL_HEADER_TIMESTAMP = String.raw`(?:(?:20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2})|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2})\s+\d{1,2}:\d{2}(?::\d{2})?`;
 
 /**
- * A chat log can contain several speakers in one stored message. When the
- * channel has an explicit KOL nickname, only that speaker's block is evidence.
+ * A chat log can contain several speakers in one stored message. Only an
+ * explicitly configured KOL nickname enables this hard gate. The channel name
+ * is a display label, not proof that the first chat-log label is the owner.
  * A bare `name:` line is treated as a speaker only when at least two such
  * labels occur, so normal prose such as `标的一：...` is not masked by itself.
  */
@@ -1076,8 +1077,22 @@ const SPEAKER_BLOCK_HEAD_RE = new RegExp(
   String.raw`(?:^|\n)(?:👑\s*)?([^\s/：:【】]{1,24})(?:(?:\s*[:：])|(?:\s+${KOL_HEADER_TIMESTAMP}))\s*`,
   'g',
 );
+const TIMESTAMP_COLON_SPEAKER_BLOCK_HEAD_RE = new RegExp(
+  String.raw`(?:^|\n)\s*${KOL_HEADER_TIMESTAMP}\s*[:：]\s*(?:👑\s*)?([^\s/：:【】]{1,24})(?:\s*[:：]|\s+${KOL_HEADER_TIMESTAMP})?\s*`,
+  'g',
+);
 const ATTRIBUTION_ONLY_HEAD_LABELS = new Set([
   '博主说', '转自', '援引', '原文', '摘录', '转发',
+]);
+/**
+ * Column/genre headings can look like `补充策略 11-16 23:55` to the generic
+ * speaker parser. They are message structure, not participant identities.
+ */
+const NON_SPEAKER_HEAD_LABELS = new Set([
+  ...ATTRIBUTION_ONLY_HEAD_LABELS,
+  '补充策略', '策略合集', '早评', '午评', '复盘', '盘前策略', '早盘策略',
+  '盘前思路', '明日策略', '明日思路', '今日复盘', '今日思路', '收评',
+  '核心结论', '一句话结论', '核心观点', '投资建议', '风险提示', '操作建议',
 ]);
 const KOL_HEADER_PREFIX_RE = new RegExp(
   String.raw`^\s*(?:(?:${KOL_HEADER_TIMESTAMP}\s*\/\s*)+)?(?:👑\s*)?[^\s/：:]{1,24}\s+${KOL_HEADER_TIMESTAMP}\s*(?:\/\s*)?`,
@@ -1127,14 +1142,61 @@ function normalizeSpeakerIdentity(value: string): string {
 /**
  * 当前频道里应当被当作“本人”的唯一身份。
  *
- * 管理端未显式填写 KOL 昵称时，channelName 就是默认昵称。身份解析必须和
- * 管理端 UI 的默认值保持一致，否则未配置昵称的频道会漏掉异名发言人的过滤。
+ * 异名发言人属于硬门禁，只有管理员显式配置 KOL 昵称时才成立。channelName
+ * 仍会被 prepareSignalText 作为签名遮掉，但不能把同名的栏目标题或聊天记录
+ * 标签推断成消息作者。
  */
 export function resolveSignalSpeakerIdentity(
   channelName?: string | null,
   kolNickname?: string | null,
 ): string {
-  return normalizeSpeakerIdentity(kolNickname?.trim() || channelName?.trim() || '');
+  void channelName;
+  return normalizeSpeakerIdentity(kolNickname?.trim() || '');
+}
+
+interface SpeakerBlockHead {
+  start: number;
+  label: string;
+  strong: boolean;
+}
+
+function findSpeakerBlockHeads(text: string): SpeakerBlockHead[] {
+  const heads: SpeakerBlockHead[] = [];
+  for (const [pattern, timestampFirst] of [
+    [SPEAKER_BLOCK_HEAD_RE, false] as const,
+    [TIMESTAMP_COLON_SPEAKER_BLOCK_HEAD_RE, true] as const,
+  ]) {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(text)) !== null) {
+      const markerOffset = match[0].startsWith('\n') ? 1 : 0;
+      const label = match[1]?.trim();
+      if (!label) continue;
+      const normalizedLabel = normalizeSpeakerIdentity(label);
+      if (NON_SPEAKER_HEAD_LABELS.has(normalizedLabel)) continue;
+      const strong = timestampFirst
+        || new RegExp(String.raw`\s+${KOL_HEADER_TIMESTAMP}\s*$`, 'u').test(match[0].trimEnd());
+      heads.push({ start: match.index + markerOffset, label, strong });
+    }
+  }
+  return heads;
+}
+
+/**
+ * A chat transcript with multiple named speakers is not attributable to the
+ * channel owner unless an explicit KOL nickname proves which block is theirs.
+ * A timestamped structure is required, so ordinary prose with several
+ * `label:` lines is not discarded.
+ */
+function hasUnverifiedMultiSpeakerLog(
+  text: string,
+  channelName?: string | null,
+  kolNickname?: string | null,
+): boolean {
+  if (resolveSignalSpeakerIdentity(channelName, kolNickname)) return false;
+  const heads = findSpeakerBlockHeads(text);
+  const labels = new Set(heads.map((head) => normalizeSpeakerIdentity(head.label)));
+  return labels.size >= 2 && heads.some((head) => head.strong);
 }
 
 function maskForeignSpeakerBlocks(
@@ -1145,24 +1207,7 @@ function maskForeignSpeakerBlocks(
   const expected = resolveSignalSpeakerIdentity(channelName, kolNickname);
   if (!expected) return text;
 
-  const heads: Array<{ start: number; label: string; strong: boolean }> = [];
-  SPEAKER_BLOCK_HEAD_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = SPEAKER_BLOCK_HEAD_RE.exec(text)) !== null) {
-    const markerOffset = match[0].startsWith('\n') ? 1 : 0;
-    const label = match[1]?.trim();
-    if (!label) continue;
-    const normalizedLabel = normalizeSpeakerIdentity(label);
-    const strong = new RegExp(String.raw`\s+${KOL_HEADER_TIMESTAMP}\s*$`, 'u').test(match[0].trimEnd());
-    // Attribution phrases introduce quoted prose; they are not participant
-    // identities. Document genre handling owns those prefixes.
-    if (!strong && ATTRIBUTION_ONLY_HEAD_LABELS.has(normalizedLabel)) continue;
-    heads.push({
-      start: match.index + markerOffset,
-      label,
-      strong,
-    });
-  }
+  const heads = findSpeakerBlockHeads(text);
 
   const distinctLabels = new Set(heads.map((head) => normalizeSpeakerIdentity(head.label)));
   const allowBareLabels = distinctLabels.size >= 2;
@@ -1201,6 +1246,7 @@ export function extractSignalSpeaker(rawText: string): string | null {
     const candidate = pattern.exec(raw)?.[1]?.trim();
     if (!candidate) continue;
     if (/^20\d{2}[-/]\d{1,2}[-/]\d{1,2}$/.test(candidate)) continue;
+    if (NON_SPEAKER_HEAD_LABELS.has(normalizeSpeakerIdentity(candidate))) continue;
     return candidate;
   }
   return null;
@@ -1208,8 +1254,9 @@ export function extractSignalSpeaker(rawText: string): string | null {
 
 /**
  * Foreign speakers are ignored only when the channel has an explicit KOL
- * nickname. Messages without a speaker header still flow through the normal
- * classifier; body text must never be used to infer the speaker.
+ * nickname. Messages without such configuration, or without a speaker header,
+ * still flow through the normal classifier; body text must never be used to
+ * infer the speaker.
  */
 export function isForeignSignalSpeaker(
   rawText: string,
@@ -2034,6 +2081,10 @@ function findTermHits(
    * 强动作（买入/卖出）必须有 —— 2026-11-19 审计：
    * 盘中判出的买卖里 69% 全文没有代码也没有股票名，
    * 「他不买，他买了就能拉红」这种被当成真买卖。
+   *
+   * 这里只回答「整条消息有没有任何标的」；具体每个买卖动作落到哪个
+   * 标的上，由 paper-trading 的分句级绑定（tradeClauseRangeAt +
+   * findTradeActionHits）决定，classification 只做买卖门的硬阈值。
    */
   const stockEvidence = hasStockReference(text, context);
   const terms: Array<{
@@ -2324,6 +2375,7 @@ export function findTradeActionHits(
 ): TradeActionHit[] {
   const raw = normalizeHtmlWhitespace(rawText ?? "");
   if (!raw || isForeignSignalSpeaker(raw, ctx.channelName, ctx.kolNickname)) return [];
+  if (hasUnverifiedMultiSpeakerLog(raw, ctx.channelName, ctx.kolNickname)) return [];
   const text = prepareSignalText(raw, ctx.channelName, ctx.kolNickname);
   if (!text.trim()) return [];
   return findTermHits(text, ctx.reference ?? new Date(), ctx.context)
@@ -2394,8 +2446,16 @@ export function findTradeActionHits(
  *   1) 未配置 KOL 昵称时，channelName 作为默认身份参与异名发言人过滤。
  *   2) “今日思路 / 减仓为主 / 冲高减仓 / 低吸做T”等计划语域优先于动作词。
  *   3) 删除“解套”和裸“我今天 / 我这边”这类不能证明本人成交的弱证据。
+ *
+ * 2026-12-09 v14：
+ *   1) channelName 只用于遮签名，不再作为异名发言人的硬门禁身份。
+ *   2) 补充策略、明日思路、早评、风险提示等栏目标题不再被当成发言人。
+ *
+ * 2026-12-09 v15：
+ *   未配置 KOL 昵称时，多发言人且带聊天时间结构的整条消息无法确认本人，
+ *   分类与模拟盘动作命中均直接返回空，不靠 channelName 猜测作者。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-09.v13";
+export const SIGNAL_RULE_VERSION = "2026-12-09.v15";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
@@ -2425,6 +2485,7 @@ export function detectTradingSignals(
   const raw = normalizeHtmlWhitespace(rawText ?? "");
   if (!raw) return null;
   if (isForeignSignalSpeaker(raw, ctx.channelName, ctx.kolNickname)) return null;
+  if (hasUnverifiedMultiSpeakerLog(raw, ctx.channelName, ctx.kolNickname)) return null;
 
   // 互动/回复类前缀、聊天记录昵称、回复引文 —— 整段换成等长空格，不删字符。
   //

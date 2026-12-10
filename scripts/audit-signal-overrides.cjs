@@ -47,6 +47,16 @@ function actionOf(signal) {
   return signal?.action ?? 'none';
 }
 
+/*
+ * The classifier's persisted representation for a non-signal is none, while
+ * the manual review UI labels the same semantic class noise. Keep the raw
+ * classifier value in the audit artifact so it remains traceable, but compare
+ * both sides in one normalized vocabulary.
+ */
+function comparableKind(value) {
+  return value === 'none' ? 'noise' : value;
+}
+
 function referenceDate(value) {
   if (!value) return undefined;
   const hasZone = /[zZ]$|[+-]\d\d:\d\d$/.test(value);
@@ -86,23 +96,23 @@ function matrixBy(rows, leftKey, rightKey) {
   );
 }
 
-function reasonCode(humanKind, v12Kind) {
-  if (humanKind === v12Kind) return 'matched_' + humanKind;
-  if (v12Kind === 'none') {
-    return humanKind === 'noise' ? 'matched_noise' : 'missing_executed_fact';
-  }
-  if (v12Kind === 'experience') return 'method_or_point_without_execution';
-  if (v12Kind === 'plan') return 'conditional_or_plan_context';
-  if (v12Kind === 'research') return 'document_repost_or_sell_side_genre';
-  if (v12Kind === 'position') return 'position_statement_without_new_fill';
+function reasonCode(humanKind, currentKind) {
+  const comparableCurrentKind = comparableKind(currentKind);
+  if (humanKind === comparableCurrentKind) return 'matched_' + humanKind;
+  if (comparableCurrentKind === 'noise') return 'missing_executed_fact';
+  if (comparableCurrentKind === 'experience') return 'method_or_point_without_execution';
+  if (comparableCurrentKind === 'plan') return 'conditional_or_plan_context';
+  if (comparableCurrentKind === 'research') return 'document_repost_or_sell_side_genre';
+  if (comparableCurrentKind === 'position') return 'position_statement_without_new_fill';
   if (humanKind === 'noise') return 'weak_action_without_assertion';
   return 'action_scope_or_target_mismatch';
 }
 
-function convertibleRule(humanKind, v12Kind) {
-  if (humanKind === v12Kind) return 'already_covered';
-  if (humanKind === 'noise' && v12Kind !== 'none') return 'candidate_noise_suppression';
-  if (humanKind !== 'noise' && v12Kind === 'none') return 'candidate_execution_recall';
+function convertibleRule(humanKind, currentKind) {
+  const comparableCurrentKind = comparableKind(currentKind);
+  if (humanKind === comparableCurrentKind) return 'already_covered';
+  if (humanKind === 'noise' && comparableCurrentKind !== 'noise') return 'candidate_noise_suppression';
+  if (humanKind !== 'noise' && comparableCurrentKind === 'noise') return 'candidate_execution_recall';
   if (humanKind === 'plan') return 'candidate_plan_precedence';
   if (humanKind === 'experience') return 'candidate_method_precedence';
   return 'manual_review';
@@ -139,7 +149,7 @@ function buildRecords(rows) {
         kolNickname: row.kolNickname,
         reference: referenceDate(row.messageAt),
       });
-      const v12Kind = actionOf(signal);
+      const currentKind = actionOf(signal);
       const auditIndex = Number(row.auditIndex);
       return {
         auditIndex,
@@ -151,11 +161,11 @@ function buildRecords(rows) {
         ingestedAt: row.ingestedAt ?? '',
         humanKind,
         v11Kind,
-        v12Kind,
+        currentKind,
         matched: signal?.matched ?? [],
         confidence: signal?.confidence ?? null,
-        reasonCode: reasonCode(humanKind, v12Kind),
-        convertibleRule: convertibleRule(humanKind, v12Kind),
+        reasonCode: reasonCode(humanKind, currentKind),
+        convertibleRule: convertibleRule(humanKind, currentKind),
         disputed: DISPUTED_INDICES.has(auditIndex),
         excerpt: oneLine(content, 240),
       };
@@ -174,7 +184,7 @@ function writeCsv(outputPath, records) {
     'ingestedAt',
     'humanKind',
     'v11Kind',
-    'v12Kind',
+    'currentKind',
     'matched',
     'confidence',
     'reasonCode',
@@ -193,8 +203,12 @@ function writeCsv(outputPath, records) {
 }
 
 function summarize(inputPath, buffer, records) {
-  const v11Matches = records.filter((row) => row.v11Kind === row.humanKind).length;
-  const v12Matches = records.filter((row) => row.v12Kind === row.humanKind).length;
+  const v11Matches = records.filter(
+    (row) => comparableKind(row.v11Kind) === row.humanKind,
+  ).length;
+  const currentMatches = records.filter(
+    (row) => comparableKind(row.currentKind) === row.humanKind,
+  ).length;
   return {
     total: records.length,
     inputFile: path.basename(inputPath),
@@ -202,19 +216,21 @@ function summarize(inputPath, buffer, records) {
     ruleVersion: SIGNAL_RULE_VERSION,
     humanDistribution: countBy(records, 'humanKind'),
     v11Distribution: countBy(records, 'v11Kind'),
-    v12Distribution: countBy(records, 'v12Kind'),
+    currentDistribution: countBy(records, 'currentKind'),
     v11Matches,
-    v12Matches,
-    netMatchedGain: v12Matches - v11Matches,
+    currentMatches,
+    netMatchedGain: currentMatches - v11Matches,
     improvedIndices: records
-      .filter((row) => row.v11Kind !== row.humanKind && row.v12Kind === row.humanKind)
+      .filter((row) => comparableKind(row.v11Kind) !== row.humanKind
+        && comparableKind(row.currentKind) === row.humanKind)
       .map((row) => row.auditIndex),
     regressedIndices: records
-      .filter((row) => row.v11Kind === row.humanKind && row.v12Kind !== row.humanKind)
+      .filter((row) => comparableKind(row.v11Kind) === row.humanKind
+        && comparableKind(row.currentKind) !== row.humanKind)
       .map((row) => row.auditIndex),
     v11ConfusionMatrix: matrixBy(records, 'v11Kind', 'humanKind'),
-    v12ConfusionMatrix: matrixBy(records, 'v12Kind', 'humanKind'),
-    v11ToV12Matrix: matrixBy(records, 'v11Kind', 'v12Kind'),
+    currentConfusionMatrix: matrixBy(records, 'currentKind', 'humanKind'),
+    v11ToCurrentMatrix: matrixBy(records, 'v11Kind', 'currentKind'),
     reasonDistribution: countBy(records, 'reasonCode'),
     disputedIndices: records.filter((row) => row.disputed).map((row) => row.auditIndex),
   };

@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   SIGNAL_RULE_VERSION,
   detectTradingSignals,
+  findTradeActionHits,
 } from '@/lib/trading-signal';
 import {
   analyzePaperActionIntents,
@@ -270,10 +271,10 @@ test('v12: 第一人称计划不压过盘前计划，真实操作仍压过标题
   assert.equal(executed?.ruleVersion, SIGNAL_RULE_VERSION);
 });
 
-test('v13: 117 条人工改判中的 18 条高风险边界全部命中', () => {
+test('v15: 历史人工改判中的高风险边界全部命中', () => {
   const fixture = JSON.parse(
     readFileSync(
-      'docs/kol-signal-overrides/2026-12-08-current/override-records.json',
+      'docs/kol-signal-overrides/2026-12-09-current/override-records.json',
       'utf8',
     ),
   ) as {
@@ -323,4 +324,19 @@ test('v13: 117 条人工改判中的 18 条高风险边界全部命中', () => {
     );
     if (signal) assert.equal(signal.ruleVersion, SIGNAL_RULE_VERSION);
   }
+});
+
+test('v15: 未配置 KOL 昵称时，时间结构的多人聊天不能猜成本人成交', () => {
+  const transcript = [
+    '缠中学禅:你反正每次都有自己的想法的',
+    '2026-11-20 10:09:讯阅',
+    '深圳大兵:老师，创业板指数我还有底仓在，准备加仓了',
+  ].join('\n');
+
+  assert.equal(detectTradingSignals(transcript), null);
+  assert.deepEqual(findTradeActionHits(transcript), []);
+
+  const signedOwner = '缠中学禅 2026-11-20 10:09 创业板指数我还有底仓，准备加仓了';
+  assert.equal(detectTradingSignals(signedOwner)?.action, 'position');
+  assert.deepEqual(findTradeActionHits(signedOwner), []);
 });
