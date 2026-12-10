@@ -283,6 +283,37 @@ html, body {
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+
+  /* ---------------------------------------------------------------
+   * 社论色板（admin 的 paper 体系）的暗色值。
+   *
+   * 原来 .dark 只覆盖 shadcn 那套 token，--ink/--paper 这一组完全没有暗色
+   * 定义 —— 于是暗色模式下 paper 体系仍是浅底深字，和翻成深色的 token 化
+   * 组件撞在一起。ink↔paper 互换，语义色提亮到能在深底上读。
+   *
+   * 取值按 WCAG 对比度算过（浅底 → 暗底）：
+   *   --ink-mute   4.72 AA   → 7.26 AAA
+   *   --up-red     4.63 AA   → 6.67 AA
+   *   --down-green 4.42 AA大 → 7.68 AAA
+   *   --ft-red     5.19 AA   → 6.18 AA
+   * --gold 不覆盖：它在深底上已有 9.64 AAA（浅底 1.96 不合格是现存问题，
+   * 单独处理，不在暗色这一轮里改）。
+   * --------------------------------------------------------------- */
+  --ink: oklch(0.96 0 0);
+  --ink-soft: oklch(0.86 0 0);
+  --ink-mute: oklch(0.7 0 0);
+  --ink-pale: oklch(0.5 0 0);
+  --paper: oklch(0.16 0 0);
+  --paper-tint: oklch(0.2 0 0);
+  --rule: oklch(0.9 0 0);
+  --ft-red: oklch(0.68 0.18 17);
+  --up-red: oklch(0.7 0.19 25);
+  --down-green: oklch(0.7 0.15 142);
+
+  /* 暗底上浅阴影会发灰发脏 —— 加深并加大。 */
+  --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.4);
+  --shadow-md: 0 4px 6px oklch(0 0 0 / 0.45), 0 2px 4px oklch(0 0 0 / 0.35);
+  --shadow-lg: 0 10px 15px oklch(0 0 0 / 0.5), 0 4px 6px oklch(0 0 0 / 0.4);
 }
 
 @layer base {

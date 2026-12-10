@@ -103,26 +103,26 @@ export function NewsTimeline({ initial = null }: { initial?: NewsFeedResult | nu
   return (
     <div className="mx-auto w-full max-w-3xl">
       {/* 头部 */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900">
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-foreground">
             <span className="relative flex h-2.5 w-2.5">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
               <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
             </span>
             7×24 快讯
           </h1>
-          <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
             <Radio className="h-3 w-3" />
             全天候财经快讯 · 独立于 KOL 观点流
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs text-slate-400">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground/80">
           {updatedAt && <span>更新于 {beijingHm(updatedAt)}</span>}
           <button
             type="button"
             onClick={() => void load(null, false).catch(() => undefined)}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-slate-600 transition-colors hover:border-sky-300 hover:text-sky-700"
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-muted-foreground transition-colors hover:border-sky-300 hover:text-sky-700 dark:hover:border-sky-700 dark:hover:text-sky-300"
           >
             <RefreshCw className="h-3 w-3" />
             刷新
@@ -131,44 +131,44 @@ export function NewsTimeline({ initial = null }: { initial?: NewsFeedResult | nu
       </div>
 
       {loading && (
-        <div className="flex items-center justify-center py-16 text-slate-400">
+        <div className="flex items-center justify-center py-16 text-muted-foreground/80">
           <Loader2 className="h-5 w-5 animate-spin" />
           <span className="ml-2 text-sm">加载快讯…</span>
         </div>
       )}
 
       {!loading && error && (
-        <div className="rounded-lg border border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-600">
+        <div className="rounded-lg border border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-600 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300">
           {error}
         </div>
       )}
 
       {!loading && !error && items.length === 0 && (
-        <div className="rounded-lg border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500">
+        <div className="rounded-lg border border-border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
           暂无快讯
         </div>
       )}
 
       {/* 时间轴 */}
       {items.length > 0 && (
-        <ol className="relative border-l border-slate-200 pl-5">
+        <ol className="relative border-l border-border pl-5">
           {items.map((item, idx) => (
             <li key={item.id} className="relative pb-5 last:pb-0">
               <span
                 className={cn(
-                  "absolute -left-[26px] top-1.5 h-2 w-2 rounded-full ring-4 ring-slate-50",
-                  idx === 0 ? "bg-rose-500" : "bg-slate-300",
+                  "absolute -left-[26px] top-1.5 h-2 w-2 rounded-full ring-4 ring-background",
+                  idx === 0 ? "bg-rose-500" : "bg-muted-foreground/40",
                 )}
               />
               <time
-                className="font-mono text-[11px] tabular-nums text-slate-400"
+                className="font-mono text-[11px] tabular-nums text-muted-foreground/80"
                 dateTime={item.createdAt}
               >
                 {beijingHm(item.createdAt)}
               </time>
               <div className="mt-1">
                 {item.title && (
-                  <h2 className="text-[15px] font-semibold leading-6 text-slate-900">
+                  <h2 className="text-[15px] font-semibold leading-6 text-foreground">
                     {item.title}
                   </h2>
                 )}
@@ -176,7 +176,7 @@ export function NewsTimeline({ initial = null }: { initial?: NewsFeedResult | nu
                   <div className="mt-1">
                     <p
                       className={cn(
-                        "font-serif-cn text-[13px] leading-6 text-slate-600",
+                        "font-serif-cn text-[13px] leading-6 text-foreground/80",
                         !isExpanded(item.id) && "max-h-24 overflow-hidden",
                       )}
                     >
@@ -186,20 +186,20 @@ export function NewsTimeline({ initial = null }: { initial?: NewsFeedResult | nu
                       <button
                         type="button"
                         onClick={() => toggleExpanded(item.id)}
-                        className="mt-1 text-[11px] font-medium text-sky-600 transition-colors hover:text-sky-700"
+                        className="mt-1 text-[11px] font-medium text-sky-600 transition-colors hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
                       >
                         {isExpanded(item.id) ? "收起" : "展开"}
                       </button>
                     )}
                   </div>
                 )}
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground/80">
                   {item.source && (
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
+                    <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
                       {item.source}
                     </span>
                   )}
-                  <span className="rounded bg-sky-50 px-1.5 py-0.5 text-sky-700">
+                  <span className="rounded bg-sky-50 px-1.5 py-0.5 text-sky-700 dark:bg-sky-950 dark:text-sky-300">
                     {item.channelName}
                   </span>
                 </div>
@@ -215,7 +215,7 @@ export function NewsTimeline({ initial = null }: { initial?: NewsFeedResult | nu
             type="button"
             onClick={() => void loadMore()}
             disabled={loadingMore}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700 transition-colors hover:border-sky-300 hover:text-sky-700 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-4 py-2 text-sm text-foreground/90 transition-colors hover:border-sky-300 hover:text-sky-700 dark:hover:border-sky-700 dark:hover:text-sky-300 disabled:opacity-50"
           >
             {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             加载更多
