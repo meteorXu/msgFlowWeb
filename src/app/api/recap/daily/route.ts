@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { getDailyRecap, readLatestDailyRecap } from "@/lib/daily-recap";
 import { logAiCall } from "@/lib/ai-usage-log";
+import { checkTradingDate, fetchRecentTradingDays } from "@/lib/trading-calendar";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -27,7 +28,18 @@ export async function GET(req: NextRequest) {
   }
 
   const dateParam = req.nextUrl.searchParams.get("date");
-  const date = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : undefined;
+  const tradingDays = await fetchRecentTradingDays();
+  const dateCheck = checkTradingDate(dateParam, tradingDays);
+  if (dateCheck.status === "invalid") {
+    return NextResponse.json({ error: "invalid_date", message: "日期格式应为 YYYY-MM-DD" }, { status: 400 });
+  }
+  if (dateCheck.status === "non_trading") {
+    return NextResponse.json({ error: "non_trading_day", message: "这一天不是交易日" }, { status: 400 });
+  }
+  if (dateCheck.status === "unavailable") {
+    return NextResponse.json({ error: "trading_calendar_unavailable", message: "交易日历暂时不可用" }, { status: 503 });
+  }
+  const date = dateCheck.status === "valid" ? dateCheck.date : undefined;
 
   let report = null;
   let isPreviousTradingDay = false;

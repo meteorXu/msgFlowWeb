@@ -9,6 +9,11 @@ import { readDigestForUser, type ChannelDigest } from "@/lib/channel-digest";
 import { getIntradaySignals } from "@/lib/intraday-signals";
 import { getVisibleChannelIds, getVisibleChannelNames } from "@/lib/subscription-scope";
 import {
+  checkTradingDate,
+  fetchRecentTradingDays,
+  filterTradingDates,
+} from "@/lib/trading-calendar";
+import {
   beijingDateLabel,
   digestCoversWindow,
   intradayWindowForTradingDate,
@@ -20,17 +25,18 @@ import { IntradayFeed } from "./intraday-feed";
 
 export const dynamic = "force-dynamic";
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 export default async function IntradayPage({
   searchParams,
 }: {
   searchParams: Promise<{ date?: string }>;
 }) {
   const { date } = await searchParams;
-  const requested = date && DATE_RE.test(date) ? date : null;
+  const tradingDays = await fetchRecentTradingDays();
+  const dateCheck = checkTradingDate(date, tradingDays);
+  const requested = dateCheck.status === "valid" ? dateCheck.date : null;
   const today = beijingDateLabel(new Date());
-  const isToday = !requested || requested === today;
+  const isToday =
+    dateCheck.status === "none" || (requested !== null && requested === today);
 
   // session 要先拿到 —— 频道范围按用户订阅过滤。
   const session = await auth();
@@ -47,17 +53,24 @@ export default async function IntradayPage({
     userId ? getVisibleChannelNames(userId, isVip) : Promise.resolve(null),
   ]);
   // 历史日期只读归档；查不到就明确说没有，不拿实时数据顶
-  const lookup = await loadArchivedOrLive(
-    requested,
-    isToday,
-    (date) => readArchivedIntradayFor(date, visibleChannelIds),
-    () => getIntradaySignals(userId, isVip),
-  );
+  const lookup =
+    dateCheck.status === "invalid" ||
+    dateCheck.status === "non_trading" ||
+    dateCheck.status === "unavailable"
+      ? { source: "missing" as const, payload: null }
+      : await loadArchivedOrLive(
+          requested,
+          isToday,
+          (date) => readArchivedIntradayFor(date, visibleChannelIds),
+          () => getIntradaySignals(userId, isVip),
+        );
   const missingArchive = lookup.source === "missing";
+  const invalidDate = dateCheck.status !== "none" && dateCheck.status !== "valid";
+  const emptyWindow = intradayWindowForTradingDate(today);
   const liveResult = lookup.payload ?? {
-    date: (requested ?? today) as string,
-    windowStart: "",
-    windowEnd: "",
+    date: requested ?? today,
+    windowStart: emptyWindow.start.toISOString(),
+    windowEnd: emptyWindow.end.toISOString(),
     isToday: false,
     channels: [],
     totalSignals: 0,
@@ -72,10 +85,9 @@ export default async function IntradayPage({
    * 那一场已经落进历史表了，不该再摆在这一页上冒充「今天」。
    * 这段时间这一页就该是空的 + 一句提示，回看走下面的日期选择器。
    */
-  const outsideSession = isToday && !liveResult.isToday;
+  const outsideSession = isToday && !invalidDate && !liveResult.isToday;
   // 空状态也要带上**今天这一场**的窗口 —— 页面要显示时段，
   // 分享图的文件名也要用它（空字符串会让时间格式化炸掉）。
-  const emptyWindow = intradayWindowForTradingDate(today);
   const result = outsideSession
     ? {
         date: today,
@@ -104,7 +116,7 @@ export default async function IntradayPage({
   let digest: ChannelDigest | null = null;
   let digestNote: string | null = null;
   let digestPending: string | null = null;
-  if (userId) {
+  if (userId && !invalidDate) {
     if (!isToday && requested) {
       digest = await readArchivedIntradayDigestFor(requested, visibleChannelNames).catch(
         () => null,
@@ -142,7 +154,11 @@ export default async function IntradayPage({
     }
   }
 
-  const [archivedDates] = await Promise.all([listArchivedDates(12).catch(() => [])]);
+  const archivedDates = filterTradingDates(
+    await listArchivedDates(90).catch(() => []),
+    tradingDays,
+  );
+  const calendarUnavailable = tradingDays.length === 0;
   const scopedDigest = digest;
 
   return (
@@ -162,9 +178,27 @@ export default async function IntradayPage({
         </p>
       ) : null}
 
-      {missingArchive ? (
+      {missingArchive && !invalidDate ? (
         <p className="rounded-xl border border-amber-200/70 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {requested} 这一天没有盘中交易的归档。
+        </p>
+      ) : null}
+
+      {dateCheck.status === "invalid" ? (
+        <p className="rounded-xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-600">
+          回看日期格式无效，请使用 YYYY-MM-DD。
+        </p>
+      ) : null}
+
+      {dateCheck.status === "non_trading" ? (
+        <p className="rounded-xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-600">
+          {date} 不是交易日，不能回看盘中交易。
+        </p>
+      ) : null}
+
+      {dateCheck.status === "unavailable" ? (
+        <p className="rounded-xl border border-amber-200/70 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          交易日历暂时不可用，请稍后重试。
         </p>
       ) : null}
 
@@ -179,7 +213,10 @@ export default async function IntradayPage({
 
       {/* 回看放在内容下方 —— 顶部的位置让给主要内容了 */}
       <div className="mt-3">
-        <TradingDatePicker today={today} archivedDates={archivedDates} />
+        <TradingDatePicker
+          archivedDates={archivedDates}
+          disabled={calendarUnavailable}
+        />
       </div>
 
       {/* 滚过一屏才出现的「回到顶部」小浮标 */}
