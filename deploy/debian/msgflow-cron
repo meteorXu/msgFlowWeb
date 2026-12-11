@@ -103,8 +103,9 @@ CRON_TZ=Asia/Shanghai
 # Durable paper rebuild queue: drain channel edits and manual signal overrides.
 */2 * * * * root /usr/bin/flock -n /run/msgflow-paper-drain.lock /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 1800 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/paper?drain=1&limit=10"' >> /var/log/msgflow-cron.log 2>&1
 
-# Word cloud: every 5 minutes.
-*/5 * * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud"' >> /var/log/msgflow-cron.log 2>&1
+# Word cloud: hourly. It scans a rolling 24-hour corpus, so running every five
+# minutes only duplicated the same work.
+0 * * * * root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud"' >> /var/log/msgflow-cron.log 2>&1
 
 # Docker build cache: affects only future build speed, not running containers/images/volumes.
 # 每天清理:一次完整构建会新增十几 GB 缓存,而整盘只有 49G。

@@ -335,3 +335,15 @@ test("the intraday digest cron matches the confirmed Beijing-time schedule", () 
   assert.ok(lines.some((line) => line.startsWith("30 13,14 ")), "missing 13:30/14:30 row");
   assert.ok(lines.every((line) => !line.includes("12:30") && !/ 12[, -]/.test(line)), "12:30 must not run");
 });
+
+test("the word cloud recomputes hourly instead of every five minutes", () => {
+  const cronPath = path.join(process.cwd(), "deploy", "debian", "msgflow-cron");
+  const cron = readFileSync(cronPath, "utf8");
+  const lines = cron.split("\n").filter((line) =>
+    /api\/cron\/wordcloud/.test(line) && !line.trimStart().startsWith("#"),
+  );
+
+  assert.equal(lines.length, 1, "word cloud must have exactly one scheduler row");
+  assert.ok(lines[0]?.startsWith("0 * * * * "), "word cloud must run once per hour");
+  assert.ok(!lines[0]?.startsWith("*/5 "), "word cloud must not run every five minutes");
+});
