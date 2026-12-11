@@ -9,9 +9,9 @@ import { readDigestForUser, type ChannelDigest } from "@/lib/channel-digest";
 import { getPlanMessages } from "@/lib/plan-messages";
 import { getVisibleChannelIds, getVisibleChannelNames } from "@/lib/subscription-scope";
 import {
-  checkTradingDate,
   fetchRecentTradingDays,
   filterTradingDates,
+  resolveTradingDate,
 } from "@/lib/trading-calendar";
 import {
   beijingDateLabel,
@@ -30,14 +30,6 @@ export default async function BriefTodayPage({
   searchParams: Promise<{ date?: string }>;
 }) {
   const { date } = await searchParams;
-  const tradingDays = await fetchRecentTradingDays();
-  const dateCheck = checkTradingDate(date, tradingDays);
-  const requested = dateCheck.status === "valid" ? dateCheck.date : null;
-  const today = beijingDateLabel(new Date());
-  const isToday =
-    dateCheck.status === "none" || (requested !== null && requested === today);
-
-  // session 要先拿到 —— 频道范围按用户订阅过滤。
   const session = await auth();
   // 管理员才能改判信号分类 —— 普通用户连改判入口都看不到。
   const isAdmin = session?.user?.role === "admin";
@@ -48,6 +40,14 @@ export default async function BriefTodayPage({
     userId ? getVisibleChannelIds(userId, isVip) : Promise.resolve(null),
     userId ? getVisibleChannelNames(userId, isVip) : Promise.resolve(null),
   ]);
+  const tradingDays = await fetchRecentTradingDays();
+  const dateCheck = await resolveTradingDate(date, tradingDays, async (value) =>
+    Boolean(await readArchivedPlanFor(value, visibleChannelIds)),
+  );
+  const requested = dateCheck.status === "valid" ? dateCheck.date : null;
+  const today = beijingDateLabel(new Date());
+  const isToday =
+    dateCheck.status === "none" || (requested !== null && requested === today);
   // 历史日期只读归档快照；没有归档就明确说没有（以前是静默退回实时数据）。
   const lookup =
     dateCheck.status === "invalid" ||
@@ -105,7 +105,6 @@ export default async function BriefTodayPage({
     await listArchivedDates(90).catch(() => []),
     tradingDays,
   );
-  const calendarUnavailable = tradingDays.length === 0;
   const scopedDigest = digest;
 
   return (
@@ -140,7 +139,7 @@ export default async function BriefTodayPage({
 
       {dateCheck.status === "unavailable" ? (
         <p className="rounded-xl border border-amber-200/70 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          交易日历暂时不可用，请稍后重试。
+          {date?.trim()} 这一天没有盘前计划的归档。
         </p>
       ) : null}
 
@@ -155,7 +154,6 @@ export default async function BriefTodayPage({
       <div className="mt-3">
         <TradingDatePicker
           archivedDates={archivedDates}
-          disabled={calendarUnavailable}
         />
       </div>
 

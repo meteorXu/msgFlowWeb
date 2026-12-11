@@ -16,7 +16,7 @@ import { readOverrides } from "@/lib/signal-overrides";
 import { CHANNEL_KEY_PREFIX, realtimeSnapshotKeysAfterArchive } from "@/lib/channel-digest-keys";
 import { logInfo } from "@/lib/server-log";
 import { beijingDateLabel, planWindowForTradingDate } from "@/lib/session-window";
-import { lastClosedSessionUtc } from "@/lib/trading-calendar";
+import { fetchRecentTradingDays, lastClosedSessionUtc } from "@/lib/trading-calendar";
 import type { IntradayResult } from "@/lib/intraday-signals";
 import type { PlanMessageResult } from "@/lib/plan-messages";
 
@@ -71,8 +71,17 @@ async function upsertArchive(
 export async function archivePlanSession(now = new Date()): Promise<{
   tradingDate: string;
   count: number;
-}> {
+} | null> {
   const tradingDate = beijingDateLabel(now);
+  const tradingDays = await fetchRecentTradingDays();
+  if (!tradingDays.includes(tradingDate)) {
+    logInfo("channel_archive", "archive_skipped_calendar_unavailable", {
+      kind: "plan",
+      tradingDate,
+      reason: tradingDays.length === 0 ? "calendar_unavailable" : "not_trading_day",
+    });
+    return null;
+  }
   const plan = await getPlanMessagesForTradingDate(tradingDate);
   // 汇总一起归档 —— 盘前计划的汇总是这一场的结论，
   // 收盘后页面就切到下一场了，这一份得留在历史里。
@@ -90,10 +99,17 @@ export async function archivePlanSession(now = new Date()): Promise<{
 export async function archiveIntradaySession(now = new Date()): Promise<{
   tradingDate: string;
   count: number;
-}> {
+} | null> {
   // 刚结束的那一场 —— 最后一个「收盘已过」的交易日
   const lastClosed = await lastClosedSessionUtc(now);
-  const tradingDate = lastClosed ?? beijingDateLabel(now);
+  if (!lastClosed) {
+    logInfo("channel_archive", "archive_skipped_calendar_unavailable", {
+      kind: "intraday",
+      tradingDate: beijingDateLabel(now),
+    });
+    return null;
+  }
+  const tradingDate = lastClosed;
 
   const intraday = await getIntradaySignalsForTradingDate(tradingDate);
 

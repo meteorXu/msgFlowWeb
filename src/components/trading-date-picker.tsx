@@ -15,10 +15,8 @@ import { CalendarDays } from "lucide-react";
  */
 export function TradingDatePicker({
   archivedDates,
-  disabled = false,
 }: {
   archivedDates?: string[];
-  disabled?: boolean;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -42,10 +40,9 @@ export function TradingDatePicker({
         aria-label="选择回看交易日"
         value={current}
         onChange={(event) => go(event.target.value)}
-        disabled={disabled}
-        className="rounded-md border border-ink/15 bg-white px-2 py-1 font-mono text-[11px] text-ink outline-none focus:border-teal-900 disabled:cursor-not-allowed disabled:opacity-50"
+        className="rounded-md border border-ink/15 bg-white px-2 py-1 font-mono text-[11px] text-ink outline-none focus:border-teal-900"
       >
-        <option value="">实时 / 最近交易日</option>
+        <option value="">选择归档日期</option>
         {(archivedDates ?? []).map((date) => (
           <option key={date} value={date}>
             {date}
@@ -64,7 +61,7 @@ export function TradingDatePicker({
         </button>
       ) : null}
       {!archivedDates || archivedDates.length === 0 ? (
-        <span className="text-ink-mute">{disabled ? "交易日历暂不可用" : "暂无历史归档"}</span>
+        <span className="text-ink-mute">暂无历史归档</span>
       ) : null}
     </div>
   );

@@ -3,8 +3,13 @@ import test from "node:test";
 import {
   checkTradingDate,
   filterTradingDates,
+  isWeekendDate,
   isTradingDate,
   isValidDateLabel,
+  parseEastmoneyTradingDays,
+  parseSinaTradingDays,
+  parseTencentTradingDays,
+  resolveTradingDate,
 } from "@/lib/trading-calendar";
 
 const TRADING_DAYS = [
@@ -43,11 +48,65 @@ test("archived dates are intersected with the real calendar and sorted", () => {
   );
 });
 
+test("calendar providers parse their independent response shapes", () => {
+  assert.deepEqual(
+    parseEastmoneyTradingDays({
+      data: { klines: ["2026-11-11,3000,3010", "2026-11-09,2990,3000"] },
+    }),
+    ["2026-11-09", "2026-11-11"],
+  );
+  assert.deepEqual(
+    parseTencentTradingDays({
+      data: { sh000001: { day: [["2026-11-12", "3010"], ["2026-11-11", "3000"]] } },
+    }),
+    ["2026-11-11", "2026-11-12"],
+  );
+  assert.deepEqual(
+    parseSinaTradingDays([
+      { day: "2026-11-12" },
+      { day: "2026-11-11" },
+      { open: "3000" },
+    ]),
+    ["2026-11-11", "2026-11-12"],
+  );
+});
+
 test("an empty calendar fails closed instead of guessing weekdays", () => {
   assert.deepEqual(checkTradingDate("2026-11-09", []), {
     status: "unavailable",
     date: null,
   });
+});
+
+test("calendar outage keeps archived non-weekend dates but not weekends", () => {
+  assert.deepEqual(
+    filterTradingDates(["2026-11-09", "2026-11-07", "2026-11-10"], []),
+    ["2026-11-10", "2026-11-09"],
+  );
+  assert.equal(isWeekendDate("2026-11-07"), true);
+  assert.equal(isWeekendDate("2026-11-09"), false);
+});
+
+test("calendar outage only allows an explicitly archived weekday", async () => {
+  assert.deepEqual(await resolveTradingDate("2026-11-09", [], async () => true), {
+    status: "valid",
+    date: "2026-11-09",
+  });
+  assert.deepEqual(await resolveTradingDate("2026-11-09", [], async () => false), {
+    status: "unavailable",
+    date: null,
+  });
+  assert.deepEqual(await resolveTradingDate("2026-11-07", [], async () => true), {
+    status: "non_trading",
+    date: null,
+  });
+});
+
+test("a reliable calendar rejects an archived holiday", async () => {
+  assert.deepEqual(
+    await resolveTradingDate("2026-11-10", TRADING_DAYS, async () => true),
+    { status: "non_trading", date: null },
+  );
 });
 
 test("date parameter states are explicit", () => {

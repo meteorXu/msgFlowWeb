@@ -1,70 +1,161 @@
 import { cachedJson, deleteCache } from "@/lib/cache";
 
 /**
- * 真实交易日历。
+ * A-share trading calendar.
  *
- * 为什么不能只按工作日算：
- * 周中也有法定假日。只跳周末的话，节假日后的第一个交易日，
- * 窗口起点会算错 —— 比如周二休市，周三早上的窗口会从周二收盘算起，
- * 把周一晚上发出来的计划整段漏掉。
+ * The calendar is used for two different purposes:
+ *   1. strict validation when an upstream quote source is available;
+ *   2. safe historical lookback when every upstream source is temporarily down.
  *
- * 数据来源：东方财富的指数日线接口。返回的日期就是**实际有交易的那些天** ——
- * 周末和法定假日都不在里面，一次请求就够。
- *
- *   https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=1.000001&klt=101
- *
- * 取不到就退回「只跳周末」的近似（见 session-window.ts 的回退分支）。
+ * A failed calendar request must not make already archived sessions disappear.
+ * It also must not turn a weekend or a known holiday into a trading day.
  */
 
-const KLINE_URL =
-  "https://push2his.eastmoney.com/api/qt/stock/kline/get" +
-  "?secid=1.000001&klt=101&fqt=0&lmt=5000&end=20500101&fields1=f1,f2,f3&fields2=f51";
-
-const DATE_LABEL_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-/** 成功结果缓存一小时：交易日历一天只变一次。 */
+const CALENDAR_CACHE_KEY = "trading-calendar:days:v6";
+const CALENDAR_FAILURE_CACHE_KEY = "trading-calendar:days:fail:v2";
 const CALENDAR_TTL_SECONDS = 3600;
-/** 失败结果只挡住短时间内的并发重试，不能让上游抖动持续一小时。 */
 const CALENDAR_FAILURE_TTL_SECONDS = 30;
 
-export async function fetchRecentTradingDays(): Promise<string[]> {
-  const days = await cachedJson("trading-calendar:days:v4", CALENDAR_TTL_SECONDS, async () => {
-    try {
-      const response = await fetch(KLINE_URL, {
-        headers: { Referer: "https://quote.eastmoney.com/" },
-        cache: "no-store",
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!response.ok) {
-        return cachedJson("trading-calendar:days:fail:v1", CALENDAR_FAILURE_TTL_SECONDS, async () => []);
-      }
-      const payload = (await response.json()) as {
-        data?: { klines?: unknown } | null;
-      };
-      const klines = payload.data?.klines;
-      if (!Array.isArray(klines)) {
-        return cachedJson("trading-calendar:days:fail:v1", CALENDAR_FAILURE_TTL_SECONDS, async () => []);
-      }
-      const days = klines
-        .map((line) => (typeof line === "string" ? line.split(",")[0] : ""))
-        .filter(isValidDateLabel);
-      // 空数组不是合法日历。短缓存后允许下一次请求重新探测上游。
-      if (days.length === 0) {
-        return cachedJson("trading-calendar:days:fail:v1", CALENDAR_FAILURE_TTL_SECONDS, async () => []);
-      }
-      return days;
-    } catch {
-      return cachedJson("trading-calendar:days:fail:v1", CALENDAR_FAILURE_TTL_SECONDS, async () => []);
+const EASTMONEY_URL =
+  "https://push2his.eastmoney.com/api/qt/stock/kline/get" +
+  "?secid=1.000001&klt=101&fqt=0&lmt=5000&end=20500101&fields1=f1,f2,f3&fields2=f51";
+const TENCENT_URL =
+  "https://ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,,,5000,qfq";
+const SINA_URL =
+  "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketData.getKLineData" +
+  "?symbol=sh000001&scale=240&ma=no&datalen=5000";
+
+const DATE_LABEL_RE = /^\d{4}-\d{2}-\d{2}$/;
+const WEEKDAY = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  weekday: "short",
+});
+
+type CalendarProvider = {
+  name: "eastmoney" | "tencent" | "sina";
+  url: string;
+  headers?: Record<string, string>;
+};
+
+const PROVIDERS: CalendarProvider[] = [
+  { name: "eastmoney", url: EASTMONEY_URL, headers: { Referer: "https://quote.eastmoney.com/" } },
+  { name: "tencent", url: TENCENT_URL },
+  { name: "sina", url: SINA_URL },
+];
+
+function uniqueValidDates(values: unknown[]): string[] {
+  return Array.from(
+    new Set(values.filter((value): value is string => typeof value === "string" && isValidDateLabel(value))),
+  ).sort((a, b) => a.localeCompare(b));
+}
+
+/** Parse Eastmoney's `date,open,...` kline rows. */
+export function parseEastmoneyTradingDays(payload: unknown): string[] {
+  const klines = (payload as { data?: { klines?: unknown } | null } | null)?.data?.klines;
+  if (!Array.isArray(klines)) return [];
+  return uniqueValidDates(
+    klines.map((line) => (typeof line === "string" ? line.split(",")[0] : "")),
+  );
+}
+
+/** Parse Tencent's `data.sh000001.day` rows. */
+export function parseTencentTradingDays(payload: unknown): string[] {
+  const data = (payload as { data?: Record<string, unknown> | null } | null)?.data;
+  const indexData = data?.sh000001 as { day?: unknown } | undefined;
+  if (!Array.isArray(indexData?.day)) return [];
+  return uniqueValidDates(
+    indexData.day.map((row) => (Array.isArray(row) ? row[0] : null)),
+  );
+}
+
+/** Parse Sina's array of `{ day: "YYYY-MM-DD" }` rows. */
+export function parseSinaTradingDays(payload: unknown): string[] {
+  if (!Array.isArray(payload)) return [];
+  return uniqueValidDates(
+    payload.map((row) => (row && typeof row === "object" ? (row as { day?: unknown }).day : null)),
+  );
+}
+
+const PARSERS: Record<CalendarProvider["name"], (payload: unknown) => string[]> = {
+  eastmoney: parseEastmoneyTradingDays,
+  tencent: parseTencentTradingDays,
+  sina: parseSinaTradingDays,
+};
+
+async function fetchProvider(provider: CalendarProvider): Promise<string[]> {
+  const response = await fetch(provider.url, {
+    headers: provider.headers,
+    cache: "no-store",
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error(`calendar_provider_http_${response.status}`);
+  const payload: unknown = await response.json();
+  return PARSERS[provider.name](payload);
+}
+
+function firstNonEmptyCalendar(promises: Promise<string[]>[]): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    let pending = promises.length;
+    let settled = false;
+    if (pending === 0) {
+      resolve([]);
+      return;
+    }
+    for (const promise of promises) {
+      promise.then(
+        (days) => {
+          pending -= 1;
+          if (!settled && days.length > 0) {
+            settled = true;
+            resolve(days);
+          } else if (!settled && pending === 0) {
+            settled = true;
+            resolve([]);
+          }
+        },
+        (error) => {
+          pending -= 1;
+          if (!settled && pending === 0) {
+            settled = true;
+            reject(error);
+          }
+        },
+      );
     }
   });
+}
+
+/**
+ * Return real trading dates, trying independent public quote sources.
+ * An empty array means no source produced a valid calendar.
+ */
+export async function fetchRecentTradingDays(): Promise<string[]> {
+  const days = await cachedJson(
+    CALENDAR_CACHE_KEY,
+    CALENDAR_TTL_SECONDS,
+    async () => {
+      try {
+        // Race independent providers. A blocked provider must not delay the
+        // healthy one, while any valid calendar still wins over an outage.
+        return await firstNonEmptyCalendar(PROVIDERS.map(fetchProvider));
+      } catch {
+        return cachedJson(
+          CALENDAR_FAILURE_CACHE_KEY,
+          CALENDAR_FAILURE_TTL_SECONDS,
+          async () => [],
+        );
+      }
+    },
+  );
+
   if (days.length === 0) {
-    // Upstream failures must not occupy the one-hour success cache.
-    await deleteCache(["trading-calendar:days:v4"]);
+    // Do not let a provider outage occupy the one-hour success cache.
+    await deleteCache([CALENDAR_CACHE_KEY]);
   }
   return days;
 }
 
-/** 严格的 YYYY-MM-DD 校验，连 2026-02-30 这种不存在的日期也不会放过。 */
+/** Strict YYYY-MM-DD validation, including impossible dates such as 2026-02-30. */
 export function isValidDateLabel(value: string): boolean {
   if (!DATE_LABEL_RE.test(value)) return false;
   const year = Number(value.slice(0, 4));
@@ -78,20 +169,38 @@ export function isValidDateLabel(value: string): boolean {
   );
 }
 
-/** 某一天是否确实开过市。交易日历取不到时不能把工作日猜成交易日。 */
+/** Weekend dates are safely rejected even when the external calendar is down. */
+export function isWeekendDate(value: string): boolean {
+  if (!isValidDateLabel(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const weekday = WEEKDAY.format(new Date(Date.UTC(year, month - 1, day)));
+  return weekday === "Sat" || weekday === "Sun";
+}
+
+/** A date is a trading date only when a reliable calendar explicitly contains it. */
 export function isTradingDate(value: string, tradingDays: string[]): boolean {
   if (!isValidDateLabel(value)) return false;
   return tradingDays.includes(value);
 }
 
-/** 把数据库里的归档日期收敛到真实交易日，并保持倒序、去重。 */
+/**
+ * Intersect archived dates with the calendar when it is available.
+ *
+ * If every quote source is down, retain already archived non-weekend dates.
+ * That is the safe fallback: it preserves real historical data without
+ * inventing a weekday/holiday as a new trading day.
+ */
 export function filterTradingDates(
   archivedDates: string[],
   tradingDays: string[],
 ): string[] {
-  const allowed = new Set(tradingDays.filter(isValidDateLabel));
-  return Array.from(new Set(archivedDates))
-    .filter((date) => allowed.has(date))
+  const uniqueArchived = Array.from(new Set(archivedDates)).filter(isValidDateLabel);
+  const allowed =
+    tradingDays.length > 0
+      ? new Set(tradingDays.filter(isValidDateLabel))
+      : null;
+  return uniqueArchived
+    .filter((date) => (allowed ? allowed.has(date) : !isWeekendDate(date)))
     .sort((a, b) => b.localeCompare(a));
 }
 
@@ -101,10 +210,12 @@ export type TradingDateCheck =
   | { status: "invalid" | "non_trading" | "unavailable"; date: null };
 
 /**
- * 统一解析回看日期参数。
+ * Parse a lookback date with an explicit distinction between:
+ *   - malformed input;
+ *   - a date known not to be a trading day;
+ *   - a date whose calendar cannot be checked.
  *
- * `unavailable` 必须单独存在：日历接口超时和「这天休市」是两件事，
- * 前者返回 503 让调用方重试，后者才是明确的 400。
+ * The caller may recover `unavailable` only from an existing archive.
  */
 export function checkTradingDate(
   value: string | null | undefined,
@@ -113,31 +224,50 @@ export function checkTradingDate(
   const normalized = value?.trim() ?? "";
   if (!normalized) return { status: "none", date: null };
   if (!isValidDateLabel(normalized)) return { status: "invalid", date: null };
-  if (tradingDays.length === 0) {
-    // 无日期请求仍走实时路径；只有用户明确要求某一天时才需要日历。
-    return { status: "unavailable", date: null };
-  }
+  if (tradingDays.length === 0) return { status: "unavailable", date: null };
   if (!isTradingDate(normalized, tradingDays)) {
     return { status: "non_trading", date: null };
   }
   return { status: "valid", date: normalized };
 }
 
-/** 某个北京日期 15:00（收盘）对应的 UTC 时刻。 */
+/**
+ * Resolve a requested lookback date without turning an upstream outage into a
+ * blank historical product.
+ *
+ * - Reliable calendar: the date must be an actual trading date.
+ * - Calendar unavailable: an archived, non-weekend date may be read.
+ * - Calendar unavailable and no archive: `unavailable` remains explicit so
+ *   callers can report "not archived" instead of a false non-trading verdict.
+ */
+export async function resolveTradingDate(
+  value: string | null | undefined,
+  tradingDays: string[],
+  hasArchive: (date: string) => Promise<boolean>,
+): Promise<TradingDateCheck> {
+  const check = checkTradingDate(value, tradingDays);
+  if (check.status !== "unavailable") return check;
+
+  const date = value?.trim() ?? "";
+  if (!isValidDateLabel(date) || isWeekendDate(date)) {
+    return { status: "non_trading", date: null };
+  }
+  return (await hasArchive(date))
+    ? { status: "valid", date }
+    : { status: "unavailable", date: null };
+}
+
+/** The UTC instant corresponding to 15:00 Beijing time on a date. */
 export function beijingCloseUtcFor(day: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
   if (!match) return null;
-  // 15:00 北京 = 07:00 UTC
+  // 15:00 Beijing = 07:00 UTC
   return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 7, 0, 0));
 }
 
 /**
- * 「收盘时间已经过去」的最后一个交易日 —— 盘前计划窗口的起点。
- *
- *   11-09 22:16（周一收盘后）→ 11-09 15:00
- *   11-10 08:00（周二开盘前）→ 11-09 15:00
- *   11-10 10:00（周二盘中）  → 11-09 15:00
- *   周二休市，周三 08:00      → 11-09 15:00（周一晚上发的计划不能漏）
+ * The most recent trading day whose 15:00 close has passed.
+ * Returns null when the calendar is unavailable; callers must not guess today.
  */
 export async function lastClosedSessionUtc(now: Date): Promise<string | null> {
   const days = await fetchRecentTradingDays();

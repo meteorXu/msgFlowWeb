@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { getDailyRecap, readLatestDailyRecap } from "@/lib/daily-recap";
+import { getDailyRecap, readDailyRecap, readLatestDailyRecap } from "@/lib/daily-recap";
 import { logAiCall } from "@/lib/ai-usage-log";
-import { checkTradingDate, fetchRecentTradingDays } from "@/lib/trading-calendar";
+import { fetchRecentTradingDays, resolveTradingDate } from "@/lib/trading-calendar";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -29,7 +29,9 @@ export async function GET(req: NextRequest) {
 
   const dateParam = req.nextUrl.searchParams.get("date");
   const tradingDays = await fetchRecentTradingDays();
-  const dateCheck = checkTradingDate(dateParam, tradingDays);
+  const dateCheck = await resolveTradingDate(dateParam, tradingDays, async (value) =>
+    Boolean(await readDailyRecap(value)),
+  );
   if (dateCheck.status === "invalid") {
     return NextResponse.json({ error: "invalid_date", message: "日期格式应为 YYYY-MM-DD" }, { status: 400 });
   }
@@ -37,7 +39,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "non_trading_day", message: "这一天不是交易日" }, { status: 400 });
   }
   if (dateCheck.status === "unavailable") {
-    return NextResponse.json({ error: "trading_calendar_unavailable", message: "交易日历暂时不可用" }, { status: 503 });
+    return NextResponse.json(
+      { error: "not_ready", date: dateParam, message: "这一天的盘后复盘尚未生成。" },
+      { status: 404 },
+    );
   }
   const date = dateCheck.status === "valid" ? dateCheck.date : undefined;
 

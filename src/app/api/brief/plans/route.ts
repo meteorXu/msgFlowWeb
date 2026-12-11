@@ -4,7 +4,7 @@ import { loadArchivedOrLive } from "@/lib/archive-view";
 import { readArchivedPlanFor } from "@/lib/channel-archive";
 import { getPlanMessages } from "@/lib/plan-messages";
 import { getVisibleChannelIds } from "@/lib/subscription-scope";
-import { checkTradingDate, fetchRecentTradingDays } from "@/lib/trading-calendar";
+import { fetchRecentTradingDays, resolveTradingDate } from "@/lib/trading-calendar";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +28,10 @@ export async function GET(req: NextRequest) {
   // 等于显示的是当天而不是用户选的那天。
   const date = req.nextUrl.searchParams.get("date");
   const tradingDays = await fetchRecentTradingDays();
-  const dateCheck = checkTradingDate(date, tradingDays);
+  const dateCheck = await resolveTradingDate(date, tradingDays, async (value) => {
+    const channelIds = await getVisibleChannelIds(userId, isVip);
+    return Boolean(await readArchivedPlanFor(value, channelIds));
+  });
   if (dateCheck.status === "invalid") {
     return NextResponse.json({ error: "invalid_date", message: "日期格式应为 YYYY-MM-DD" }, { status: 400 });
   }
@@ -36,7 +39,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "non_trading_day", message: "这一天不是交易日" }, { status: 400 });
   }
   if (dateCheck.status === "unavailable") {
-    return NextResponse.json({ error: "trading_calendar_unavailable", message: "交易日历暂时不可用" }, { status: 503 });
+    return NextResponse.json(
+      { error: "not_archived", date, message: "这一天没有盘前计划的归档。" },
+      { status: 404 },
+    );
   }
   try {
     const channelIds = await getVisibleChannelIds(userId, isVip);
