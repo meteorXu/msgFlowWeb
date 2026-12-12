@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db";
 
 export interface ClassificationReportScope {
@@ -187,13 +187,11 @@ export async function reconcileSignalClassifications(
   const db = params.db ?? prisma;
   const scope = await resolveClassificationReportScope(params);
   const { messageMaxId, historyMaxId, snapshotAt, channelId, signalContextVersion } = scope;
-  const ownedSources = db.$queryRaw<Array<{
-    sourceTable: string;
-    sourceId: string;
-    channelId: string;
-    messageAt: Date;
-    content: string;
-  }>>`
+  // Build the source-set SQL as a fragment. `db.$queryRaw(...)` returns a
+  // promise; nesting that promise inside another `$queryRaw` template binds it
+  // as a single `$1` parameter and PostgreSQL rejects it (42601). `Prisma.sql`
+  // splices the fragment into the surrounding statement as SQL instead.
+  const ownedSources = Prisma.sql`
     SELECT 'Message'::text AS "sourceTable",
            message.id AS "sourceId",
            message."channelId",
