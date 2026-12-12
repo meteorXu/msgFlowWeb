@@ -18,52 +18,63 @@ export async function GET(req: NextRequest) {
   // 频道内容是付费的 —— 匿名不能拿到。
   const session = await auth();
   if (!session?.user?.id) {
-    return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+    return NextResponse.json(
+      { error: "unauthenticated" },
+      { status: 401, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
   const userId = session.user.id;
   const isVip = session.user.isVip === true;
+  const isAdmin = session.user.role === "admin";
   // 带 date 就是查历史归档。
   //
   // **查不到就 404，不要退回实时数据** —— 拿别的日期的实时数据顶上，
   // 等于显示的是当天而不是用户选的那天。
   const date = req.nextUrl.searchParams.get("date");
   const tradingDays = await fetchRecentTradingDays();
-  const dateCheck = await resolveTradingDate(date, tradingDays, async (value) => {
-    const channelIds = await getVisibleChannelIds(userId, isVip);
-    return Boolean(await readArchivedPlanFor(value, channelIds));
-  });
+  const channelIds = await getVisibleChannelIds(userId, isVip);
+  const dateCheck = await resolveTradingDate(date, tradingDays, async (value) =>
+    Boolean(await readArchivedPlanFor(value, channelIds, { isAdmin })),
+  );
   if (dateCheck.status === "invalid") {
-    return NextResponse.json({ error: "invalid_date", message: "日期格式应为 YYYY-MM-DD" }, { status: 400 });
+    return NextResponse.json(
+      { error: "invalid_date", message: "日期格式应为 YYYY-MM-DD" },
+      { status: 400, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
   if (dateCheck.status === "non_trading") {
-    return NextResponse.json({ error: "non_trading_day", message: "这一天不是交易日" }, { status: 400 });
+    return NextResponse.json(
+      { error: "non_trading_day", message: "这一天不是交易日" },
+      { status: 400, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
   if (dateCheck.status === "unavailable") {
     return NextResponse.json(
       { error: "not_archived", date, message: "这一天没有盘前计划的归档。" },
-      { status: 404 },
+      { status: 404, headers: { "Cache-Control": "private, no-store" } },
     );
   }
   try {
-    const channelIds = await getVisibleChannelIds(userId, isVip);
     const lookup = await loadArchivedOrLive(
       dateCheck.status === "valid" ? dateCheck.date : null,
       false,
-      (value) => readArchivedPlanFor(value, channelIds),
-      () => getPlanMessages(userId, isVip),
+      (value) => readArchivedPlanFor(value, channelIds, { isAdmin }),
+      () => getPlanMessages(userId, isVip, undefined, { isAdmin }),
     );
     if (lookup.source === "missing") {
       return NextResponse.json(
-        { error: "not_archived", date, message: "这一天没有盘前计划的归档" },
-        { status: 404 },
+        { error: "not_archived", date, message: "这一天没有盘前计划的归档。" },
+        { status: 404, headers: { "Cache-Control": "private, no-store" } },
       );
     }
-    return NextResponse.json(lookup.payload);
+    return NextResponse.json(lookup.payload, {
+      headers: { "Cache-Control": "private, no-store" },
+    });
   } catch (error) {
     console.error("[brief/plans] failed", error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "failed" },
-      { status: 500 },
+      { status: 500, headers: { "Cache-Control": "private, no-store" } },
     );
   }
 }

@@ -64,7 +64,7 @@ test('v10: 卖方研报标题、PDF 与正文「标的：」按文档体裁处�
     assert.equal(signal?.action, 'research', text.slice(0, 24));
     assert.equal(signal?.ruleVersion, SIGNAL_RULE_VERSION);
     assert.deepEqual(
-      analyzePaperIntents(text, '猫十三', null),
+      analyzePaperIntents(text, '猫十三', null, signal?.action),
       { executable: [], etfs: [] },
       text.slice(0, 24),
     );

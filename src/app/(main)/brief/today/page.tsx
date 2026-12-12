@@ -42,7 +42,7 @@ export default async function BriefTodayPage({
   ]);
   const tradingDays = await fetchRecentTradingDays();
   const dateCheck = await resolveTradingDate(date, tradingDays, async (value) =>
-    Boolean(await readArchivedPlanFor(value, visibleChannelIds)),
+    Boolean(await readArchivedPlanFor(value, visibleChannelIds, { isAdmin })),
   );
   const requested = dateCheck.status === "valid" ? dateCheck.date : null;
   const today = beijingDateLabel(new Date());
@@ -57,8 +57,8 @@ export default async function BriefTodayPage({
       : await loadArchivedOrLive(
           requested,
           isToday,
-          (date) => readArchivedPlanFor(date, visibleChannelIds),
-          () => getPlanMessages(userId, isVip),
+          (date) => readArchivedPlanFor(date, visibleChannelIds, { isAdmin }),
+          () => getPlanMessages(userId, isVip, undefined, { isAdmin }),
         );
   const missingArchive = lookup.source === "missing";
   const invalidDate = dateCheck.status !== "none" && dateCheck.status !== "valid";

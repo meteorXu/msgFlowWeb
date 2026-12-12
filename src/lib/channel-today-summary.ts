@@ -2,7 +2,9 @@ import { cachedJson } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import { runMapReduceSummary } from "@/lib/map-reduce-summary";
 import { appendUniqueOcrText, normalizeHtmlWhitespace } from "@/lib/text-normalize";
-import { detectTradingSignals, isPlanAction, isTradeAction } from "@/lib/trading-signal";
+import { isPlanAction, isTradeAction, type TradingAction } from "@/lib/trading-signal";
+import { readSignalLedger, resolveReadySignalLedgerVersion } from "@/lib/signal-ledger-read";
+import { readOverrides, overrideVersionStamp } from "@/lib/signal-overrides";
 
 export interface ChannelTodaySummarySection {
   id: string;
@@ -400,11 +402,13 @@ export async function canViewTodayChannelSummary(
  */
 function buildReviewPlanSection(
   rows: Array<{
+    id: string;
     content: string;
     createdAt: Date;
     channel: { name: string; kolNickname?: string | null };
     imagesList: { ocrText: string | null }[];
   }>,
+  actions: Map<string, TradingAction>,
 ): ChannelTodaySummarySection | null {
   const reviews: string[] = [];
   const plans: string[] = [];
@@ -414,16 +418,12 @@ function buildReviewPlanSection(
       row.content,
       row.imagesList.map((image) => image.ocrText),
     );
-    const signal = detectTradingSignals(text, {
-      reference: row.createdAt,
-      channelName: row.channel.name,
-      kolNickname: row.channel.kolNickname,
-    });
-    if (!signal || !isPlanAction(signal.action)) continue;
+    const action = actions.get(row.id);
+    if (!action || !isPlanAction(action)) continue;
     const snippet = text.replace(/\s+/g, " ").trim().slice(0, 70);
     if (!snippet) continue;
     const line = `${row.channel.name}｜${snippet}`;
-    if (signal.action === "review") {
+    if (action === "review") {
       if (!reviews.includes(line)) reviews.push(line);
     } else if (!plans.includes(line)) {
       plans.push(line);
@@ -460,11 +460,13 @@ function buildReviewPlanSection(
  */
 function buildTradeActionSection(
   rows: Array<{
+    id: string;
     content: string;
     createdAt: Date;
     channel: { name: string; kolNickname?: string | null };
     imagesList: { ocrText: string | null }[];
   }>,
+  actions: Map<string, TradingAction>,
 ): ChannelTodaySummarySection | null {
   const buys: string[] = [];
   const sells: string[] = [];
@@ -474,16 +476,12 @@ function buildTradeActionSection(
       row.content,
       row.imagesList.map((image) => image.ocrText),
     );
-    const signal = detectTradingSignals(text, {
-      reference: row.createdAt,
-      channelName: row.channel.name,
-      kolNickname: row.channel.kolNickname,
-    });
-    if (!signal || !isTradeAction(signal.action)) continue;
+    const action = actions.get(row.id);
+    if (!action || !isTradeAction(action)) continue;
     const snippet = text.replace(/\s+/g, " ").trim().slice(0, 70);
     if (!snippet) continue;
     const line = `${row.channel.name}｜${snippet}`;
-    if (signal.action === "buy") {
+    if (action === "buy") {
       if (!buys.includes(line)) buys.push(line);
     } else if (!sells.includes(line)) {
       sells.push(line);
@@ -570,6 +568,32 @@ async function buildTodayChannelSummary(channelId: string): Promise<ChannelToday
     return emptySummary({ channelId, name, icon, description, category, window });
   }
 
+  const ledger = await readSignalLedger({
+    start: window.start,
+    end: window.end,
+    channelIds: [channelId],
+    actions: ["buy", "sell", "plan", "review"],
+  });
+  const ledgerActions = new Map<string, TradingAction>(
+    ledger.rows.map((row) => [row.id, row.action]),
+  );
+  // The human override layer sits above the rule ledger. A message the admin
+  // reclassified as buy/sell/plan/review must move in this summary too, and a
+  // message reclassified as noise must drop out of it.
+  const overrides = await readOverrides(rows.map((row) => row.id));
+  for (const [messageId, override] of overrides) {
+    if (override === "noise") {
+      ledgerActions.delete(messageId);
+    } else if (
+      override === "buy"
+      || override === "sell"
+      || override === "plan"
+      || override === "review"
+    ) {
+      ledgerActions.set(messageId, override);
+    }
+  }
+
   const deduped = dedupeCandidates(createCandidates(rows as SummaryMessageRow[]));
   const sampled = sampleCandidates(deduped, buildSamplingPlan(deduped.length), window);
   const blocks = sampled.map((candidate) => candidate.block);
@@ -600,8 +624,8 @@ async function buildTodayChannelSummary(channelId: string): Promise<ChannelToday
   }
 
   const narrative = llm.content.trim();
-  const tradeSection = buildTradeActionSection(rows);
-  const reviewPlanSection = buildReviewPlanSection(rows);
+  const tradeSection = buildTradeActionSection(rows, ledgerActions);
+  const reviewPlanSection = buildReviewPlanSection(rows, ledgerActions);
   // 买卖栏放最前面 —— 它是当天最该被看到的信息。
   // 复盘/计划排第二 —— 它说的是明天，和已成交的操作要分开看。
   const leading = [tradeSection, reviewPlanSection].filter(
@@ -650,7 +674,19 @@ export async function getTodayChannelSummary(channelId: string): Promise<Channel
     month: "2-digit",
     day: "2-digit",
   }).format(now);
-  const cacheKey = `ai:channel-today-summary:v1:${dateKey}:${currentBucketLabel(now)}:${channelId}`;
+  // The summary is derived from the signal ledger plus human overrides, so the
+  // cache identity must include the rule version, the channel context version,
+  // and the override stamp. Without them an override or rule upgrade would keep
+  // serving the previous summary until the 10-minute bucket rolls over.
+  const [readyVersion, channelContext, overrideStamp] = await Promise.all([
+    resolveReadySignalLedgerVersion(),
+    prisma.channel.findUnique({
+      where: { id: channelId },
+      select: { signalContextVersion: true },
+    }),
+    overrideVersionStamp(),
+  ]);
+  const cacheKey = `ai:channel-today-summary:v2:${dateKey}:${currentBucketLabel(now)}:${channelId}:${readyVersion.ruleVersion}:${readyVersion.ready ? 1 : 0}:${channelContext?.signalContextVersion ?? 0}:${overrideStamp}`;
 
   try {
     return await cachedJson(cacheKey, SUMMARY_CACHE_TTL_SECONDS, async () => {

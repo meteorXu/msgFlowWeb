@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowRight, BarChart3, ClipboardList, Flame, MessageCircleQuestion, Radio, Stethoscope } from "lucide-react";
+import { ArrowRight, BarChart3, ClipboardList, Flame, MessageCircleQuestion, Stethoscope } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
@@ -82,12 +82,12 @@ export default async function LandingPage() {
         {/* Hero */}
         <section className="hero-section flex min-h-[calc(100vh-4rem)] items-center justify-center py-16 text-center md:py-24">
           <div className="hero-content glass-panel mx-auto w-full max-w-4xl rounded-2xl p-8 shadow-custom-lg md:p-12">
-            <Brand size="xl" showSlogan className="mb-6 items-center drop-shadow-[0_0_24px_rgba(8,145,178,0.5)]" />
+            <Brand size="xl" className="mb-6 items-center drop-shadow-[0_0_24px_rgba(8,145,178,0.5)]" />
             <h1 className="mx-auto max-w-3xl font-serif-cn text-display-md font-bold tracking-display leading-display text-slate-900">
               一线 KOL 与机构情报，按信号分类、按频道复盘
             </h1>
             <p className="mx-auto mt-5 max-w-2xl text-base leading-8 text-slate-600 md:text-lg">
-              海鲸把实时讨论、盘前计划、复盘、研报和个人经验分开归类；规则先召回，LLM 复核误判，人工可改判。最终确认的买入/卖出信号进入模拟盘，战绩可逐笔回到原始消息。
+              一线 KOL 与机构的实时讨论、盘前计划、复盘、研报，按信号分类，最终落到可追溯的频道模拟盘战绩。
             </p>
             <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
               <Link href="/register">
@@ -105,9 +105,8 @@ export default async function LandingPage() {
         </section>
 
         {/* AI 功能 */}
-        <section className="pb-4">
-          <h2 className="mb-1 text-center text-xl font-bold text-white md:text-2xl">AI 能帮你做什么</h2>
-          <p className="mb-8 text-center text-sm text-slate-300">把碎片化的盘面噪音,变成看得懂、能行动、能分享的内容</p>
+        <section className="pb-16">
+          <h2 className="mb-6 text-center text-xl font-bold text-white md:text-2xl">AI 能帮你做什么</h2>
           <div className="features-grid grid grid-cols-1 gap-4 sm:grid-cols-2">
             {AI_FEATURES.map((f) => (
               <Link
@@ -130,26 +129,10 @@ export default async function LandingPage() {
           </div>
         </section>
 
-        {/* 底层能力 */}
-        <section className="py-10">
-          <div className="flex items-center gap-4 rounded-xl border border-white/10 bg-white/5 p-5 backdrop-blur">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400">
-              <Radio className="h-6 w-6" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="font-semibold text-white">还有：分类证据流、盘前计划与频道战绩</h3>
-              <p className="mt-1 text-sm leading-6 text-slate-300">
-                订阅你关注的频道，实时看一线信源；每天盘前按 00:00、08:00、09:30 形成计划汇总，并在频道页查看可追溯到原始消息的模拟盘战绩。
-              </p>
-            </div>
-          </div>
-        </section>
-
         {/* 结尾 CTA */}
         <section className="pb-16 text-center">
           <div className="rounded-2xl bg-sky-600 px-6 py-10 text-white shadow-custom-lg md:py-12">
             <h2 className="text-2xl font-bold md:text-3xl">现在免费注册,开始用 AI 看盘</h2>
-            <p className="mx-auto mt-2 max-w-xl text-sm text-sky-100">注册即可使用 AI 个股体检、盘后复盘、问海鲸等全部功能。</p>
             <Link href="/register" className="mt-6 inline-block">
               <Button size="lg" className="h-12 bg-white px-10 text-base text-sky-700 hover:bg-sky-50">
                 免费注册

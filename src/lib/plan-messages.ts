@@ -4,15 +4,24 @@ import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
 import {
   contentFingerprint,
-  fetchWindowMessages,
 } from "@/lib/window-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import {
-  overrideVersionStamp,
   readOverrides,
+  resolveFinalSignalAction,
   type OverrideKind,
 } from "@/lib/signal-overrides";
-import { detectTradingSignals, isPlanAction } from "@/lib/trading-signal";
+import { isPlanAction } from "@/lib/trading-signal";
+import {
+  readSignalLedger,
+  resolveReadySignalLedgerVersion,
+  type ReadySignalLedgerVersion,
+} from "@/lib/signal-ledger-read";
+import {
+  buildSignalLedgerCacheKey,
+  cropMovedMessagesForRole,
+  resolveSignalLedgerCacheIdentity,
+} from "@/lib/signal-ledger-cache";
 import {
   beijingDateLabel,
   planWindow,
@@ -134,29 +143,44 @@ export async function getPlanMessages(
   userId: string | null,
   isVip = false,
   now = new Date(),
-  opts: { perChannelLimit?: number; maxCandidates?: number } = {},
+  opts: { perChannelLimit?: number; maxCandidates?: number; isAdmin?: boolean } = {},
 ): Promise<PlanMessageResult> {
   // 这个页面每次打开都要扫上千条消息 —— 缓存键带上「最新一条消息的时间」，
   // ingest 一落库键就变了，缓存立刻失效。安静时键不变，缓存继续复用。
-  const latest = await prisma.message.findFirst({
-    orderBy: { createdAt: "desc" },
-    select: { createdAt: true },
-  });
-  const stamp = latest?.createdAt.getTime() ?? 0;
-  const bucket = Math.floor(stamp / 60_000);
   // 改判一落库，缓存键也得变 —— 否则管理员改完看到的还是旧分类
-  const version = await overrideVersionStamp();
   const scope = userId ? { userId, isVip } : null;
   const limit = opts.perChannelLimit ?? MAX_PER_CHANNEL;
   const maxCandidates = opts.maxCandidates ?? MAX_CANDIDATES;
-  const cacheKey = scope
-    ? `plans:by-channel:${scope.userId}:${bucket}:${version}:${limit}:${maxCandidates}`
-    : `plans:by-channel:all:${bucket}:${version}:${limit}:${maxCandidates}`;
-  return cachedJson(
-    cacheKey,
+  const isAdmin = opts.isAdmin === true;
+  const { start, end } = await planWindow(now);
+  const channelIds = scope
+    ? await getVisibleChannelIds(scope.userId, scope.isVip)
+    : null;
+  const { identity, readyVersion } = await resolveSignalLedgerCacheIdentity({
+    channelIds,
+    start,
+    end,
+    actions: ["plan", "review"],
+    perChannelLimit: limit,
+    maxCandidates,
+    isToday: true,
+  });
+  const base = await cachedJson(
+    buildSignalLedgerCacheKey("plans", identity),
     300,
-    () => loadPlanMessages(now, scope, limit, maxCandidates),
+    () => loadPlanMessagesInWindow(
+      start,
+      end,
+      channelIds,
+      limit,
+      maxCandidates,
+      readyVersion,
+    ),
   );
+  return {
+    ...base,
+    movedMessages: cropMovedMessagesForRole(base.movedMessages, isAdmin),
+  };
 }
 
 /** 某个交易日的盘前计划（归档和历史回溯用）。 */
@@ -164,17 +188,8 @@ export async function getPlanMessagesForTradingDate(
   tradingDate: string,
 ): Promise<PlanMessageResult> {
   const { start, end } = await planWindowForTradingDate(tradingDate);
-  return loadPlanMessagesInWindow(start, end, null, MAX_PER_CHANNEL, MAX_CANDIDATES);
-}
-
-async function loadPlanMessages(
-  now: Date,
-  scope: { userId: string; isVip: boolean } | null,
-  perChannelLimit: number,
-  maxCandidates: number,
-): Promise<PlanMessageResult> {
-  const { start, end } = await planWindow(now);
-  return loadPlanMessagesInWindow(start, end, scope, perChannelLimit, maxCandidates);
+  const readyVersion = await resolveReadySignalLedgerVersion();
+  return loadPlanMessagesInWindow(start, end, null, MAX_PER_CHANNEL, MAX_CANDIDATES, readyVersion);
 }
 
 /**
@@ -244,29 +259,38 @@ export async function loadOverriddenPlanMessages(
 async function loadPlanMessagesInWindow(
   start: Date,
   end: Date,
-  scope: { userId: string; isVip: boolean } | null,
+  channelIds: string[] | null,
   perChannelLimit: number,
   maxCandidates: number,
+  readyVersion: ReadySignalLedgerVersion,
 ): Promise<PlanMessageResult> {
-  const channelIds = scope ? await getVisibleChannelIds(scope.userId, scope.isVip) : null;
 
-  const select = {
-    id: true,
-    content: true,
-    createdAt: true,
-    images: true,
-    channel: { select: { id: true, name: true, kolNickname: true, icon: true } },
-    imagesList: {
-      where: { ocrStatus: "success" },
-      select: { ocrText: true },
+  const ledger = await readSignalLedger({
+    start,
+    end,
+    channelIds,
+    actions: ["plan", "review"],
+    readyVersion,
+  });
+  type PlanReadRow = PlanWindowRow & {
+    action: "plan" | "review" | null;
+    matched: string[];
+  };
+  const rows: PlanReadRow[] = ledger.rows.map((row) => ({
+    id: row.id,
+    content: row.content,
+    createdAt: row.messageAt,
+    images: row.images,
+    channel: {
+      id: row.channelId,
+      name: row.channelName,
+      kolNickname: null,
+      icon: row.channelIcon,
     },
-  } as const;
-
-  const rows = await fetchWindowMessages<PlanWindowRow>(
-    { start, end, channelIds },
-    maxCandidates,
-    select,
-  );
+    imagesList: row.ocrTexts.map((ocrText) => ({ ocrText })),
+    action: row.action === "plan" || row.action === "review" ? row.action : null,
+    matched: row.matched,
+  }));
 
   // 人工改判成「盘前计划/复盘」的消息，一也要回到这一页。
   //
@@ -280,7 +304,9 @@ async function loadPlanMessagesInWindow(
     channelIds,
   );
   const windowIds = new Set(rows.map((row) => row.id));
-  rows.push(...overridden.filter((row) => !windowIds.has(row.id)));
+  rows.push(...overridden
+    .filter((row) => !windowIds.has(row.id))
+    .map((row): PlanReadRow => ({ ...row, action: null, matched: [] })));
 
   const overrides = await readOverrides(rows.map((row) => row.id));
 
@@ -288,9 +314,6 @@ async function loadPlanMessagesInWindow(
   const moved: MovedPlanMessage[] = [];
   let planCount = 0;
   let reviewCount = 0;
-
-  /** 每个频道最近几条消息 —— 「低吸了」这种省略标的的说法靠它认标的。 */
-  const recentByChannel = new Map<string, string[]>();
 
   /**
    * 已经入账的内容指纹（**按频道分开**）——
@@ -317,20 +340,17 @@ async function loadPlanMessagesInWindow(
 
     // 参考时间用消息自己的发送时间 —— 「11.10 策略」里的日期
     // 是不是即将到来的交易日，要相对这条消息发出的时候算。
-    const context = (recentByChannel.get(row.channel.id) ?? []).join("\n");
-    const signal = detectTradingSignals(content, {
-      reference: row.createdAt,
-      context,
-      channelName: row.channel.name,
-      kolNickname: row.channel.kolNickname,
-    });
+    const signal = row.action
+      ? { action: row.action, matched: row.matched }
+      : null;
 
     // 管理员的人工改判优先于规则：
     //   标成噪音/买卖的 → 这条不属于盘前计划
     //   标成计划/复盘的 → 规则没抓到也算
     const override = overrides.get(row.id);
-    // 除了明确改判成计划/复盘的，其余类别都移出这一页
-    if (override && override !== "plan" && override !== "review") {
+    const action = resolveFinalSignalAction(signal?.action, override);
+    // 除了最终动作是计划/复盘的，其余类别都移出这一页
+    if (override && action !== "plan" && action !== "review") {
       // 被改判移出这一页了 —— 管理员要能改回去，单独给他一份名单
       // （页面只对管理员显示这份名单）
       moved.push({
@@ -344,7 +364,6 @@ async function loadPlanMessagesInWindow(
       });
       continue;
     }
-    const action = override ?? signal?.action ?? null;
     if (!action || !isPlanAction(action)) continue;
 
     const kind = action === "review" ? "review" : "plan";
@@ -372,11 +391,6 @@ async function loadPlanMessagesInWindow(
     });
     groups.set(row.channel.id, group);
 
-    // 记进上下文（下一条消息的「前文」）
-    const recent = recentByChannel.get(row.channel.id) ?? [];
-    recent.unshift(content);
-    if (recent.length > 3) recent.pop();
-    recentByChannel.set(row.channel.id, recent);
   }
 
   const list = Array.from(groups.values()).sort((a, b) => {

@@ -1,20 +1,24 @@
 import { cachedJson } from "@/lib/cache";
 import {
-  overrideVersionStamp,
   readOverrides,
-  TRADE_OVERRIDE_KINDS,
+  resolveFinalSignalAction,
   type OverrideKind,
 } from "@/lib/signal-overrides";
 import { channelScopeWhere, getVisibleChannelIds } from "@/lib/subscription-scope";
 import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
-import {
-  fetchWindowMessages,
-  type WindowMessageRow,
-  contentFingerprint,
-} from "@/lib/window-messages";
+import { contentFingerprint } from "@/lib/window-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
-import { detectTradingSignals } from "@/lib/trading-signal";
+import {
+  buildSignalLedgerCacheKey,
+  cropMovedMessagesForRole,
+  resolveSignalLedgerCacheIdentity,
+} from "@/lib/signal-ledger-cache";
+import {
+  readSignalLedger,
+  resolveReadySignalLedgerVersion,
+  type ReadySignalLedgerVersion,
+} from "@/lib/signal-ledger-read";
 import {
   beijingDateLabel,
   intradayWindow,
@@ -139,30 +143,46 @@ export async function getIntradaySignals(
   userId: string | null,
   isVip = false,
   now = new Date(),
-  opts: { perChannelLimit?: number; maxCandidates?: number } = {},
+  opts: { perChannelLimit?: number; maxCandidates?: number; isAdmin?: boolean } = {},
 ): Promise<IntradayResult> {
   // 盘中信号要快，所以缓存不能按固定时长算 ——
   // 缓存键带上「最新一条消息的时间」，ingest 一落库键就变了，缓存立刻失效，
   // 页面下一个轮询周期就能看到。行情安静时键不变，缓存继续复用。
-  const latest = await prisma.message.findFirst({
-    orderBy: { createdAt: "desc" },
-    select: { createdAt: true },
-  });
-  const stamp = latest?.createdAt.getTime() ?? 0;
-  const bucket = Math.floor(stamp / 15_000);
   // 改判一落库，缓存键也得变 —— 否则管理员改完看到的还是旧分类
-  const version = await overrideVersionStamp();
   const scope = userId ? { userId, isVip } : null;
   const limit = opts.perChannelLimit ?? MAX_PER_CHANNEL;
   const maxCandidates = opts.maxCandidates ?? MAX_CANDIDATES;
-  const cacheKey = scope
-    ? `intraday:signals:${scope.userId}:${bucket}:${version}:${limit}:${maxCandidates}`
-    : `intraday:signals:all:${bucket}:${version}:${limit}:${maxCandidates}`;
-  return cachedJson(
-    cacheKey,
+  const isAdmin = opts.isAdmin === true;
+  const window = await intradayWindow(now);
+  const channelIds = scope
+    ? await getVisibleChannelIds(scope.userId, scope.isVip)
+    : null;
+  const { identity, readyVersion } = await resolveSignalLedgerCacheIdentity({
+    channelIds,
+    start: window.start,
+    end: window.end,
+    actions: ["buy", "sell", "plan", "review"],
+    perChannelLimit: limit,
+    maxCandidates,
+    isToday: true,
+  });
+  const base = await cachedJson(
+    buildSignalLedgerCacheKey("intraday", identity),
     300,
-    () => loadIntradaySignals(now, scope, limit, maxCandidates),
+    () => loadIntradaySignalsInWindow(
+      window.start,
+      window.end,
+      beijingDateLabel(window.end),
+      channelIds,
+      limit,
+      maxCandidates,
+      readyVersion,
+    ),
   );
+  return {
+    ...base,
+    movedMessages: cropMovedMessagesForRole(base.movedMessages, isAdmin),
+  };
 }
 
 /** 某个交易日的盘中信号（归档和历史回溯用）。 */
@@ -170,6 +190,7 @@ export async function getIntradaySignalsForTradingDate(
   tradingDate: string,
 ): Promise<IntradayResult> {
   const window = intradayWindowForTradingDate(tradingDate);
+  const readyVersion = await resolveReadySignalLedgerVersion();
   return loadIntradaySignalsInWindow(
     window.start,
     window.end,
@@ -177,23 +198,7 @@ export async function getIntradaySignalsForTradingDate(
     null,
     MAX_PER_CHANNEL,
     MAX_CANDIDATES,
-  );
-}
-
-async function loadIntradaySignals(
-  now: Date,
-  scope: { userId: string; isVip: boolean } | null,
-  perChannelLimit: number,
-  maxCandidates: number,
-): Promise<IntradayResult> {
-  const window = await intradayWindow(now);
-  return loadIntradaySignalsInWindow(
-    window.start,
-    window.end,
-    beijingDateLabel(window.end),
-    scope,
-    perChannelLimit,
-    maxCandidates,
+    readyVersion,
   );
 }
 
@@ -201,28 +206,41 @@ async function loadIntradaySignalsInWindow(
   start: Date,
   end: Date,
   dateLabel: string,
-  scope: { userId: string; isVip: boolean } | null,
+  channelIds: string[] | null,
   perChannelLimit: number,
   maxCandidates: number,
+  readyVersion: ReadySignalLedgerVersion,
 ): Promise<IntradayResult> {
-  const channelIds = scope ? await getVisibleChannelIds(scope.userId, scope.isVip) : null;
-
-  const select = {
-    id: true,
-    content: true,
-    createdAt: true,
-    channel: { select: { id: true, name: true, kolNickname: true, icon: true } },
-    imagesList: {
-      where: { ocrStatus: "success" },
-      select: { ocrText: true },
+  const ledger = await readSignalLedger({
+    start,
+    end,
+    channelIds,
+    actions: ["buy", "sell", "plan", "review"],
+    readyVersion,
+  });
+  type IntradayWindowRow = {
+    id: string;
+    content: string;
+    createdAt: Date;
+    channel: { id: string; name: string; kolNickname: string | null; icon: string | null };
+    imagesList: { ocrText: string | null }[];
+    action: "buy" | "sell" | "plan" | "review" | null;
+    matched: string[];
+  };
+  const rows: IntradayWindowRow[] = ledger.rows.map((row) => ({
+    id: row.id,
+    content: row.content,
+    createdAt: row.messageAt,
+    channel: {
+      id: row.channelId,
+      name: row.channelName,
+      kolNickname: null,
+      icon: row.channelIcon,
     },
-  } as const;
-
-  const rows = await fetchWindowMessages<WindowMessageRow>(
-    { start, end, channelIds },
-    maxCandidates,
-    select,
-  );
+    imagesList: row.ocrTexts.map((ocrText) => ({ ocrText })),
+    action: row.action,
+    matched: row.matched,
+  }));
 
   /**
    * 人工改判成「买入/卖出」的消息，一也要回到这一页。
@@ -248,9 +266,19 @@ async function loadIntradaySignalsInWindow(
         channel: { isActive: true, isListed: true, ...excludeNewsRelation },
         ...channelScopeWhere(channelIds),
       },
-      select,
+      select: {
+        id: true,
+        content: true,
+        createdAt: true,
+        channel: { select: { id: true, name: true, kolNickname: true, icon: true } },
+        imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
+      },
     });
-    rows.push(...outsideRows);
+    rows.push(...outsideRows.map((row): IntradayWindowRow => ({
+      ...row,
+      action: null,
+      matched: [],
+    })));
   }
 
   const overrides = await readOverrides(rows.map((row) => row.id));
@@ -259,13 +287,6 @@ async function loadIntradaySignalsInWindow(
   const moved: MovedIntradaySignal[] = [];
   let buyCount = 0;
   let sellCount = 0;
-
-  /**
-   * 每个频道最近几条消息 —— 「低吸了」这种省略标的的说法靠它认标的。
-   *
-   * 消息按时间正序处理（分页取数就是正序），所以上一条就是前文。
-   */
-  const recentByChannel = new Map<string, string[]>();
 
   /**
    * 已经入账的内容指纹（**按频道分开**）。
@@ -292,18 +313,16 @@ async function loadIntradaySignalsInWindow(
     if (seen.has(fingerprint)) continue;
     seen.add(fingerprint);
 
-    const context = (recentByChannel.get(row.channel.id) ?? []).join("\n");
-    const signal = detectTradingSignals(content, {
-      reference: row.createdAt,
-      context,
-      channelName: row.channel.name,
-      kolNickname: row.channel.kolNickname,
-    });
+    const signal = row.action
+      ? { action: row.action, matched: row.matched }
+      : null;
 
     // 管理员的人工改判优先于规则
     const override = overrides.get(row.id);
-    // 除了明确改判成买卖的，其余类别都移出这一页（关注/仓位/板异动/研报/个人经验/噪音/计划/复盘）
-    if (override && !TRADE_OVERRIDE_KINDS.includes(override)) {
+    const action = resolveFinalSignalAction(signal?.action, override);
+    // 改判后的最终动作不是买卖时，这一页就不应该继续展示它。计划/
+    // 复盘仍交给管理员可见的 moved 名单，其他类别直接离开本页。
+    if (override && action !== "buy" && action !== "sell") {
       // 被改判移出这一页了 —— 管理员要能改回去，单独给他一份名单
       // （页面只对管理员显示这份名单）
       moved.push({
@@ -318,7 +337,6 @@ async function loadIntradaySignalsInWindow(
       });
       continue;
     }
-    const action = override ?? signal?.action ?? null;
     if (action !== "buy" && action !== "sell") {
       // 规则判成计划/复盘的，盘中页不显示买卖 ——
       // 但也不该悄悄丢掉：放进「计划 / 复盘」那一栏，用户自己能看到
@@ -370,11 +388,6 @@ async function loadIntradaySignalsInWindow(
     else channel.sells.push(item);
     channels.set(row.channel.id, channel);
 
-    // 记进上下文（下一条消息的「前文」）
-    const recent = recentByChannel.get(row.channel.id) ?? [];
-    recent.unshift(content);
-    if (recent.length > 3) recent.pop();
-    recentByChannel.set(row.channel.id, recent);
   }
 
   const list = Array.from(channels.values()).sort((a, b) => b.total - a.total);

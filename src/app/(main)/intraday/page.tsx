@@ -48,7 +48,7 @@ export default async function IntradayPage({
   ]);
   const tradingDays = await fetchRecentTradingDays();
   const dateCheck = await resolveTradingDate(date, tradingDays, async (value) =>
-    Boolean(await readArchivedIntradayFor(value, visibleChannelIds)),
+    Boolean(await readArchivedIntradayFor(value, visibleChannelIds, { isAdmin })),
   );
   const requested = dateCheck.status === "valid" ? dateCheck.date : null;
   const today = beijingDateLabel(new Date());
@@ -63,8 +63,8 @@ export default async function IntradayPage({
       : await loadArchivedOrLive(
           requested,
           isToday,
-          (date) => readArchivedIntradayFor(date, visibleChannelIds),
-          () => getIntradaySignals(userId, isVip),
+          (date) => readArchivedIntradayFor(date, visibleChannelIds, { isAdmin }),
+          () => getIntradaySignals(userId, isVip, undefined, { isAdmin }),
         );
   const missingArchive = lookup.source === "missing";
   const invalidDate = dateCheck.status !== "none" && dateCheck.status !== "valid";

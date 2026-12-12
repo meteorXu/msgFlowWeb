@@ -13,6 +13,7 @@ import {
 } from "@/lib/plan-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { readOverrides } from "@/lib/signal-overrides";
+import { cropMovedMessagesForRole } from "@/lib/signal-ledger-cache";
 import { CHANNEL_KEY_PREFIX, realtimeSnapshotKeysAfterArchive } from "@/lib/channel-digest-keys";
 import { logInfo } from "@/lib/server-log";
 import { beijingDateLabel, planWindowForTradingDate } from "@/lib/session-window";
@@ -363,9 +364,20 @@ export function filterArchivedIntraday(
  * 查不到就返回 null —— **不要退回实时数据**：历史日期回看拿实时数据顶上，
  * 等于显示的是别的日期的内容，看着就像回看坏了。
  */
+function cropPlanMoved(
+  result: PlanMessageResult,
+  isAdmin: boolean,
+): PlanMessageResult {
+  return {
+    ...result,
+    movedMessages: cropMovedMessagesForRole(result.movedMessages, isAdmin),
+  };
+}
+
 export async function readArchivedPlanFor(
   tradingDate: string,
   channelIds: string[] | null,
+  opts: { isAdmin?: boolean } = {},
 ): Promise<PlanMessageResult | null> {
   const payload = await readArchivedPlan(tradingDate);
   if (!payload) return null;
@@ -387,13 +399,13 @@ export async function readArchivedPlanFor(
     planSessionWindowEnd(window.end),
     channelIds,
   );
-  if (overridden.length === 0) return filtered;
+  if (overridden.length === 0) return cropPlanMoved(filtered, opts.isAdmin === true);
 
   const known = new Set(
     filtered.groups.flatMap((group) => group.messages.map((m) => m.id)),
   );
   const extra = overridden.filter((row) => !known.has(row.id));
-  if (extra.length === 0) return filtered;
+  if (extra.length === 0) return cropPlanMoved(filtered, opts.isAdmin === true);
 
   const overrides = await readOverrides(extra.map((row) => row.id));
   const groups = new Map(
@@ -441,21 +453,29 @@ export async function readArchivedPlanFor(
     const lastB = b.messages[0]?.createdAt ?? "";
     return lastB.localeCompare(lastA);
   });
+  const moved = cropMovedMessagesForRole(
+    [...(filtered.movedMessages ?? [])],
+    opts.isAdmin === true,
+  );
   return {
     ...filtered,
     groups: list,
     total: planCount + reviewCount,
     planCount,
     reviewCount,
+    movedMessages: moved,
   };
 }
 
 export async function readArchivedIntradayFor(
   tradingDate: string,
   channelIds: string[] | null,
+  opts: { isAdmin?: boolean } = {},
 ): Promise<IntradayResult | null> {
   const payload = await readArchivedIntraday(tradingDate);
-  return payload ? filterArchivedIntraday(payload, channelIds) : null;
+  if (!payload) return null;
+  const filtered = filterArchivedIntraday(payload, channelIds);
+  return { ...filtered, movedMessages: cropMovedMessagesForRole(filtered.movedMessages, opts.isAdmin === true) };
 }
 
 /** 有归档的日期列表（倒序）。 */

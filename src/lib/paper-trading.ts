@@ -3,7 +3,6 @@ import { findStockMentionsInText, findStocksInText } from "@/lib/stock-names";
 import { extractSuccessfulOcrFromJson, normalizeHtmlWhitespace } from "@/lib/text-normalize";
 import {
   SIGNAL_RULE_VERSION,
-  detectTradingSignals,
   findTradeActionHits,
   isForeignSignalSpeaker,
   isConditionalTradeClause,
@@ -12,6 +11,11 @@ import {
   tradeClauseRangeAt,
   type TradingAction,
 } from "@/lib/trading-signal";
+import {
+  isOverrideKind,
+  resolveFinalSignalAction,
+  type OverrideKind,
+} from "@/lib/signal-overrides";
 
 /**
  * 模拟盘成交引擎。
@@ -310,18 +314,17 @@ export function analyzePaperIntents(
   content: string,
   channelName?: string | null,
   kolNickname?: string | null,
+  action?: TradingAction | null,
 ): PaperIntentAnalysis {
   if (isForeignSignalSpeaker(content, channelName, kolNickname)) {
     return { executable: [], etfs: [] };
   }
 
   const normalized = normalizeHtmlWhitespace(content ?? "");
-  // Research documents may name many stocks while recommending nothing
-  // executable. Keep target extraction consistent with the genre classifier.
-  if (
-    detectTradingSignals(normalized, { channelName, kolNickname })?.action ===
-    "research"
-  ) {
+  // The durable classification ledger owns the message-level genre gate.
+  // Re-running the classifier here would repeat the most expensive part of the
+  // pipeline for every target-bearing message.
+  if (action === "research") {
     return { executable: [], etfs: [] };
   }
 
@@ -352,8 +355,9 @@ export function sliceIntents(
   content: string,
   channelName?: string | null,
   kolNickname?: string | null,
+  action?: TradingAction | null,
 ): PaperStockIntent[] {
-  return analyzePaperIntents(content, channelName, kolNickname).executable;
+  return analyzePaperIntents(content, channelName, kolNickname, action).executable;
 }
 
 /**
@@ -379,7 +383,7 @@ export function analyzePaperActionIntents(
 
   const normalized = normalizeHtmlWhitespace(content ?? "");
   const text = prepareSignalText(normalized, channelName, kolNickname);
-  const targetAnalysis = analyzePaperIntents(normalized, channelName, kolNickname);
+  const targetAnalysis = analyzePaperIntents(normalized, channelName, kolNickname, ledgerAction);
   if (!text.trim()) return { executable: [], issues: [], etfs: targetAnalysis.etfs };
 
   const actions = findTradeActionHits(normalized, { channelName, kolNickname });
@@ -1183,13 +1187,9 @@ export async function resolveLedgerDecisions(params: {
 
   const [ledger, overrides] = await Promise.all([loadLedger(), loadOverrides()]);
 
-  const overrideByLogicalId = new Map<string, LedgerAction>();
+  const overrideByLogicalId = new Map<string, OverrideKind>();
   for (const row of overrides) {
-    if (row.kind === "buy" || row.kind === "sell") {
-      overrideByLogicalId.set(row.messageId, row.kind);
-    } else {
-      overrideByLogicalId.set(row.messageId, null);
-    }
+    if (isOverrideKind(row.kind)) overrideByLogicalId.set(row.messageId, row.kind);
   }
 
   const byIdentity = new Map<string, LedgerAction>();
@@ -1213,15 +1213,15 @@ export async function resolveLedgerDecisions(params: {
     const logicalId = row.originalMessageId ?? row.sourceId;
     const decisionKey = sourceDecisionKey(row);
     const logicalKey = `${row.channelId}|${row.signalContextVersion}|logical|${logicalId}`;
-    if (overrideByLogicalId.has(logicalId)) {
-      decisions.set(decisionKey, overrideByLogicalId.get(logicalId) ?? null);
-      continue;
-    }
     const direct = byIdentity.get(decisionKey);
     const fallback = byIdentity.get(logicalKey);
     // A direct row beats the logical fallback, but never erase an existing
     // verdict: a malformed duplicate must not turn a decided signal into null.
-    const resolved = direct !== undefined ? direct : fallback;
+    const ruleAction = direct !== undefined ? direct : fallback;
+    const resolved = resolveFinalSignalAction(
+      ruleAction ?? null,
+      overrideByLogicalId.get(logicalId),
+    );
     if (resolved !== undefined || !decisions.has(decisionKey)) {
       decisions.set(decisionKey, resolved === undefined ? null : resolved);
     }
