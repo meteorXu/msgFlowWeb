@@ -5,6 +5,7 @@ import {
   drainPaperRebuildJobs,
   enqueueAllPaperRebuilds,
 } from "@/lib/paper-rebuild-jobs";
+import { drainSignalClassificationTasks } from "@/lib/signal-ledger-catchup";
 import { SIGNAL_RULE_VERSION } from "@/lib/trading-signal";
 
 export const dynamic = "force-dynamic";
@@ -21,10 +22,12 @@ function clampDays(raw: string | null): number {
  * POST /api/cron/paper?enqueueAll=1
  * POST /api/cron/paper?days=90&channels=id1,id2&write=1
  *
- * `drain=1` consumes durable rebuild jobs created by admin channel edits and
- * manual overrides. `enqueueAll=1` queues every subscribable KOL channel for a
- * full classification plus replay without draining in the same request. The
- * legacy rolling-window replay remains available for explicit diagnostics.
+ * `drain=1` first consumes incremental classification tasks, then derived paper
+ * rebuild jobs. Keeping that order in one cron prevents the paper ledger from
+ * replaying before the new classification decisions are durable.
+ * `enqueueAll=1` queues every subscribable KOL channel for a full
+ * classification plus replay without draining in the same request. The legacy
+ * rolling-window replay remains available for explicit diagnostics.
  */
 async function handle(req: NextRequest) {
   const authError = requireAnyBearerSecret(req, [
@@ -62,10 +65,20 @@ async function handle(req: NextRequest) {
       ? Math.max(1, Math.min(50, Math.floor(requestedLimit)))
       : 10;
     try {
-      const result = await drainPaperRebuildJobs({ limit });
-      return NextResponse.json({ ok: true, drain: true, limit, ...result });
+      const classification = await drainSignalClassificationTasks({ limit });
+      const paper = await drainPaperRebuildJobs({ limit });
+      // Preserve the old top-level paper response fields while exposing the
+      // classification drain separately for observability.
+      return NextResponse.json({
+        ok: true,
+        drain: true,
+        limit,
+        ...paper,
+        classification,
+        paper,
+      });
     } catch (error) {
-      console.error("Paper rebuild job drain failed:", error);
+      console.error("Signal classification/paper drain failed:", error);
       return NextResponse.json(
         { ok: false, error: error instanceof Error ? error.message : "failed" },
         { status: 500 },

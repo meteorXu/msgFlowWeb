@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
   hasIngestMessagePayload,
@@ -14,6 +15,7 @@ import {
   stripHtmlMarkup,
   stripImagePlaceholderHtml,
 } from "@/lib/text-normalize";
+import { enqueueSignalClassificationTask } from "@/lib/signal-ledger-catchup";
 
 const PROMO_PATTERNS = [
   /(?:加|添加|联系)\s*(?:小植物)?\s*(?:微信|vx|v信)\s*[：:]?\s*[A-Za-z0-9_-]*/gi,
@@ -339,6 +341,7 @@ export async function ingestChannelMessages(
         const linkCandidates = buildLinkCandidates(uniqueMessages, idByFeishuMsgId);
 
         let terminalContentUpdates = 0;
+        const terminalFailureMessageIds: string[] = [];
         for (const msg of uniqueMessages) {
           if (!msg.imageEntries.some((image) => image.ocrStatus !== "pending" && image.ocrStatus !== "success")) continue;
           const messageId = idByFeishuMsgId.get(msg.feishuMsgId);
@@ -353,15 +356,47 @@ export async function ingestChannelMessages(
           if (updated.count > 0) {
             message.content = nextContent;
             terminalContentUpdates += updated.count;
+            terminalFailureMessageIds.push(messageId);
           }
         }
 
         const imageResult = imageRows.length > 0
           ? await upsertImageRows(tx, imageRows, messageById)
-          : { updatedImageCount: 0, updatedMessageCount: 0 };
+          : {
+              updatedImageCount: 0,
+              updatedMessageCount: 0,
+              changedMessageIds: [],
+              terminalFailureMessageIds: [],
+            };
         const linkResult = linkCandidates.length > 0
           ? await insertNewLinks(tx, linkCandidates)
           : { linksCreated: 0, linksExisting: 0 };
+
+        const channel = await tx.channel.findUnique({
+          where: { id: channelId },
+          select: { signalContextVersion: true },
+        });
+        if (!channel) throw new Error(`channel ${channelId} does not exist`);
+        const newlyCreatedMessageIds = new Set(
+          createdMessageIds
+            .map((feishuMsgId) => idByFeishuMsgId.get(feishuMsgId))
+            .filter((id): id is string => Boolean(id)),
+        );
+        const dirtyMessageIds = new Set<string>([
+          ...newlyCreatedMessageIds,
+          ...imageResult.changedMessageIds,
+          ...imageResult.terminalFailureMessageIds,
+          ...terminalFailureMessageIds,
+        ].filter((id): id is string => Boolean(id)));
+        for (const messageId of dirtyMessageIds) {
+          await enqueueSignalClassificationTask(tx, {
+            sourceTable: "Message",
+            sourceId: messageId,
+            channelId,
+            signalContextVersion: channel.signalContextVersion,
+            reason: newlyCreatedMessageIds.has(messageId) ? "ingest" : "content_changed",
+          });
+        }
 
         return {
           newCount: created.count,
@@ -428,7 +463,12 @@ async function upsertImageRows(
   tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
   imageRows: ImageRow[],
   messageById: Map<string, { id: string; content: string }>,
-): Promise<{ updatedImageCount: number; updatedMessageCount: number }> {
+): Promise<{
+  updatedImageCount: number;
+  updatedMessageCount: number;
+  changedMessageIds: string[];
+  terminalFailureMessageIds: string[];
+}> {
   await tx.messageImage.createMany({
     data: imageRows.map((row) => ({
       messageId: row.messageId,
@@ -469,15 +509,40 @@ async function upsertImageRows(
 
   // 同一张图被多条消息引用时，把已识别出的文字补给其它消息。
   const propagation = planImageOcrPropagation(imageRows, existingRows);
+  const propagationGroups = new Map<string, {
+    imageKey: string;
+    messageIds: string[];
+    ocrText: string | null;
+    ocrStatus: ImageOcrPropagation["ocrStatus"];
+  }>();
   for (const item of propagation) {
+    const key = `${item.imageKey}\n${item.ocrStatus}\n${item.ocrText ?? ""}`;
+    const group = propagationGroups.get(key);
+    if (group) group.messageIds.push(item.messageId);
+    else {
+      propagationGroups.set(key, {
+        imageKey: item.imageKey,
+        messageIds: [item.messageId],
+        ocrText: item.ocrText ?? null,
+        ocrStatus: item.ocrStatus,
+      });
+    }
+  }
+  for (const item of propagationGroups.values()) {
     const data = item.ocrStatus === "success"
       ? { ocrText: item.ocrText, ocrStatus: "success" }
       : { ocrStatus: item.ocrStatus };
-    const updated = await tx.messageImage.updateMany({
-      where: { messageId: item.messageId, imageKey: item.imageKey, ocrStatus: { not: "success" } },
-      data,
-    });
-    updatedImageCount += updated.count;
+    for (let offset = 0; offset < item.messageIds.length; offset += 500) {
+      const updated = await tx.messageImage.updateMany({
+        where: {
+          messageId: { in: item.messageIds.slice(offset, offset + 500) },
+          imageKey: item.imageKey,
+          ocrStatus: { not: "success" },
+        },
+        data,
+      });
+      updatedImageCount += updated.count;
+    }
   }
 
   const ocrTextsByMessageId = groupOcrTextsByMessageId(successfulImageRows);
@@ -498,19 +563,43 @@ async function upsertImageRows(
     for (const row of missing) messageById.set(row.id, row);
   }
 
+  const changedMessages: Array<{ id: string; previousContent: string; content: string }> = [];
   for (const [messageId, texts] of ocrTextsByMessageId) {
     const message = messageById.get(messageId);
     if (!message) continue;
     const nextContent = appendUniqueOcrText(message.content, texts);
     if (nextContent === normalizeHtmlWhitespace(message.content)) continue;
-    await tx.message.update({
-      where: { id: messageId },
-      data: { content: nextContent },
+    changedMessages.push({
+      id: messageId,
+      previousContent: message.content,
+      content: nextContent,
     });
-    updatedMessageCount += 1;
+  }
+  for (let offset = 0; offset < changedMessages.length; offset += 500) {
+    const chunk = changedMessages.slice(offset, offset + 500);
+    const values = Prisma.join(
+      chunk.map((message) => Prisma.sql`(
+        ${message.id}::text,
+        ${message.previousContent}::text,
+        ${message.content}::text
+      )`),
+    );
+    const updated = await tx.$executeRaw(Prisma.sql`
+      UPDATE "Message" AS message
+      SET content = replacement.content
+      FROM (VALUES ${values}) AS replacement(id, "previousContent", content)
+      WHERE message.id = replacement.id
+        AND message.content = replacement."previousContent"
+    `);
+    updatedMessageCount += updated;
   }
 
-  return { updatedImageCount, updatedMessageCount };
+  return {
+    updatedImageCount,
+    updatedMessageCount,
+    changedMessageIds: changedMessages.map((message) => message.id),
+    terminalFailureMessageIds: [],
+  };
 }
 
 function groupOcrTextsByMessageId(imageRows: ImageRow[]): Map<string, string[]> {

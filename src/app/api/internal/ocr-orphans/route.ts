@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { requireBearerSecret } from "@/lib/bearer-auth";
 import { prisma } from "@/lib/db";
+import { enqueueSignalClassificationTasks } from "@/lib/signal-ledger-catchup";
 import { stripFeishuPlaceholder } from "@/lib/text-normalize";
 
 const TERMINAL_STATUSES = new Set([
@@ -178,20 +180,66 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    for (const messageId of messageIds) {
-      const message = await tx.message.findUnique({
-        where: { id: messageId },
-        select: { content: true },
+    // Reconcile can address thousands of messages. Fetch and update in bounded
+    // chunks so the transaction never performs one round trip per message.
+    const ids = [...messageIds];
+    const changedMessages: Array<{
+      id: string;
+      channelId: string;
+      signalContextVersion: number;
+    }> = [];
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      const chunk = ids.slice(offset, offset + 500);
+      const messages = await tx.message.findMany({
+        where: { id: { in: chunk } },
+        select: {
+          id: true,
+          content: true,
+          channelId: true,
+          channel: { select: { signalContextVersion: true } },
+        },
       });
-      if (!message) continue;
-      const content = stripFeishuPlaceholder(message.content);
-      if (content !== message.content) {
-        await tx.message.updateMany({
-          where: { id: messageId, content: message.content },
-          data: { content },
-        });
-      }
+      const byId = new Map(messages.map((message) => [message.id, message]));
+      const changed = messages
+        .map((message) => ({
+          id: message.id,
+          previousContent: message.content,
+          content: stripFeishuPlaceholder(message.content),
+        }))
+        .filter((message) => message.content !== message.previousContent);
+      if (changed.length === 0) continue;
+      const values = Prisma.join(
+        changed.map((message) => Prisma.sql`(
+          ${message.id}::text,
+          ${message.previousContent}::text,
+          ${message.content}::text
+        )`),
+      );
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE "Message" AS message
+        SET content = replacement.content
+        FROM (VALUES ${values}) AS replacement(id, "previousContent", content)
+        WHERE message.id = replacement.id
+          AND message.content = replacement."previousContent"
+      `);
+      changedMessages.push(...changed.map((message) => ({
+        id: message.id,
+        channelId: byId.get(message.id)?.channelId ?? "",
+        signalContextVersion: byId.get(message.id)?.channel.signalContextVersion ?? 0,
+      })));
     }
+    await enqueueSignalClassificationTasks(
+      tx,
+      changedMessages
+        .filter((message) => message.channelId && message.signalContextVersion > 0)
+        .map((message) => ({
+          sourceTable: "Message" as const,
+          sourceId: message.id,
+          channelId: message.channelId,
+          signalContextVersion: message.signalContextVersion,
+          reason: "ocr_orphan_cleanup",
+        })),
+    );
     return updatedCount;
   });
 

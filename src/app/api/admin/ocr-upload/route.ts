@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyAdminToken } from "@/lib/admin-auth";
 import { performOCR } from "@/lib/ocr-service";
+import { applySuccessfulOcrToImage } from "@/lib/ocr-ledger-propagation";
 
 export async function POST(req: NextRequest) {
   try {
@@ -43,10 +44,14 @@ export async function POST(req: NextRequest) {
     // Perform OCR directly in Web process
     const ocrResult = await performOCR(imageBase64);
 
-    if (!ocrResult.success) {
-      // Update MessageImage with failure
+    if (!ocrResult.success || !ocrResult.text?.trim()) {
+      // A failed retry must not overwrite an earlier successful OCR result for
+      // the same root image. Only unresolved rows are marked failed.
       await prisma.messageImage.updateMany({
-        where: { imageKey: failureEvent.rootImageKey },
+        where: {
+          imageKey: failureEvent.rootImageKey,
+          NOT: { ocrStatus: "success" },
+        },
         data: {
           ocrStatus: "failed",
           ocrText: `Admin re-OCR failed: ${ocrResult.errors.map(e => `${e.provider}: ${e.error}`).join("; ")}`,
@@ -60,13 +65,10 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Update MessageImage with success
-    await prisma.messageImage.updateMany({
-      where: { imageKey: failureEvent.rootImageKey },
-      data: {
-        ocrStatus: "success",
-        ocrText: ocrResult.text,
-      },
+    const propagation = await applySuccessfulOcrToImage(prisma, {
+      rootImageKey: failureEvent.rootImageKey,
+      ocrText: ocrResult.text,
+      reason: "admin_ocr_retry",
     });
 
     // Mark ALL failure events for this rootImageKey as resolved
@@ -87,6 +89,7 @@ export async function POST(req: NextRequest) {
       model: ocrResult.model,
       latency: ocrResult.latency,
       errors: ocrResult.errors,
+      propagation,
     });
   } catch (error) {
     console.error("OCR upload error:", error);

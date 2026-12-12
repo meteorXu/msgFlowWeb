@@ -410,7 +410,7 @@ export function resolveOwnedClassificationSource(
   return resolveClassificationReportSource(source, boundary);
 }
 
-interface SourceBatchRow {
+export interface SourceBatchRow {
   /** Stable identity in the source table represented by the current pass. */
   id: string;
   /** Keyset cursor for the table that supplied this row. */
@@ -598,7 +598,7 @@ async function loadHistoryBatch(
   }));
 }
 
-async function loadContextByChannel(
+export async function loadContextByChannel(
   db: DbClient,
   rows: SourceBatchRow[],
   boundary: ClassificationSnapshotBoundary,

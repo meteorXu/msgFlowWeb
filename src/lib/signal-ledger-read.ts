@@ -1,0 +1,355 @@
+import { Prisma, type PrismaClient } from '@prisma/client';
+import { prisma } from "@/lib/db";
+import { extractSuccessfulOcrFromJson } from "@/lib/text-normalize";
+import { SIGNAL_RULE_VERSION, type TradingAction } from "@/lib/trading-signal";
+
+type DbClient = PrismaClient | Prisma.TransactionClient;
+
+export type LedgerAction = Extract<TradingAction, "buy" | "sell" | "plan" | "review">;
+
+export interface ReadySignalLedgerVersion {
+  ruleVersion: string;
+  activeChannelCount: number;
+  completedChannelCount: number;
+  /** True when the current rule version has a completed run for this scope. */
+  current: boolean;
+  /** True when at least one completed run exists and is safe to read. */
+  ready: boolean;
+}
+
+export interface SignalLedgerRow {
+  id: string;
+  sourceTable: "Message" | "MessageHistory";
+  sourceId: string;
+  channelId: string;
+  channelName: string;
+  channelIcon: string | null;
+  content: string;
+  images: string | null;
+  /** Successful OCR text for this row: MessageImage for live rows, imagesJson for archives. */
+  ocrTexts: string[];
+  messageAt: Date;
+  action: LedgerAction;
+  confidence: number | null;
+  matched: string[];
+  signalContextVersion: number;
+  ruleVersion: string;
+}
+
+export interface SignalLedgerReadResult {
+  version: ReadySignalLedgerVersion;
+  rows: SignalLedgerRow[];
+  /** True only when every active channel has a completed run for this rule version. */
+  complete: boolean;
+  activeChannelCount: number;
+  completedChannelCount: number;
+}
+
+export interface SignalLedgerReadOptions {
+  start: Date;
+  end: Date;
+  channelIds: string[] | null;
+  actions: readonly LedgerAction[];
+  db?: DbClient;
+  /** Reuse a version resolved for the same request/cache identity. */
+  readyVersion?: ReadySignalLedgerVersion;
+}
+
+export interface ReadyVersionCandidate {
+  ruleVersion: string;
+  completedChannels: number;
+}
+
+export interface SignalContextVersionRow {
+  channelId: string;
+  signalContextVersion: number;
+}
+
+function parseStringArray(value: string | null): string[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Pick the version a page may read. Pure so the "new version backfill is still
+ * running" transition can be tested without a database.
+ *
+ * Rules, in order:
+ *   1. No active channels -> not ready (nothing to classify).
+ *   2. Current version covers every active channel -> current, ready.
+ *   3. Otherwise the newest older version that covers every active channel.
+ *   4. Otherwise not ready; never serve a partially backfilled version.
+ */
+export function selectReadySignalLedgerVersion(
+  candidates: readonly ReadyVersionCandidate[],
+  activeChannels: number,
+  currentRuleVersion: string = SIGNAL_RULE_VERSION,
+): { ruleVersion: string; current: boolean; ready: boolean; completedChannelCount: number } {
+  if (activeChannels <= 0) {
+    return {
+      ruleVersion: currentRuleVersion,
+      current: false,
+      ready: false,
+      completedChannelCount: 0,
+    };
+  }
+
+  const current = candidates.find((row) => row.ruleVersion === currentRuleVersion);
+  if (current && current.completedChannels >= activeChannels) {
+    return {
+      ruleVersion: currentRuleVersion,
+      current: true,
+      ready: true,
+      completedChannelCount: current.completedChannels,
+    };
+  }
+
+  // `candidates` arrives already ordered newest-first by the SQL query. Taking
+  // the first older entry that is fully complete avoids serving a version that
+  // was itself only partially backfilled.
+  const fallback = candidates.find(
+    (row) => row.ruleVersion !== currentRuleVersion && row.completedChannels >= activeChannels,
+  );
+  if (fallback) {
+    return {
+      ruleVersion: fallback.ruleVersion,
+      current: false,
+      ready: true,
+      completedChannelCount: fallback.completedChannels,
+    };
+  }
+
+  return {
+    ruleVersion: currentRuleVersion,
+    current: false,
+    ready: false,
+    completedChannelCount: current ? current.completedChannels : 0,
+  };
+}
+
+/**
+ * Resolve the newest completed rule version that can safely serve this scope.
+ *
+ * A new rule version must never blank the page before its backfill completes.
+ * We therefore prefer the current version when every active channel has a
+ * completed run, otherwise fall back to the newest version that did complete.
+ * The fallback is explicitly reported in `version.current=false`; callers can
+ * surface watermark lag without falling back to request-time classification.
+ */
+export async function resolveReadySignalLedgerVersion(
+  db: DbClient = prisma,
+): Promise<ReadySignalLedgerVersion> {
+  // Keep this denominator independent from the completed-run CTE. During a
+  // first install or a rule-version backfill the CTE is empty, and deriving
+  // the active count from it would hide the real "not ready" state.
+  const activeRows = await db.$queryRaw<Array<{ activeChannels: bigint }>>`
+    SELECT COUNT(*)::bigint AS "activeChannels"
+    FROM "Channel"
+    WHERE "isActive" = TRUE
+      AND "isListed" = TRUE
+  `;
+  const rows = await db.$queryRaw<Array<{
+    ruleVersion: string;
+    completedChannels: bigint;
+  }>>`
+    WITH active_channel AS (
+      SELECT id, "signalContextVersion"
+      FROM "Channel"
+      WHERE "isActive" = TRUE
+        AND "isListed" = TRUE
+    ), completed AS (
+      SELECT run."ruleVersion",
+             COUNT(DISTINCT run."channelId")::bigint AS "completedChannels"
+      FROM "SignalClassificationRun" AS run
+      JOIN active_channel AS channel ON channel.id = run."channelId"
+      WHERE run.status = 'completed'
+        AND run."signalContextVersion" = channel."signalContextVersion"
+      GROUP BY run."ruleVersion"
+    )
+    SELECT completed."ruleVersion",
+           completed."completedChannels"
+    FROM completed
+    ORDER BY (completed."ruleVersion" = ${SIGNAL_RULE_VERSION}) DESC,
+             completed."ruleVersion" DESC
+  `;
+  const activeChannels = Number(activeRows[0]?.activeChannels ?? 0);
+  const selected = selectReadySignalLedgerVersion(
+    rows.map((row) => ({
+      ruleVersion: row.ruleVersion,
+      completedChannels: Number(row.completedChannels),
+    })),
+    activeChannels,
+  );
+  return {
+    ruleVersion: selected.ruleVersion,
+    current: selected.current,
+    ready: selected.ready,
+    activeChannelCount: activeChannels,
+    completedChannelCount: selected.completedChannelCount,
+  };
+}
+
+/**
+ * Maximum decision watermark inside a window. Used only as a cache identity:
+ * a newly decided row (incremental backfill or OCR reclassify) must invalidate
+ * the shared ledger cache even when the rule and context versions are unchanged.
+ */
+export async function resolveSignalLedgerWatermark(
+  options: { start: Date; end: Date; channelIds: string[] | null; db?: DbClient },
+): Promise<{ decidedAtMax: Date | null }> {
+  const db = options.db ?? prisma;
+  if (options.channelIds?.length === 0) return { decidedAtMax: null };
+  const scope = options.channelIds
+    ? Prisma.sql`AND channelId IN (${Prisma.join(options.channelIds)})`
+    : Prisma.empty;
+  const rows = await db.$queryRaw<Array<{ decidedAtMax: Date | null }>>`
+    SELECT MAX(decidedAt) AS decidedAtMax
+    FROM SignalClassification
+    WHERE messageAt >= ${options.start}
+      AND messageAt <= ${options.end}
+      ${scope}
+  `;
+  return { decidedAtMax: rows[0]?.decidedAtMax ?? null };
+}
+
+/**
+ * Context versions for the channels that appear in a request scope. A channel
+ * rename or description edit bumps this value and therefore changes every
+ * decision produced for that channel, so it belongs in the shared cache key.
+ */
+export async function resolveSignalContextVersions(
+  channelIds: string[] | null,
+  db: DbClient = prisma,
+): Promise<SignalContextVersionRow[]> {
+  if (channelIds?.length === 0) return [];
+  const rows = await db.channel.findMany({
+    where: channelIds ? { id: { in: channelIds } } : {},
+    select: { id: true, signalContextVersion: true },
+  });
+  return rows
+    .map((row) => ({ channelId: row.id, signalContextVersion: row.signalContextVersion }))
+    .sort((a, b) => a.channelId.localeCompare(b.channelId));
+}
+
+/**
+ * Read durable signal decisions for a time window.
+ *
+ * The ledger is keyed by channel identity/context, not by user. Subscription
+ * filtering is applied before this read, so the returned set can be cached and
+ * shared by all users with the same visible channel scope.
+ */
+export async function readSignalLedger(
+  options: SignalLedgerReadOptions,
+): Promise<SignalLedgerReadResult> {
+  const db = options.db ?? prisma;
+  const version = options.readyVersion ?? await resolveReadySignalLedgerVersion(db);
+  if (!version.ready || options.channelIds?.length === 0) {
+    return {
+      version,
+      rows: [],
+      complete: false,
+      activeChannelCount: version.activeChannelCount,
+      completedChannelCount: version.completedChannelCount,
+    };
+  }
+
+  const scope = options.channelIds
+    ? Prisma.sql`AND ledger."channelId" IN (${Prisma.join(options.channelIds)})`
+    : Prisma.empty;
+  const actions = Prisma.join(options.actions.map((action) => Prisma.sql`${action}`));
+  const rows = await db.$queryRaw<Array<{
+    id: string;
+    originalMessageId: string | null;
+    sourceTable: string;
+    sourceId: string;
+    channelId: string;
+    channelName: string;
+    channelIcon: string | null;
+    content: string;
+    images: string | null;
+    ocrTextsJson: string;
+    messageAt: Date;
+    action: string;
+    confidence: number | null;
+    matchedJson: string | null;
+    signalContextVersion: number;
+    ruleVersion: string;
+  }>>`
+    SELECT ledger.id,
+           ledger."originalMessageId",
+           ledger."sourceTable",
+           ledger."sourceId",
+           ledger."channelId",
+           COALESCE(message_channel.name, history."channelName", ledger."channelName", '') AS "channelName",
+           COALESCE(message_channel.icon, history."channelIcon", channel.icon) AS "channelIcon",
+           COALESCE(message.content, history.content, '') AS content,
+           COALESCE(message.images, history."imagesJson") AS images,
+           COALESCE((
+             SELECT JSON_AGG(image."ocrText" ORDER BY image."createdAt", image."imageKey")
+             FROM "MessageImage" AS image
+             WHERE image."messageId" = message.id
+               AND image."ocrStatus" = 'success'
+               AND image."ocrText" IS NOT NULL
+               AND image."ocrText" <> ''
+           ), '[]'::json)::text AS "ocrTextsJson",
+           COALESCE(message."createdAt", history."messageCreatedAt", ledger."messageAt") AS "messageAt",
+           ledger.action,
+           ledger.confidence,
+           ledger."matchedJson",
+           ledger."signalContextVersion",
+           ledger."ruleVersion"
+    FROM "SignalClassification" AS ledger
+    LEFT JOIN "Message" AS message
+      ON ledger."sourceTable" = 'Message'
+     AND message.id = ledger."sourceId"
+    LEFT JOIN "Channel" AS message_channel ON message_channel.id = message."channelId"
+    LEFT JOIN "MessageHistory" AS history
+      ON ledger."sourceTable" = 'MessageHistory'
+     AND history.id = ledger."sourceId"
+    LEFT JOIN "Channel" AS channel ON channel.id = ledger."channelId"
+    WHERE ledger."ruleVersion" = ${version.ruleVersion}
+      AND ledger."signalContextVersion" = channel."signalContextVersion"
+      AND ledger.action IN (${actions})
+      AND ledger."messageAt" >= ${options.start}
+      AND ledger."messageAt" <= ${options.end}
+      ${scope}
+    ORDER BY ledger."messageAt" ASC, ledger.id ASC
+  `;
+
+  return {
+    version,
+    rows: rows.map((row) => {
+      const archivedOcr = row.sourceTable === "MessageHistory"
+        ? extractSuccessfulOcrFromJson(row.images)
+        : [];
+      const liveOcr = parseStringArray(row.ocrTextsJson);
+      return {
+        id: row.originalMessageId ?? row.sourceId,
+        sourceTable: row.sourceTable === "MessageHistory" ? "MessageHistory" : "Message",
+        sourceId: row.sourceId,
+        channelId: row.channelId,
+        channelName: row.channelName || "",
+        channelIcon: row.channelIcon,
+        content: row.content,
+        images: row.images,
+        ocrTexts: liveOcr.length > 0 ? liveOcr : archivedOcr,
+        messageAt: row.messageAt,
+        action: row.action as LedgerAction,
+        confidence: row.confidence,
+        matched: parseStringArray(row.matchedJson),
+        signalContextVersion: row.signalContextVersion,
+        ruleVersion: row.ruleVersion,
+      };
+    }),
+    complete: version.current,
+    activeChannelCount: version.activeChannelCount,
+    completedChannelCount: version.completedChannelCount,
+  };
+}

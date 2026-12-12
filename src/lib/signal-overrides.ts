@@ -1,80 +1,29 @@
 import { prisma } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 import { enqueuePaperRebuild, type PaperRebuildJobRecord } from "@/lib/paper-rebuild-jobs";
+import {
+  OVERRIDE_KIND_LABELS,
+  OVERRIDE_KINDS,
+  TRADE_OVERRIDE_KINDS,
+  isOverrideKind,
+  resolveFinalSignalAction,
+  type OverrideKind,
+} from "@/lib/signal-actions";
 
-/**
- * 管理员对信号分类的人工改判。
- *
- * 规则判定难免有错：
- *   - 一条被标成「盘前计划」的，其实只是闲聊
- *   - 一条明显是交易的消息，规则没抓到
- *
- * 改判结果**优先于规则** —— 页面读到的就是改判后的类别。
- * 改判只影响分类，不改原文。
- */
-
-/**
- * 人工改判的类别。
- *
- * 2026-11-21 扩展：原来只有买卖/计划/复盘/噪音。群里实际还有几类常被手动挪走的内容：
- *   - watch      关注/自选（「加关注」「先放自选」，不是今天的成交）
- *   - position   仓位陈述（「我三成仓位」，持仓状态，不是刚下的单）
- *   - board      板级异动（首板/炸板/接力，讲的是盘面）
- *   - research   研报/纪要（一份文档）
- *   - experience 个人经验（「我一般这种情况就减一半」，可复用的经验）
- * 数据库列仍是 String，不需要迁移。
- */
-export type OverrideKind =
-  | "plan"
-  | "review"
-  | "buy"
-  | "sell"
-  | "watch"
-  | "position"
-  | "board"
-  | "research"
-  | "experience"
-  | "noise";
-
-export const OVERRIDE_KINDS: OverrideKind[] = [
-  "plan",
-  "review",
-  "buy",
-  "sell",
-  "watch",
-  "position",
-  "board",
-  "research",
-  "experience",
-  "noise",
-];
-
-/** 只有这两个才算「页面上的交易动作」。 */
-export const TRADE_OVERRIDE_KINDS: OverrideKind[] = ["buy", "sell"];
-
-export const OVERRIDE_KIND_LABELS: Record<OverrideKind, string> = {
-  plan: "盘前计划",
-  review: "复盘",
-  buy: "买入",
-  sell: "卖出",
-  watch: "关注",
-  position: "仓位",
-  board: "板异动",
-  research: "研报",
-  experience: "个人经验",
-  noise: "噪音",
+export {
+  OVERRIDE_KIND_LABELS,
+  OVERRIDE_KINDS,
+  TRADE_OVERRIDE_KINDS,
+  isOverrideKind,
+  resolveFinalSignalAction,
 };
+export type { OverrideKind };
 
-export function isOverrideKind(value: unknown): value is OverrideKind {
-  return typeof value === "string" && (OVERRIDE_KINDS as string[]).includes(value);
-}
-
-/** 一批消息的人工改判：messageId → 类别。 */
+/** A batch of human overrides: messageId -> kind. */
 export type OverrideMap = Map<string, OverrideKind>;
 
 export async function readOverrides(messageIds?: string[]): Promise<OverrideMap> {
-  // 参数只是为了调用方语义清楚（"查这批消息的改判"），实际不做过滤：
-  // 人工改判的条数很少（只有管理员动过的），全量读比几千个 id 的 IN 快得多。
+  // Human overrides are rare; reading the small table is cheaper than a large IN query.
   void messageIds;
   const rows = await prisma.signalOverride.findMany({
     select: { messageId: true, kind: true },
@@ -87,14 +36,12 @@ export async function readOverrides(messageIds?: string[]): Promise<OverrideMap>
 }
 
 /**
- * 改判表的版本戳 —— 用来挂进缓存键。
- *
- * 盘前计划 / 盘中交易的查询结果被缓存了几分钟，
- * 管理员改判之后如果键不变，页面刷新拿到的还是旧分类（看着像改判没生效）。
- * 键里带上这个戳，改判一落库键就变了，缓存自然失效。
- *
- * 改判表很小（只有管理员手工点出来的那些），全表扫一遍算指纹就行。
+ * Administration-only overrides for signal classification.
+ * The override is authoritative over the classifier, affects classification only,
+ * and never mutates the source message.
  */
+
+/** Batch override lookup: messageId -> kind. */
 export async function overrideVersionStamp(): Promise<string> {
   const rows = await prisma.signalOverride.findMany({
     select: { messageId: true, kind: true },

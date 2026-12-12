@@ -708,6 +708,7 @@ model SignalClassification {
 
   @@unique([channelId, sourceTable, sourceId, ruleVersion, signalContextVersion], map: "SignalClassification_channel_source_rule_context_key")
   @@index([ruleVersion, signalContextVersion, outcome], map: "SignalClassification_rule_context_outcome_idx")
+  @@index([ruleVersion, signalContextVersion, action, messageAt(sort: Desc), channelId], map: "SignalClassification_rule_context_action_time_channel_idx")
   @@index([channelId, messageAt(sort: Desc)])
   @@index([action, messageAt(sort: Desc)])
 }
@@ -747,4 +748,32 @@ model SignalClassificationRun {
 
   @@index([ruleVersion, status])
   @@index([channelId, status])
+}
+
+// Dirty outbox for incremental ledger updates.
+//
+// This already-classified message may get new OCR text, or its channel may be
+// renamed. Those cases change a decision that no simple source-id cursor can
+// revisit, so each changed source row is queued explicitly and rewritten with
+// an upsert.
+model SignalClassificationTask {
+  id                   String   @id @default(cuid())
+  sourceTable          String // "Message" | "MessageHistory"
+  sourceId             String
+  channelId            String
+  ruleVersion          String
+  signalContextVersion Int
+  reason               String
+  status               String   @default("pending") // pending | processing | done | failed
+  attempts             Int      @default(0)
+  availableAt          DateTime @default(now())
+  claimedAt            DateTime?
+  claimToken           String?
+  lastError            String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([channelId, sourceTable, sourceId, ruleVersion, signalContextVersion], map: "SignalClassificationTask_source_key")
+  @@index([status, availableAt], map: "SignalClassificationTask_status_available_idx")
+  @@index([channelId, status], map: "SignalClassificationTask_channel_status_idx")
 }
