@@ -149,11 +149,18 @@ export async function resolveReadySignalLedgerVersion(
   // Keep this denominator independent from the completed-run CTE. During a
   // first install or a rule-version backfill the CTE is empty, and deriving
   // the active count from it would hide the real "not ready" state.
+  //
+  // The classification scope is "isActive AND isListed AND category IS NULL"
+  // (see enqueueAllPaperRebuilds / channel-list-service). The "category IS NULL"
+  // predicate is mandatory: without it the 7x24 news channel inflates the
+  // denominator past the channels any backfill ever classifies, so no rule
+  // version could ever reach "ready" and ledger-backed pages stay blank.
   const activeRows = await db.$queryRaw<Array<{ activeChannels: bigint }>>`
     SELECT COUNT(*)::bigint AS "activeChannels"
     FROM "Channel"
     WHERE "isActive" = TRUE
       AND "isListed" = TRUE
+      AND category IS NULL
   `;
   const rows = await db.$queryRaw<Array<{
     ruleVersion: string;
@@ -164,6 +171,7 @@ export async function resolveReadySignalLedgerVersion(
       FROM "Channel"
       WHERE "isActive" = TRUE
         AND "isListed" = TRUE
+        AND category IS NULL
     ), completed AS (
       SELECT run."ruleVersion",
              COUNT(DISTINCT run."channelId")::bigint AS "completedChannels"

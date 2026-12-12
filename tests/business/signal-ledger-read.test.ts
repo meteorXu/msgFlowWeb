@@ -113,3 +113,30 @@ test("resolver keeps the active-channel denominator when there are no completed 
   });
   assert.equal(queries.length, 2);
 });
+
+test("readiness denominator matches the classification scope (category IS NULL)", async () => {
+  const { resolveReadySignalLedgerVersion } = await import("@/lib/signal-ledger-read");
+  const queries: string[] = [];
+  const db = {
+    $queryRaw: async (query: TemplateStringsArray) => {
+      const sql = query.join("?");
+      queries.push(sql);
+      if (sql.includes('COUNT(*)::bigint AS "activeChannels"')) {
+        return [{ activeChannels: 2 as unknown as bigint }];
+      }
+      return [];
+    },
+  } as never;
+
+  await resolveReadySignalLedgerVersion(db);
+  // Both the denominator and the completed-run CTE must exclude non-KOL
+  // channels (the 7x24 news channel), or "ready" is impossible to reach and
+  // every ledger-backed page renders empty.
+  assert.equal(queries.length, 2);
+  for (const sql of queries) {
+    assert.ok(
+      sql.includes("category IS NULL"),
+      `expected category IS NULL in SQL: ${sql}`,
+    );
+  }
+});
