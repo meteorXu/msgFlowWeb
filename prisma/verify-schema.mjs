@@ -74,10 +74,21 @@ const expectedIndexes = [
   "PaperSignal_channel_source_parser_context_key",
   "ChannelProfileEvidence_source_context_key",
   "ChannelProfileEvidence_channel_context_time_idx",
+  "MessageImage_imageKey_idx",
+  "PageEvent_userId_createdAt_idx",
+  "PageEvent_createdAt_idx",
 ];
 const forbiddenIndexes = [
   "SignalClassification_source_rule_context_key",
   "PaperSignal_source_parser_context_key",
+  "MessageHistory_imagesJson_trgm_idx",
+  "MessageHistory_linksJson_trgm_idx",
+  "MessageHistory_artifactsJson_trgm_idx",
+  "MessageLink_extractedText_trgm_idx",
+  "PageEvent_eventType_path_createdAt_idx",
+  "PageEvent_path_createdAt_idx",
+  "PageEvent_eventType_createdAt_idx",
+  "OcrFailureEvent_requestStatus_occurredAt_idx",
 ];
 const forbiddenConstraints = ["SignalOverride_messageId_fkey"];
 

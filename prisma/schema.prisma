@@ -202,7 +202,6 @@ model OcrFailureEvent {
   requests         OcrReprocessRequest[]
 
   @@index([channelId, messageCreatedAt(sort: Desc)])
-  @@index([requestStatus, occurredAt(sort: Desc)])
   @@index([rootImageKey, occurredAt(sort: Desc)])
   @@index([failedImageKey, occurredAt(sort: Desc)])
 }
@@ -470,10 +469,7 @@ model PageEvent {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt(sort: Desc)])
-  @@index([path, createdAt(sort: Desc)])
-  @@index([eventType, createdAt(sort: Desc)])
   @@index([createdAt(sort: Desc)])
-  @@index([eventType, path, createdAt(sort: Desc)])
 }
 
 model PaperSignal {
