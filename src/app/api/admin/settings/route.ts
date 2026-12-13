@@ -1,5 +1,10 @@
 import { prisma } from "@/lib/db";
 import { verifyAdminToken } from "@/lib/admin-auth";
+import { POLL_TIERS } from "@/lib/poll-tier";
+import {
+  readRuntimeStatSnapshot,
+  runtimeStatsSettingKey,
+} from "@/lib/runtime-stats";
 
 export async function GET() {
   const adminId = await verifyAdminToken();
@@ -13,6 +18,19 @@ export async function GET() {
       acc[s.key] = s.value;
       return acc;
     }, {} as Record<string, string>);
+
+    // runtime-stats 现在优先写 Redis，SystemSettings 每分钟才刷新一次。
+    // 管理页读的是这个接口，所以叠加一份 Redis 最新值，避免页面显示
+    // 「一分钟前」的旧数。Redis 不可用时保持数据库里的兜底值不变。
+    const fresh = await Promise.all(
+      POLL_TIERS.map(async (tier) => [tier, await readRuntimeStatSnapshot(tier)] as const),
+    );
+    for (const [tier, snapshot] of fresh) {
+      if (snapshot) {
+        settingsMap[runtimeStatsSettingKey(tier)] = JSON.stringify(snapshot);
+      }
+    }
+
     return Response.json(settingsMap);
   } catch (error) {
     console.error("Failed to fetch settings:", error);
