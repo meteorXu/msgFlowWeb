@@ -73,13 +73,13 @@ export default function RecapPage() {
       )}
 
       {!loading && error && (
-        <div className="rounded-xl border border-rose-100 bg-rose-50 p-5 text-center text-sm text-rose-600">
+        <div className="rounded-lg border border-rose-100 bg-rose-50 p-5 text-center text-sm text-rose-600">
           {error}
         </div>
       )}
 
       {!loading && !error && notReady && (
-        <div className="rounded-xl border border-ink/10 bg-paper p-8 text-center text-sm text-ink-mute">
+        <div className="rounded-lg border border-ink/10 bg-paper p-8 text-center text-sm text-ink-mute">
           今日复盘尚未生成，收盘后更新。
         </div>
       )}

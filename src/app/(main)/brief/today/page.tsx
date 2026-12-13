@@ -120,25 +120,25 @@ export default async function BriefTodayPage({
 
 
       {missingArchive && !invalidDate ? (
-        <p className="rounded-xl border border-amber-200/70 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <p className="rounded-lg border border-amber-200/70 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {requested} 这一天没有盘前计划的归档。
         </p>
       ) : null}
 
       {dateCheck.status === "invalid" ? (
-        <p className="rounded-xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-600">
+        <p className="rounded-lg border border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-600">
           回看日期格式无效，请使用 YYYY-MM-DD。
         </p>
       ) : null}
 
       {dateCheck.status === "non_trading" ? (
-        <p className="rounded-xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-600">
+        <p className="rounded-lg border border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-600">
           {date} 不是交易日，不能回看盘前计划。
         </p>
       ) : null}
 
       {dateCheck.status === "unavailable" ? (
-        <p className="rounded-xl border border-amber-200/70 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <p className="rounded-lg border border-amber-200/70 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {date?.trim()} 这一天没有盘前计划的归档。
         </p>
       ) : null}

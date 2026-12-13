@@ -147,7 +147,7 @@ export function DailyRecapReportView({
   const strength = data.sentimentStrength;
 
   return (
-    <article id={cardId} className="overflow-hidden rounded-xl border border-ink/10 bg-paper shadow-sm">
+    <article id={cardId} className="overflow-hidden rounded-lg border border-ink/10 bg-paper">
       {/* 头部 */}
       <header className="px-5 py-6 sm:px-7" style={{ background: TEAL }}>
         <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">{data.title}</h1>
@@ -184,7 +184,7 @@ export function DailyRecapReportView({
               <p className="text-sm text-ink-mute sm:col-span-3">本次未生成核心结论</p>
             )}
             {data.conclusions.map((c) => (
-              <div key={c.dimension} className="rounded-lg border border-ink/10 bg-paper p-4">
+              <div key={c.dimension} className="border-t border-ink/10 pt-4">
                 <p className="font-mono text-[10px] uppercase tracking-widest text-ink-mute">
                   {c.dimension}
                 </p>
@@ -205,7 +205,7 @@ export function DailyRecapReportView({
 
         {/* 情绪判断 */}
         {data.sentiment.score > 0 && (
-          <section className="rounded-lg border border-ink/10 bg-paper-tint p-5">
+          <section className="border-y border-ink/10 bg-paper-tint px-5 py-5">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
               <div className="shrink-0 text-center sm:w-28 sm:border-r sm:border-ink/10 sm:pr-5">
                 <p className="font-mono text-4xl font-bold leading-none" style={{ color: GOLD }}>
@@ -234,7 +234,7 @@ export function DailyRecapReportView({
           <SectionHead no="02" title="指数仪表盘" />
           <div className="grid gap-3 sm:grid-cols-3">
             {data.indices.map((i) => (
-              <div key={i.code} className="rounded-lg border border-ink/10 bg-paper p-4">
+              <div key={i.code} className="border-t border-ink/10 pt-4">
                 <p className="text-[11px] text-ink-mute">{i.name}</p>
                 <p className="mt-1 font-mono text-2xl font-bold leading-none text-ink">
                   {i.close.toFixed(2)}
@@ -245,7 +245,7 @@ export function DailyRecapReportView({
                 </p>
               </div>
             ))}
-            <div className="rounded-lg border border-ink/10 bg-paper p-4">
+            <div className="border-t border-ink/10 pt-4">
               <p className="text-[11px] text-ink-mute">全市场成交额</p>
               <p className="mt-1 font-mono text-2xl font-bold leading-none text-ink">
                 {yi(data.marketTurnover)}
@@ -254,14 +254,14 @@ export function DailyRecapReportView({
                 <p className="mt-1.5 font-mono text-xs text-ink-mute">{data.turnoverDeltaText}</p>
               )}
             </div>
-            <div className="rounded-lg border border-ink/10 bg-paper p-4">
+            <div className="border-t border-ink/10 pt-4">
               <p className="text-[11px] text-ink-mute">上涨 / 下跌 / 平盘</p>
               <p className="mt-1 font-mono text-2xl font-bold leading-none text-ink">
                 {num(b.up)} / {num(b.down)}
               </p>
               <p className="mt-1.5 font-mono text-xs text-ink-mute">平盘 {num(b.flat)} 家</p>
             </div>
-            <div className="rounded-lg border border-ink/10 bg-paper p-4">
+            <div className="border-t border-ink/10 pt-4">
               <p className="text-[11px] text-ink-mute">涨停 / 跌停 / 炸板</p>
               <p className="mt-1 font-mono text-2xl font-bold leading-none text-ink">
                 {num(b.limitUp)} / {num(b.limitDown)} / {num(b.brokenLimitUp)}
@@ -282,7 +282,7 @@ export function DailyRecapReportView({
               no="03"
               title="情绪轨迹"
             />
-            <div className="rounded-lg border border-ink/10 bg-paper p-4">
+            <div className="border-t border-ink/10 pt-4">
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
                 {data.sentimentHistory.map((p) => (
                   <div
@@ -326,7 +326,7 @@ export function DailyRecapReportView({
             ].map(({ side, tone: t }) => (
               <div
                 key={t}
-                className="rounded-lg border border-ink/10 bg-paper p-4"
+                className="border-t border-ink/10 pt-4"
                 style={{ borderTopWidth: 3, borderTopColor: t === "up" ? "#dc2626" : "#059669" }}
               >
                 <p className="text-[11px] text-ink-mute">{t === "up" ? "最强主线" : "最弱方向"}</p>
@@ -372,7 +372,7 @@ export function DailyRecapReportView({
               { title: "制约项", items: data.longShort.constraint, color: "#0f4c4e" },
               { title: "风险轴", items: data.longShort.risk, color: "#b91c1c" },
             ].map((col) => (
-              <div key={col.title} className="rounded-lg border border-ink/10 bg-paper p-4">
+              <div key={col.title} className="border-t border-ink/10 pt-4">
                 <h3
                   className="inline-block border-b-2 pb-1 text-sm font-bold"
                   style={{ borderColor: col.color, color: col.color }}
@@ -404,7 +404,7 @@ export function DailyRecapReportView({
               { title: "活跃方向", list: data.activeSectors, up: true },
               { title: "承压方向", list: data.weakSectors, up: false },
             ].map(({ title, list, up }) => (
-              <div key={title} className="rounded-lg border border-ink/10 bg-paper p-4">
+              <div key={title} className="border-t border-ink/10 pt-4">
                 <h3 className="text-sm font-bold text-ink">{title}</h3>
                 {list.length === 0 ? (
                   <p className="mt-3 text-xs text-ink-mute">暂无</p>
@@ -434,19 +434,19 @@ export function DailyRecapReportView({
         <section>
           <SectionHead no="07" title="情绪力度观察" />
           <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
-            <div className="rounded-lg border border-ink/10 bg-paper p-4 text-center">
+            <div className="border-t border-ink/10 pt-4 text-center">
               <p className="font-mono text-2xl font-bold" style={{ color: GOLD }}>
                 {strength.advanceRatio !== null ? `${(strength.advanceRatio * 100).toFixed(1)}%` : "—"}
               </p>
               <p className="mt-1 text-[11px] text-ink-mute">上涨家数占比</p>
             </div>
-            <div className="rounded-lg border border-ink/10 bg-paper p-4 text-center">
+            <div className="border-t border-ink/10 pt-4 text-center">
               <p className="font-mono text-2xl font-bold" style={{ color: GOLD }}>
                 {strength.sealRate !== null ? `${(strength.sealRate * 100).toFixed(0)}%` : "—"}
               </p>
               <p className="mt-1 text-[11px] text-ink-mute">封板成功率</p>
             </div>
-            <div className="rounded-lg border border-ink/10 bg-paper p-4 text-center">
+            <div className="border-t border-ink/10 pt-4 text-center">
               <p className="font-mono text-2xl font-bold" style={{ color: GOLD }}>
                 {strength.maxHeight}板
               </p>
@@ -454,7 +454,7 @@ export function DailyRecapReportView({
                 市场最高板{strength.maxHeightStock ? ` · ${strength.maxHeightStock}` : ""}
               </p>
             </div>
-            <div className="rounded-lg border border-ink/10 bg-paper p-4 text-center">
+            <div className="border-t border-ink/10 pt-4 text-center">
               <p className="font-mono text-2xl font-bold" style={{ color: GOLD }}>
                 {strength.upDownRatio !== null ? strength.upDownRatio.toFixed(2) : "—"}
               </p>
@@ -466,7 +466,7 @@ export function DailyRecapReportView({
         {/* 08 主力净流入榜 */}
         <section>
           <SectionHead no="08" title="主力净流入榜" />
-          <div className="rounded-lg border border-ink/10 bg-paper">
+          <div className="border-t border-ink/10">
             <RankTable
               rows={data.mainInflowTop}
               valueLabel="主力净流入"
@@ -479,7 +479,7 @@ export function DailyRecapReportView({
         {/* 09 成交额榜 */}
         <section>
           <SectionHead no="09" title="成交额榜" />
-          <div className="rounded-lg border border-ink/10 bg-paper">
+          <div className="border-t border-ink/10">
             <RankTable
               rows={data.turnoverTop}
               valueLabel="成交额"
@@ -492,7 +492,7 @@ export function DailyRecapReportView({
         {/* 10 涨停梯队 */}
         <section>
           <SectionHead no="10" title="涨停梯队" />
-          <div className="rounded-lg border border-ink/10 bg-paper p-4">
+          <div className="border-t border-ink/10 pt-4">
             {data.limitUpGroups.length === 0 ? (
               <p className="py-4 text-center text-xs text-ink-mute">今日无涨停数据</p>
             ) : (
@@ -529,7 +529,7 @@ export function DailyRecapReportView({
               { title: "主线强度", items: data.tomorrowFocus.mainline },
               { title: "仓位纪律", items: data.tomorrowFocus.position },
             ].map((col) => (
-              <div key={col.title} className="rounded-lg border border-ink/10 bg-paper p-4">
+              <div key={col.title} className="border-t border-ink/10 pt-4">
                 <h3 className="text-sm font-bold text-ink">{col.title}</h3>
                 {col.items.length === 0 ? (
                   <p className="mt-3 text-xs text-ink-mute">暂无</p>
@@ -570,7 +570,7 @@ export function DailyRecapReportView({
               {data.kolInsights.map((item, i) => (
                 <div
                   key={`${item.channel}-${i}`}
-                  className="rounded-lg border border-ink/10 bg-paper p-4"
+                  className="border-t border-ink/10 pt-4"
                 >
                   <div className="flex items-baseline justify-between gap-2">
                     <h3 className="text-sm font-bold text-ink">{item.channel}</h3>

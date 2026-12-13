@@ -118,7 +118,7 @@ export function DigestBlock({
   const useEntries = entries.some((entry) => entry.channel !== null);
 
   return (
-    <div className="rounded-lg border border-ink/10 bg-paper-tint p-5">
+    <div className="border-y border-ink/10 py-5">
       {digest.headline ? (
         <h3 className="font-serif-cn text-[15px] font-bold leading-7 text-ink">
           {digest.headline}

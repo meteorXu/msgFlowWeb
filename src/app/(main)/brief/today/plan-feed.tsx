@@ -18,7 +18,7 @@ import {
   type OverrideKind,
 } from "@/components/report-kit";
 import { cn } from "@/lib/utils";
-import type { PlanMessage, PlanMessageResult } from "@/lib/plan-messages";
+import type { PlanMessageResult } from "@/lib/plan-messages";
 import { PlanReportCard } from "./plan-report-card";
 
 /**
@@ -247,7 +247,7 @@ export function PlanFeed({
       />
 
       {/* 工具条整块挪到主要内容下方 —— 搜索仍在这个框框里 */}
-      <div className="rounded-xl border border-ink/10 bg-paper p-3 shadow-sm">
+      <div className="rounded-lg border border-ink/10 bg-paper px-3 py-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-pale" />
@@ -255,11 +255,11 @@ export function PlanFeed({
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
               placeholder="搜频道名或内容…"
-              className="w-full rounded-lg border border-ink/10 bg-white py-2 pl-8 pr-3 text-sm text-ink outline-none transition focus:border-teal-900 focus:ring-2 focus:ring-teal-900/10"
+              className="w-full rounded-md border border-ink/10 bg-paper-tint py-2 pl-8 pr-3 text-sm text-ink outline-none transition placeholder:text-ink-pale focus:border-teal-900 focus:ring-2 focus:ring-teal-900/10"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded-lg border border-ink/10 bg-white p-0.5">
+            <div className="flex items-center gap-1 rounded-md border border-ink/10 bg-paper-tint p-0.5">
               <Filter className="ml-1.5 h-3.5 w-3.5 text-ink-pale" />
               {(
                 [
@@ -296,7 +296,7 @@ export function PlanFeed({
                 "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition disabled:opacity-40",
                 onlyConfirmed
                   ? "border-teal-900 bg-teal-900 text-paper"
-                  : "border-ink/10 bg-white text-ink-mute hover:border-ink/20 hover:text-ink",
+                  : "border-ink/10 bg-paper-tint text-ink-mute hover:border-ink/20 hover:text-ink",
               )}
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -309,7 +309,7 @@ export function PlanFeed({
               type="button"
               onClick={copyAll}
               disabled={filtered.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-ink/10 bg-white px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:text-ink disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-ink/10 bg-paper-tint px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:bg-paper hover:text-ink disabled:opacity-50"
             >
               {copiedAll ? (
                 <>
@@ -327,7 +327,7 @@ export function PlanFeed({
               type="button"
               onClick={refresh}
               disabled={refreshing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-ink/10 bg-white px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:text-ink disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-ink/10 bg-paper-tint px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:bg-paper hover:text-ink disabled:opacity-50"
             >
               <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
               刷新

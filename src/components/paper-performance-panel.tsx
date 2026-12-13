@@ -187,15 +187,13 @@ function PositionRow({
 export function PaperPerformancePanel({ channelId }: { channelId: string }) {
   const [days, setDays] = useState<PaperPerformanceWindow>(30);
   const [data, setData] = useState<PaperPerformanceResponse | null>(null);
+  const [dataDays, setDataDays] = useState<PaperPerformanceWindow | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
-    setData(null);
-    setLoading(true);
-    setFailed(false);
     (async () => {
       try {
         const res = await fetch(
@@ -204,7 +202,11 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const next: PaperPerformanceResponse = await res.json();
-        if (!controller.signal.aborted) setData(next);
+        if (!controller.signal.aborted) {
+          setData(next);
+          setDataDays(days);
+          setFailed(false);
+        }
       } catch (error) {
         if (!controller.signal.aborted) {
           console.error("paper performance fetch failed:", error);
@@ -217,12 +219,15 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
     return () => controller.abort();
   }, [channelId, days]);
 
+  const currentData = dataDays === days ? data : null;
+  const currentLoading = loading || currentData === null;
+
   async function loadMore() {
-    if (!data?.nextCursor || !data.hasMore || loadingMore) return;
+    if (!currentData?.nextCursor || !currentData.hasMore || loadingMore) return;
     setLoadingMore(true);
     try {
       const res = await fetch(
-        `/api/paper/channels/${encodeURIComponent(channelId)}/trades?days=${days}&limit=50&cursor=${encodeURIComponent(data.nextCursor)}`,
+        `/api/paper/channels/${encodeURIComponent(channelId)}/trades?days=${days}&limit=50&cursor=${encodeURIComponent(currentData.nextCursor)}`,
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const next: PaperPerformanceResponse = await res.json();
@@ -256,7 +261,7 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
                 onClick={() => setDays(value)}
                 className={`h-8 rounded-md px-3 text-sm transition-colors ${
                   days === value
-                    ? "bg-white font-medium text-gray-900 shadow-sm"
+                    ? "bg-paper font-medium text-ink"
                     : "text-gray-500 hover:text-gray-800"
                 }`}
               >
@@ -265,23 +270,23 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
             ))}
           </div>
         </div>
-        {data && (
+        {currentData && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-            <Badge variant={data.summary.rankable ? "default" : "secondary"}>
-              {data.summary.rankable && data.summary.rank
-                ? `模拟盘第 ${data.summary.rank} 名`
+            <Badge variant={currentData.summary.rankable ? "default" : "secondary"}>
+              {currentData.summary.rankable && currentData.summary.rank
+                ? `模拟盘第 ${currentData.summary.rank} 名`
                 : "样本不足，不参与排名"}
             </Badge>
-            {data.summary.updatedAt && <span>快照 {formatDate(data.summary.updatedAt)}</span>}
+            {currentData.summary.updatedAt && <span>快照 {formatDate(currentData.summary.updatedAt)}</span>}
           </div>
         )}
       </div>
 
-      {loading ? (
+      {currentLoading && !failed ? (
         <div className="flex items-center justify-center py-16">
           <Loader2 className="h-6 w-6 animate-spin text-gray-400" />
         </div>
-      ) : failed || !data ? (
+      ) : failed || !currentData ? (
         <Card className="p-12 text-center">
           <LineChart className="mx-auto mb-3 h-8 w-8 text-gray-300" />
           <h3 className="text-base font-medium text-gray-900">战绩明细加载失败</h3>
@@ -289,34 +294,34 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
         </Card>
       ) : (
         <>
-          <section className="rounded-xl border border-gray-200 bg-white px-4 py-4">
+          <section className="border-y border-ink/10 py-4">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-semibold text-gray-900">盈亏汇总</h3>
                 <p className="mt-1 text-xs text-gray-500">
-                  {data.summary.trades} 笔已平仓 · {data.summary.filledOrders} 笔成交订单 · {data.summary.rejectedOrders} 笔未成交订单
+                  {currentData.summary.trades} 笔已平仓 · {currentData.summary.filledOrders} 笔成交订单 · {currentData.summary.rejectedOrders} 笔未成交订单
                 </p>
               </div>
               <div className="text-right">
                 <p className="text-xs text-gray-500">净盈亏</p>
-                <p className={`text-2xl font-bold tabular-nums ${pnlTone(data.summary.totalPnl)}`}>
-                  {formatPnl(data.summary.totalPnl)}
+                <p className={`text-2xl font-bold tabular-nums ${pnlTone(currentData.summary.totalPnl)}`}>
+                  {formatPnl(currentData.summary.totalPnl)}
                 </p>
               </div>
             </div>
-            <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-gray-200 sm:grid-cols-3 lg:grid-cols-6">
-              <Metric label="胜率" value={formatPercent(data.summary.winRate)} />
-              <Metric label="平均每笔" value={formatPnl(data.summary.averagePnl)} tone={pnlTone(data.summary.averagePnl)} />
-              <Metric label="最大盈利" value={formatPnl(data.summary.largestWin)} tone={pnlTone(data.summary.largestWin)} />
-              <Metric label="最大亏损" value={formatPnl(data.summary.largestLoss)} tone={pnlTone(data.summary.largestLoss)} />
-              <Metric label="总费用" value={formatPnl(-data.summary.totalFees)} tone="text-gray-700" />
-              <Metric label="毛盈亏" value={formatPnl(data.summary.totalGrossPnl)} tone={pnlTone(data.summary.totalGrossPnl)} />
-              <Metric label="盈亏比" value={data.summary.profitFactor == null ? "-" : data.summary.profitFactor.toFixed(2)} />
-              <Metric label="单笔期望" value={formatPnl(data.summary.expectancy)} tone={pnlTone(data.summary.expectancy)} />
-              <Metric label="最大回撤" value={formatPercent(data.summary.maxDrawdown)} />
-              <Metric label="无持仓卖出" value={`${data.summary.orphanSells} 次`} />
-              <Metric label="盈利笔数" value={`${data.summary.wins} 笔`} />
-              <Metric label="亏损笔数" value={`${data.summary.trades - data.summary.wins} 笔`} />
+            <div className="grid grid-cols-2 overflow-hidden rounded-md border border-ink/10 sm:grid-cols-3 lg:grid-cols-6">
+              <Metric label="胜率" value={formatPercent(currentData.summary.winRate)} />
+              <Metric label="平均每笔" value={formatPnl(currentData.summary.averagePnl)} tone={pnlTone(currentData.summary.averagePnl)} />
+              <Metric label="最大盈利" value={formatPnl(currentData.summary.largestWin)} tone={pnlTone(currentData.summary.largestWin)} />
+              <Metric label="最大亏损" value={formatPnl(currentData.summary.largestLoss)} tone={pnlTone(currentData.summary.largestLoss)} />
+              <Metric label="总费用" value={formatPnl(-currentData.summary.totalFees)} tone="text-gray-700" />
+              <Metric label="毛盈亏" value={formatPnl(currentData.summary.totalGrossPnl)} tone={pnlTone(currentData.summary.totalGrossPnl)} />
+              <Metric label="盈亏比" value={currentData.summary.profitFactor == null ? "-" : currentData.summary.profitFactor.toFixed(2)} />
+              <Metric label="单笔期望" value={formatPnl(currentData.summary.expectancy)} tone={pnlTone(currentData.summary.expectancy)} />
+              <Metric label="最大回撤" value={formatPercent(currentData.summary.maxDrawdown)} />
+              <Metric label="无持仓卖出" value={`${currentData.summary.orphanSells} 次`} />
+              <Metric label="盈利笔数" value={`${currentData.summary.wins} 笔`} />
+              <Metric label="亏损笔数" value={`${currentData.summary.trades - currentData.summary.wins} 笔`} />
             </div>
           </section>
 
@@ -329,11 +334,11 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
               数据来自模拟盘 FIFO 已平仓账本：毛盈亏 =（卖出成交价 - 买入成交价）× 数量；净盈亏 = 毛盈亏 - 买入费用 - 卖出费用；收益率 = 净盈亏 ÷（买入价 × 数量 + 买入费用）。
             </p>
             <p>
-              {data.summary.windowDays} 天窗口按最近一次评分快照时间向前截取；无持仓卖出只记录为异常，不进入盈亏。未平仓持仓单独按最新价展示，不计入已实现盈亏。
+              {currentData.summary.windowDays} 天窗口按最近一次评分快照时间向前截取；无持仓卖出只记录为异常，不进入盈亏。未平仓持仓单独按最新价展示，不计入已实现盈亏。
             </p>
           </section>
 
-          <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+          <section className="overflow-hidden rounded-lg border border-ink/10 bg-paper">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3">
               <div>
                 <h3 className="inline-flex items-center gap-2 text-base font-semibold text-gray-900">
@@ -345,15 +350,15 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary">{data.openPositions.length} 个</Badge>
-                {data.unfilledSellIntents.length > 0 && (
+                <Badge variant="secondary">{currentData.openPositions.length} 个</Badge>
+                {currentData.unfilledSellIntents.length > 0 && (
                   <Badge className="border-amber-300 bg-amber-50 text-amber-700" variant="outline">
-                    {data.unfilledSellIntents.length} 笔卖出未成交
+                    {currentData.unfilledSellIntents.length} 笔卖出未成交
                   </Badge>
                 )}
               </div>
             </div>
-            {data.openPositions.length > 0 ? (
+            {currentData.openPositions.length > 0 ? (
               <>
                 <div className="hidden grid-cols-[minmax(120px,1.4fr)_100px_100px_100px_110px_90px] gap-3 border-b border-gray-100 px-4 py-2 text-xs text-gray-500 md:grid">
                   <span>标的 / 建仓时间</span>
@@ -363,11 +368,11 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
                   <span>浮动盈亏</span>
                   <span>收益率</span>
                 </div>
-                {data.openPositions.map((position) => (
+                {currentData.openPositions.map((position) => (
                   <PositionRow
                     key={position.code}
                     position={position}
-                    unfilledSellIntent={data.unfilledSellIntents.find(
+                    unfilledSellIntent={currentData.unfilledSellIntents.find(
                       (intent) => intent.code === position.code,
                     )}
                   />
@@ -381,7 +386,7 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
             )}
           </section>
 
-          <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+          <section className="overflow-hidden rounded-lg border border-ink/10 bg-paper">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3">
               <div>
                 <h3 className="inline-flex items-center gap-2 text-base font-semibold text-gray-900">
@@ -392,9 +397,9 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
                   按卖出时间倒序排列；每一行是一段 FIFO 买卖配对，所有行的净盈亏合计即上方汇总。
                 </p>
               </div>
-              <Badge variant="secondary">{data.summary.trades} 笔</Badge>
+              <Badge variant="secondary">{currentData.summary.trades} 笔</Badge>
             </div>
-            {data.trades.length > 0 ? (
+            {currentData.trades.length > 0 ? (
               <>
                 <div className="hidden grid-cols-[minmax(120px,1.2fr)_90px_110px_110px_100px_100px_90px] gap-3 border-b border-gray-100 px-4 py-2 text-xs text-gray-500 md:grid">
                   <span>标的 / 买入与卖出时间</span>
@@ -405,7 +410,7 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
                   <span>净盈亏 / 费用</span>
                   <span>收益率</span>
                 </div>
-                {data.trades.map((trade) => (
+                {currentData.trades.map((trade) => (
                   <TradeRow key={trade.id} trade={trade} />
                 ))}
               </>
@@ -415,7 +420,7 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
                 当前窗口内没有已平仓成交
               </div>
             )}
-            {data.hasMore && (
+            {currentData.hasMore && (
               <div className="border-t border-gray-100 px-4 py-4 text-center">
                 <Button variant="outline" onClick={loadMore} disabled={loadingMore}>
                   {loadingMore ? (

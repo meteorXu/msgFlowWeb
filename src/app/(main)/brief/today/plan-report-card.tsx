@@ -116,7 +116,7 @@ export function PlanReportCard({
   return (
     <article
       id={cardId}
-      className="overflow-hidden rounded-xl border border-ink/10 bg-paper shadow-sm"
+      className="overflow-hidden rounded-lg border border-ink/10 bg-paper"
     >
       {/* 头部 */}
       <header className="px-5 py-6 sm:px-7" style={{ background: TEAL }}>
@@ -181,7 +181,7 @@ export function PlanReportCard({
                       onClick={() => onToggle(group.channelId)}
                       className="flex w-full items-center gap-3 border-b border-ink/10 bg-paper-tint px-4 py-3 text-left transition hover:bg-paper"
                     >
-                      <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-white text-sm ring-1 ring-black/5">
+                      <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-paper-tint text-sm ring-1 ring-ink/10">
                         {group.icon || "#"}
                       </span>
                       <span className="min-w-0 flex-1">
@@ -231,7 +231,7 @@ export function PlanReportCard({
                 {movedMessages.map((message) => (
                   <li
                     key={message.id}
-                    className="flex flex-col gap-1 rounded-md bg-white/80 px-3 py-2 md:flex-row md:flex-wrap md:items-center md:gap-2"
+                    className="flex flex-col gap-1 rounded-md bg-paper-tint px-3 py-2 md:flex-row md:flex-wrap md:items-center md:gap-2"
                   >
                     {/* 时间 + 频道：窄屏一行，宽屏各自一列 */}
                     <span className="flex items-center gap-2 md:contents">

@@ -125,8 +125,6 @@ export function IntradayFeed({
   const [pendingOverride, setPendingOverride] = useState<string | null>(null);
   const [overrideError, setOverrideError] = useState<string | null>(null);
   /** 点证据之后要滚过去的那条消息 */
-  const [pendingJump, setPendingJump] = useState<string | null>(null);
-
   const signatureRef = useRef(signature(result.channels));
   const pollingRef = useRef(false);
 
@@ -205,17 +203,16 @@ export function IntradayFeed({
       next.delete(row.channelId);
       return next;
     });
-    setPendingJump(row.id);
-  };
-
-  useEffect(() => {
-    if (!pendingJump) return;
-    findVisibleMessage(pendingJump)?.scrollIntoView({
-      behavior: "smooth",
-      block: "center",
+    // Wait for the expanded channel to commit before looking up its message.
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        findVisibleMessage(row.id)?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      });
     });
-    setPendingJump(null);
-  }, [pendingJump]);
+  };
 
   /** 拉一轮最新的盘中信号。 */
   const poll = useCallback(async () => {
@@ -363,7 +360,7 @@ export function IntradayFeed({
       />
 
       {/* 工具条整块挪到主要内容下方 —— 搜索仍在这个框框里 */}
-      <div className="rounded-xl border border-ink/10 bg-paper p-3 shadow-sm">
+      <div className="rounded-lg border border-ink/10 bg-paper px-3 py-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-pale" />
@@ -371,11 +368,11 @@ export function IntradayFeed({
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
               placeholder="搜频道名或内容…"
-              className="w-full rounded-lg border border-ink/10 bg-white py-2 pl-8 pr-3 text-sm text-ink outline-none transition focus:border-teal-900 focus:ring-2 focus:ring-teal-900/10"
+              className="w-full rounded-md border border-ink/10 bg-paper-tint py-2 pl-8 pr-3 text-sm text-ink outline-none transition placeholder:text-ink-pale focus:border-teal-900 focus:ring-2 focus:ring-teal-900/10"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded-lg border border-ink/10 bg-white p-0.5">
+            <div className="flex items-center gap-1 rounded-md border border-ink/10 bg-paper-tint p-0.5">
               <Filter className="ml-1.5 h-3.5 w-3.5 text-ink-pale" />
               {(
                 [
@@ -413,7 +410,7 @@ export function IntradayFeed({
                 "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition disabled:opacity-40",
                 onlyConfirmed
                   ? "border-teal-900 bg-teal-900 text-paper"
-                  : "border-ink/10 bg-white text-ink-mute hover:border-ink/20 hover:text-ink",
+                  : "border-ink/10 bg-paper-tint text-ink-mute hover:border-ink/20 hover:text-ink",
               )}
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -423,7 +420,7 @@ export function IntradayFeed({
               ) : null}
             </button>
 
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-ink/10 bg-white px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:text-ink">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-ink/10 bg-paper-tint px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:bg-paper hover:text-ink">
               <input
                 type="checkbox"
                 checked={autoRefresh && !isHistorical}
@@ -437,7 +434,7 @@ export function IntradayFeed({
             <button
               type="button"
               onClick={() => void poll()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-ink/10 bg-white px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:text-ink"
+              className="inline-flex items-center gap-1.5 rounded-md border border-ink/10 bg-paper-tint px-2.5 py-2 text-xs font-medium text-ink-mute transition hover:border-ink/20 hover:bg-paper hover:text-ink"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               刷新
