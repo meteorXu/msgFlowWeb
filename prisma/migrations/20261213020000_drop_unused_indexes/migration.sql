@@ -11,11 +11,11 @@
 --     WHERE "userId" = ... AND "createdAt" >= ...; its zero counter does not
 --     prove it is unused.
 
-DROP INDEX CONCURRENTLY IF EXISTS "MessageHistory_imagesJson_trgm_idx";
-DROP INDEX CONCURRENTLY IF EXISTS "MessageHistory_linksJson_trgm_idx";
-DROP INDEX CONCURRENTLY IF EXISTS "MessageHistory_artifactsJson_trgm_idx";
-DROP INDEX CONCURRENTLY IF EXISTS "MessageLink_extractedText_trgm_idx";
-DROP INDEX CONCURRENTLY IF EXISTS "PageEvent_eventType_path_createdAt_idx";
-DROP INDEX CONCURRENTLY IF EXISTS "PageEvent_path_createdAt_idx";
-DROP INDEX CONCURRENTLY IF EXISTS "PageEvent_eventType_createdAt_idx";
-DROP INDEX CONCURRENTLY IF EXISTS "OcrFailureEvent_requestStatus_occurredAt_idx";
+DROP INDEX IF EXISTS "MessageHistory_imagesJson_trgm_idx";
+DROP INDEX IF EXISTS "MessageHistory_linksJson_trgm_idx";
+DROP INDEX IF EXISTS "MessageHistory_artifactsJson_trgm_idx";
+DROP INDEX IF EXISTS "MessageLink_extractedText_trgm_idx";
+DROP INDEX IF EXISTS "PageEvent_eventType_path_createdAt_idx";
+DROP INDEX IF EXISTS "PageEvent_path_createdAt_idx";
+DROP INDEX IF EXISTS "PageEvent_eventType_createdAt_idx";
+DROP INDEX IF EXISTS "OcrFailureEvent_requestStatus_occurredAt_idx";
