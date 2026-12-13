@@ -215,7 +215,7 @@ export async function resolveSignalLedgerWatermark(
   const db = options.db ?? prisma;
   if (options.channelIds?.length === 0) return { decidedAtMax: null };
   const scope = options.channelIds
-    ? Prisma.sql`AND channelId IN (${Prisma.join(options.channelIds)})`
+    ? Prisma.sql`AND "channelId" IN (${Prisma.join(options.channelIds)})`
     : Prisma.empty;
   const rows = await db.$queryRaw<Array<{ decidedAtMax: Date | null }>>`
     SELECT MAX("decidedAt") AS "decidedAtMax"
