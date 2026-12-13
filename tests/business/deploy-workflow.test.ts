@@ -331,9 +331,10 @@ test("the intraday digest cron matches the confirmed Beijing-time schedule", () 
     /channel-digest\?kind=intraday/.test(line) && !line.trimStart().startsWith("#"),
   );
   assert.equal(lines.length, 2, "intraday digest should be split into the two explicit cron rows");
-  assert.ok(lines.some((line) => line.startsWith("0,30 9-11 ")), "missing 09:30/10:00/10:30/11:00/11:30 row");
-  assert.ok(lines.some((line) => line.startsWith("30 13,14 ")), "missing 13:30/14:30 row");
+  assert.ok(lines.some((line) => line.startsWith("0 10,11 ")), "missing 10:00/11:00 row");
+  assert.ok(lines.some((line) => line.startsWith("30 9,10,11,13,14 ")), "missing 09:30/10:30/11:30/13:30/14:30 row");
   assert.ok(lines.every((line) => !line.includes("12:30") && !/ 12[, -]/.test(line)), "12:30 must not run");
+  assert.ok(!cron.includes("0,30 9-11 * * 1-5 root"), "broad stepped intraday schedule must not return");
 });
 
 test("the word cloud recomputes hourly instead of every five minutes", () => {

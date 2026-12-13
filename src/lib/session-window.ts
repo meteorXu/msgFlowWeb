@@ -36,7 +36,7 @@ const INTRADAY_SIGNAL_START_HOUR_UTC = 1 + 25 / 60; // 09:25 北京
  */
 const PLAN_END_HOUR_UTC = 1.5; // 09:30 北京
 /**
- * 盘中汇总的第一次触发时刻：09:30 北京（cron 30 9-14 * * 1-5）。
+ * 盘中汇总的第一次触发时刻：09:30 北京时间。
  *
  * 09:25 起收当天盘中信号，09:30 前不生成当天汇总；
  * 那几分钟里库里还躺着上一场 15:06 写下的那份，
@@ -331,18 +331,18 @@ export function nextPlanDigestRunLabel(now: Date = new Date()): string {
 /**
  * 盘中汇总的下一次触发时间（北京时间 HH:mm）。
  *
- * 和 deploy/debian/msgflow-cron 的 30 9-14 * * 1-5 对齐：
- * 09:30 / 10:30 / 11:30 / 12:30 / 13:30 / 14:30 各一次。
+ * 和 deploy/debian/msgflow-cron 的显式调度对齐：
+ * 09:30 / 10:00 / 10:30 / 11:00 / 11:30 / 13:30 / 14:30 各一次。
  * 14:30 之后当天不再跑，下一份是下一交易日 09:30。
  */
 export function nextIntradayDigestRunLabel(now: Date = new Date()): string {
   const hour = beijingHourOf(now);
-  if (hour < INTRADAY_FIRST_DIGEST_HOUR) return "09:30";
-  if (hour >= 14.5) return "下一交易日 09:30";
-  const base = Math.floor(hour);
-  const next = hour < base + 0.5 ? base + 0.5 : base + 1.5;
+  const schedule = [9.5, 10, 10.5, 11, 11.5, 13.5, 14.5];
+  const next = schedule.find((slot) => slot > hour);
+  if (next === undefined) return "下一交易日 09:30";
   const hh = String(Math.floor(next)).padStart(2, "0");
-  return `${hh}:30`;
+  const mm = next % 1 === 0 ? "00" : "30";
+  return `${hh}:${mm}`;
 }
 /** 北京时间的「小时数」（含小数，用来卡边界）。 */
 function beijingHourOf(now: Date): number {

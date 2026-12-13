@@ -97,8 +97,8 @@ CRON_TZ=Asia/Shanghai
 # 12:30 不跑（午休时段没有新增盘中信息）；10:00/11:00 为整点补跑。
 # 信号本身是实时的(ingest 落库就失效缓存),慢的是这份汇总 ——
 # 它做的是噪音剔除,不需要更频繁地重跑。
-0,30 9-11 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
-30 13,14 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
+0 10,11 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
+30 9,10,11,13,14 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
 
 # Durable paper rebuild queue: drain channel edits and manual signal overrides.
 */2 * * * * root /usr/bin/flock -n /run/msgflow-paper-drain.lock /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 1800 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/paper?drain=1&limit=10"' >> /var/log/msgflow-cron.log 2>&1
