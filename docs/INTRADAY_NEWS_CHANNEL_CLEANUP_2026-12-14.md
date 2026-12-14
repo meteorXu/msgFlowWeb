@@ -197,3 +197,30 @@ To recover the pre-cleanup state:
 
 A broad restore over production is not an accepted rollback because it can
 reintroduce the unrelated user/subscription incident state.
+
+## Deployment verification - 2026-12-14
+
+The guard was committed as `5b4bed06a7a23afa351789936b314ecd049b2a42`
+and deployed through GitHub Actions run `49325034720`.
+
+The workflow gate passed migrations, schema verification, typecheck, lint, and
+the full business-test suite. The deploy job passed image build, transfer,
+staging, deploy, and production verification.
+
+Verified after deployment:
+
+| Check | Result |
+| --- | --- |
+| `/app/msgFlowWeb/.deployed_commit` | `5b4bed06a7a23afa351789936b314ecd049b2a42` |
+| `msgflow-web` status | `running` / `healthy` |
+| Running image equals loaded image | Yes |
+| `/api/health` | `{"status":"ok","db":"up"}` |
+| `/intraday` HTTP status | 200 |
+| `/intraday` server-component error | None |
+| `/intraday` contains target channel name/ID | No |
+| All eleven target-channel derived tables | 0 |
+| Target-channel raw messages | 31,232 (collection continues normally) |
+| Intraday digest | `MiniMax-M3.1-Flash`, 19 sources, 10 points |
+| Digest contains target channel name/ID | No |
+| Users / subscriptions / orphan subscriptions | 19 / 534 / 0 |
+| Active KOL channels | 96 |
