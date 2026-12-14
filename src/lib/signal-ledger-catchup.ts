@@ -10,6 +10,10 @@ import {
 import { extractSuccessfulOcrFromJson } from "@/lib/text-normalize";
 import { enqueuePaperRebuild } from "@/lib/paper-rebuild-jobs";
 import { SIGNAL_RULE_VERSION } from "@/lib/trading-signal";
+import {
+  SIGNAL_CLASSIFICATION_CHANNEL_WHERE,
+  isSignalClassificationChannel,
+} from "@/lib/signal-classification-scope";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -273,7 +277,7 @@ export async function enqueueSignalClassificationTaskById(
       });
   if (!row) return false;
   const channel = await db.channel.findUnique({
-    where: { id: row.channelId },
+    where: { id: row.channelId, ...SIGNAL_CLASSIFICATION_CHANNEL_WHERE },
     select: { signalContextVersion: true },
   });
   if (!channel) return false;
@@ -528,9 +532,20 @@ async function classifyClaimedTask(
 ): Promise<DrainedSignalClassificationTask> {
   const channel = await db.channel.findUnique({
     where: { id: task.channelId },
-    select: { id: true, signalContextVersion: true },
+    select: { id: true, signalContextVersion: true, isActive: true, isListed: true, category: true },
   });
   if (!channel) throw new Error(`channel ${task.channelId} does not exist`);
+  if (!isSignalClassificationChannel(channel)) {
+    return {
+      id: task.id,
+      channelId: task.channelId,
+      sourceTable: task.sourceTable,
+      sourceId: task.sourceId,
+      action: null,
+      outcome: "out_of_scope",
+      status: "done",
+    };
+  }
   if (channel.signalContextVersion !== task.signalContextVersion) {
     return {
       id: task.id,

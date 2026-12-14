@@ -9,6 +9,7 @@ import {
 } from "@/lib/trading-signal";
 import { resolveClassificationReportSource } from "@/lib/signal-classification-report";
 import { parseChannelClassificationRunKey } from "@/lib/signal-classification-key";
+import { isSignalClassificationChannel } from "@/lib/signal-classification-scope";
 export { resolveClassificationReportSource } from "@/lib/signal-classification-report";
 export {
   buildChannelClassificationRunKey,
@@ -382,9 +383,12 @@ async function assertChannelSignalContext(
 ): Promise<void> {
   const channel = await db.channel.findUnique({
     where: { id: channelId },
-    select: { id: true, signalContextVersion: true },
+    select: { id: true, signalContextVersion: true, isActive: true, isListed: true, category: true },
   });
   if (!channel) throw new Error(`channel ${channelId} does not exist`);
+  if (!isSignalClassificationChannel(channel)) {
+    throw new Error(`channel ${channelId} is outside the signal classification scope`);
+  }
   if (channel.signalContextVersion !== expectedSignalContextVersion) {
     throw new Error(
       `channel ${channelId} signal context changed; expected ${expectedSignalContextVersion}, current ${channel.signalContextVersion}`,
@@ -477,6 +481,9 @@ async function loadMessageBatch(
       WHERE message.id <= ${boundary.messageMaxId}
         AND (${channelId}::text IS NULL OR message."channelId" = ${channelId})
         AND (${cursor}::text IS NULL OR message.id > ${cursor})
+        AND channel."isActive" = TRUE
+        AND channel."isListed" = TRUE
+        AND channel.category IS NULL
       ORDER BY message.id ASC
       LIMIT ${take}
     `,
@@ -506,6 +513,9 @@ async function loadMessageBatch(
       LEFT JOIN "Channel" AS channel ON channel.id = history."channelId"
       WHERE history."originalMessageId" <= ${boundary.messageMaxId}
         AND (${channelId}::text IS NULL OR history."channelId" = ${channelId})
+        AND channel."isActive" = TRUE
+        AND channel."isListed" = TRUE
+        AND channel.category IS NULL
         AND history."archivedAt" >= ${boundary.snapshotAt}
         AND (${cursor}::text IS NULL OR history.id > ${cursor})
         AND NOT EXISTS (
@@ -573,6 +583,9 @@ async function loadHistoryBatch(
     LEFT JOIN "Channel" AS channel ON channel.id = history."channelId"
     WHERE history.id <= ${boundary.historyMaxId}
       AND (${channelId}::text IS NULL OR history."channelId" = ${channelId})
+      AND channel."isActive" = TRUE
+      AND channel."isListed" = TRUE
+      AND channel.category IS NULL
       AND (${cursor}::text IS NULL OR history.id > ${cursor})
       AND history."archivedAt" < ${boundary.snapshotAt}
       AND NOT EXISTS (

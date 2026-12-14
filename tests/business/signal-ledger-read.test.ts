@@ -176,6 +176,9 @@ test("message decision lookup is read-only and scoped to the ready live ledger",
     calls[0].sql,
     /ledger\."signalContextVersion" = channel\."signalContextVersion"/,
   );
+  assert.match(calls[0].sql, /channel\."isActive" = TRUE/);
+  assert.match(calls[0].sql, /channel\."isListed" = TRUE/);
+  assert.match(calls[0].sql, /channel\.category IS NULL/);
   assert.equal(calls[0].values[0], "ch-1");
   const messageIdJoin = calls[0].values[1] as {
     strings: readonly string[];

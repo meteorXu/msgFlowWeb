@@ -673,6 +673,9 @@ test("batch loading bounds each source arm and preserves archive OCR ownership",
   ];
   assert.match(live!.sql, /FROM "Message" AS message/);
   assert.match(live!.sql, /FROM "MessageImage" AS image/);
+  assert.match(live!.sql, /channel\."isActive" = TRUE/);
+  assert.match(live!.sql, /channel\."isListed" = TRUE/);
+  assert.match(live!.sql, /channel\.category IS NULL/);
   assert.match(live!.sql, /ORDER BY message\.id ASC\s+LIMIT \?/);
   assert.doesNotMatch(live!.sql, /UNION ALL/);
 
@@ -681,6 +684,9 @@ test("batch loading bounds each source arm and preserves archive OCR ownership",
   // silently drop OCR after the live row is deleted.
   assert.match(archived!.sql, /history\."imagesJson"/);
   assert.doesNotMatch(archived!.sql, /FROM "MessageImage"/);
+  assert.match(archived!.sql, /channel\."isActive" = TRUE/);
+  assert.match(archived!.sql, /channel\."isListed" = TRUE/);
+  assert.match(archived!.sql, /channel\.category IS NULL/);
   assert.match(archived!.sql, /WHERE current_message\.id = history\."originalMessageId"/);
   assert.match(archived!.sql, /ORDER BY history\.id ASC\s+LIMIT \?/);
 });

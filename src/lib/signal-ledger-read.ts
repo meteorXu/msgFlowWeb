@@ -293,6 +293,9 @@ export async function readMessageSignalDecisions(
     FROM "SignalClassification" AS ledger
     JOIN "Channel" AS channel ON channel.id = ledger."channelId"
     WHERE ledger."channelId" = ${options.channelId}
+      AND channel."isActive" = TRUE
+      AND channel."isListed" = TRUE
+      AND channel.category IS NULL
       AND ledger."sourceTable" = 'Message'
       AND ledger."sourceId" IN (${Prisma.join(options.messageIds)})
       AND ledger."ruleVersion" = ${options.version.ruleVersion}
@@ -385,6 +388,9 @@ export async function readSignalLedger(
      AND history.id = ledger."sourceId"
     LEFT JOIN "Channel" AS channel ON channel.id = ledger."channelId"
     WHERE ledger."ruleVersion" = ${version.ruleVersion}
+      AND channel."isActive" = TRUE
+      AND channel."isListed" = TRUE
+      AND channel.category IS NULL
       AND ledger."signalContextVersion" = channel."signalContextVersion"
       AND ledger.action IN (${actions})
       AND ledger."messageAt" >= ${options.start}

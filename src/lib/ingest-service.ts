@@ -16,6 +16,7 @@ import {
   stripImagePlaceholderHtml,
 } from "@/lib/text-normalize";
 import { enqueueSignalClassificationTask } from "@/lib/signal-ledger-catchup";
+import { isSignalClassificationChannel } from "@/lib/signal-classification-scope";
 
 const PROMO_PATTERNS = [
   /(?:加|添加|联系)\s*(?:小植物)?\s*(?:微信|vx|v信)\s*[：:]?\s*[A-Za-z0-9_-]*/gi,
@@ -374,7 +375,7 @@ export async function ingestChannelMessages(
 
         const channel = await tx.channel.findUnique({
           where: { id: channelId },
-          select: { signalContextVersion: true },
+          select: { signalContextVersion: true, isActive: true, isListed: true, category: true },
         });
         if (!channel) throw new Error(`channel ${channelId} does not exist`);
         const newlyCreatedMessageIds = new Set(
@@ -388,14 +389,16 @@ export async function ingestChannelMessages(
           ...imageResult.terminalFailureMessageIds,
           ...terminalFailureMessageIds,
         ].filter((id): id is string => Boolean(id)));
-        for (const messageId of dirtyMessageIds) {
-          await enqueueSignalClassificationTask(tx, {
-            sourceTable: "Message",
-            sourceId: messageId,
-            channelId,
-            signalContextVersion: channel.signalContextVersion,
-            reason: newlyCreatedMessageIds.has(messageId) ? "ingest" : "content_changed",
-          });
+        if (isSignalClassificationChannel(channel)) {
+          for (const messageId of dirtyMessageIds) {
+            await enqueueSignalClassificationTask(tx, {
+              sourceTable: "Message",
+              sourceId: messageId,
+              channelId,
+              signalContextVersion: channel.signalContextVersion,
+              reason: newlyCreatedMessageIds.has(messageId) ? "ingest" : "content_changed",
+            });
+          }
         }
 
         return {
