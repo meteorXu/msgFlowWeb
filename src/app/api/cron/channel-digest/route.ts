@@ -20,10 +20,12 @@ async function handle(req: NextRequest) {
   if (authError) return authError;
 
   const kind = req.nextUrl.searchParams.get("kind") === "plan" ? "plan" : "intraday";
+  // Operational recovery only. Scheduled requests never pass this parameter.
+  const force = kind === "intraday" && req.nextUrl.searchParams.get("force") === "1";
 
   try {
     const result =
-      kind === "plan" ? await refreshPlanDigest() : await refreshIntradayDigest();
+      kind === "plan" ? await refreshPlanDigest() : await refreshIntradayDigest(undefined, { force });
     const digest = result.digest;
     if (!digest) {
       const existing = await readDigest(kind);
