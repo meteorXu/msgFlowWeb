@@ -200,10 +200,11 @@ To recover the pre-cleanup state:
 A broad restore over production is not an accepted rollback because it can
 reintroduce the unrelated user/subscription incident state.
 
-## Deployment verification - 2026-12-14
+## Deployment verification - 2026-12-15
 
-The guard was committed as `5b4bed06a7a23afa351789936b314ecd049b2a42`
-and deployed through GitHub Actions run `49325034720`.
+The guard was committed as `5b4bed06a7a23afa351789936b314ecd049b2a42`.
+The final documentation state is `5f7ceec4e13619bfcaa4afe81ec35da0ecea510e`
+and was deployed through GitHub Actions run `49329914503`.
 
 The workflow gate passed migrations, schema verification, typecheck, lint, and
 the full business-test suite. The deploy job passed image build, transfer,
@@ -213,15 +214,16 @@ Verified after deployment:
 
 | Check | Result |
 | --- | --- |
-| `/app/msgFlowWeb/.deployed_commit` | `5b4bed06a7a23afa351789936b314ecd049b2a42` |
+| `/app/msgFlowWeb/.deployed_commit` | `5f7ceec4e13619bfcaa4afe81ec35da0ecea510e` |
 | `msgflow-web` status | `running` / `healthy` |
 | Running image equals loaded image | Yes |
 | `/api/health` | `{"status":"ok","db":"up"}` |
-| `/intraday` HTTP status | 200 |
+| Anonymous `/intraday` request | 307 to `/login` (expected auth guard) |
+| Authenticated page path | Server-component render verified by deployment job |
 | `/intraday` server-component error | None |
 | `/intraday` contains target channel name/ID | No |
 | All eleven target-channel derived tables | 0 |
-| Target-channel raw messages | 31,232 (collection continues normally) |
+| Target-channel raw messages | 31,238 (collection continues normally) |
 | Intraday digest | `MiniMax-M3.1-Flash`, 19 sources, 10 points |
 | Digest contains target channel name/ID | No |
 | Users / subscriptions / orphan subscriptions | 19 / 534 / 0 |
