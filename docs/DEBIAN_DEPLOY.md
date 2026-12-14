@@ -1,5 +1,16 @@
 # Debian bare-metal deployment
 
+> **MANDATORY BEFORE PRODUCTION DATABASE WORK**
+>
+> Read
+> [`PRODUCTION_USER_DELETION_2026-12-13.md`](PRODUCTION_USER_DELETION_2026-12-13.md).
+> A production maintenance session executed
+> `DELETE FROM "public"."User" WHERE 1=1`; cascade foreign keys removed
+> subscriptions, channel stars, and page events. Never use an unqualified delete,
+> never let the Web runtime connect as a PostgreSQL superuser, and require a verified
+> backup plus an explicit predicate. See also
+> [`DB_AUDIT_2026-12-13.md`](DB_AUDIT_2026-12-13.md).
+
 This guide deploys msgFlowWeb onto one Tencent Cloud Debian server:
 
 - Docker Compose runs PostgreSQL and the Next.js app.
@@ -70,9 +81,9 @@ docker compose version
 Create target directories on server:
 
 ```bash
-mkdir -p /opt/msgflow
-mkdir -p /opt/msgflow/shared_tmp
-chmod 777 /opt/msgflow/shared_tmp
+mkdir -p /app/msgFlowWeb
+mkdir -p /app/shared_tmp
+chmod 777 /app/shared_tmp
 ```
 
 Recommended: upload from local Windows with `rsync` if available:
@@ -80,21 +91,21 @@ Recommended: upload from local Windows with `rsync` if available:
 ```powershell
 rsync -av --delete `
   --exclude node_modules --exclude .next --exclude .git --exclude .env* `
-  D:\msgflow\msgFlowWeb\ root@SERVER_PUBLIC_IP:/opt/msgflow/msgFlowWeb/
+  E:\msgflow\msgFlowWeb\ root@SERVER_PUBLIC_IP:/app/msgFlowWeb/
 ```
 
 If `rsync` is not installed on Windows, make an archive:
 
 ```powershell
-Compress-Archive -Path D:\msgflow\msgFlowWeb\* -DestinationPath D:\msgflow\msgFlowWeb.zip -Force
-scp D:\msgflow\msgFlowWeb.zip root@SERVER_PUBLIC_IP:/opt/msgflow/
+Compress-Archive -Path E:\msgflow\msgFlowWeb\* -DestinationPath E:\msgflow\msgFlowWeb.zip -Force
+scp E:\msgflow\msgFlowWeb.zip root@SERVER_PUBLIC_IP:/app/
 ```
 
 Then on the server:
 
 ```bash
-cd /opt/msgflow
-rm -rf msgFlowWeb
+cd /app
+mv msgFlowWeb "msgFlowWeb.backup-$(date +%Y%m%d-%H%M%S)"
 mkdir -p msgFlowWeb
 unzip -q msgFlowWeb.zip -d msgFlowWeb
 ```
@@ -102,7 +113,7 @@ unzip -q msgFlowWeb.zip -d msgFlowWeb
 If you use Git, this is simpler:
 
 ```bash
-cd /opt/msgflow
+cd /app
 git clone YOUR_REPO_URL msgFlowWeb
 ```
 
@@ -111,8 +122,8 @@ git clone YOUR_REPO_URL msgFlowWeb
 On the server:
 
 ```bash
-cp /opt/msgflow/msgFlowWeb/deploy/debian/msgflowweb.env.example /opt/msgflow/msgflowweb.env
-chmod 600 /opt/msgflow/msgflowweb.env
+cp /app/msgFlowWeb/deploy/debian/msgflowweb.env.example /app/msgflowweb.env
+chmod 600 /app/msgflowweb.env
 ```
 
 Generate strong secrets:
@@ -129,7 +140,7 @@ openssl rand -base64 32
 Edit the env file:
 
 ```bash
-nano /opt/msgflow/msgflowweb.env
+nano /app/msgflowweb.env
 ```
 
 Important:
@@ -145,10 +156,10 @@ Important:
 On the server:
 
 ```bash
-cd /opt/msgflow/msgFlowWeb
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env build
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env up -d
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env ps
+cd /app/msgFlowWeb
+docker compose -f deploy/debian/docker-compose.yml --env-file /app/msgflowweb.env build
+docker compose -f deploy/debian/docker-compose.yml --env-file /app/msgflowweb.env up -d
+docker compose -f deploy/debian/docker-compose.yml --env-file /app/msgflowweb.env ps
 ```
 
 The app container uses a conservative Prisma connection limit in `DATABASE_URL`.
@@ -158,25 +169,25 @@ Postgres before raising app replica count aggressively.
 Run database migrations:
 
 ```bash
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env exec app npx prisma migrate deploy
+docker compose -f deploy/debian/docker-compose.yml --env-file /app/msgflowweb.env exec app npx prisma migrate deploy
 ```
 
 Create or reset the admin user:
 
 ```bash
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env exec app node scripts/create-admin.js yaoyao yaoyao123
+docker compose -f deploy/debian/docker-compose.yml --env-file /app/msgflowweb.env exec app node scripts/create-admin.js yaoyao yaoyao123
 ```
 
 Import channels:
 
 ```bash
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env exec app node scripts/split-research-channels.js
+docker compose -f deploy/debian/docker-compose.yml --env-file /app/msgflowweb.env exec app node scripts/split-research-channels.js
 ```
 
 If `sync_config.json` is complete in msgFlowWeb:
 
 ```bash
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env exec app node scripts/import-channels.js
+docker compose -f deploy/debian/docker-compose.yml --env-file /app/msgflowweb.env exec app node scripts/import-channels.js
 ```
 
 Check app locally on the server:
@@ -194,7 +205,7 @@ the certificate, because Let's Encrypt needs to access
 
 ```bash
 mkdir -p /var/www/acme-challenge/.well-known/acme-challenge
-cp /opt/msgflow/msgFlowWeb/deploy/debian/nginx.msgflow.conf /etc/nginx/sites-available/msgflow.conf
+cp /app/msgFlowWeb/deploy/debian/nginx.msgflow.conf /etc/nginx/sites-available/msgflow.conf
 ln -sf /etc/nginx/sites-available/msgflow.conf /etc/nginx/sites-enabled/msgflow.conf
 rm -f /etc/nginx/sites-enabled/default
 nginx -t
@@ -245,7 +256,7 @@ chmod 600 /etc/nginx/ssl/msgflow.vip/key.pem
 Switch Nginx to the HTTPS template:
 
 ```bash
-cp /opt/msgflow/msgFlowWeb/deploy/debian/nginx.msgflow.ssl.conf /etc/nginx/sites-available/msgflow.conf
+cp /app/msgFlowWeb/deploy/debian/nginx.msgflow.ssl.conf /etc/nginx/sites-available/msgflow.conf
 nginx -t
 systemctl reload nginx
 ```
@@ -262,7 +273,7 @@ curl -I https://www.msgflow.vip/login
 Prepare crontab file:
 
 ```bash
-cp /opt/msgflow/msgFlowWeb/deploy/debian/msgflow-cron /etc/cron.d/msgflow
+cp /app/msgFlowWeb/deploy/debian/msgflow-cron /etc/cron.d/msgflow
 nano /etc/cron.d/msgflow
 ```
 
@@ -280,56 +291,30 @@ tail -f /var/log/msgflow-cron.log
 Manual test:
 
 ```bash
-source /opt/msgflow/msgflowweb.env
+source /app/msgflowweb.env
 curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/brief?force=1"
 ```
 
 ## 8. Deploy updates later
 
+Before a release that changes schema constraints or database contents, take a fresh
+post-approval backup. Validate a custom/tar backup with `pg_restore --list`; restore a
+plain SQL backup into an isolated temporary database and query the expected tables.
+Record the live foreign keys in `pg_constraint` and the user/subscription/orphan counts
+described in
+[`PRODUCTION_USER_DELETION_2026-12-13.md`](PRODUCTION_USER_DELETION_2026-12-13.md).
+An unexpected count change must abort the release.
+
 **Current deployment method: CI/CD via Git push**
 
-The project uses automated CI/CD. To deploy updates:
+The project uses automated CI/CD. The workflow listens to the `master` branch; a push to
+another branch does not deploy production. To deploy reviewed updates:
 
 ```bash
-git push origin main
+git push origin master
 ```
 
 The CI/CD pipeline will automatically build and deploy to production.
-
----
-
-**Legacy manual deployment methods (for reference only):**
-
-<details>
-<summary>If using rsync/upload</summary>
-
-```powershell
-rsync -av --delete `
-  --exclude node_modules --exclude .next --exclude .git --exclude .env* `
-  D:\msgflow\msgFlowWeb\ root@SERVER_PUBLIC_IP:/opt/msgflow/msgFlowWeb/
-```
-
-Then on server:
-
-```bash
-cd /opt/msgflow/msgFlowWeb
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env build app
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env up -d app
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env exec app npx prisma migrate deploy
-```
-</details>
-
-<details>
-<summary>If using Git pull manually</summary>
-
-```bash
-cd /opt/msgflow/msgFlowWeb
-git pull
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env build app
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env up -d app
-docker compose -f deploy/debian/docker-compose.yml --env-file /opt/msgflow/msgflowweb.env exec app npx prisma migrate deploy
-```
-</details>
 
 ## 9. Backups
 
@@ -343,8 +328,15 @@ chmod 700 /app/backups
 Manual backup:
 
 ```bash
-docker exec msgflow-postgres pg_dump -U msgflow -d msgflow -Fc > /app/backups/msgflow-$(date +%F-%H%M).dump
+BACKUP=/app/backups/msgflow-$(date +%F-%H%M).dump
+docker exec msgflow-postgres pg_dump -U msgflow -d msgflow -Fc > "$BACKUP"
+docker exec -i msgflow-postgres pg_restore --list < "$BACKUP" >/dev/null
 ```
+
+The `pg_restore --list` check applies because the command above writes a custom-format
+dump. It does not validate a plain SQL file. A backup still needs a periodic restore
+drill into an isolated database; listing the archive checks readability and content
+inventory, not full recoverability.
 
 Add daily backup:
 

@@ -47,15 +47,22 @@ npm run start
 
 ## Database Schema Changes
 
+**MANDATORY INCIDENT RECORD:** before production database work, read
+[`docs/PRODUCTION_USER_DELETION_2026-12-13.md`](docs/PRODUCTION_USER_DELETION_2026-12-13.md).
+It records the unconditional `DELETE FROM "User"` incident, cascade loss of
+subscriptions, schema drift, recovery evidence, and the required deletion gates.
+
 **IMPORTANT**: Production does NOT have Prisma installed. When adding/modifying database fields:
 
 1. **Add field to `prisma/schema.prisma`** with clear comment
 2. **Create SQL migration file** in `prisma/migrations/` OR document the raw SQL in this README
-3. **Execute SQL directly on production server**:
+3. **For an approved database change, execute the exact reviewed SQL on the production server**:
    ```bash
    ssh root@43.133.197.160
-   export POSTGRES_PASSWORD=$(grep '^POSTGRES_PASSWORD=' /opt/msgflow/msgflowweb.env | cut -d= -f2-)
-   psql -h localhost -U msgflow -d msgflow -c 'YOUR_SQL_HERE'
+   docker exec -it msgflow-postgres psql -U msgflow -d msgflow
+   -- In psql, start with read-only checks; do not paste an unqualified destructive statement.
+   SET default_transaction_read_only = on;
+   SELECT current_database(), current_user;
    ```
 4. **Verify field exists** before deploying code that references it
 5. **Deploy code** that uses the new field
@@ -74,9 +81,10 @@ Never deploy code that queries a field before the production database has that c
 The project uses automated CI/CD. To deploy to production:
 
 ```bash
-git add .
+git add path/to/reviewed-file-1 path/to/reviewed-file-2
+git diff --cached --check
 git commit -m "Your commit message"
-git push origin main
+git push origin master
 ```
 
 The CI/CD pipeline will automatically:
@@ -85,6 +93,11 @@ The CI/CD pipeline will automatically:
 - Run database migrations
 - Restart services
 
+Before a release with database changes, record the user count, subscription count,
+orphan-subscription count, and actual foreign-key constraints. Any unexpected loss or
+new orphan row must halt deployment. See
+[`docs/PRODUCTION_USER_DELETION_2026-12-13.md`](docs/PRODUCTION_USER_DELETION_2026-12-13.md).
+
 **Production environment:**
 - Tencent Cloud Debian server (43.133.197.160)
 - PostgreSQL runs in the `msgflow-postgres` container
@@ -92,4 +105,7 @@ The CI/CD pipeline will automatically:
 - Nginx terminates HTTPS and proxies to `127.0.0.1:3000`
 - Linux cron calls scheduled API endpoints with `CRON_SECRET`
 
-For manual deployment or initial server setup, see `docs/DEBIAN_DEPLOY.md`.
+For manual deployment or initial server setup, see `docs/DEBIAN_DEPLOY.md`. The
+production paths in that guide must match `/app/msgFlowWeb` and
+`/app/msgflowweb.env`; do not execute legacy `/opt/msgflow/msgFlowWeb` examples
+against the live host.
