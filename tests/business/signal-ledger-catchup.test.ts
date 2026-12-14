@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import {
   enqueueSignalClassificationTasks,
   shouldEnqueuePaperRebuildForLedgerAction,
+  utcWallClockTimestamp,
 } from "@/lib/signal-ledger-catchup";
 
 type QueryResolver = (query: Prisma.Sql) => unknown | Promise<unknown>;
@@ -68,9 +69,18 @@ test("batch enqueue deduplicates source identity and keeps an active processing 
   assert.ok(values.includes("msg-1"));
   assert.ok(values.includes("ch-1"));
   assert.ok(values.includes("ch-2"));
-  assert.ok(values.includes(earlier));
+  assert.ok(values.includes(utcWallClockTimestamp(earlier)));
+  assert.ok(values.includes(utcWallClockTimestamp(now)));
   assert.ok(!values.includes("ocr"));
   assert.ok(values.includes("ocr-newer"));
+});
+
+
+test("UTC wall-clock formatting does not depend on the host timezone", () => {
+  assert.equal(
+    utcWallClockTimestamp(new Date("2026-12-13T01:00:00.123Z")),
+    "2026-12-13T01:00:00.123",
+  );
 });
 
 test("batch enqueue chunks requests at the hard upper bound", async () => {

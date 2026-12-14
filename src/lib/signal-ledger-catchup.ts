@@ -19,6 +19,15 @@ export const SIGNAL_LEDGER_TASK_MAX_ATTEMPTS = 5;
 export const SIGNAL_LEDGER_TASK_BATCH_SIZE = 200;
 export const SIGNAL_CLASSIFICATION_ENQUEUE_BATCH_SIZE = 500;
 
+/**
+ * Prisma's DateTime carries a UTC instant, while these PostgreSQL columns are
+ * timestamp(3) without time zone. Binding the formatted wall clock explicitly
+ * keeps lease and availability comparisons independent of the host timezone.
+ */
+export function utcWallClockTimestamp(value: Date): string {
+  return value.toISOString().replace("Z", "");
+}
+
 export interface EnqueueSignalClassificationInput {
   sourceTable: "Message" | "MessageHistory";
   sourceId: string;
@@ -180,9 +189,9 @@ export async function enqueueSignalClassificationTasks(
         ${input.reason}::text,
         'pending'::text,
         0,
-        ${input.availableAt}::timestamp,
-        ${now}::timestamp,
-        ${now}::timestamp
+        ${utcWallClockTimestamp(input.availableAt)}::timestamp,
+        ${utcWallClockTimestamp(now)}::timestamp,
+        ${utcWallClockTimestamp(now)}::timestamp
       )`),
     );
     inserted += await db.$executeRaw(Prisma.sql`
@@ -199,28 +208,28 @@ export async function enqueueSignalClassificationTasks(
         "status" = CASE
           WHEN "SignalClassificationTask"."status" = 'processing'
             AND "SignalClassificationTask"."claimedAt" IS NOT NULL
-            AND "SignalClassificationTask"."claimedAt" > ${leaseCutoff}::timestamp
+            AND "SignalClassificationTask"."claimedAt" > ${utcWallClockTimestamp(leaseCutoff)}::timestamp
             THEN "SignalClassificationTask"."status"
           ELSE 'pending'
         END,
         "attempts" = CASE
           WHEN "SignalClassificationTask"."status" = 'processing'
             AND "SignalClassificationTask"."claimedAt" IS NOT NULL
-            AND "SignalClassificationTask"."claimedAt" > ${leaseCutoff}::timestamp
+            AND "SignalClassificationTask"."claimedAt" > ${utcWallClockTimestamp(leaseCutoff)}::timestamp
             THEN "SignalClassificationTask"."attempts"
           ELSE 0
         END,
         "claimedAt" = CASE
           WHEN "SignalClassificationTask"."status" = 'processing'
             AND "SignalClassificationTask"."claimedAt" IS NOT NULL
-            AND "SignalClassificationTask"."claimedAt" > ${leaseCutoff}::timestamp
+            AND "SignalClassificationTask"."claimedAt" > ${utcWallClockTimestamp(leaseCutoff)}::timestamp
             THEN "SignalClassificationTask"."claimedAt"
           ELSE NULL
         END,
         "claimToken" = CASE
           WHEN "SignalClassificationTask"."status" = 'processing'
             AND "SignalClassificationTask"."claimedAt" IS NOT NULL
-            AND "SignalClassificationTask"."claimedAt" > ${leaseCutoff}::timestamp
+            AND "SignalClassificationTask"."claimedAt" > ${utcWallClockTimestamp(leaseCutoff)}::timestamp
             THEN "SignalClassificationTask"."claimToken"
           ELSE NULL
         END,
@@ -293,12 +302,12 @@ export async function recoverExpiredSignalClassificationLeases(
     SET "status" = 'pending',
         "claimedAt" = NULL,
         "claimToken" = NULL,
-        "availableAt" = ${now},
+        "availableAt" = ${utcWallClockTimestamp(now)}::timestamp,
         "lastError" = COALESCE("lastError", 'lease expired during classification'),
-        "updatedAt" = ${now}
+        "updatedAt" = ${utcWallClockTimestamp(now)}::timestamp
     WHERE "status" = 'processing'
       AND "claimedAt" IS NOT NULL
-      AND "claimedAt" < ${leaseCutoff}
+      AND "claimedAt" < (${utcWallClockTimestamp(leaseCutoff)}::timestamp)
   `);
 }
 
@@ -322,7 +331,7 @@ async function claimNextTask(
              "signalContextVersion", "reason", "attempts"
       FROM "SignalClassificationTask"
       WHERE "status" = 'pending'
-        AND "availableAt" <= ${options.now}
+        AND "availableAt" <= (${utcWallClockTimestamp(options.now)}::timestamp)
       ORDER BY "availableAt" ASC, "createdAt" ASC
       FOR UPDATE SKIP LOCKED
       LIMIT 1
