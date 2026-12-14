@@ -60,6 +60,21 @@ export function resolveFinalSignalAction(
   return null;
 }
 
+/**
+ * The channel feed renders all nine categories, so it keeps the override
+ * verbatim; only "noise" removes the badge. This is deliberately a different
+ * projection from resolveFinalSignalAction (which answers "is this a trade?"),
+ * but both read the same two inputs, so a message can never carry a buy badge
+ * while /intraday omits it.
+ */
+export function resolveFeedSignalAction(
+  ruleAction: TradingAction | null | undefined,
+  override: OverrideKind | null | undefined,
+): TradingAction | null {
+  if (!override) return ruleAction ?? null;
+  return override === "noise" ? null : override;
+}
+
 export function isExecutableSignalAction(
   action: TradingAction | null | undefined,
 ): action is "buy" | "sell" {

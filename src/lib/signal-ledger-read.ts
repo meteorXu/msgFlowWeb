@@ -65,6 +65,18 @@ export interface SignalContextVersionRow {
   signalContextVersion: number;
 }
 
+/**
+ * One message's durable decision, as the channel feed needs it.
+ *
+ * The feed renders a badge for nine categories, not only buy/sell, so this is
+ * deliberately TradingAction rather than the narrower LedgerAction.
+ */
+export interface MessageSignalDecision {
+  action: TradingAction;
+  matched: string[];
+  confidence: number | null;
+}
+
 function parseStringArray(value: string | null): string[] {
   if (!value) return [];
   try {
@@ -244,6 +256,56 @@ export async function resolveSignalContextVersions(
   return rows
     .map((row) => ({ channelId: row.id, signalContextVersion: row.signalContextVersion }))
     .sort((a, b) => a.channelId.localeCompare(b.channelId));
+}
+
+/**
+ * Batched decision lookup for one page of channel-feed messages.
+ *
+ * /intraday reads the durable ledger; /zhibojian used to re-run the detector
+ * per request. Two independent classifiers on the same message is the direct
+ * cause of the two pages disagreeing, so the feed must read the same rows.
+ *
+ * Rows are keyed by (ruleVersion, signalContextVersion) exactly like the
+ * ledger unique key. A message with no row (ingest not yet drained, or a
+ * channel edited since classification) is absent; the caller degrades.
+ */
+export async function readMessageSignalDecisions(
+  options: {
+    messageIds: readonly string[];
+    channelId: string;
+    version: Pick<ReadySignalLedgerVersion, "ruleVersion" | "ready">;
+    db?: DbClient;
+  },
+): Promise<Map<string, MessageSignalDecision>> {
+  const decisions = new Map<string, MessageSignalDecision>();
+  if (options.messageIds.length === 0 || !options.version.ready) return decisions;
+  const db = options.db ?? prisma;
+  const rows = await db.$queryRaw<Array<{
+    sourceId: string;
+    action: TradingAction;
+    confidence: number | null;
+    matchedJson: string | null;
+  }>>`
+    SELECT ledger."sourceId",
+           ledger.action,
+           ledger.confidence,
+           ledger."matchedJson"
+    FROM "SignalClassification" AS ledger
+    JOIN "Channel" AS channel ON channel.id = ledger."channelId"
+    WHERE ledger."channelId" = ${options.channelId}
+      AND ledger."sourceTable" = 'Message'
+      AND ledger."sourceId" IN (${Prisma.join(options.messageIds)})
+      AND ledger."ruleVersion" = ${options.version.ruleVersion}
+      AND ledger."signalContextVersion" = channel."signalContextVersion"
+`;
+  for (const row of rows) {
+    decisions.set(row.sourceId, {
+      action: row.action,
+      matched: parseStringArray(row.matchedJson),
+      confidence: row.confidence,
+    });
+  }
+  return decisions;
 }
 
 /**

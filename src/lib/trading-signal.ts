@@ -2789,6 +2789,7 @@ export function findTradingHighlightRanges(
     reference,
     channelName: ctx.channelName,
     kolNickname: ctx.kolNickname,
+    context: ctx.context,
   });
   if (!signal) return { ranges: [], signal: null };
 
@@ -2808,6 +2809,28 @@ export function findTradingHighlightRanges(
 }
 
 /** 是否属于"买卖操作"（只有买入/卖出进这一栏）。 */
+/**
+ * Locate words behind a ledger decision without deciding the message again.
+ */
+export function findActionHighlightRanges(
+  rawText: string,
+  action: TradingAction,
+  ctx: SignalContext = {},
+): TradingHighlightRange[] {
+  const text = prepareSignalText(
+    normalizeHtmlWhitespace(rawText ?? ""),
+    ctx.channelName,
+    ctx.kolNickname,
+  );
+  const hits = findTermHits(text, ctx.reference ?? new Date(), ctx.context);
+  const keep = isPlanAction(action)
+    ? (hit: TermHit) => isPlanAction(hit.action)
+    : (hit: TermHit) => hit.action === action;
+  return hits
+    .filter(keep)
+    .map((hit) => ({ start: hit.start, end: hit.end, action: hit.action }));
+}
+
 export function isTradeAction(action: TradingAction): boolean {
   return action === "buy" || action === "sell";
 }

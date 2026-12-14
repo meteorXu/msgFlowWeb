@@ -1,8 +1,16 @@
 import { prisma } from "@/lib/db";
-import { findTradingHighlightRanges } from "@/lib/trading-signal";
+import { findActionHighlightRanges } from "@/lib/trading-signal";
 import type { ChannelFeed } from "@/lib/channel-feed-types";
 import { cleanLinkUrl } from "@/lib/ingest-payload";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
+
+import {
+  readMessageSignalDecisions,
+  resolveReadySignalLedgerVersion,
+  type MessageSignalDecision,
+} from "@/lib/signal-ledger-read";
+import { readOverrides, type OverrideKind } from "@/lib/signal-overrides";
+import { resolveFeedSignalAction } from "@/lib/signal-actions";
 
 export interface ChannelAccessRow {
   name: string;
@@ -142,20 +150,28 @@ export function mapFeedMessage(message: {
   kolNickname?: string | null;
   imagesList: { ocrText: string | null }[];
   links?: { id: string; url: string; urlType: string; fetchStatus: string }[];
+  signalDecision?: MessageSignalDecision | null;
+  signalOverride?: OverrideKind | null;
+  signalContext?: string;
 }) {
   const content = appendUniqueOcrText(
     message.content,
     message.imagesList.map((image) => image.ocrText),
   );
-  // 买卖信号在服务端算好：词表 2000 个股票名 + 上百个信号词，
-  // 塞进客户端不合适，而且服务端算一次、翻页复用更省。
-  // 参考时间用消息自己的发送时间 —— 「11.10 策略」里的日期是不是
-  // 即将到来的交易日，要相对这条消息发出的时候算。
-  const { ranges, signal } = findTradingHighlightRanges(content, {
-    reference: message.createdAt,
-    channelName: message.channelName,
-    kolNickname: message.kolNickname,
-  });
+  // The durable ledger is the only classifier. The feed projects the same
+  // decision /override pair as /intraday; it never runs a second detector.
+  const action = resolveFeedSignalAction(
+    message.signalDecision?.action,
+    message.signalOverride,
+  );
+  const ranges = action
+    ? findActionHighlightRanges(content, action, {
+        reference: message.createdAt,
+        channelName: message.channelName,
+        kolNickname: message.kolNickname,
+        context: message.signalContext,
+      })
+    : [];
   return {
     id: message.id,
     content,
@@ -166,11 +182,11 @@ export function mapFeedMessage(message: {
     // 都只落在 MessageLink 表里 —— 正文里未必有。
     // 频道流之前完全不读这张表，链接就等于被吞了。
     links: sanitizeMessageLinks(message.links ?? []),
-    tradingSignal: signal
+    tradingSignal: action
       ? {
-          action: signal.action,
-          matched: signal.matched,
-          confidence: signal.confidence,
+          action,
+          matched: message.signalDecision?.matched ?? [],
+          confidence: message.signalDecision?.confidence ?? 0,
         }
       : null,
     tradingHighlights: ranges.map((range) => ({
@@ -179,6 +195,101 @@ export function mapFeedMessage(message: {
       tone: range.action,
     })),
   };
+}
+
+type FeedSignalSource = {
+  id: string;
+  content: string;
+  createdAt: Date;
+  imagesList: { ocrText: string | null }[];
+};
+
+function compareFeedSignalSource(
+  left: Pick<FeedSignalSource, "id" | "createdAt">,
+  right: Pick<FeedSignalSource, "id" | "createdAt">,
+): number {
+  const byTime = left.createdAt.getTime() - right.createdAt.getTime();
+  return byTime !== 0 ? byTime : left.id.localeCompare(right.id);
+}
+
+/**
+ * Build the same preceding-message context regardless of whether the caller
+ * supplied newest-first feed rows or a chronological focused view.
+ */
+export function buildFeedSignalContexts(
+  messages: readonly FeedSignalSource[],
+  contextWindow: readonly FeedSignalSource[],
+  precedingCount: number,
+): Map<string, string> {
+  const unique = new Map<string, FeedSignalSource>();
+  for (const row of [...contextWindow, ...messages]) unique.set(row.id, row);
+  const chronological = [...unique.values()].sort(compareFeedSignalSource);
+  const contexts = new Map<string, string>();
+
+  for (const message of messages) {
+    const index = chronological.findIndex((row) => row.id === message.id);
+    const previous = index > 0
+      ? chronological.slice(Math.max(0, index - precedingCount), index)
+      : [];
+    contexts.set(
+      message.id,
+      previous
+        .map((row) => appendUniqueOcrText(
+          row.content,
+          row.imagesList.map((image) => image.ocrText),
+        ))
+        .join("\n"),
+    );
+  }
+  return contexts;
+}
+
+async function loadFeedSignalAnnotations(
+  channelId: string,
+  messages: readonly FeedSignalSource[],
+  contextAfter: number,
+): Promise<{
+  decisions: Awaited<ReturnType<typeof readMessageSignalDecisions>>;
+  overrides: Awaited<ReturnType<typeof readOverrides>>;
+  contexts: Map<string, string>;
+}> {
+  const [version, overrides] = await Promise.all([
+    resolveReadySignalLedgerVersion(),
+    readOverrides(messages.map((message) => message.id)),
+  ]);
+  let contextWindow: FeedSignalSource[] = [];
+  if (contextAfter > 0 && messages.length > 0) {
+    const oldest = [...messages].sort(compareFeedSignalSource)[0];
+    if (oldest) {
+      contextWindow = await prisma.message.findMany({
+        where: {
+          channelId,
+          OR: [
+            { createdAt: { lt: oldest.createdAt } },
+            { createdAt: oldest.createdAt, id: { lt: oldest.id } },
+          ],
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: contextAfter,
+        select: {
+          id: true,
+          content: true,
+          createdAt: true,
+          imagesList: {
+            where: { ocrStatus: "success" },
+            select: { ocrText: true },
+          },
+        },
+      });
+    }
+  }
+  const decisions = await readMessageSignalDecisions({
+    messageIds: [...messages, ...contextWindow].map((message) => message.id),
+    channelId,
+    version,
+  });
+  const contexts = buildFeedSignalContexts(messages, contextWindow, contextAfter);
+  return { decisions, overrides, contexts };
 }
 
 async function loadFocusedChannelFeed(
@@ -272,6 +383,11 @@ async function loadFocusedChannelFeed(
   const visibleOlder = older.slice(0, contextSize);
   const hasMore = older.length > contextSize;
   const orderedMessages = [...newer.reverse(), target, ...visibleOlder];
+  const annotations = await loadFeedSignalAnnotations(
+    channelId,
+    orderedMessages,
+    5,
+  );
   const nextCursor = hasMore
     ? visibleOlder.at(-1)?.createdAt.toISOString() ?? null
     : null;
@@ -279,7 +395,14 @@ async function loadFocusedChannelFeed(
   return {
     channel: { name: access.name, icon: access.icon, description: access.description },
     messages: orderedMessages.map((message) =>
-      mapFeedMessage({ ...message, channelName: access.name, kolNickname: access.kolNickname }),
+      mapFeedMessage({
+        ...message,
+        channelName: access.name,
+        kolNickname: access.kolNickname,
+        signalDecision: annotations.decisions.get(message.id),
+        signalOverride: annotations.overrides.get(message.id),
+        signalContext: annotations.contexts.get(message.id),
+      }),
     ),
     lastReadAt: access.lastReadAt?.toISOString() ?? null,
     focusMessageId: focus.id,
@@ -392,6 +515,7 @@ export async function loadChannelFeed(
 
   const hasMore = total !== null ? params.page * params.pageSize < total : messages.length > params.pageSize;
   const pageMessages = messages.slice(0, params.pageSize);
+  const annotations = await loadFeedSignalAnnotations(channelId, pageMessages, 5);
   const nextCursor = hasMore
     ? pageMessages.at(-1)?.createdAt.toISOString() ?? null
     : null;
@@ -399,7 +523,14 @@ export async function loadChannelFeed(
   return {
     channel: { name: access.name, icon: access.icon, description: access.description },
     messages: pageMessages.map((message) =>
-      mapFeedMessage({ ...message, channelName: access.name, kolNickname: access.kolNickname }),
+      mapFeedMessage({
+        ...message,
+        channelName: access.name,
+        kolNickname: access.kolNickname,
+        signalDecision: annotations.decisions.get(message.id),
+        signalOverride: annotations.overrides.get(message.id),
+        signalContext: annotations.contexts.get(message.id),
+      }),
     ),
     lastReadAt: access.lastReadAt?.toISOString() ?? null,
     focusMessageId: null,

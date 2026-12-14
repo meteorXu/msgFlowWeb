@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildFeedSignalContexts,
   mapContentMessage,
   mapFeedMessage,
   normalizeContentPageParams,
@@ -101,13 +102,18 @@ test("mapFeedMessage returns legacy feed shape with ISO createdAt", () => {
   });
 });
 
-test("mapFeedMessage attaches the trading signal and its highlight ranges", () => {
+test("mapFeedMessage projects the durable ledger decision and its highlight ranges", () => {
   const mapped = mapFeedMessage({
     id: "m2",
     content: "今天买入北方华创 002371",
     images: null,
     createdAt: new Date("2026-06-20T01:02:03Z"),
     imagesList: [],
+    signalDecision: {
+      action: "buy",
+      matched: ["买入"],
+      confidence: 0.92,
+    },
   });
 
   assert.equal(mapped.tradingSignal?.action, "buy");
@@ -117,6 +123,59 @@ test("mapFeedMessage attaches the trading signal and its highlight ranges", () =
   // 渲染端 LinkifiedText 做的也是同一套归一化。
   const [range] = mapped.tradingHighlights;
   assert.equal(normalizeHtmlWhitespace(mapped.content).slice(range.start, range.end), "买入");
+});
+
+test("mapFeedMessage does not run a second detector when no ledger row exists", () => {
+  const mapped = mapFeedMessage({
+    id: "m-ledger-missing",
+    content: "今天买入北方华创 002371",
+    images: null,
+    createdAt: new Date("2026-06-20T01:02:03Z"),
+    imagesList: [],
+  });
+
+  assert.equal(mapped.tradingSignal, null);
+  assert.deepEqual(mapped.tradingHighlights, []);
+});
+
+test("mapFeedMessage applies human overrides over the ledger decision", () => {
+  const base = {
+    id: "m-override",
+    content: "今天买入北方华创 002371",
+    images: null,
+    createdAt: new Date("2026-06-20T01:02:03Z"),
+    imagesList: [],
+    signalDecision: {
+      action: "buy" as const,
+      matched: ["买入"],
+      confidence: 0.92,
+    },
+  };
+
+  const sell = mapFeedMessage({ ...base, signalOverride: "sell" });
+  assert.equal(sell.tradingSignal?.action, "sell");
+
+  const noise = mapFeedMessage({ ...base, signalOverride: "noise" });
+  assert.equal(noise.tradingSignal, null);
+  assert.deepEqual(noise.tradingHighlights, []);
+
+  const experience = mapFeedMessage({ ...base, signalOverride: "experience" });
+  assert.equal(experience.tradingSignal?.action, "experience");
+});
+
+test("buildFeedSignalContexts uses chronological predecessors for either feed order", () => {
+  const rows = [
+    { id: "m4", content: "four", createdAt: new Date("2026-06-20T04:00:00Z"), imagesList: [] },
+    { id: "m3", content: "three", createdAt: new Date("2026-06-20T03:00:00Z"), imagesList: [] },
+    { id: "m2", content: "two", createdAt: new Date("2026-06-20T02:00:00Z"), imagesList: [] },
+    { id: "m1", content: "one", createdAt: new Date("2026-06-20T01:00:00Z"), imagesList: [] },
+  ];
+
+  const newestFirst = buildFeedSignalContexts(rows, [], 2);
+  const oldestFirst = buildFeedSignalContexts([...rows].reverse(), [], 2);
+  assert.deepEqual([...newestFirst.entries()].sort(), [...oldestFirst.entries()].sort());
+  assert.equal(newestFirst.get("m4"), "two\nthree");
+  assert.equal(newestFirst.get("m1"), "");
 });
 
 test("mapFeedMessage carries the message links through", () => {

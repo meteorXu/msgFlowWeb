@@ -140,3 +140,48 @@ test("readiness denominator matches the classification scope (category IS NULL)"
     );
   }
 });
+
+test("message decision lookup is read-only and scoped to the ready live ledger", async () => {
+  const { readMessageSignalDecisions } = await import("@/lib/signal-ledger-read");
+  const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
+  const db = {
+    $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
+      calls.push({ sql: query.join("?"), values });
+      return [{
+        sourceId: "m-1",
+        action: "buy",
+        confidence: 0.91,
+        matchedJson: '["买入", "加仓"]',
+      }];
+    },
+  } as never;
+
+  const decisions = await readMessageSignalDecisions({
+    messageIds: ["m-1", "m-2"],
+    channelId: "ch-1",
+    version: { ruleVersion: "rules-ready", ready: true },
+    db,
+  });
+
+  assert.deepEqual(decisions.get("m-1"), {
+    action: "buy",
+    matched: ["买入", "加仓"],
+    confidence: 0.91,
+  });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].sql, /ledger\."sourceTable" = 'Message'/);
+  assert.match(calls[0].sql, /ledger\."channelId" = \?/);
+  assert.match(calls[0].sql, /ledger\."ruleVersion" = \?/);
+  assert.match(
+    calls[0].sql,
+    /ledger\."signalContextVersion" = channel\."signalContextVersion"/,
+  );
+  assert.equal(calls[0].values[0], "ch-1");
+  const messageIdJoin = calls[0].values[1] as {
+    strings: readonly string[];
+    values: readonly string[];
+  };
+  assert.deepEqual(messageIdJoin.strings, ["", ",", ""]);
+  assert.deepEqual(messageIdJoin.values, ["m-1", "m-2"]);
+  assert.equal(calls[0].values[2], "rules-ready");
+});
