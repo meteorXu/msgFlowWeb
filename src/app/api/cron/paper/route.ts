@@ -18,7 +18,7 @@ function clampDays(raw: string | null): number {
 }
 
 /**
- * POST /api/cron/paper?drain=1&limit=10
+ * POST /api/cron/paper?drain=1&limit=10&classifyLimit=200
  * POST /api/cron/paper?enqueueAll=1
  * POST /api/cron/paper?days=90&channels=id1,id2&write=1
  *
@@ -64,8 +64,12 @@ async function handle(req: NextRequest) {
     const limit = Number.isFinite(requestedLimit)
       ? Math.max(1, Math.min(50, Math.floor(requestedLimit)))
       : 10;
+    const requestedClassifyLimit = Number(params.get("classifyLimit"));
+    const classifyLimit = Number.isFinite(requestedClassifyLimit)
+      ? Math.max(1, Math.min(1000, Math.floor(requestedClassifyLimit)))
+      : 200;
     try {
-      const classification = await drainSignalClassificationTasks({ limit });
+      const classification = await drainSignalClassificationTasks({ limit: classifyLimit });
       const paper = await drainPaperRebuildJobs({ limit });
       // Preserve the old top-level paper response fields while exposing the
       // classification drain separately for observability.
@@ -73,6 +77,7 @@ async function handle(req: NextRequest) {
         ok: true,
         drain: true,
         limit,
+        classifyLimit,
         ...paper,
         classification,
         paper,

@@ -287,7 +287,7 @@ test("production installs and verifies the authenticated paper rebuild cron", ()
     "cron is not reloaded after installation");
   assert.ok(deployScript.includes("grep -Eq '^CRON_TZ=Asia/Shanghai$' \"$CRON_SRC\""),
     "cron timezone is not validated before installation");
-  assert.ok(deployScript.includes("api/cron/paper?drain=1&limit=10"),
+  assert.ok(deployScript.includes("api/cron/paper?drain=1&limit=10&classifyLimit=200"),
     "paper rebuild drain cron row is missing");
   const cronPath = path.join(process.cwd(), "deploy", "debian", "msgflow-cron");
   const cron = readFileSync(cronPath, "utf8");
@@ -300,7 +300,7 @@ test("production installs and verifies the authenticated paper rebuild cron", ()
 
   assert.ok(verifyScript.includes("stat -c '%a %U %G' /etc/cron.d/msgflow-cron"),
     "production cron permissions are not verified");
-  assert.ok(verifyScript.includes("api/cron/paper?drain=1&limit=1"),
+  assert.ok(verifyScript.includes("api/cron/paper?drain=1&limit=1&classifyLimit=1"),
     "deployment does not exercise the authenticated paper drain");
   assert.ok(verifyScript.includes("\"Authorization: Bearer ${CRON_SECRET}\""),
     "paper drain verification does not present the cron secret");

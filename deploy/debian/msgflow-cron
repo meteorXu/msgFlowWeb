@@ -101,7 +101,7 @@ CRON_TZ=Asia/Shanghai
 30 9,10,11,13,14 * * 1-5 root /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
 
 # Durable paper rebuild queue: drain channel edits and manual signal overrides.
-*/2 * * * * root /usr/bin/flock -n /run/msgflow-paper-drain.lock /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 1800 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/paper?drain=1&limit=10"' >> /var/log/msgflow-cron.log 2>&1
+*/2 * * * * root /usr/bin/flock -n /run/msgflow-paper-drain.lock /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 1800 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/paper?drain=1&limit=10&classifyLimit=200"' >> /var/log/msgflow-cron.log 2>&1
 
 # Word cloud: hourly. It scans a rolling 24-hour corpus, so running every five
 # minutes only duplicated the same work.

@@ -244,7 +244,7 @@ jobs:
             CRON_SRC=/app/msgFlowWeb/deploy/debian/msgflow-cron
             test -s "$CRON_SRC"
             grep -Eq '^CRON_TZ=Asia/Shanghai$' "$CRON_SRC"
-            grep -Fq 'api/cron/paper?drain=1&limit=10' "$CRON_SRC"
+            grep -Fq 'api/cron/paper?drain=1&limit=10&classifyLimit=200' "$CRON_SRC"
             grep -Fq 'Authorization: Bearer ${CRON_SECRET}' "$CRON_SRC"
             install -m 644 -o root -g root "$CRON_SRC" /etc/cron.d/msgflow-cron.new
             test -s /etc/cron.d/msgflow-cron.new
@@ -317,7 +317,7 @@ jobs:
             test -f /etc/cron.d/msgflow-cron
             test "$(stat -c '%a %U %G' /etc/cron.d/msgflow-cron)" = "644 root root"
             grep -Eq '^CRON_TZ=Asia/Shanghai$' /etc/cron.d/msgflow-cron
-            grep -Fq 'api/cron/paper?drain=1&limit=10' /etc/cron.d/msgflow-cron
+            grep -Fq 'api/cron/paper?drain=1&limit=10&classifyLimit=200' /etc/cron.d/msgflow-cron
             grep -Fq 'Authorization: Bearer ${CRON_SECRET}' /etc/cron.d/msgflow-cron
             test "$(grep -Fc 'channel-digest?kind=intraday' /etc/cron.d/msgflow-cron)" = "2"
             grep -Fq '0 10,11 * * 1-5 root' /etc/cron.d/msgflow-cron
@@ -331,7 +331,7 @@ jobs:
             set +a
             curl -fsS --max-time 1800 \
               -H "Authorization: Bearer ${CRON_SECRET}" \
-              'http://127.0.0.1:3000/api/cron/paper?drain=1&limit=1' \
+              'http://127.0.0.1:3000/api/cron/paper?drain=1&limit=1&classifyLimit=1' \
               | grep -q '"drain":true'
             echo ">>> authenticated paper rebuild drain verified"
             test "$(curl -ksS -o /dev/null -w '%{http_code}' https://www.msgflow.vip/)" = "200"
