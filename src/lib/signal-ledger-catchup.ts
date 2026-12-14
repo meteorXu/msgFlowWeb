@@ -67,6 +67,26 @@ interface ClaimedTask {
   claimToken: string;
 }
 
+/**
+ * Paper state is derived only from buy/sell decisions. Reclassifying a row that
+ * stays non-tradable (unresolved -> unresolved, plan -> plan, noise -> noise)
+ * cannot change an order, lot, nav point or score. Any transition that touches
+ * buy/sell must rebuild: a new signal appears, an old signal disappears, or the
+ * direction changes. Both sides are checked because a stale buy may be the
+ * reason the message is in the paper ledger at all.
+ */
+export function shouldEnqueuePaperRebuildForLedgerAction(
+  previousAction: string | null | undefined,
+  nextAction: string | null | undefined,
+): boolean {
+  return (
+    previousAction === "buy" ||
+    previousAction === "sell" ||
+    nextAction === "buy" ||
+    nextAction === "sell"
+  );
+}
+
 function normalizeSourceTable(value: string): "Message" | "MessageHistory" {
   if (value === "Message" || value === "MessageHistory") return value;
   throw new Error(`unsupported classification source table: ${value}`);
@@ -449,7 +469,19 @@ async function currentClassificationBoundary(
 async function upsertDecision(
   db: DbClient,
   decision: ReturnType<typeof classifySourceRow>,
-): Promise<void> {
+): Promise<{ previousAction: string | null }> {
+  const previous = await db.signalClassification.findUnique({
+    where: {
+      channelId_sourceTable_sourceId_ruleVersion_signalContextVersion: {
+        channelId: decision.channelId,
+        sourceTable: decision.sourceTable,
+        sourceId: decision.sourceId,
+        ruleVersion: decision.ruleVersion,
+        signalContextVersion: decision.signalContextVersion,
+      },
+    },
+    select: { action: true },
+  });
   await db.signalClassification.upsert({
     where: {
       channelId_sourceTable_sourceId_ruleVersion_signalContextVersion: {
@@ -477,6 +509,7 @@ async function upsertDecision(
       decidedAt: decision.decidedAt,
     },
   });
+  return { previousAction: previous?.action ?? null };
 }
 
 async function classifyClaimedTask(
@@ -547,16 +580,18 @@ async function classifyClaimedTask(
     decidedAt: now,
     signalContextVersion: task.signalContextVersion,
   });
-  await upsertDecision(db, decision);
+  const { previousAction } = await upsertDecision(db, decision);
   // A successful ledger write is the visibility boundary used by both the
   // analytics pages and the paper ledger. Queue the derived rebuild before the
   // task is marked done so a worker crash cannot strand a new decision.
-  await enqueuePaperRebuild(db, {
-    channelId: task.channelId,
-    signalContextVersion: task.signalContextVersion,
-    needsClassification: false,
-    reason: `classification:${task.ruleVersion}:${task.reason}:${task.id}`,
-  }, { now });
+  if (shouldEnqueuePaperRebuildForLedgerAction(previousAction, decision.action)) {
+    await enqueuePaperRebuild(db, {
+      channelId: task.channelId,
+      signalContextVersion: task.signalContextVersion,
+      needsClassification: false,
+      reason: `classification:${task.ruleVersion}:${task.reason}:${task.id}`,
+    }, { now });
+  }
   return {
     id: task.id,
     channelId: task.channelId,

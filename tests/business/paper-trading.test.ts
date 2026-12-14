@@ -855,6 +855,65 @@ test("collectTradeLegs keeps same source id isolated by signal context", async (
   assert.equal(legs[0]!.signalContextVersion, 2);
 });
 
+test('collectTradeLegs uses a pre-resolved buy verdict without a second ledger query', async () => {
+  const { deps } = depsFor(
+    [source({ content: '\u4e70\u5165\u8d35\u5dde\u8305\u53f0', ledgerAction: 'buy' })],
+    ['ch_1'],
+    async () => {
+      throw new Error('resolver must not run for pre-resolved rows');
+    },
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 1);
+  assert.equal(legs[0]!.action, 'buy');
+});
+
+test('collectTradeLegs honors a pre-resolved noise veto without consulting the ledger again', async () => {
+  // The rule ledger called this row buy, but an operator marked it noise. The
+  // loader records that combined verdict as null; it must not be resurrected by
+  // the rule-only resolver.
+  const { deps } = depsFor(
+    [source({ content: '\u4e70\u5165\u8d35\u5dde\u8305\u53f0', ledgerAction: null })],
+    ['ch_1'],
+    async () => {
+      throw new Error('resolver must not run for a vetoed row');
+    },
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 0);
+});
+
+test('collectTradeLegs resolves only rows that lack a pre-resolved verdict', async () => {
+  const rows = [
+    source({ sourceId: 'pre', messageId: 'pre', content: '\u4e70\u5165\u8d35\u5dde\u8305\u53f0', ledgerAction: 'buy' }),
+    source({ sourceId: 'legacy', messageId: 'legacy', content: '\u4e70\u5165\u5b81\u5fb7\u65f6\u4ee3' }),
+  ];
+  const { deps } = depsFor(rows, ['ch_1'], async (params) => {
+    assert.deepEqual(params.rows.map((row) => row.sourceId), ['legacy']);
+    return new Map(params.rows.map((row) => [
+      paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      }),
+      'buy' as const,
+    ]));
+  });
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.deepEqual(legs.map((leg) => leg.sourceId).sort(), ['legacy', 'pre']);
+});
+
 test('planFill refuses to guess a sealed board when high/low were not measured', () => {
   // 10% board, prevClose 20 => limitUp 22.00. The bar printed 22.00 with no OHLC.
   const unverifiable = planFill({

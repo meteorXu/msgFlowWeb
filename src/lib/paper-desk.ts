@@ -69,6 +69,12 @@ export const PAPER_BACKFILL_DAYS = 90;
 // one batch, while this budget leaves room for the remaining idempotent upserts.
 export const PAPER_PERSIST_TRANSACTION_TIMEOUT_MS = 300_000;
 export const PAPER_PERSIST_TRANSACTION_MAX_WAIT_MS = 30_000;
+/**
+ * Full rebuilds insert derived audit rows that were just deleted in the same
+ * transaction. A bounded createMany replaces thousands of per-row upserts while
+ * staying well below PostgreSQL's bind-parameter ceiling.
+ */
+export const PAPER_REBUILD_INSERT_BATCH_SIZE = 500;
 export const PAPER_MARKET_SEMANTICS = "next_one_minute_bar_open";
 
 function isTrustworthyOneMinuteBar(bar: MinuteBar): boolean {
@@ -769,6 +775,13 @@ export interface PaperDeskResult {
   /** True when the ledger scan itself hit its limit, so candidates is a floor. */
   anchorlessPoolSaturated: boolean;
   rejectedNoQuote: number;
+  /** Wall-clock timings for the replay stages, in milliseconds. */
+  timings: {
+    load: number;
+    simulate: number;
+    persist: number;
+    total: number;
+  };
   startedAt: string;
   finishedAt: string;
 }
@@ -845,38 +858,59 @@ async function persistChannel(
       await tx.paperScore.deleteMany({ where: { channelId } });
     }
 
-    for (const [rejectionKey, rejection] of uniqueRejections) {
-      await tx.paperRejectedSignal.upsert({
-        where: { rejectionKey },
-        update: {
-          sourceTable: rejection.sourceTable,
-          sourceId: rejection.sourceId,
-          messageId: rejection.messageId,
-          originalMessageId: rejection.originalMessageId,
-          channelId: rejection.channelId,
-          signalContextVersion: rejection.signalContextVersion,
-          action: rejection.action,
-          code: rejection.code,
-          name: rejection.name,
-          parserVersion: rejection.parserVersion,
-          reason: rejection.reason,
-        },
-        create: {
-          rejectionKey,
-          sourceTable: rejection.sourceTable,
-          sourceId: rejection.sourceId,
-          messageId: rejection.messageId,
-          originalMessageId: rejection.originalMessageId,
-          channelId: rejection.channelId,
-          signalContextVersion: rejection.signalContextVersion,
-          action: rejection.action,
-          code: rejection.code,
-          name: rejection.name,
-          parserVersion: rejection.parserVersion,
-          reason: rejection.reason,
-        },
-      });
-      rejectedSignals += 1;
+    if (fullRebuild) {
+      const rejectionRows = [...uniqueRejections].map(([rejectionKey, rejection]) => ({
+        rejectionKey,
+        sourceTable: rejection.sourceTable,
+        sourceId: rejection.sourceId,
+        messageId: rejection.messageId,
+        originalMessageId: rejection.originalMessageId,
+        channelId: rejection.channelId,
+        signalContextVersion: rejection.signalContextVersion,
+        action: rejection.action,
+        code: rejection.code,
+        name: rejection.name,
+        parserVersion: rejection.parserVersion,
+        reason: rejection.reason,
+      }));
+      for (const batch of chunked(rejectionRows, PAPER_REBUILD_INSERT_BATCH_SIZE)) {
+        await tx.paperRejectedSignal.createMany({ data: batch });
+      }
+      rejectedSignals = rejectionRows.length;
+    } else {
+      for (const [rejectionKey, rejection] of uniqueRejections) {
+        await tx.paperRejectedSignal.upsert({
+          where: { rejectionKey },
+          update: {
+            sourceTable: rejection.sourceTable,
+            sourceId: rejection.sourceId,
+            messageId: rejection.messageId,
+            originalMessageId: rejection.originalMessageId,
+            channelId: rejection.channelId,
+            signalContextVersion: rejection.signalContextVersion,
+            action: rejection.action,
+            code: rejection.code,
+            name: rejection.name,
+            parserVersion: rejection.parserVersion,
+            reason: rejection.reason,
+          },
+          create: {
+            rejectionKey,
+            sourceTable: rejection.sourceTable,
+            sourceId: rejection.sourceId,
+            messageId: rejection.messageId,
+            originalMessageId: rejection.originalMessageId,
+            channelId: rejection.channelId,
+            signalContextVersion: rejection.signalContextVersion,
+            action: rejection.action,
+            code: rejection.code,
+            name: rejection.name,
+            parserVersion: rejection.parserVersion,
+            reason: rejection.reason,
+          },
+        });
+        rejectedSignals += 1;
+      }
     }
 
     const signalGroups = new Map<string, {
@@ -1106,22 +1140,13 @@ async function persistChannel(
       });
     }
 
-    for (const score of simulation.scores) {
-      await tx.paperScore.upsert({
-        where: { channelId_windowDays: { channelId, windowDays: score.windowDays } },
-        update: {
-          trades: score.trades,
-          wins: score.wins,
-          winRate: score.winRate,
-          profitFactor: score.profitFactor,
-          expectancy: score.expectancy,
-          maxDrawdown: score.maxDrawdown,
-          totalPnl: score.totalPnl,
-          orphanSells: score.orphanSells,
-          rankable: score.rankable,
-          updatedAt: asOf,
-        },
-        create: {
+    if (fullRebuild) {
+      // The full path deleted this channel's scores above, so insert once in
+      // bounded batches. The incremental path keeps upserts: blindly inserting
+      // there would fail on an existing (channel, window) row and deleting would
+      // erase windows outside the current replay.
+      await tx.paperScore.createMany({
+        data: simulation.scores.map((score) => ({
           channelId,
           windowDays: score.windowDays,
           trades: score.trades,
@@ -1134,8 +1159,40 @@ async function persistChannel(
           orphanSells: score.orphanSells,
           rankable: score.rankable,
           updatedAt: asOf,
-        },
+        })),
       });
+    } else {
+      for (const score of simulation.scores) {
+        await tx.paperScore.upsert({
+          where: { channelId_windowDays: { channelId, windowDays: score.windowDays } },
+          update: {
+            trades: score.trades,
+            wins: score.wins,
+            winRate: score.winRate,
+            profitFactor: score.profitFactor,
+            expectancy: score.expectancy,
+            maxDrawdown: score.maxDrawdown,
+            totalPnl: score.totalPnl,
+            orphanSells: score.orphanSells,
+            rankable: score.rankable,
+            updatedAt: asOf,
+          },
+          create: {
+            channelId,
+            windowDays: score.windowDays,
+            trades: score.trades,
+            wins: score.wins,
+            winRate: score.winRate,
+            profitFactor: score.profitFactor,
+            expectancy: score.expectancy,
+            maxDrawdown: score.maxDrawdown,
+            totalPnl: score.totalPnl,
+            orphanSells: score.orphanSells,
+            rankable: score.rankable,
+            updatedAt: asOf,
+          },
+        });
+      }
     }
   }, {
     timeout: PAPER_PERSIST_TRANSACTION_TIMEOUT_MS,
@@ -1158,6 +1215,7 @@ async function persistChannel(
  */
 export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<PaperDeskResult> {
   const startedAt = new Date();
+  const startedMs = Date.now();
   const provider = options.provider ?? defaultMarketProvider;
   const asOf = options.asOf ?? startedAt;
   // A context-changing rebuild is not allowed to claim "full" while silently
@@ -1189,6 +1247,7 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
     },
   };
 
+  const loadStartedMs = Date.now();
   const legs = await collectTradeLegs(
     {
       start: paperStart,
@@ -1197,6 +1256,7 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
     },
     deps,
   );
+  const loadMs = Date.now() - loadStartedMs;
 
   // Seed every eligible channel, not just the ones that produced legs. A
   // channel whose KOL said nothing actionable in the window must still be
@@ -1238,11 +1298,14 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
     anchorlessTruncated: 0,
     anchorlessPoolSaturated: false,
     rejectedNoQuote: 0,
+    timings: { load: 0, simulate: 0, persist: 0, total: 0 },
     startedAt: startedAt.toISOString(),
     finishedAt: startedAt.toISOString(),
   };
 
   const memo = createMarketMemo(provider);
+  const simulateStartedMs = Date.now();
+  let persistMs = 0;
   for (const batch of chunked([...byChannel.entries()], concurrency)) {
     const simulations = await Promise.all(
       batch.map(([channelId, channelLegs]) =>
@@ -1260,6 +1323,7 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
       result.rejectedNoQuote += simulation.orders.filter((order) => order.status === "rejected_no_quote").length;
 
       if (write) {
+        const persistStartedMs = Date.now();
         const persisted = await persistChannel(
           simulation,
           asOf,
@@ -1268,12 +1332,14 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
           options.fullRebuild ?? false,
           options.assertPersistAllowed,
         );
+        persistMs += Date.now() - persistStartedMs;
         result.signalsWritten += persisted.signals;
         result.ordersWritten += persisted.orders;
         result.rejectedSignalsWritten += persisted.rejections;
       }
     }
   }
+  const simulateMs = Date.now() - simulateStartedMs - persistMs;
 
   result.anchorlessCandidates = loadStats.anchorlessCandidates;
   result.anchorlessLoaded = loadStats.anchorlessLoaded;
@@ -1283,6 +1349,24 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
     (rejection) => rejection.reason === "rejected_no_anchor",
   ).length;
 
+  result.timings = {
+    load: loadMs,
+    // Persistence runs inside the simulation loop; report only the pure compute
+    // slice so a slow DB write does not look like slow price simulation.
+    simulate: Math.max(0, simulateMs),
+    persist: persistMs,
+    // Measure after finishedAt so total = load + simulate + persist + finish.
+    total: 0,
+  };
   result.finishedAt = new Date().toISOString();
+  result.timings.total = Date.now() - startedMs;
+  console.info("[paper-desk] run", {
+    channels: result.channels,
+    legs: result.legs,
+    rejectedSignals: result.rejectedSignals,
+    write,
+    fullRebuild: options.fullRebuild ?? false,
+    ...result.timings,
+  });
   return result;
 }

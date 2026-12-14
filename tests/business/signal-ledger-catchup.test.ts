@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Prisma } from "@prisma/client";
-import { enqueueSignalClassificationTasks } from "@/lib/signal-ledger-catchup";
+import {
+  enqueueSignalClassificationTasks,
+  shouldEnqueuePaperRebuildForLedgerAction,
+} from "@/lib/signal-ledger-catchup";
 
 type QueryResolver = (query: Prisma.Sql) => unknown | Promise<unknown>;
 
@@ -92,4 +95,20 @@ test("batch enqueue does nothing for an empty input", async () => {
   });
   assert.equal(await enqueueSignalClassificationTasks(db, []), 0);
   assert.equal(calls.length, 0);
+});
+
+test("paper rebuild is enqueued only when a buy/sell verdict appears or disappears", () => {
+  // A real signal appears from an unresolved row.
+  assert.equal(shouldEnqueuePaperRebuildForLedgerAction(null, "buy"), true);
+  assert.equal(shouldEnqueuePaperRebuildForLedgerAction("unresolved", "sell"), true);
+  // A stale signal disappears or is vetoed.
+  assert.equal(shouldEnqueuePaperRebuildForLedgerAction("buy", null), true);
+  assert.equal(shouldEnqueuePaperRebuildForLedgerAction("sell", "noise"), true);
+  // The direction changes, so the old order and the new one cannot coexist.
+  assert.equal(shouldEnqueuePaperRebuildForLedgerAction("buy", "sell"), true);
+  // Reclassifying non-tradable rows cannot change any order, lot, NAV or score.
+  assert.equal(shouldEnqueuePaperRebuildForLedgerAction(null, null), false);
+  assert.equal(shouldEnqueuePaperRebuildForLedgerAction("unresolved", "unresolved"), false);
+  assert.equal(shouldEnqueuePaperRebuildForLedgerAction("plan", "noise"), false);
+  assert.equal(shouldEnqueuePaperRebuildForLedgerAction("review", "unresolved"), false);
 });

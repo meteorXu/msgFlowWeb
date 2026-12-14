@@ -758,6 +758,14 @@ export interface PaperSourceMessage {
   /** Which timestamp produced `signalAt`; see AnchorSource. */
   anchorSource: AnchorSource;
   anchorMissing: boolean;
+  /**
+   * Final buy/sell verdict after the rule ledger and the human override layer
+   * are combined. The default loader fills this in while it already holds the
+   * source rows, so collectTradeLegs does not issue a second ledger query for
+   * the same messages. Tests that inject raw rows may omit it and fall back to
+   * the durable resolver.
+   */
+  ledgerAction?: LedgerAction;
 }
 
 /** Ledger action as it appears in SignalClassification.action (null = none). */
@@ -893,15 +901,26 @@ async function defaultLoadMessages(params: {
         signalContextVersion: channel.signalContextVersion,
       })),
     },
-    select: { sourceTable: true, sourceId: true, channelId: true, signalContextVersion: true },
+    select: {
+      sourceTable: true,
+      sourceId: true,
+      channelId: true,
+      signalContextVersion: true,
+      action: true,
+    },
   });
 
   const sourceContextKey = (channelId: string, sourceId: string) => `${channelId}|${sourceId}`;
   const liveContexts = new Map<string, number>();
   const historyContexts = new Map<string, number>();
+  const liveRuleActions = new Map<string, LedgerAction>();
+  const historyRuleActions = new Map<string, LedgerAction>();
   for (const row of ledgerRows) {
     const target = row.sourceTable === "MessageHistory" ? historyContexts : liveContexts;
-    target.set(sourceContextKey(row.channelId, row.sourceId), row.signalContextVersion);
+    const key = sourceContextKey(row.channelId, row.sourceId);
+    target.set(key, row.signalContextVersion);
+    const actionTarget = row.sourceTable === "MessageHistory" ? historyRuleActions : liveRuleActions;
+    actionTarget.set(key, row.action as LedgerAction);
   }
 
   // Human overrides sit above the rules: an operator may have promoted a
@@ -912,11 +931,24 @@ async function defaultLoadMessages(params: {
   // looked for overrides, which silently lost every manual decision beyond the
   // page. A message that has already been archived remains addressable by its
   // originalMessageId and the archive row id.
+  // Read every override kind, not just buy/sell: a manual "noise" decision must
+  // be able to veto a ledger buy, and plan/review/watch must remove it from the
+  // executable set. Only buy/sell overrides can resurrect a source row that the
+  // ledger did not load, so only those ids need an explicit source lookup.
   const overrideRows = await prisma.signalOverride.findMany({
-    where: { kind: { in: ["buy", "sell"] } },
-    select: { messageId: true },
+    select: { messageId: true, kind: true },
   });
-  const overrideIds = [...new Set(overrideRows.map((row) => row.messageId))];
+  const overrideByMessageId = new Map<string, OverrideKind>();
+  for (const row of overrideRows) {
+    if (isOverrideKind(row.kind)) overrideByMessageId.set(row.messageId, row.kind);
+  }
+  const overrideIds = [
+    ...new Set(
+      overrideRows
+        .filter((row) => row.kind === "buy" || row.kind === "sell")
+        .map((row) => row.messageId),
+    ),
+  ];
   if (overrideIds.length > 0) {
     for (const chunk of chunkIdsForLedgerQuery(overrideIds)) {
       const [live, archivedByOriginal, archivedById] = await Promise.all([
@@ -1003,6 +1035,10 @@ async function defaultLoadMessages(params: {
         ocrTexts: row.imagesList
           .map((image) => image.ocrText?.trim())
           .filter((text): text is string => Boolean(text)),
+        ledgerAction: resolveFinalSignalAction(
+          liveRuleActions.get(sourceContextKey(row.channelId, row.id)) ?? null,
+          overrideByMessageId.get(row.id),
+        ),
         ...anchor,
       } satisfies PaperSourceMessage;
       rows.push(source);
@@ -1054,6 +1090,10 @@ async function defaultLoadMessages(params: {
         kolNickname: null,
         content: row.content,
         ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
+        ledgerAction: resolveFinalSignalAction(
+          historyRuleActions.get(sourceContextKey(row.channelId, row.id)) ?? null,
+          overrideByMessageId.get(row.originalMessageId),
+        ),
         ...anchor,
       } satisfies PaperSourceMessage;
       rows.push(source);
@@ -1265,7 +1305,14 @@ export async function collectTradeLegs(
   const filtered = rows.filter((row) => activeSet.has(row.channelId));
   if (filtered.length === 0) return [];
 
-  const decisions = await resolveDecisions({ rows: filtered, ruleVersion: PARSER_VERSION });
+  // The default loader already combines the rule ledger with human overrides.
+  // Only rows injected by tests or older callers that lack `ledgerAction` need a
+  // resolver pass. Passing the full set would restore the second ledger query
+  // this field was added to remove.
+  const unresolvedRows = filtered.filter((row) => row.ledgerAction === undefined);
+  const decisions = unresolvedRows.length === 0
+    ? new Map<string, LedgerAction>()
+    : await resolveDecisions({ rows: unresolvedRows, ruleVersion: PARSER_VERSION });
 
   const ordered = filtered.slice().sort((a, b) => {
     if (a.channelId !== b.channelId) return a.channelId.localeCompare(b.channelId);
@@ -1343,7 +1390,9 @@ export async function collectTradeLegs(
   };
 
   for (const row of ordered) {
-    const action = decisions.get(sourceDecisionKey(row)) ?? null;
+    const action = row.ledgerAction !== undefined
+      ? row.ledgerAction
+      : decisions.get(sourceDecisionKey(row)) ?? null;
     if (action !== "buy" && action !== "sell") continue;
 
     const logicalId = [

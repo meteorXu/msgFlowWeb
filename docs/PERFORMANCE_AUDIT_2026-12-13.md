@@ -431,3 +431,106 @@ SELECT date_trunc('hour',"completedAt") h, count(*)
 FROM "PaperRebuildJob" WHERE "completedAt" >= now()-interval '14 hours'
 GROUP BY 1 ORDER BY 1;
 ```
+
+## Execution pass: 2026-12-14
+
+Scope: the rebuild/read-amplification items that could be closed without a
+schema rewrite. Nothing in this pass has been deployed yet.
+
+### Done (code, validated locally, not deployed)
+
+1. **Rebuild jobs are gated on an actual buy/sell transition.**
+   `shouldEnqueuePaperRebuildForLedgerAction(previous, next)` is true only when
+   either side is `buy`/`sell` (`signal-ledger-catchup.ts:78`). `upsertDecision`
+   now reads the previous action before writing (`:473`), and
+   `classifyClaimedTask` uses that value to decide whether to call
+   `enqueuePaperRebuild` (`:580`).
+   - Why transitions instead of the earlier "skip unresolved" idea: the coarse
+     filter would miss `unresolved -> buy` and `plan -> sell`, which do change
+     the paper account. The transition predicate catches those while still
+     dropping `unresolved -> unresolved` and similar no-op reclassifications.
+   - Evidence: 8-case truth table in
+     `tests/business/signal-ledger-catchup.test.ts`.
+   - Manual overrides are untouched: `setOverrideAndEnqueue` still enqueues a
+     rebuild directly, so an operator promotion/demotion cannot be swallowed by
+     this gate.
+
+2. **The paper loader no longer resolves the same ledger twice.**
+   `PaperSourceMessage.ledgerAction` carries the final rule+override verdict
+   (`paper-trading.ts:758`). `defaultLoadMessages` fills it while reading the
+   ledger and override rows (`:1035`, `:1090`). `collectTradeLegs` only calls
+   the resolver for rows that lack the field, i.e. tests and older injected
+   callers (`:1310`). This removes the per-task full-version ledger scan that
+   existed after the first query.
+   - Overrides of every kind are now read, not just buy/sell, so a manual
+     `noise` verdict can veto a rule `buy` and `plan`/`review`/`watch` can
+     remove a row from the executable set. Only buy/sell overrides trigger the
+     extra source lookup needed to resurrect a row.
+   - Evidence: 3 tests in `tests/business/paper-trading.test.ts`: pre-resolved
+     `buy` never calls the resolver (resolver throws if reached), pre-resolved
+     `null` (noise veto) never calls it and produces no leg, and a mixed batch
+     resolves only the row without `ledgerAction`.
+
+3. **Full rebuilds batch derived audit inserts.**
+   `PAPER_REBUILD_INSERT_BATCH_SIZE = 500` (`paper-desk.ts:72`). On the full
+   rebuild path, rejected-signal rows are deleted then inserted with bounded
+   `createMany` batches (`:861`), and `PaperScore` is inserted with one
+   `createMany` after its channel-scoped delete (`:1143`). The incremental path
+   keeps upserts: it cannot blindly insert because a `(channel, window)` row may
+   already exist, and it cannot delete because windows outside the replay must
+   survive.
+   - This targets the two loops that were still issuing ~18,815 + ~190
+     round trips per rebuild. `PaperNav` was already batched by the previous
+     pass.
+
+4. **Rebuild stages are observable.**
+   `PaperDeskResult.timings` reports `load`, `simulate`, `persist`, `total`
+   (`paper-desk.ts:778`), and `runPaperDesk` emits one structured
+   `[paper-desk] run` log line with channels, legs, rejections, write mode and
+   timings (`:1360`). This is the missing measurement hook from the plan; it
+   makes later regressions visible without another manual audit.
+
+5. **Autovacuum tuned for the two append-heavy tables.**
+   New migration `20261214010000_autovacuum_message_tables` sets
+   `autovacuum_vacuum_scale_factor = 0.02` and
+   `autovacuum_analyze_scale_factor = 0.01` for `Message` and `MessageImage`.
+   It changes storage parameters only: no rows deleted, no data rewritten, no
+   lock beyond the catalog update.
+   - Rationale: dead tuples had reached 8-11 % while the global 20 % threshold
+     delayed cleanup for days.
+
+### Verification for this pass
+
+- `npx tsc --noEmit`: pass.
+- `node --test` business suite: 529 tests, 524 pass, 3 fail. All three failures
+  are `subscription-compensation.test.ts`, which creates rows in PostgreSQL and
+  cannot reach a local server (`DATABASE_URL` missing, then
+  `localhost:5432` unreachable). Every new test in this pass passed.
+- `npm run lint`: 0 errors, 53 pre-existing warnings; none in the changed
+  files.
+- `npm run build`: exit 0. A `PrismaClientInitializationError` is logged while
+  statically rendering a channel page because the local database is absent;
+  the build still completes.
+- `prisma validate`: pass.
+
+### Still pending / deliberately deferred
+
+- **`PaperNav` diff-upsert**: no measured proof yet that the delete+createMany
+  pattern is the dominant cost after the new batching; do not change without
+  `EXPLAIN`/timing evidence.
+- **`SignalClassification.contextJson` vertical partition**: the read path
+  already excludes it, but the claimed 20.2 % cache-hit regression needs an
+  independent production measurement plus column-width check before a schema
+  split.
+- **`MessageImage ocrStatus='success'` index**: needs an execution-plan
+  comparison on the real success-filter query. The existing partial index only
+  covers `pending`.
+- **OCR N+1 in `ingest-service.ts`**: group by `imageKey` and update once per
+  image instead of per message; not in this pass.
+- **Ghost-image feeder cap and fast-lane throttling** (Trading repo), plus
+  `runtime-stats` POST throttling: separate batch.
+- **Drop `v13` ledger rows**: only after `v16` is complete and verified, per the
+  rollback-version rule.
+- **Deployment**: not performed. The new autovacuum migration must run through
+  the normal `prisma migrate deploy` step, and the running container must be
+  verified by image ID after push.
