@@ -171,17 +171,19 @@ Persisted result:
 | Contains target channel ID | No |
 | Per-channel dirty intraday setting count | 0 |
 
-## Remaining observation
+## Final stale-setting verification
 
-There is still one per-channel plan digest setting:
+At the first post-cleanup check, one per-channel plan digest setting remained:
 
 ```text
 channel_digest_channel:plan:即时消息合集
 ```
 
-It was not deleted because it is a separate plan digest and the requested
-cleanup covered `/intraday` and the intraday digest. It should be reviewed and
-deleted only with explicit approval.
+It was a separate plan digest and was not part of the targeted intraday
+deletion. The normal digest refresh later removed it as a stale per-channel
+entry. The final production check returned 0 rows for this setting, so no
+target-channel digest cache remains. No manual restoration of that cache is
+warranted.
 
 ## Rollback
 
