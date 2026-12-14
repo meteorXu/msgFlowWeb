@@ -61,6 +61,11 @@ test("batch enqueue deduplicates source identity and keeps an active processing 
   assert.match(sql, /ELSE 'pending'/);
   assert.match(sql, /"availableAt" = LEAST/);
   assert.match(sql, /"lastError" = NULL/);
+  assert.match(sql, /FROM \(VALUES/);
+  assert.match(sql, /FROM "Channel" AS channel/);
+  assert.match(sql, /channel\."isActive" = TRUE/);
+  assert.match(sql, /channel\."isListed" = TRUE/);
+  assert.match(sql, /channel\.category IS NULL/);
 
   const values = calls[0]?.values ?? [];
   // The duplicate source/channel pair is collapsed, while the other channel is
@@ -105,6 +110,25 @@ test("batch enqueue does nothing for an empty input", async () => {
   });
   assert.equal(await enqueueSignalClassificationTasks(db, []), 0);
   assert.equal(calls.length, 0);
+});
+
+test("batch enqueue cannot insert sources from channels outside the KOL scope", async () => {
+  const { db, calls } = fakeDb(() => 1);
+
+  await enqueueSignalClassificationTasks(db, [{
+    sourceTable: "Message",
+    sourceId: "news-msg",
+    channelId: "news-channel",
+    signalContextVersion: 1,
+    reason: "ocr_orphan_cleanup",
+  }]);
+
+  const sql = calls[0]?.sql ?? "";
+  assert.match(sql, /WHERE EXISTS/);
+  assert.match(sql, /channel\.id = input\."channelId"/);
+  assert.match(sql, /channel\."isActive" = TRUE/);
+  assert.match(sql, /channel\."isListed" = TRUE/);
+  assert.match(sql, /channel\.category IS NULL/);
 });
 
 test("paper rebuild is enqueued only when a buy/sell verdict appears or disappears", () => {

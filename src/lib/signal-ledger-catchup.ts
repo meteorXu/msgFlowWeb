@@ -204,7 +204,23 @@ export async function enqueueSignalClassificationTasks(
         "signalContextVersion", "reason", "status", "attempts",
         "availableAt", "createdAt", "updatedAt"
       )
-      VALUES ${rows}
+      SELECT input."id", input."sourceTable", input."sourceId", input."channelId",
+             input."ruleVersion", input."signalContextVersion", input."reason",
+             input."status", input."attempts", input."availableAt",
+             input."createdAt", input."updatedAt"
+      FROM (VALUES ${rows}) AS input(
+        "id", "sourceTable", "sourceId", "channelId", "ruleVersion",
+        "signalContextVersion", "reason", "status", "attempts",
+        "availableAt", "createdAt", "updatedAt"
+      )
+      WHERE EXISTS (
+        SELECT 1
+        FROM "Channel" AS channel
+        WHERE channel.id = input."channelId"
+          AND channel."isActive" = TRUE
+          AND channel."isListed" = TRUE
+          AND channel.category IS NULL
+      )
       ON CONFLICT (
         "channelId", "sourceTable", "sourceId", "ruleVersion", "signalContextVersion"
       ) DO UPDATE SET
