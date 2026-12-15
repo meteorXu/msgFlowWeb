@@ -126,4 +126,4 @@ CRON_TZ=Asia/Shanghai
 # not changed - they exist to drain the image OCR queue quickly - the footprint
 # is reclaimed instead. The script belongs to the collector repository and is
 # installed by its own deploy.
-30 */6 * * *   root /usr/bin/python3 /app/msgflowtrading/scripts/restart_ocr_consumers.py >> /var/log/msgflow-cron.log 2>&1
+30 */6 * * *   root /usr/local/sbin/msgflow-cron-run /usr/bin/python3 /app/msgflowtrading/scripts/restart_ocr_consumers.py >> /var/log/msgflow-cron.log 2>&1
