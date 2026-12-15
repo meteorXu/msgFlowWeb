@@ -348,3 +348,32 @@ test("the word cloud recomputes hourly instead of every five minutes", () => {
   assert.ok(lines[0]?.startsWith("0 * * * * "), "word cloud must run once per hour");
   assert.ok(!lines[0]?.startsWith("*/5 "), "word cloud must not run every five minutes");
 });
+
+test("the deploy captures the business invariants before it migrates", () => {
+  // The 2026-12-13 cascade deleted the user table and its children while the
+  // pipeline reported success, because the verification only asked the
+  // database whether it was alive.
+  const captureAt = deployScript.indexOf("capture-invariants.mjs");
+  const migrateAt = deployScript.indexOf("prisma migrate deploy");
+  assert.ok(captureAt > 0, "the deploy does not capture the business invariants");
+  assert.ok(migrateAt > 0, "the migration step is missing");
+  assert.ok(
+    captureAt < migrateAt,
+    "the invariants have to be captured before the migration runs",
+  );
+  assert.ok(
+    deployScript.includes('> "$BAK/invariants-before.json"'),
+    "the captured invariants are not stored with the source backup",
+  );
+});
+
+test("the verification refuses a release that lost rows", () => {
+  assert.ok(
+    verifyScript.includes("check-invariants.mjs"),
+    "the verification does not compare the business invariants",
+  );
+  assert.ok(
+    verifyScript.includes("/app/backups/invariants-latest.json"),
+    "the verification does not read the captured invariants",
+  );
+});

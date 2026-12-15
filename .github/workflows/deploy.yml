@@ -212,6 +212,17 @@ jobs:
             cd /app/msgFlowWeb/deploy/debian
             COMPOSE=(docker compose --env-file /app/msgflowweb.env -f /app/msgFlowWeb/deploy/debian/docker-compose.yml)
 
+            # Business invariants: capture a baseline before the migration so the
+            # verify step can prove that the release did not empty a table. The
+            # 2026-12-13 cascade deleted the user table and its children while
+            # the pipeline reported success.
+            echo ">>> capturing the business invariants before the migration"
+            "${COMPOSE[@]}" run --rm --no-deps -T app node scripts/capture-invariants.mjs < /dev/null > "$BAK/invariants-before.json"
+            test -s "$BAK/invariants-before.json"
+            cp "$BAK/invariants-before.json" /app/backups/invariants-latest.json
+            echo ">>> business invariants captured"
+
+
             # 构建前先清构建缓存。
             # 一次完整构建会新增十几 GB 缓存,而这台机器整盘只有 49G ——
             # 缓存堆到 17G 时磁盘就写不下了,构建会以 "no space left on device"
@@ -352,6 +363,12 @@ jobs:
             done
             # 健康检查探 DB（/api/health），不要只看容器"活着"。
             curl -fsS http://127.0.0.1:3000/api/health | grep -q '"db":"up"'
+            # Business invariants: a release that empties a table is not healthy,
+            # whatever the health endpoint says.
+            COMPOSE=(docker compose --env-file /app/msgflowweb.env -f /app/msgFlowWeb/deploy/debian/docker-compose.yml)
+            test -f /app/backups/invariants-latest.json
+            "${COMPOSE[@]}" run --rm --no-deps -T app node scripts/check-invariants.mjs /app/backups/invariants-latest.json < /dev/null
+            echo ">>> business invariants verified"
             docker ps --format '{{.Names}} {{.Status}}' | grep '^msgflow-web .*healthy'
 
             # 确认跑着的容器确实是刚传上来的那个镜像。
