@@ -243,7 +243,11 @@ export async function loadOverriddenIntradayMessages(
 
 export async function getIntradaySignalsForTradingDate(
   tradingDate: string,
-  opts: { includeCoverage?: boolean } = {},
+  opts: {
+    includeCoverage?: boolean;
+    perChannelLimit?: number;
+    maxCandidates?: number;
+  } = {},
 ): Promise<IntradayResult> {
   const window = intradayWindowForTradingDate(tradingDate);
   const load = (
@@ -255,8 +259,8 @@ export async function getIntradaySignalsForTradingDate(
       window.end,
       tradingDate,
       null,
-      MAX_PER_CHANNEL,
-      MAX_CANDIDATES,
+      opts.perChannelLimit ?? MAX_PER_CHANNEL,
+      opts.maxCandidates ?? MAX_CANDIDATES,
       readyVersion,
       opts.includeCoverage === true,
       db,

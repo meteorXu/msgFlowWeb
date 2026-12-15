@@ -5,6 +5,7 @@ import {
   DIGEST_MAX_CANDIDATES as INTRADAY_DIGEST_MAX,
   DIGEST_PER_CHANNEL_LIMIT as INTRADAY_DIGEST_LIMIT,
   getIntradaySignals,
+  getIntradaySignalsForTradingDate,
 } from "@/lib/intraday-signals";
 import {
   DIGEST_MAX_CANDIDATES as PLAN_DIGEST_MAX,
@@ -511,6 +512,73 @@ export async function refreshIntradayDigest(
   );
   // 这一场 = 盘中窗口终点那天
   return refreshDigest("intraday", candidates, result.date);
+}
+
+export interface SessionDigestRecords {
+  sessionDate: string;
+  records: ChannelDigestRecord[];
+  headline: string | null;
+}
+
+/**
+ * The per-channel summaries of one finished session, computed without writing
+ * the live snapshot.
+ *
+ * The live snapshot only holds the session that is currently on screen, so a
+ * backfilled session has no rows left to embed. Regenerating them is the only
+ * way to give that session its summary - and writing the result back into the
+ * live snapshot would put an old session on the live page, which is exactly
+ * what the session-scoped snapshot exists to prevent.
+ */
+export async function computeIntradayDigestRecords(
+  tradingDate: string,
+): Promise<SessionDigestRecords | null> {
+  const result = await getIntradaySignalsForTradingDate(tradingDate, {
+    perChannelLimit: INTRADAY_DIGEST_LIMIT,
+    maxCandidates: INTRADAY_DIGEST_MAX,
+  });
+  if (result.totalSignals === 0) return null;
+
+  const candidates: DigestCandidate[] = result.channels.flatMap((channel) =>
+    [...channel.buys, ...channel.sells].map((signal) => ({
+      id: signal.id,
+      channel: channel.name,
+      time: signal.timeLabel,
+      content: signal.content,
+    })),
+  );
+  if (candidates.length === 0) return null;
+
+  const byChannel = new Map<string, DigestCandidate[]>();
+  for (const item of candidates) {
+    const list = byChannel.get(item.channel) ?? [];
+    list.push(item);
+    byChannel.set(item.channel, list);
+  }
+  const groups = Array.from(byChannel.entries())
+    .slice(0, MAX_CHANNELS)
+    .map(([channel, items]) => [channel, selectDigestItemsByBudget(items)] as const);
+
+  const summaries = (
+    await mapWithConcurrency(groups, CHANNEL_CONCURRENCY, async ([channel, items]) =>
+      summarizeChannel("intraday", channel, items),
+    )
+  ).filter((summary): summary is ChannelSummary => summary !== null);
+  if (summaries.length === 0) return null;
+
+  const merged = await mergeSummaries("intraday", summaries);
+  const updatedAt = new Date().toISOString();
+  const records: ChannelDigestRecord[] = summaries.map((summary) => ({
+    channel: summary.channel,
+    summary: summary.summary,
+    points: summary.points,
+    confirmedIds: summary.confirmedIds,
+    noiseIds: summary.noiseIds,
+    model: summary.model,
+    updatedAt,
+    sessionDate: tradingDate,
+  }));
+  return { sessionDate: tradingDate, records, headline: merged.headline || null };
 }
 
 export async function readDigest(kind: DigestKind): Promise<ChannelDigest | null> {

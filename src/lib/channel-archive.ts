@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { createHash } from "node:crypto";
 import {
   assembleDigestFromRecords,
+  computeIntradayDigestRecords,
   readChannelDigestSnapshot,
   refreshIntradayDigest,
   type ChannelDigest,
@@ -286,7 +287,21 @@ export async function archiveIntradaySession(
   if (tradingDate === beijingDateLabel(now)) {
     await refreshIntradayDigest(now, { force: true }).catch(() => null);
   }
-  const digest = await readChannelDigestSnapshot("intraday", tradingDate);
+  let digest = await readChannelDigestSnapshot("intraday", tradingDate);
+  if (!digest) {
+    // The live snapshot only holds the session that is currently on screen, so
+    // a backfilled session usually has no summary rows left. Regenerate them
+    // for that session only - writing them into the live snapshot would show
+    // an old session on the live page.
+    const computed = await computeIntradayDigestRecords(tradingDate);
+    if (computed) {
+      digest = {
+        updatedAt: new Date().toISOString(),
+        headline: computed.headline,
+        channels: Object.fromEntries(computed.records.map((record) => [record.channel, record])),
+      };
+    }
+  }
   const finalIntraday = await getIntradaySignalsForTradingDate(tradingDate, { includeCoverage: true });
   const intradayFingerprint = archiveLedgerStateFingerprint(intraday);
   const finalIntradayFingerprint = archiveLedgerStateFingerprint(finalIntraday);
