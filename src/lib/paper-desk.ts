@@ -22,11 +22,13 @@ import {
 import {
   beijingDateLabel,
   beijingMinuteLabel,
+  fetchDailyBars,
   fetchDailyClose,
   fetchOneMinuteBars,
   fetchLatestIntradayPrice,
   fetchPrevClose,
   isQuoteSourceUnavailableError,
+  type DailyBar,
   type QuoteSource,
 } from "@/lib/paper-market";
 
@@ -52,6 +54,12 @@ export interface PaperMarketProvider {
   prevClose(code: string, beforeDate: string): Promise<number | null>;
   dailyClose(code: string, date: string): Promise<number | null>;
   latestPrice?(code: string): Promise<number | null>;
+  /**
+   * The daily series of one code. Optional: a provider without it falls back
+   * to the per-day close, which stays correct but refetches the same range
+   * for every day of the same code.
+   */
+  series?(code: string, startDate: string, endDate: string): Promise<DailyBar[]>;
 }
 
 export const defaultMarketProvider: PaperMarketProvider = {
@@ -59,6 +67,7 @@ export const defaultMarketProvider: PaperMarketProvider = {
   prevClose: fetchPrevClose,
   dailyClose: fetchDailyClose,
   latestPrice: fetchLatestIntradayPrice,
+  series: fetchDailyBars,
 };
 
 export const PAPER_SCORE_WINDOWS = [30, 90] as const;
@@ -138,7 +147,51 @@ export function createMarketMemo(provider: PaperMarketProvider) {
       once(`close|${code}|${date}`, () => provider.dailyClose(code, date)),
     latestPrice: (code: string) =>
       once(`last|${code}`, () => (provider.latestPrice ? provider.latestPrice(code) : Promise.resolve(null))),
+    /**
+     * One daily series per code and range. The per-day close used to refetch
+     * the same 20 day window for every day of the same code, which is what
+     * made the NAV the most expensive part of a replay.
+     */
+    series: (code: string, startDate: string, endDate: string) =>
+      once(`series|${code}|${startDate}|${endDate}`, () => {
+        const loadSeries = provider.series;
+        return loadSeries
+          ? loadSeries(code, startDate, endDate)
+          : provider.dailyClose(code, endDate).then((close) =>
+              close == null ? [] : [{ time: endDate, close } as DailyBar],
+            );
+      }),
+    closeInSeries: (code: string, date: string, startDate: string, endDate: string) =>
+      once(`close|${code}|${date}`, async () => {
+        const loadSeries = provider.series;
+        const rows = loadSeries
+          ? await loadSeries(code, startDate, endDate)
+          : await provider.dailyClose(code, date).then((close) =>
+              close == null ? [] : [{ time: date, close } as DailyBar],
+            );
+        return dailyCloseFromSeries(rows, date);
+      }),
   };
+}
+
+/**
+ * The close of one day, read from a daily series.
+ *
+ * The window matches the per-day close exactly: the last close of the twenty
+ * days up to and including the requested day.
+ */
+export function dailyCloseFromSeries(
+  rows: readonly { time: string; close: number }[],
+  date: string,
+): number | null {
+  const earliest = shiftDateLabel(date, -20);
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    if (!row || row.time > date) continue;
+    if (row.time < earliest) break;
+    if (row.close > 0) return row.close;
+  }
+  return null;
 }
 
 type MarketMemo = ReturnType<typeof createMarketMemo>;
@@ -224,7 +277,7 @@ export async function prefetchNavCloses(
   entries: readonly { code: string; at: Date }[],
   memo: MarketMemo,
   window: { start: Date; asOf: Date },
-  options: { concurrency?: number } = {},
+  options: { concurrency?: number; seriesStart?: string; seriesEnd?: string } = {},
 ): Promise<void> {
   const days = beijingWeekdaysBetween(window.start, window.asOf);
   if (days.length === 0) return;
@@ -236,6 +289,15 @@ export async function prefetchNavCloses(
   }
   const loads = new Map<string, () => Promise<unknown>>();
   for (const [code, firstDay] of firstDayByCode) {
+    if (options.seriesStart && options.seriesEnd) {
+      const seriesStart = options.seriesStart;
+      const seriesEnd = options.seriesEnd;
+      const key = `series|${code}|${seriesStart}|${seriesEnd}`;
+      if (!loads.has(key)) {
+        loads.set(key, () => memo.series(code, seriesStart, seriesEnd));
+      }
+      continue;
+    }
     for (const day of days) {
       if (day < firstDay) continue;
       const key = `close|${code}|${day}`;
@@ -635,9 +697,11 @@ async function computeNav(
   const days = beijingWeekdaysBetween(window.start, window.asOf);
   if (days.length === 0) return [];
 
-  // Every open position is priced on every weekday: that is one request per
-  // (code, day) pair, and they are independent.
-  await prefetchNavCloses(sorted, memo, window);
+  // Every open position is priced on every weekday. The series of a code is
+  // fetched once and then answers every close of that code.
+  const seriesStart = beijingDateLabel(window.start);
+  const seriesEnd = beijingDateLabel(window.asOf);
+  await prefetchNavCloses(sorted, memo, window, { seriesStart, seriesEnd });
 
   const nav: PaperNavPoint[] = [];
   let cursor = 0;
@@ -671,7 +735,7 @@ async function computeNav(
     let pricedAny = false;
     for (const [code, position] of positions) {
       try {
-        const close = await memo.dailyClose(code, day);
+        const close = await memo.closeInSeries(code, day, seriesStart, seriesEnd);
         if (close != null) pricedAny = true;
         marketValue += position.qty * (close ?? position.avgCost);
       } catch (error) {

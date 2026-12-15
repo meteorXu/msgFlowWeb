@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { simulateChannelLegs } from "@/lib/paper-desk";
+import { dailyCloseFromSeries, simulateChannelLegs } from "@/lib/paper-desk";
 import type { PaperTradeLeg } from "@/lib/paper-trading";
 
 function leg(sourceId: string, code: string, at: string): PaperTradeLeg {
@@ -82,4 +82,21 @@ test("an anchorless leg does not trigger a quote request", async () => {
 
   assert.equal(simulation.orders[0]?.status, "rejected_no_anchor");
   assert.equal(state.calls, 0);
+});
+
+test("a close is read from the daily series with the same twenty day window", () => {
+  const rows = [
+    { time: "2026-11-20", close: 10 },
+    { time: "2026-12-02", close: 20 },
+    { time: "2026-12-05", close: 30 },
+  ];
+
+  // The last close at or before the day, exactly like the per-day close.
+  assert.equal(dailyCloseFromSeries(rows, "2026-12-03"), 20);
+  assert.equal(dailyCloseFromSeries(rows, "2026-12-05"), 30);
+  assert.equal(dailyCloseFromSeries(rows, "2026-11-25"), 10);
+  // Older than the twenty day window: no close, so the day stays unpriced.
+  assert.equal(dailyCloseFromSeries(rows, "2026-11-01"), null);
+  // A suspended stock keeps its last close inside the window.
+  assert.equal(dailyCloseFromSeries(rows, "2026-12-01"), 10);
 });

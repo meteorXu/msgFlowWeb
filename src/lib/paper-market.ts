@@ -414,7 +414,7 @@ async function loadSinaDaily(
     .map((row) => ({ ...row, time: normalizeDate(row.time) }));
 }
 
-async function fetchDailyBars(
+export async function fetchDailyBars(
   code: string,
   startDate: string,
   endDate: string,
