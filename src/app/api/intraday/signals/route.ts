@@ -2,8 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { loadArchivedOrLive } from "@/lib/archive-view";
 import { readArchivedIntradayFor } from "@/lib/channel-archive";
-import { getIntradaySignals } from "@/lib/intraday-signals";
+import { getIntradaySignals, type IntradayResult } from "@/lib/intraday-signals";
+import { emptyIntradaySession } from "@/lib/intraday-session-view";
 import { getVisibleChannelIds } from "@/lib/subscription-scope";
+import {
+  beijingDateLabel,
+  intradayWindowForTradingDate,
+} from "@/lib/session-window";
 import { fetchRecentTradingDays, resolveTradingDate } from "@/lib/trading-calendar";
 
 export const dynamic = "force-dynamic";
@@ -55,7 +60,7 @@ export async function GET(req: NextRequest) {
     );
   }
   try {
-    const lookup = await loadArchivedOrLive(
+    const lookup = await loadArchivedOrLive<IntradayResult>(
       dateCheck.status === "valid" ? dateCheck.date : null,
       false,
       (value) => readArchivedIntradayFor(value, channelIds, { isAdmin }),
@@ -67,7 +72,21 @@ export async function GET(req: NextRequest) {
         { status: 404, headers: { "Cache-Control": "private, no-store" } },
       );
     }
-    return NextResponse.json(lookup.payload, {
+    // 无日期的实时入口在 09:25 前会算出上一场。页面本身已经会清空，
+    // 但轮询 API 若继续把上一场交给客户端，15 秒后就会覆盖正确的空状态。
+    const payload =
+      date === null && lookup.source === "live" && !lookup.payload?.isToday
+        ? null
+        : lookup.payload;
+    if (payload === null) {
+      const today = beijingDateLabel(new Date());
+      const window = intradayWindowForTradingDate(today);
+      return NextResponse.json(
+        emptyIntradaySession(today, window.start, window.end),
+        { headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    return NextResponse.json(payload, {
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch (error) {

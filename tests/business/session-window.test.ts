@@ -14,6 +14,10 @@ import {
   planWindowStartFrom,
 } from "@/lib/session-window";
 import { planSessionWindowEnd } from "@/lib/plan-messages";
+import {
+  emptyIntradaySession,
+  isSameIntradaySession,
+} from "@/lib/intraday-session-view";
 
 /** 北京时间 yyyy-mm-dd hh:mm 对应的 UTC 时刻。 */
 function bj(year: number, month: number, day: number, hour: number, minute = 0): Date {
@@ -249,4 +253,25 @@ test("页面用的开盘闸门和汇总时段是同一条边界", () => {
   // 收盘之后闸门仍然是「开」的 —— 那天的推文还该能看，
   // 只是 outsideSession 会把页面切成下一场。
   assert.equal(intradayDigestStarted(bj(2026, 11, 9, 20, 0)), true);
+});
+
+test("开盘前轮询不能把上一交易日的信号接到今天的场次上", () => {
+  const empty = emptyIntradaySession(
+    "2026-12-15",
+    bj(2026, 12, 15, 9, 25),
+    bj(2026, 12, 15, 15, 0),
+  );
+  assert.equal(empty.date, "2026-12-15");
+  assert.equal(empty.isToday, false);
+  assert.equal(empty.totalSignals, 0);
+  assert.equal(empty.channels.length, 0);
+
+  assert.equal(
+    isSameIntradaySession("2026-12-15", { date: "2026-12-14" }),
+    false,
+  );
+  assert.equal(
+    isSameIntradaySession("2026-12-15", { date: "2026-12-15" }),
+    true,
+  );
 });

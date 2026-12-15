@@ -7,6 +7,7 @@ import {
 import { auth } from "@/lib/auth";
 import { readDigestForUser, type ChannelDigest } from "@/lib/channel-digest";
 import { getIntradaySignals } from "@/lib/intraday-signals";
+import { emptyIntradaySession } from "@/lib/intraday-session-view";
 import { getVisibleChannelIds, getVisibleChannelNames } from "@/lib/subscription-scope";
 import {
   fetchRecentTradingDays,
@@ -69,16 +70,8 @@ export default async function IntradayPage({
   const missingArchive = lookup.source === "missing";
   const invalidDate = dateCheck.status !== "none" && dateCheck.status !== "valid";
   const emptyWindow = intradayWindowForTradingDate(today);
-  const liveResult = lookup.payload ?? {
-    date: requested ?? today,
-    windowStart: emptyWindow.start.toISOString(),
-    windowEnd: emptyWindow.end.toISOString(),
-    isToday: false,
-    channels: [],
-    totalSignals: 0,
-    buyCount: 0,
-    sellCount: 0,
-  };
+  const liveResult =
+    lookup.payload ?? emptyIntradaySession(requested ?? today, emptyWindow.start, emptyWindow.end);
 
   /**
    * 当前是不是**今天这一场**。
@@ -91,16 +84,7 @@ export default async function IntradayPage({
   // 空状态也要带上**今天这一场**的窗口 —— 页面要显示时段，
   // 分享图的文件名也要用它（空字符串会让时间格式化炸掉）。
   const result = outsideSession
-    ? {
-        date: today,
-        windowStart: emptyWindow.start.toISOString(),
-        windowEnd: emptyWindow.end.toISOString(),
-        isToday: false,
-        channels: [],
-        totalSignals: 0,
-        buyCount: 0,
-        sellCount: 0,
-      }
+    ? emptyIntradaySession(today, emptyWindow.start, emptyWindow.end)
     : liveResult;
 
   /**

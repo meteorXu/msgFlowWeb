@@ -14,6 +14,7 @@ import {
 } from "@/components/report-kit";
 import { cn } from "@/lib/utils";
 import type { IntradayChannel, IntradayResult } from "@/lib/intraday-signals";
+import { isSameIntradaySession } from "@/lib/intraday-session-view";
 import { IntradayReportCard } from "./intraday-report-card";
 
 /**
@@ -233,6 +234,14 @@ export function IntradayFeed({
       }
       if (!res.ok) return;
       const next = (await res.json()) as IntradayResult;
+      // 09:25 前服务端会返回“今天的空场次”；若浏览器还拿着上一场收到的
+      // 旧响应，绝不能把它的日期改写成当前页面日期。保留当前空状态，
+      // 下一次轮询在 09:25 后会拿到同一天的实时场次。
+      if (!isSameIntradaySession(result.date, next)) {
+        setLastUpdated(beijingClock());
+        setPollError(null);
+        return;
+      }
       const nextSignature = signature(next.channels);
       if (nextSignature !== signatureRef.current) {
         signatureRef.current = nextSignature;
