@@ -127,3 +127,7 @@ CRON_TZ=Asia/Shanghai
 # is reclaimed instead. The script belongs to the collector repository and is
 # installed by its own deploy.
 30 */6 * * *   root /usr/local/sbin/msgflow-cron-run /usr/bin/python3 /app/msgflowtrading/scripts/restart_ocr_consumers.py >> /var/log/msgflow-cron.log 2>&1
+# The point in time recovery pieces: a base backup once a night and the
+# write ahead log archive trimmed to its budget every hour.
+30 3 * * * root /usr/local/sbin/msgflow-cron-run bash /app/msgFlowWeb/scripts/take-base-backup.sh
+5 * * * * root /usr/local/sbin/msgflow-cron-run bash /app/msgFlowWeb/scripts/rotate-wal-archive.sh
