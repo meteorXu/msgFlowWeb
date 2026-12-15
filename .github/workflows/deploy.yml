@@ -256,6 +256,35 @@ jobs:
             # 而 docker compose run 默认接管 stdin —— 它会把脚本剩下的内容
             # 当成自己的输入吃掉，bash 随即读到 EOF，脚本在这里就断了：
             # up -d 根本没执行，容器还是旧的，但部署却"成功"了。
+            # Migration days are the only days that need a database dump. The
+            # database is 3.3 GB and a compressed dump of it measures 400-450 MB,
+            # while the volume has less than 9 GB free - a dump per deploy would
+            # fill the disk within a day. So: dump only when a migration is
+            # actually pending, check that there is room first, and keep only
+            # the last two.
+            MIGRATION_STATUS="$("${COMPOSE[@]}" run --rm --no-deps -T app ./node_modules/.bin/prisma migrate status < /dev/null 2>&1 || true)"
+            if printf '%s' "$MIGRATION_STATUS" | grep -Eq 'have not yet been applied'; then
+              echo ">>> a migration is pending: taking a database dump first"
+              FREE_MB="$(df -Pm / | awk 'NR==2 { print $4 }')"
+              if [[ -z "$FREE_MB" || "$FREE_MB" -lt 2048 ]]; then
+                echo "ERROR: only ${FREE_MB}MB free on /; a database dump needs about 450MB plus headroom"
+                echo "       refusing to migrate without a recoverable database"
+                exit 1
+              fi
+              DUMP="/app/backups/db-migration-$(date +%Y%m%d_%H%M%S).dump"
+              docker exec msgflow-postgres pg_dump -U msgflow -d msgflow -Fc -f /tmp/db-migration.dump
+              docker cp msgflow-postgres:/tmp/db-migration.dump "$DUMP"
+              docker exec msgflow-postgres rm -f /tmp/db-migration.dump
+              test -s "$DUMP"
+              sha256sum "$DUMP" | tee "$DUMP.sha256"
+              echo ">>> database dump written: $DUMP"
+              ls -dt /app/backups/db-migration-*.dump 2>/dev/null | tail -n "+3" | while IFS= read -r old; do
+                echo ">>> removing the older migration dump: $old"
+                rm -f "$old" "$old.sha256"
+              done
+            else
+              echo ">>> no migration pending: no database dump needed"
+            fi
             "${COMPOSE[@]}" run --rm --no-deps -T app ./node_modules/.bin/prisma migrate deploy < /dev/null
             # Assert the real PostgreSQL identifiers after migration, not just
             # the migration ledger. A ledger entry can be finished while a

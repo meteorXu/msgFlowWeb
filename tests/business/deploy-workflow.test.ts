@@ -63,7 +63,11 @@ const productionMigrateAt = workflow.indexOf(
 const productionVerifyAt = workflow.indexOf(
   "run --rm --no-deps -T app node prisma/verify-schema.mjs < /dev/null",
 );
-const productionStatusAt = workflow.indexOf(
+// The deploy reads the migration status once before the migration (to decide
+// whether a database dump is needed) and once after the schema verification
+// (to prove the database is up to date). The last one is the one that has to
+// follow the verification.
+const productionStatusAt = workflow.lastIndexOf(
   "run --rm --no-deps -T app ./node_modules/.bin/prisma migrate status < /dev/null",
 );
 
@@ -403,5 +407,35 @@ test("every cron row runs through the timestamped wrapper", () => {
   assert.ok(
     verifyScript.includes("test -x /usr/local/sbin/msgflow-cron-run"),
     "the verification does not check the cron wrapper",
+  );
+});
+
+test("a migration is only applied after a database dump with room for it", () => {
+  // A compressed dump of this database measures 402 MB and the volume has
+  // under 9 GB free, so a dump per deploy would fill the disk. The dump is
+  // taken when a migration is pending, the deploy refuses to migrate without
+  // room, and only the last two dumps are kept.
+  const statusAt = deployScript.indexOf("prisma migrate status");
+  const dumpAt = deployScript.indexOf("pg_dump");
+  const migrateAt = deployScript.indexOf("prisma migrate deploy");
+  assert.ok(statusAt > 0, "the deploy does not check for pending migrations");
+  assert.ok(dumpAt > 0, "the deploy does not take a database dump");
+  assert.ok(statusAt < dumpAt, "the dump must be decided before it is taken");
+  assert.ok(dumpAt < migrateAt, "the dump must be taken before the migration runs");
+  assert.ok(
+    deployScript.includes("have not yet been applied"),
+    "the pending migration detection does not match the wording of prisma migrate status",
+  );
+  assert.ok(
+    /FREE_MB.*-lt 2048/.test(deployScript),
+    "the deploy does not check that the disk has room for the dump",
+  );
+  assert.ok(
+    deployScript.includes("db-migration-"),
+    "the migration dump has no name of its own",
+  );
+  assert.ok(
+    deployScript.includes('tail -n "+3"'),
+    "the migration dumps are not pruned",
   );
 });
