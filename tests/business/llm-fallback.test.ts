@@ -72,6 +72,67 @@ test("callSingleProvider skips a quota-exhausted model and uses the next pool mo
   }
 });
 
+test("callSingleProvider skips a retryable 502 and uses the next pool model", async () => {
+  const originalFetch = global.fetch;
+  const originalRedisUrl = process.env.REDIS_URL;
+  delete process.env.REDIS_URL;
+
+  const calls: string[] = [];
+  global.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { model?: string };
+    const model = body.model ?? "";
+    calls.push(model);
+
+    if (model === "deepseek-v4.1-flash") {
+      return new Response(JSON.stringify({
+        error: { message: "Upstream request failed", type: "upstream_error" },
+      }), {
+        status: 502,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    return new Response(JSON.stringify({
+      output_text: "ok from healthy fallback model",
+    }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const config: ResolvedProviderConfig = {
+      provider: "openai",
+      endpoint: "https://example.com/v1/responses",
+      model: "deepseek-v4.1-flash",
+      apiKey: "test-key",
+      modelPool: ["deepseek-v4.1-flash", "MiniMax-M3.1-Flash"],
+    };
+
+    const result = await callSingleProvider(config, {
+      messages: [{ role: "user", content: "hello" }],
+      purpose: "test",
+      timeoutMs: 5_000,
+    });
+
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.model, "MiniMax-M3.1-Flash");
+      assert.equal(result.content, "ok from healthy fallback model");
+    }
+    // callProvider retries a 5xx once on the same model before the pool moves on.
+    assert.deepEqual(calls, [
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash",
+      "MiniMax-M3.1-Flash",
+    ]);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalRedisUrl === undefined) delete process.env.REDIS_URL;
+    else process.env.REDIS_URL = originalRedisUrl;
+  }
+});
+
 test("callSingleProvider stops rotating the model pool on invalid api key", async () => {
   const originalFetch = global.fetch;
   const calls: string[] = [];

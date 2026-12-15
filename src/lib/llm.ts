@@ -464,6 +464,22 @@ export async function callSingleProvider(
       continue;
     }
 
+    // A model-level outage (502/503, timeout, empty body, etc.) is not proof
+    // that the provider or the other models in this pool are down. Keep
+    // walking the configured pool before callLLM gives up on the provider.
+    if (models.length > 1 && shouldFallback(result.error)) {
+      markModelCooling(config, model);
+      logWarn("llm", "model_pool_model_cooled", {
+        provider: config.provider,
+        endpoint: config.endpoint,
+        model,
+        purpose: opts.purpose ?? "unspecified",
+        reason: "retryable_model_error",
+        cooldownMs: MODEL_POOL_COOLDOWN_MS,
+      });
+      continue;
+    }
+
     return result;
   }
 
