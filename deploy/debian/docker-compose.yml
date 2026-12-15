@@ -19,6 +19,12 @@ services:
       - maintenance_work_mem=32MB
       - -c
       - max_connections=40
+      # The volume is a cloud SSD, not a spinning disk. The default
+      # random_page_cost of 4 is the assumption of a hard disk and makes the
+      # planner over-penalize index scans, which is how a page that needs an
+      # index ends up with a sequential scan.
+      - -c
+      - random_page_cost=1.5
       # Statement attribution: the 2026-12-13 loss could not be traced to a
       # session because the database logged nothing. DDL, statements slower
       # than 200ms, lock waits and every connection are logged with the user
@@ -68,10 +74,17 @@ services:
         max-size: "20m"
         max-file: "5"
     # 资源上限：CI 构建与应用同机，没有上限时构建能把 postgres 挤到 OOM。
+    #
+    # The limits of the three containers add up to less than the memory of
+    # the host (1.9 GB): a limit above the memory the host has is the same as
+    # no limit, because then the kernel OOM killer picks the largest process
+    # on the host instead of the kernel stopping the runaway inside its own
+    # container. The measured usage is 168 MB for the database, 490 MB for
+    # the application and 8 MB for the cache.
     deploy:
       resources:
         limits:
-          memory: 2g
+          memory: 640m
           cpus: "2.0"
     stop_grace_period: 30s
     healthcheck:
@@ -84,7 +97,7 @@ services:
     image: redis:7-alpine
     container_name: msgflow-redis
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "192mb", "--maxmemory-policy", "allkeys-lru"]
     logging:
       driver: json-file
       options:
@@ -93,7 +106,9 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512m
+          # The cache holds at most 192 MB, and the container needs a little
+          # more for itself, so 256 MB is the smallest honest limit.
+          memory: 256m
           cpus: "1.0"
     stop_grace_period: 15s
     healthcheck:
@@ -144,7 +159,11 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2g
+          # The heap of the application is capped at 512 MB by
+          # --max-old-space-size, and the measured resident memory is 490 MB.
+          # 768 MB leaves room for the heap to fill without letting the
+          # container eat the memory of the host.
+          memory: 768m
           cpus: "2.0"
     stop_grace_period: 30s
     # 健康检查要探数据库（/api/health 走 SELECT 1），

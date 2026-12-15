@@ -136,12 +136,17 @@ try {
   const actualColumns = new Set(columns.map((row) => `${row.table_name}.${row.column_name}`));
   const actualIndexes = new Set(indexes.map((row) => row.indexname));
   const userConstraints = await prisma.$queryRaw`
-    SELECT conname
+    SELECT conname, confdeltype
     FROM pg_constraint
     WHERE confrelid = '"User"'::regclass
   `;
   const actualConstraints = new Set(constraints.map((row) => row.conname));
   const actualUserForeignKeys = new Set(userConstraints.map((row) => row.conname));
+  // "r" is ON DELETE RESTRICT. A cascade here would let one statement empty
+  // four tables, which is exactly what happened on 2026-12-13.
+  const cascadingUserForeignKeys = userConstraints
+    .filter((row) => row.confdeltype === "c")
+    .map((row) => row.conname);
   const missingColumns = Object.entries(expectedColumns).flatMap(([table, names]) =>
     names.filter((name) => !actualColumns.has(`${table}.${name}`)).map((name) => `${table}.${name}`),
   );
@@ -154,6 +159,7 @@ try {
   const failures = [
     ...missingColumns.map((name) => `missing ${name}`),
     ...missingUserForeignKeys.map((name) => `missing ${name}`),
+    ...cascadingUserForeignKeys.map((name) => `${name} still cascades`),
     ...missingIndexes.map((name) => `missing index ${name}`),
     ...unexpectedIndexes.map((name) => `unexpected index ${name}`),
     ...unexpectedConstraints.map((name) => `unexpected constraint ${name}`),

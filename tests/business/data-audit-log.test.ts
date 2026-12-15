@@ -9,15 +9,25 @@ describe("data audit log", () => {
   const email = "audit-probe@test.invalid";
   const channelName = "audit-probe-channel";
 
-  before(async () => {
+  // The foreign keys to "User" are ON DELETE RESTRICT, so the children have
+  // to go first. That is the point of the constraint.
+  async function removeProbeRows() {
+    await prisma.subscription.deleteMany({ where: { user: { email } } });
+    await prisma.channelStar.deleteMany({ where: { user: { email } } });
+    await prisma.pointsHistory.deleteMany({ where: { user: { email } } });
+    await prisma.pageEvent.deleteMany({ where: { user: { email } } });
     await prisma.user.deleteMany({ where: { email } });
     await prisma.channel.deleteMany({ where: { name: channelName } });
+  }
+
+  before(async () => {
+    await removeProbeRows();
+    await prisma.dataAuditLog.deleteMany({ where: { tableName: { in: ["User", "Subscription"] } } });
   });
 
   after(async () => {
-    await prisma.user.deleteMany({ where: { email } });
-    await prisma.channel.deleteMany({ where: { name: channelName } });
-    await prisma.dataAuditLog.deleteMany({ where: { rowId: { in: ["audit-probe"] } } });
+    await removeProbeRows();
+    await prisma.dataAuditLog.deleteMany({ where: { tableName: { in: ["User", "Subscription"] } } });
   });
 
   it("records who deleted a row and with which statement", async () => {
@@ -44,7 +54,10 @@ describe("data audit log", () => {
     assert.match(entry.statement ?? "", /DELETE/i);
   });
 
-  it("records a cascade that empties a child table", async () => {
+  it("refuses to delete a user that still owns rows", async () => {
+    // The foreign keys to "User" are ON DELETE RESTRICT: the child rows keep
+    // the user alive, so one mistaken statement cannot empty four tables the
+    // way the cascade of 2026-12-13 did.
     const channel = await prisma.channel.create({
       data: {
         name: channelName,
@@ -64,16 +77,16 @@ describe("data audit log", () => {
       data: { userId: user.id, channelId: channel.id },
     });
 
-    await prisma.user.delete({ where: { id: user.id } });
-
-    const entries = await prisma.dataAuditLog.findMany({
-      where: { tableName: "Subscription", rowId: subscription.id },
-      orderBy: { at: "desc" },
-    });
-    assert.ok(
-      entries.length > 0,
-      "the cascade that emptied the child table left no trace",
+    await assert.rejects(
+      () => prisma.user.delete({ where: { id: user.id } }),
+      "the delete of a user with a subscription was allowed",
     );
-    assert.equal(entries[0].operation, "DELETE");
+
+    const survivors = await prisma.subscription.findMany({
+      where: { id: subscription.id },
+    });
+    assert.equal(survivors.length, 1, "the subscription was deleted anyway");
+    const stillThere = await prisma.user.findMany({ where: { id: user.id } });
+    assert.equal(stillThere.length, 1, "the user was deleted anyway");
   });
 });

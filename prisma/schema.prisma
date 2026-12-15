@@ -116,7 +116,7 @@ model Subscription {
   subscribedAt DateTime  @default(now())
   expiresAt    DateTime?
   lastReadAt   DateTime? // 用户最后点进该频道的时间，用于badge计算
-  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user         User      @relation(fields: [userId], references: [id], onDelete: Restrict)
   channel      Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
 
   @@unique([userId, channelId])
@@ -131,7 +131,7 @@ model ChannelStar {
   userId    String
   channelId String
   createdAt DateTime @default(now())
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
   channel   Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
 
   @@unique([userId, channelId])
@@ -397,7 +397,7 @@ model PointsHistory {
   type      String
   remark    String?
   createdAt DateTime @default(now())
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([userId, createdAt(sort: Desc)])
 }
@@ -466,7 +466,7 @@ model PageEvent {
   durationMs Int? // duration spent on previous page (page_view: time on PREV page; action: ms since last event)
   meta       String? // JSON: { actionName, channelId, ... }
   createdAt  DateTime @default(now())
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([createdAt(sort: Desc)])
