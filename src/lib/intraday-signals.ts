@@ -8,6 +8,7 @@ import {
 import { channelScopeWhere, getVisibleChannelIds } from "@/lib/subscription-scope";
 import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
+import { logInfo } from "@/lib/server-log";
 import { contentFingerprint } from "@/lib/window-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
 import {
@@ -111,6 +112,8 @@ export interface IntradayResult {
  * 这个数只是兜底的天花板。
  */
 const MAX_CANDIDATES = 12000;
+/** A window assembly slower than this is worth a log line. */
+export const INTRADAY_SLOW_WINDOW_MS = 200;
 /**
  * 页面上每个频道最多留多少条。
  *
@@ -282,7 +285,7 @@ export async function getIntradaySignalsForTradingDate(
   });
 }
 
-async function loadIntradaySignalsInWindow(
+export async function loadIntradaySignalsInWindow(
   start: Date,
   end: Date,
   dateLabel: string,
@@ -293,6 +296,7 @@ async function loadIntradaySignalsInWindow(
   includeCoverage = false,
   db: PrismaClient | Prisma.TransactionClient = prisma,
 ): Promise<IntradayResult> {
+  const windowStartedAt = Date.now();
   const ledger = await readSignalLedger({
     start,
     end,
@@ -302,6 +306,7 @@ async function loadIntradaySignalsInWindow(
     includeCoverage,
     db,
   });
+  const ledgerMs = Date.now() - windowStartedAt;
   type IntradayWindowRow = {
     id: string;
     content: string;
@@ -365,7 +370,9 @@ async function loadIntradaySignalsInWindow(
     })));
   }
 
+  const overrideStartedAt = Date.now();
   const overrides = await readOverrides(rows.map((row) => row.id), db);
+  const overrideMs = Date.now() - overrideStartedAt;
 
   const channels = new Map<string, IntradayChannel>();
   const moved: MovedIntradaySignal[] = [];
@@ -475,6 +482,23 @@ async function loadIntradaySignalsInWindow(
   }
 
   const list = Array.from(channels.values()).sort((a, b) => b.total - a.total);
+
+  // The page feels slow when a window is slow, so every stage of the window
+  // assembly reports its own cost. Without this the ledger read and the
+  // override merge are indistinguishable from each other.
+  const totalMs = Date.now() - windowStartedAt;
+  {
+    logInfo("intraday", "intraday_window", {
+      totalMs,
+      ledgerMs,
+      overrideMs,
+      rows: rows.length,
+      channels: list.length,
+      buyCount,
+      sellCount,
+      date: dateLabel,
+    });
+  }
 
   return {
     date: dateLabel,

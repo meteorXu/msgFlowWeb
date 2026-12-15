@@ -428,7 +428,7 @@ test("a migration is only applied after a database dump with room for it", () =>
   );
   assert.ok(script.includes("pg_dump"), "the script does not dump the database");
   assert.ok(
-    /FREE_MB.*-lt.*MIN_FREE_MB/s.test(script),
+    /FREE_MB[\s\S]*-lt[\s\S]*MIN_FREE_MB/.test(script),
     "the script does not check that the disk has room for the dump",
   );
   assert.ok(script.includes("sha256sum"), "the script does not record the checksum");

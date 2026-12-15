@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectReadySignalLedgerVersion } from "@/lib/signal-ledger-read";
+import type { PrismaClient } from "@prisma/client";
+import {
+  readSignalLedger,
+  selectReadySignalLedgerVersion,
+  type ReadySignalLedgerVersion,
+} from "@/lib/signal-ledger-read";
 
 const CURRENT = "current-rules";
 
@@ -246,4 +251,44 @@ test("ledger read binds UTC wall-clock text instead of Date objects", async () =
   assert.ok(values.every((value) => !(value instanceof Date)));
   assert.match(calls[0].sql, />= \?\:\:timestamp/);
   assert.match(calls[0].sql, /<= \?\:\:timestamp/);
+});
+
+
+test("a ledger read reports its own cost, so a slow page can be attributed", async () => {
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (...args: unknown[]) => {
+    lines.push(args.map((value) => String(value)).join(" "));
+  };
+  const readyVersion: ReadySignalLedgerVersion = {
+    ruleVersion: CURRENT,
+    current: true,
+    ready: true,
+    completedChannelCount: 1,
+    activeChannelCount: 1,
+  };
+  const db = {
+    $queryRaw: async () => [],
+  } as unknown as PrismaClient;
+  try {
+    const result = await readSignalLedger({
+      start: new Date("2026-12-15T01:00:00.000Z"),
+      end: new Date("2026-12-15T02:00:00.000Z"),
+      channelIds: ["chan_1"],
+      actions: ["buy", "sell"],
+      readyVersion,
+      db,
+    });
+    assert.equal(result.rows.length, 0);
+  } finally {
+    console.log = original;
+  }
+  const line = lines.find((entry) => entry.includes("ledger_read"));
+  assert.ok(line, "the ledger read did not report its cost");
+  const payload = JSON.parse(line);
+  assert.equal(payload.scope, "signal_ledger");
+  assert.equal(payload.message, "ledger_read");
+  assert.equal(payload.ruleVersion, CURRENT);
+  assert.equal(typeof payload.readMs, "number");
+  assert.equal(payload.rows, 0);
 });

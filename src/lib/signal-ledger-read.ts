@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from "@/lib/db";
+import { logInfo } from "@/lib/server-log";
 import { extractSuccessfulOcrFromJson } from "@/lib/text-normalize";
 import { utcWallClockTimestamp } from "@/lib/postgres-time";
 import { SIGNAL_RULE_VERSION, type TradingAction } from "@/lib/trading-signal";
@@ -52,6 +53,9 @@ export interface SignalLedgerReadResult {
   pendingTaskCount: number | null;
   failedTaskCount: number | null;
 }
+
+/** A ledger read slower than this is worth a log line. */
+export const LEDGER_SLOW_READ_MS = 200;
 
 export interface SignalLedgerReadOptions {
   start: Date;
@@ -337,6 +341,7 @@ export async function readMessageSignalDecisions(
 export async function readSignalLedger(
   options: SignalLedgerReadOptions,
 ): Promise<SignalLedgerReadResult> {
+  const readStartedAt = Date.now();
   const db = options.db ?? prisma;
   const version = options.readyVersion ?? await resolveReadySignalLedgerVersion(db);
   if (!version.ready || options.channelIds?.length === 0) {
@@ -566,6 +571,23 @@ export async function readSignalLedger(
      )
     `;
     windowCoverage = coverage ?? null;
+  }
+
+  // The read path is the hot path of every page, so its cost has to be
+  // visible: how long it took, how many rows it read and how many sources it
+  // still misses. A slow read is the reason a page feels slow.
+  const readMs = Date.now() - readStartedAt;
+  {
+    logInfo("signal_ledger", "ledger_read", {
+      readMs,
+      rows: rows.length,
+      ruleVersion: version.ruleVersion,
+      complete: version.current,
+      sourceCount: windowCoverage ? Number(windowCoverage.sourceCount) : null,
+      classifiedCount: windowCoverage ? Number(windowCoverage.classifiedCount) : null,
+      pendingTaskCount: windowCoverage ? Number(windowCoverage.pendingTaskCount) : null,
+      failedTaskCount: windowCoverage ? Number(windowCoverage.failedTaskCount) : null,
+    });
   }
 
   const deduped = new Map<string, SignalLedgerRow>();
