@@ -300,9 +300,12 @@ const IMAGE_PROPAGATION_STATE_BATCH_SIZE = 50;
 const IMAGE_KEY_QUERY_BATCH_SIZE = 500;
 const LINK_WRITE_BATCH_SIZE = 100;
 const CONTENT_UPDATE_BATCH_SIZE = 500;
+const CONTENT_UPDATE_MAX_ATTEMPTS = 2;
 
 type IngestTransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type IngestMessageState = { id: string; content: string };
+
+type MessageContentTransform = (currentContent: string) => string | null;
 
 interface ClassificationEnqueueContext {
   channelId: string;
@@ -465,40 +468,68 @@ async function findUnclassifiedMessageIds(
   return missing;
 }
 
-async function updateMessageContents(
+/**
+ * Content changes are derived from the row as it exists inside the running
+ * transaction, never from a value cached by an earlier transaction. The
+ * optimistic `content = previousContent` guard keeps a concurrent writer from
+ * being overwritten, and the retry re-reads the row so a lost race recomputes
+ * the new content instead of silently dropping the write.
+ */
+export async function updateMessageContents(
   tx: IngestTransactionClient,
-  changes: Array<{ id: string; previousContent: string; content: string }>,
+  changes: Array<{ id: string; transform: MessageContentTransform }>,
   messageById: Map<string, IngestMessageState>,
   classificationContext: ClassificationEnqueueContext | null,
 ): Promise<Array<{ id: string; content: string }>> {
   const updatedRows: Array<{ id: string; content: string }> = [];
-  for (const chunk of chunkItems(changes, CONTENT_UPDATE_BATCH_SIZE)) {
-    const values = Prisma.join(
-      chunk.map((message) => Prisma.sql`(
-        ${message.id}::text,
-        ${message.previousContent}::text,
-        ${message.content}::text
-      )`),
-    );
-    const rows = await tx.$queryRaw<Array<{ id: string; content: string }>>(Prisma.sql`
-      UPDATE "Message" AS message
-      SET content = replacement.content
-      FROM (VALUES ${values}) AS replacement(id, "previousContent", content)
-      WHERE message.id = replacement.id
-        AND message.content = replacement."previousContent"
-      RETURNING message.id, message.content
-    `);
-    for (const row of rows) {
-      messageById.set(row.id, row);
-      updatedRows.push(row);
+  const pending = new Map(changes.map((change) => [change.id, change]));
+
+  for (let attempt = 0; attempt < CONTENT_UPDATE_MAX_ATTEMPTS && pending.size > 0; attempt += 1) {
+    for (const idBatch of chunkItems([...pending.keys()], CONTENT_UPDATE_BATCH_SIZE)) {
+      const currentRows = await tx.message.findMany({
+        where: { id: { in: idBatch } },
+        select: { id: true, content: true },
+      });
+      const values: Prisma.Sql[] = [];
+      for (const row of currentRows) {
+        const change = pending.get(row.id);
+        if (!change) continue;
+        const nextContent = change.transform(row.content);
+        if (nextContent === null || nextContent === row.content) {
+          pending.delete(row.id);
+          messageById.set(row.id, row);
+          continue;
+        }
+        values.push(Prisma.sql`(
+          ${row.id}::text,
+          ${row.content}::text,
+          ${nextContent}::text
+        )`);
+      }
+      if (values.length === 0) continue;
+
+      const rows = await tx.$queryRaw<Array<{ id: string; content: string }>>(Prisma.sql`
+        UPDATE "Message" AS message
+        SET content = replacement.content
+        FROM (VALUES ${Prisma.join(values)}) AS replacement(id, "previousContent", content)
+        WHERE message.id = replacement.id
+          AND message.content = replacement."previousContent"
+        RETURNING message.id, message.content
+      `);
+      for (const row of rows) {
+        pending.delete(row.id);
+        messageById.set(row.id, row);
+        updatedRows.push(row);
+      }
     }
-    await enqueueIngestClassificationTasks(
-      tx,
-      classificationContext,
-      rows.map((row) => row.id),
-      "content_changed",
-    );
   }
+
+  await enqueueIngestClassificationTasks(
+    tx,
+    classificationContext,
+    updatedRows.map((row) => row.id),
+    "content_changed",
+  );
   return updatedRows;
 }
 
@@ -521,19 +552,16 @@ async function appendOcrTextsToMessages(
       for (const row of rows) messageById.set(row.id, row);
     }
 
-    const changes: Array<{ id: string; previousContent: string; content: string }> = [];
+    const changes: Array<{ id: string; transform: MessageContentTransform }> = [];
     for (const messageId of batch) {
-      const message = messageById.get(messageId);
-      if (!message) continue;
-      const nextContent = appendUniqueOcrText(
-        message.content,
-        textsByMessageId.get(messageId) ?? [],
-      );
-      if (nextContent === normalizeHtmlWhitespace(message.content)) continue;
+      if (!messageById.has(messageId)) continue;
+      const texts = textsByMessageId.get(messageId) ?? [];
       changes.push({
         id: messageId,
-        previousContent: message.content,
-        content: nextContent,
+        transform: (currentContent: string) => {
+          const nextContent = appendUniqueOcrText(currentContent, texts);
+          return nextContent === normalizeHtmlWhitespace(currentContent) ? null : nextContent;
+        },
       });
     }
     updatedRows.push(...await updateMessageContents(tx, changes, messageById, classificationContext));
@@ -563,14 +591,10 @@ async function cleanupTerminalFailurePlaceholders(
         where: { id: { in: batch } },
         select: { id: true, content: true },
       });
-      const changes = rows
-        .map((row) => {
-          const nextContent = terminalFailureContentUpdate(row.content, true);
-          return nextContent === null
-            ? null
-            : { id: row.id, previousContent: row.content, content: nextContent };
-        })
-        .filter((row): row is { id: string; previousContent: string; content: string } => Boolean(row));
+      const changes = rows.map((row) => ({
+        id: row.id,
+        transform: (currentContent: string) => terminalFailureContentUpdate(currentContent, true),
+      }));
       const updated = await updateMessageContents(tx, changes, messageById, classificationContext);
       return { updated, count: updated.length };
     }, ingestTransactionOptions());
