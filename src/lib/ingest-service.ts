@@ -15,7 +15,8 @@ import {
   stripHtmlMarkup,
   stripImagePlaceholderHtml,
 } from "@/lib/text-normalize";
-import { enqueueSignalClassificationTask } from "@/lib/signal-ledger-catchup";
+import { enqueueSignalClassificationTasks } from "@/lib/signal-ledger-catchup";
+import { SIGNAL_RULE_VERSION } from "@/lib/trading-signal";
 import { isSignalClassificationChannel } from "@/lib/signal-classification-scope";
 
 const PROMO_PATTERNS = [
@@ -292,137 +293,641 @@ export function prepareIngestMessages(messages: IngestMessage[]): {
   };
 }
 
+const MESSAGE_WRITE_BATCH_SIZE = 500;
+const IMAGE_ROW_BATCH_SIZE = 100;
+const IMAGE_SIBLING_PAGE_SIZE = 500;
+const IMAGE_PROPAGATION_STATE_BATCH_SIZE = 50;
+const IMAGE_KEY_QUERY_BATCH_SIZE = 500;
+const LINK_WRITE_BATCH_SIZE = 100;
+const CONTENT_UPDATE_BATCH_SIZE = 500;
+
+type IngestTransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+type IngestMessageState = { id: string; content: string };
+
+interface ClassificationEnqueueContext {
+  channelId: string;
+  signalContextVersion: number;
+}
+
+interface PersistIngestMessagesResult {
+  newCount: number;
+  createdFeishuMsgIds: string[];
+  skippedFeishuMsgIds: string[];
+  idByFeishuMsgId: Map<string, string>;
+  messageById: Map<string, IngestMessageState>;
+}
+
+interface DesiredImageState {
+  imageKey: string;
+  ocrText: string | null;
+  ocrStatus: "success" | "resource_deleted";
+}
+
+interface ImageContentUpdateResult {
+  updatedImageCount: number;
+  updatedMessageCount: number;
+  changedMessageIds: string[];
+}
+
+function chunkItems<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let offset = 0; offset < items.length; offset += size) {
+    chunks.push(items.slice(offset, offset + size));
+  }
+  return chunks;
+}
+
+function ingestTransactionOptions() {
+  return {
+    maxWait: resolveIngestTransactionTimeoutMs(process.env.INGEST_TRANSACTION_MAX_WAIT_MS),
+    timeout: resolveIngestTransactionTimeoutMs(process.env.INGEST_TRANSACTION_TIMEOUT_MS),
+  };
+}
+
+async function enqueueIngestClassificationTasks(
+  tx: IngestTransactionClient,
+  context: ClassificationEnqueueContext | null,
+  messageIds: Iterable<string>,
+  reason: "ingest" | "content_changed",
+): Promise<void> {
+  if (!context) return;
+  const ids = [...new Set(messageIds)];
+  if (ids.length === 0) return;
+  await enqueueSignalClassificationTasks(
+    tx,
+    ids.map((messageId) => ({
+      sourceTable: "Message" as const,
+      sourceId: messageId,
+      channelId: context.channelId,
+      signalContextVersion: context.signalContextVersion,
+      reason,
+    })),
+  );
+}
+
+async function persistIngestMessages(
+  channelId: string,
+  messages: ParsedIngestMessage[],
+  classificationContext: ClassificationEnqueueContext | null,
+): Promise<PersistIngestMessagesResult> {
+  const idByFeishuMsgId = new Map<string, string>();
+  const messageById = new Map<string, IngestMessageState>();
+  const createdFeishuMsgIds: string[] = [];
+  const skippedFeishuMsgIds: string[] = [];
+  let newCount = 0;
+
+  for (const batch of chunkItems(messages, MESSAGE_WRITE_BATCH_SIZE)) {
+    const feishuMsgIds = batch.map((message) => message.feishuMsgId);
+    const result = await prisma.$transaction(async (tx) => {
+      const existingBefore = await tx.message.findMany({
+        where: { feishuMsgId: { in: feishuMsgIds } },
+        select: { feishuMsgId: true },
+      });
+      const created = await tx.message.createMany({
+        data: batch.map((message) => ({
+          channelId,
+          feishuMsgId: message.feishuMsgId,
+          content: message.content,
+          images: message.images,
+          createdAt: message.createdAt,
+          ingestedAt: message.ingestedAt,
+        })),
+        skipDuplicates: true,
+      });
+      const rows = await tx.message.findMany({
+        where: { feishuMsgId: { in: feishuMsgIds } },
+        select: { id: true, feishuMsgId: true, content: true },
+      });
+      const existingIds = new Set(existingBefore.map((row) => row.feishuMsgId));
+      await enqueueIngestClassificationTasks(
+        tx,
+        classificationContext,
+        rows.filter((row) => !existingIds.has(row.feishuMsgId)).map((row) => row.id),
+        "ingest",
+      );
+      return { existingIds, created, rows };
+    }, ingestTransactionOptions());
+
+    newCount += result.created.count;
+    for (const row of result.rows) {
+      idByFeishuMsgId.set(row.feishuMsgId, row.id);
+      messageById.set(row.id, { id: row.id, content: row.content });
+      if (result.existingIds.has(row.feishuMsgId)) {
+        skippedFeishuMsgIds.push(row.feishuMsgId);
+      } else {
+        createdFeishuMsgIds.push(row.feishuMsgId);
+      }
+    }
+  }
+
+  return {
+    newCount,
+    createdFeishuMsgIds,
+    skippedFeishuMsgIds,
+    idByFeishuMsgId,
+    messageById,
+  };
+}
+
+async function findUnclassifiedMessageIds(
+  channelId: string,
+  messageIds: readonly string[],
+  signalContextVersion: number,
+): Promise<string[]> {
+  const missing: string[] = [];
+  const uniqueIds = [...new Set(messageIds)];
+  for (const batch of chunkItems(uniqueIds, MESSAGE_WRITE_BATCH_SIZE)) {
+    const [tasks, decisions] = await Promise.all([
+      prisma.signalClassificationTask.findMany({
+        where: {
+          channelId,
+          sourceTable: "Message",
+          sourceId: { in: batch },
+          ruleVersion: SIGNAL_RULE_VERSION,
+          signalContextVersion,
+        },
+        select: { sourceId: true },
+      }),
+      prisma.signalClassification.findMany({
+        where: {
+          channelId,
+          sourceTable: "Message",
+          sourceId: { in: batch },
+          ruleVersion: SIGNAL_RULE_VERSION,
+          signalContextVersion,
+        },
+        select: { sourceId: true },
+      }),
+    ]);
+    const covered = new Set([...tasks, ...decisions].map((row) => row.sourceId));
+    missing.push(...batch.filter((id) => !covered.has(id)));
+  }
+  return missing;
+}
+
+async function updateMessageContents(
+  tx: IngestTransactionClient,
+  changes: Array<{ id: string; previousContent: string; content: string }>,
+  messageById: Map<string, IngestMessageState>,
+  classificationContext: ClassificationEnqueueContext | null,
+): Promise<Array<{ id: string; content: string }>> {
+  const updatedRows: Array<{ id: string; content: string }> = [];
+  for (const chunk of chunkItems(changes, CONTENT_UPDATE_BATCH_SIZE)) {
+    const values = Prisma.join(
+      chunk.map((message) => Prisma.sql`(
+        ${message.id}::text,
+        ${message.previousContent}::text,
+        ${message.content}::text
+      )`),
+    );
+    const rows = await tx.$queryRaw<Array<{ id: string; content: string }>>(Prisma.sql`
+      UPDATE "Message" AS message
+      SET content = replacement.content
+      FROM (VALUES ${values}) AS replacement(id, "previousContent", content)
+      WHERE message.id = replacement.id
+        AND message.content = replacement."previousContent"
+      RETURNING message.id, message.content
+    `);
+    for (const row of rows) {
+      messageById.set(row.id, row);
+      updatedRows.push(row);
+    }
+    await enqueueIngestClassificationTasks(
+      tx,
+      classificationContext,
+      rows.map((row) => row.id),
+      "content_changed",
+    );
+  }
+  return updatedRows;
+}
+
+async function appendOcrTextsToMessages(
+  tx: IngestTransactionClient,
+  messageById: Map<string, IngestMessageState>,
+  textsByMessageId: Map<string, string[]>,
+  classificationContext: ClassificationEnqueueContext | null,
+): Promise<Array<{ id: string; content: string }>> {
+  const updatedRows: Array<{ id: string; content: string }> = [];
+  const messageIds = [...textsByMessageId.keys()];
+
+  for (const batch of chunkItems(messageIds, MESSAGE_WRITE_BATCH_SIZE)) {
+    const missingIds = batch.filter((id) => !messageById.has(id));
+    if (missingIds.length > 0) {
+      const rows = await tx.message.findMany({
+        where: { id: { in: missingIds } },
+        select: { id: true, content: true },
+      });
+      for (const row of rows) messageById.set(row.id, row);
+    }
+
+    const changes: Array<{ id: string; previousContent: string; content: string }> = [];
+    for (const messageId of batch) {
+      const message = messageById.get(messageId);
+      if (!message) continue;
+      const nextContent = appendUniqueOcrText(
+        message.content,
+        textsByMessageId.get(messageId) ?? [],
+      );
+      if (nextContent === normalizeHtmlWhitespace(message.content)) continue;
+      changes.push({
+        id: messageId,
+        previousContent: message.content,
+        content: nextContent,
+      });
+    }
+    updatedRows.push(...await updateMessageContents(tx, changes, messageById, classificationContext));
+  }
+
+  return updatedRows;
+}
+
+async function cleanupTerminalFailurePlaceholders(
+  messages: ParsedIngestMessage[],
+  idByFeishuMsgId: Map<string, string>,
+  messageById: Map<string, IngestMessageState>,
+  classificationContext: ClassificationEnqueueContext | null,
+): Promise<{ updatedMessageCount: number; messageIds: string[] }> {
+  const candidateIds = messages
+    .filter((message) => message.imageEntries.some(
+      (image) => image.ocrStatus !== "pending" && image.ocrStatus !== "success",
+    ))
+    .map((message) => idByFeishuMsgId.get(message.feishuMsgId))
+    .filter((id): id is string => Boolean(id));
+  let updatedMessageCount = 0;
+  const messageIds: string[] = [];
+
+  for (const batch of chunkItems([...new Set(candidateIds)], MESSAGE_WRITE_BATCH_SIZE)) {
+    const result = await prisma.$transaction(async (tx) => {
+      const rows = await tx.message.findMany({
+        where: { id: { in: batch } },
+        select: { id: true, content: true },
+      });
+      const changes = rows
+        .map((row) => {
+          const nextContent = terminalFailureContentUpdate(row.content, true);
+          return nextContent === null
+            ? null
+            : { id: row.id, previousContent: row.content, content: nextContent };
+        })
+        .filter((row): row is { id: string; previousContent: string; content: string } => Boolean(row));
+      const updated = await updateMessageContents(tx, changes, messageById, classificationContext);
+      return { updated, count: updated.length };
+    }, ingestTransactionOptions());
+
+    updatedMessageCount += result.count;
+    messageIds.push(...result.updated.map((row) => row.id));
+  }
+
+  return { updatedMessageCount, messageIds };
+}
+
+function dedupeImageRows(imageRows: ImageRow[]): ImageRow[] {
+  const byMessageImage = new Map<string, ImageRow>();
+  for (const row of imageRows) {
+    const key = `${row.messageId}\n${row.imageKey}`;
+    if (!byMessageImage.has(key)) byMessageImage.set(key, row);
+  }
+  return [...byMessageImage.values()];
+}
+
+async function upsertImageBatch(
+  imageRows: ImageRow[],
+  messageById: Map<string, IngestMessageState>,
+  classificationContext: ClassificationEnqueueContext | null,
+): Promise<ImageContentUpdateResult> {
+  return prisma.$transaction(async (tx) => {
+    await tx.messageImage.createMany({
+      data: imageRows.map((row) => ({
+        messageId: row.messageId,
+        imageKey: row.imageKey,
+        ocrText: row.ocrText,
+        ocrStatus: row.ocrStatus,
+      })),
+      skipDuplicates: true,
+    });
+
+    const currentRows = await tx.messageImage.findMany({
+      where: {
+        OR: imageRows.map((row) => ({
+          messageId: row.messageId,
+          imageKey: row.imageKey,
+        })),
+      },
+      select: { messageId: true, imageKey: true, ocrStatus: true, ocrText: true },
+    });
+    const currentByMessageImage = new Map(
+      currentRows.map((row) => [`${row.messageId}\n${row.imageKey}`, row]),
+    );
+    const updateGroups = new Map<string, {
+      data: { ocrText?: string | null; ocrStatus: string };
+      pairs: Array<{ messageId: string; imageKey: string }>;
+    }>();
+
+    const appliedRows: ImageRow[] = [];
+    for (const row of imageRows) {
+      const existing = currentByMessageImage.get(`${row.messageId}\n${row.imageKey}`);
+      if (!existing || !shouldApplyImageStatusUpdate(existing.ocrStatus, row.ocrStatus, existing.ocrText)) {
+        continue;
+      }
+      const data = row.ocrStatus === "success"
+        ? { ocrText: row.ocrText, ocrStatus: "success" }
+        : { ocrStatus: row.ocrStatus };
+      const key = `${data.ocrStatus}\n${data.ocrText ?? ""}`;
+      const group = updateGroups.get(key);
+      const pair = { messageId: row.messageId, imageKey: row.imageKey };
+      if (group) group.pairs.push(pair);
+      else updateGroups.set(key, { data, pairs: [pair] });
+      if (row.ocrStatus === "success") appliedRows.push(row);
+    }
+
+    let updatedImageCount = 0;
+    for (const group of updateGroups.values()) {
+      const updated = await tx.messageImage.updateMany({
+        where: {
+          OR: group.pairs.map((pair) => ({
+            messageId: pair.messageId,
+            imageKey: pair.imageKey,
+          })),
+        },
+        data: group.data,
+      });
+      updatedImageCount += updated.count;
+    }
+
+    const textsByMessageId = groupOcrTextsByMessageId(appliedRows);
+    const changed = await appendOcrTextsToMessages(tx, messageById, textsByMessageId, classificationContext);
+    return {
+      updatedImageCount,
+      updatedMessageCount: changed.length,
+      changedMessageIds: changed.map((row) => row.id),
+    };
+  }, ingestTransactionOptions());
+}
+
+async function resolveDesiredImageStates(imageRows: ImageRow[]): Promise<DesiredImageState[]> {
+  const imageKeys = [...new Set(imageRows.map((row) => row.imageKey))];
+  if (imageKeys.length === 0) return [];
+
+  const existingSuccess = new Map<string, string>();
+  const existingDeleted = new Set<string>();
+  for (const keyBatch of chunkItems(imageKeys, IMAGE_KEY_QUERY_BATCH_SIZE)) {
+    const [existingSuccessRows, existingDeletedRows] = await Promise.all([
+      prisma.messageImage.findMany({
+        where: {
+          imageKey: { in: keyBatch },
+          ocrStatus: "success",
+          ocrText: { not: null },
+        },
+        select: { imageKey: true, ocrText: true },
+      }),
+      prisma.messageImage.findMany({
+        where: { imageKey: { in: keyBatch }, ocrStatus: "resource_deleted" },
+        select: { imageKey: true },
+      }),
+    ]);
+    for (const row of existingSuccessRows) {
+      const text = row.ocrText?.trim();
+      if (text && !existingSuccess.has(row.imageKey)) existingSuccess.set(row.imageKey, text);
+    }
+    for (const row of existingDeletedRows) existingDeleted.add(row.imageKey);
+  }
+
+  const incomingSuccess = new Map<string, string>();
+  const incomingDeleted = new Set<string>();
+  for (const row of imageRows) {
+    const text = row.ocrText?.trim();
+    if (row.ocrStatus === "success" && text && !incomingSuccess.has(row.imageKey)) {
+      incomingSuccess.set(row.imageKey, text);
+    }
+    if (row.ocrStatus === "resource_deleted") incomingDeleted.add(row.imageKey);
+  }
+
+  const states: DesiredImageState[] = [];
+  for (const imageKey of imageKeys) {
+    const successText = incomingSuccess.get(imageKey) ?? existingSuccess.get(imageKey);
+    if (successText) {
+      states.push({ imageKey, ocrText: successText, ocrStatus: "success" });
+      continue;
+    }
+    if (incomingDeleted.has(imageKey) || existingDeleted.has(imageKey)) {
+      states.push({ imageKey, ocrText: null, ocrStatus: "resource_deleted" });
+    }
+  }
+  return states;
+}
+
+function imagePropagationCandidateWhere(state: DesiredImageState) {
+  if (state.ocrStatus === "success") {
+    return {
+      imageKey: state.imageKey,
+      OR: [
+        { ocrStatus: { not: "success" } },
+        { ocrStatus: "success", ocrText: null },
+        { ocrStatus: "success", ocrText: "" },
+      ],
+    };
+  }
+  return {
+    imageKey: state.imageKey,
+    ocrStatus: { notIn: ["success", "resource_deleted"] },
+  };
+}
+
+async function propagateDesiredImageStates(
+  states: DesiredImageState[],
+  messageById: Map<string, IngestMessageState>,
+  classificationContext: ClassificationEnqueueContext | null,
+): Promise<ImageContentUpdateResult> {
+  let updatedImageCount = 0;
+  let updatedMessageCount = 0;
+  const changedMessageIds = new Set<string>();
+
+  for (const stateBatch of chunkItems(states, IMAGE_PROPAGATION_STATE_BATCH_SIZE)) {
+    const stateByImageKey = new Map(stateBatch.map((state) => [state.imageKey, state]));
+    while (true) {
+      const result = await prisma.$transaction(async (tx) => {
+        const rows = await tx.messageImage.findMany({
+          where: { OR: stateBatch.map(imagePropagationCandidateWhere) },
+          select: { id: true, messageId: true, imageKey: true },
+          orderBy: { id: "asc" },
+          take: IMAGE_SIBLING_PAGE_SIZE,
+        });
+        if (rows.length === 0) {
+          return { processedRows: 0, updatedImages: 0, changed: [] as Array<{ id: string }> };
+        }
+
+        const idsByImageKey = new Map<string, string[]>();
+        for (const row of rows) {
+          if (!stateByImageKey.has(row.imageKey)) continue;
+          const ids = idsByImageKey.get(row.imageKey) ?? [];
+          ids.push(row.id);
+          idsByImageKey.set(row.imageKey, ids);
+        }
+
+        let updatedImages = 0;
+        for (const [imageKey, ids] of idsByImageKey) {
+          const state = stateByImageKey.get(imageKey);
+          if (!state) continue;
+          const updated = await tx.messageImage.updateMany({
+            where: { id: { in: ids } },
+            data: state.ocrStatus === "success"
+              ? { ocrStatus: "success", ocrText: state.ocrText }
+              : { ocrStatus: "resource_deleted" },
+          });
+          updatedImages += updated.count;
+        }
+
+        const textsByMessageId = new Map<string, string[]>();
+        for (const row of rows) {
+          const state = stateByImageKey.get(row.imageKey);
+          if (!state || state.ocrStatus !== "success" || !state.ocrText) continue;
+          const texts = textsByMessageId.get(row.messageId) ?? [];
+          if (!texts.includes(state.ocrText)) texts.push(state.ocrText);
+          textsByMessageId.set(row.messageId, texts);
+        }
+        const changed = await appendOcrTextsToMessages(tx, messageById, textsByMessageId, classificationContext);
+        return { processedRows: rows.length, updatedImages, changed };
+      }, ingestTransactionOptions());
+
+      if (result.processedRows === 0) break;
+      updatedImageCount += result.updatedImages;
+      updatedMessageCount += result.changed.length;
+      for (const row of result.changed) changedMessageIds.add(row.id);
+      if (result.processedRows < IMAGE_SIBLING_PAGE_SIZE) break;
+    }
+  }
+
+  return {
+    updatedImageCount,
+    updatedMessageCount,
+    changedMessageIds: [...changedMessageIds],
+  };
+}
+
+async function processImageRows(
+  imageRows: ImageRow[],
+  messageById: Map<string, IngestMessageState>,
+  classificationContext: ClassificationEnqueueContext | null,
+): Promise<ImageContentUpdateResult> {
+  let updatedImageCount = 0;
+  let updatedMessageCount = 0;
+  const changedMessageIds = new Set<string>();
+  const uniqueImageRows = dedupeImageRows(imageRows);
+
+  for (const batch of chunkItems(uniqueImageRows, IMAGE_ROW_BATCH_SIZE)) {
+    const direct = await upsertImageBatch(batch, messageById, classificationContext);
+    updatedImageCount += direct.updatedImageCount;
+    updatedMessageCount += direct.updatedMessageCount;
+    for (const id of direct.changedMessageIds) changedMessageIds.add(id);
+  }
+
+  const propagated = await propagateDesiredImageStates(
+    await resolveDesiredImageStates(uniqueImageRows),
+    messageById,
+    classificationContext,
+  );
+  updatedImageCount += propagated.updatedImageCount;
+  updatedMessageCount += propagated.updatedMessageCount;
+  for (const id of propagated.changedMessageIds) changedMessageIds.add(id);
+
+  return {
+    updatedImageCount,
+    updatedMessageCount,
+    changedMessageIds: [...changedMessageIds],
+  };
+}
+
 export async function ingestChannelMessages(
   channelId: string,
   messages: IngestMessage[],
 ): Promise<IngestProcessResult> {
   const { cleanedCount, uniqueMessages } = prepareIngestMessages(messages);
 
-  const emptyResult = {
-    newCount: 0,
-    updatedImageCount: 0,
-    updatedMessageCount: 0,
-    linkCandidates: 0,
-    linksCreated: 0,
-    linksExisting: 0,
-    createdMessageIds: [],
-    skippedMessageIds: uniqueMessages.map((msg) => msg.feishuMsgId),
-  };
+  if (uniqueMessages.length === 0) {
+    return {
+      newCount: 0,
+      skipCount: messages.length,
+      updatedImageCount: 0,
+      updatedMessageCount: 0,
+      cleanedCount,
+      total: messages.length,
+      linkCandidates: 0,
+      linksCreated: 0,
+      linksExisting: 0,
+      createdMessageIds: [],
+      skippedMessageIds: [],
+    };
+  }
 
-  const ingestResult = uniqueMessages.length === 0
-    ? emptyResult
-    : await prisma.$transaction(async (tx) => {
-        const existingBefore = await tx.message.findMany({
-          where: { feishuMsgId: { in: uniqueMessages.map((msg) => msg.feishuMsgId) } },
-          select: { feishuMsgId: true },
-        });
-        const existingIds = new Set(existingBefore.map((row) => row.feishuMsgId));
-        const createdMessageIds = uniqueMessages
-          .map((msg) => msg.feishuMsgId)
-          .filter((id) => !existingIds.has(id));
-        const created = await tx.message.createMany({
-          data: uniqueMessages.map((msg) => ({
-            channelId,
-            feishuMsgId: msg.feishuMsgId,
-            content: msg.content,
-            images: msg.images,
-            createdAt: msg.createdAt,
-            ingestedAt: msg.ingestedAt,
-          })),
-          skipDuplicates: true,
-        });
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    select: { signalContextVersion: true, isActive: true, isListed: true, category: true },
+  });
+  if (!channel) throw new Error(`channel ${channelId} does not exist`);
 
-        const rows = await tx.message.findMany({
-          where: { feishuMsgId: { in: uniqueMessages.map((msg) => msg.feishuMsgId) } },
-          select: { id: true, feishuMsgId: true, content: true },
-        });
-        const idByFeishuMsgId = new Map(rows.map((row) => [row.feishuMsgId, row.id]));
-        const messageById = new Map(rows.map((row) => [row.id, row]));
-        const imageRows = buildImageRows(uniqueMessages, idByFeishuMsgId);
-        const linkCandidates = buildLinkCandidates(uniqueMessages, idByFeishuMsgId);
+  const classificationContext: ClassificationEnqueueContext | null = isSignalClassificationChannel(channel)
+    ? { channelId, signalContextVersion: channel.signalContextVersion }
+    : null;
+  const persisted = await persistIngestMessages(channelId, uniqueMessages, classificationContext);
+  const imageRows = buildImageRows(uniqueMessages, persisted.idByFeishuMsgId);
+  const linkCandidates = buildLinkCandidates(uniqueMessages, persisted.idByFeishuMsgId);
+  const terminal = await cleanupTerminalFailurePlaceholders(
+    uniqueMessages,
+    persisted.idByFeishuMsgId,
+    persisted.messageById,
+    classificationContext,
+  );
+  const imageResult = await processImageRows(
+    imageRows,
+    persisted.messageById,
+    classificationContext,
+  );
 
-        let terminalContentUpdates = 0;
-        const terminalFailureMessageIds: string[] = [];
-        for (const msg of uniqueMessages) {
-          if (!msg.imageEntries.some((image) => image.ocrStatus !== "pending" && image.ocrStatus !== "success")) continue;
-          const messageId = idByFeishuMsgId.get(msg.feishuMsgId);
-          const message = messageId ? messageById.get(messageId) : undefined;
-          if (!messageId || !message) continue;
-          const nextContent = terminalFailureContentUpdate(message.content, true);
-          if (nextContent === null) continue;
-          const updated = await tx.message.updateMany({
-            where: { id: messageId, content: message.content },
-            data: { content: nextContent },
-          });
-          if (updated.count > 0) {
-            message.content = nextContent;
-            terminalContentUpdates += updated.count;
-            terminalFailureMessageIds.push(messageId);
-          }
-        }
+  let linksCreated = 0;
+  let linksExisting = 0;
+  for (const batch of chunkItems(linkCandidates, LINK_WRITE_BATCH_SIZE)) {
+    const result = await prisma.$transaction(
+      (tx) => insertNewLinks(tx, batch),
+      ingestTransactionOptions(),
+    );
+    linksCreated += result.linksCreated;
+    linksExisting += result.linksExisting;
+  }
 
-        const imageResult = imageRows.length > 0
-          ? await upsertImageRows(tx, imageRows, messageById)
-          : {
-              updatedImageCount: 0,
-              updatedMessageCount: 0,
-              changedMessageIds: [],
-              terminalFailureMessageIds: [],
-            };
-        const linkResult = linkCandidates.length > 0
-          ? await insertNewLinks(tx, linkCandidates)
-          : { linksCreated: 0, linksExisting: 0 };
-
-        const channel = await tx.channel.findUnique({
-          where: { id: channelId },
-          select: { signalContextVersion: true, isActive: true, isListed: true, category: true },
-        });
-        if (!channel) throw new Error(`channel ${channelId} does not exist`);
-        const newlyCreatedMessageIds = new Set(
-          createdMessageIds
-            .map((feishuMsgId) => idByFeishuMsgId.get(feishuMsgId))
-            .filter((id): id is string => Boolean(id)),
-        );
-        const dirtyMessageIds = new Set<string>([
-          ...newlyCreatedMessageIds,
-          ...imageResult.changedMessageIds,
-          ...imageResult.terminalFailureMessageIds,
-          ...terminalFailureMessageIds,
-        ].filter((id): id is string => Boolean(id)));
-        if (isSignalClassificationChannel(channel)) {
-          for (const messageId of dirtyMessageIds) {
-            await enqueueSignalClassificationTask(tx, {
-              sourceTable: "Message",
-              sourceId: messageId,
-              channelId,
-              signalContextVersion: channel.signalContextVersion,
-              reason: newlyCreatedMessageIds.has(messageId) ? "ingest" : "content_changed",
-            });
-          }
-        }
-
-        return {
-          newCount: created.count,
-          updatedImageCount: imageResult.updatedImageCount,
-          updatedMessageCount: imageResult.updatedMessageCount + terminalContentUpdates,
-          linkCandidates: linkCandidates.length,
-          linksCreated: linkResult.linksCreated,
-          linksExisting: linkResult.linksExisting,
-          createdMessageIds,
-          skippedMessageIds: uniqueMessages
-            .map((msg) => msg.feishuMsgId)
-            .filter((id) => existingIds.has(id)),
-        };
-      }, {
-        maxWait: resolveIngestTransactionTimeoutMs(process.env.INGEST_TRANSACTION_MAX_WAIT_MS),
-        timeout: resolveIngestTransactionTimeoutMs(process.env.INGEST_TRANSACTION_TIMEOUT_MS),
-      });
+  if (classificationContext) {
+    // Created messages and content-changing OCR/terminal updates already queued
+    // their tasks in the same short transaction. This read is only a backfill
+    // for rows committed by older code or interrupted before they had an
+    // outbox row, so a retry cannot leave a message permanently unclassified.
+    const reportedMessageIds = uniqueMessages
+      .map((message) => persisted.idByFeishuMsgId.get(message.feishuMsgId))
+      .filter((id): id is string => Boolean(id));
+    const recoveredMessageIds = await findUnclassifiedMessageIds(
+      channelId,
+      reportedMessageIds,
+      channel.signalContextVersion,
+    );
+    await enqueueIngestClassificationTasks(
+      prisma,
+      classificationContext,
+      recoveredMessageIds,
+      "ingest",
+    );
+  }
 
   return {
-    ...ingestResult,
+    newCount: persisted.newCount,
+    skipCount: messages.length - persisted.newCount,
+    updatedImageCount: imageResult.updatedImageCount,
+    updatedMessageCount: terminal.updatedMessageCount + imageResult.updatedMessageCount,
     cleanedCount,
-    skipCount: messages.length - ingestResult.newCount,
     total: messages.length,
+    linkCandidates: linkCandidates.length,
+    linksCreated,
+    linksExisting,
+    createdMessageIds: persisted.createdFeishuMsgIds,
+    skippedMessageIds: persisted.skippedFeishuMsgIds,
   };
 }
 
@@ -462,163 +967,20 @@ function buildLinkCandidates(
   });
 }
 
-async function upsertImageRows(
-  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
-  imageRows: ImageRow[],
-  messageById: Map<string, { id: string; content: string }>,
-): Promise<{
-  updatedImageCount: number;
-  updatedMessageCount: number;
-  changedMessageIds: string[];
-  terminalFailureMessageIds: string[];
-}> {
-  await tx.messageImage.createMany({
-    data: imageRows.map((row) => ({
-      messageId: row.messageId,
-      imageKey: row.imageKey,
-      ocrText: row.ocrText,
-      ocrStatus: row.ocrStatus,
-    })),
-    skipDuplicates: true,
-  });
-
-  const existingRows = await tx.messageImage.findMany({
-    where: { imageKey: { in: imageRows.map((row) => row.imageKey) } },
-    select: { messageId: true, imageKey: true, ocrStatus: true, ocrText: true },
-  });
-  const existingByMessageImage = new Map(
-    existingRows.map((row) => [`${row.messageId}:${row.imageKey}`, row]),
-  );
-  let updatedImageCount = 0;
-  let updatedMessageCount = 0;
-
-  const successfulImageRows = imageRows.filter(
-    (row) => row.ocrStatus === "success" && typeof row.ocrText === "string" && row.ocrText.length > 0,
-  );
-  for (const row of imageRows) {
-    const existing = existingByMessageImage.get(`${row.messageId}:${row.imageKey}`);
-    if (!existing || !shouldApplyImageStatusUpdate(existing.ocrStatus, row.ocrStatus, existing.ocrText)) {
-      continue;
-    }
-    const data = row.ocrStatus === "success"
-      ? { ocrText: row.ocrText, ocrStatus: "success" }
-      : { ocrStatus: row.ocrStatus };
-    const updated = await tx.messageImage.updateMany({
-      where: { messageId: row.messageId, imageKey: row.imageKey },
-      data,
-    });
-    updatedImageCount += updated.count;
-  }
-
-  // 同一张图被多条消息引用时，把已识别出的文字补给其它消息。
-  const propagation = planImageOcrPropagation(imageRows, existingRows);
-  const propagationGroups = new Map<string, {
-    imageKey: string;
-    messageIds: string[];
-    ocrText: string | null;
-    ocrStatus: ImageOcrPropagation["ocrStatus"];
-  }>();
-  for (const item of propagation) {
-    const key = `${item.imageKey}\n${item.ocrStatus}\n${item.ocrText ?? ""}`;
-    const group = propagationGroups.get(key);
-    if (group) group.messageIds.push(item.messageId);
-    else {
-      propagationGroups.set(key, {
-        imageKey: item.imageKey,
-        messageIds: [item.messageId],
-        ocrText: item.ocrText ?? null,
-        ocrStatus: item.ocrStatus,
-      });
-    }
-  }
-  for (const item of propagationGroups.values()) {
-    const data = item.ocrStatus === "success"
-      ? { ocrText: item.ocrText, ocrStatus: "success" }
-      : { ocrStatus: item.ocrStatus };
-    for (let offset = 0; offset < item.messageIds.length; offset += 500) {
-      const updated = await tx.messageImage.updateMany({
-        where: {
-          messageId: { in: item.messageIds.slice(offset, offset + 500) },
-          imageKey: item.imageKey,
-          ocrStatus: { not: "success" },
-        },
-        data,
-      });
-      updatedImageCount += updated.count;
-    }
-  }
-
-  const ocrTextsByMessageId = groupOcrTextsByMessageId(successfulImageRows);
-  for (const item of propagation) {
-    if (item.ocrStatus !== "success" || !item.ocrText) continue;
-    const texts = ocrTextsByMessageId.get(item.messageId) ?? [];
-    if (!texts.includes(item.ocrText)) texts.push(item.ocrText);
-    ocrTextsByMessageId.set(item.messageId, texts);
-  }
-
-  // 被补给文字的消息未必在本次上报里 —— 需要把它们的正文也取出来补上。
-  const missingMessageIds = [...ocrTextsByMessageId.keys()].filter((id) => !messageById.has(id));
-  if (missingMessageIds.length > 0) {
-    const missing = await tx.message.findMany({
-      where: { id: { in: missingMessageIds } },
-      select: { id: true, content: true },
-    });
-    for (const row of missing) messageById.set(row.id, row);
-  }
-
-  const changedMessages: Array<{ id: string; previousContent: string; content: string }> = [];
-  for (const [messageId, texts] of ocrTextsByMessageId) {
-    const message = messageById.get(messageId);
-    if (!message) continue;
-    const nextContent = appendUniqueOcrText(message.content, texts);
-    if (nextContent === normalizeHtmlWhitespace(message.content)) continue;
-    changedMessages.push({
-      id: messageId,
-      previousContent: message.content,
-      content: nextContent,
-    });
-  }
-  for (let offset = 0; offset < changedMessages.length; offset += 500) {
-    const chunk = changedMessages.slice(offset, offset + 500);
-    const values = Prisma.join(
-      chunk.map((message) => Prisma.sql`(
-        ${message.id}::text,
-        ${message.previousContent}::text,
-        ${message.content}::text
-      )`),
-    );
-    const updated = await tx.$executeRaw(Prisma.sql`
-      UPDATE "Message" AS message
-      SET content = replacement.content
-      FROM (VALUES ${values}) AS replacement(id, "previousContent", content)
-      WHERE message.id = replacement.id
-        AND message.content = replacement."previousContent"
-    `);
-    updatedMessageCount += updated;
-  }
-
-  return {
-    updatedImageCount,
-    updatedMessageCount,
-    changedMessageIds: changedMessages.map((message) => message.id),
-    terminalFailureMessageIds: [],
-  };
-}
-
 function groupOcrTextsByMessageId(imageRows: ImageRow[]): Map<string, string[]> {
   const ocrTextsByMessageId = new Map<string, string[]>();
   for (const row of imageRows) {
     const text = row.ocrText?.trim();
     if (!text) continue;
     const existing = ocrTextsByMessageId.get(row.messageId) ?? [];
-    existing.push(text);
+    if (!existing.includes(text)) existing.push(text);
     ocrTextsByMessageId.set(row.messageId, existing);
   }
   return ocrTextsByMessageId;
 }
 
 async function insertNewLinks(
-  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  tx: IngestTransactionClient,
   linkCandidates: LinkCandidate[],
 ): Promise<{ linksCreated: number; linksExisting: number }> {
   const existingLinks = await tx.messageLink.findMany({
