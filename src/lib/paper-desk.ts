@@ -143,6 +143,109 @@ export function createMarketMemo(provider: PaperMarketProvider) {
 
 type MarketMemo = ReturnType<typeof createMarketMemo>;
 
+/**
+ * How many quote requests may leave the process at the same time.
+ *
+ * The quote sources are public endpoints: the point is to stop waiting for
+ * them one after another, not to hammer them.
+ */
+export const PAPER_MARKET_PREFETCH_CONCURRENCY = 4;
+
+/**
+ * Run the given loads concurrently, in bounded batches.
+ *
+ * A failed load is swallowed on purpose: the memo drops failed keys so a
+ * later attempt can retry them, and the simulation itself turns an unavailable
+ * quote source into a rejected order. Warming must not change that.
+ */
+async function warmMarketLoads(
+  loads: Map<string, () => Promise<unknown>>,
+  concurrency: number,
+): Promise<void> {
+  const queue = [...loads.values()];
+  const limit = Math.max(1, concurrency);
+  for (let index = 0; index < queue.length; index += limit) {
+    await Promise.all(
+      queue.slice(index, index + limit).map((load) => load().catch(() => undefined)),
+    );
+  }
+}
+
+/**
+ * Warm the market cache for every quote the replay of these legs will need.
+ *
+ * The account state makes the replay sequential: the first leg of a code used
+ * to wait for its own fetch while every other fetch sat idle, which was the
+ * dominant cost of a channel replay (about 16 of 17.8 seconds for one
+ * channel). The warmed keys are exactly the ones the memo caches, so the
+ * results are identical - only the timing of the requests changes.
+ */
+export async function prefetchMarketMemo(
+  legs: readonly PaperTradeLeg[],
+  memo: MarketMemo,
+  options: { asOf?: Date; concurrency?: number } = {},
+): Promise<void> {
+  const asOf = options.asOf ?? new Date();
+  const todayLabel = beijingDateLabel(asOf);
+  const loads = new Map<string, () => Promise<unknown>>();
+
+  for (const leg of legs) {
+    if (leg.anchorMissing || !leg.signalAt) continue;
+    const tradeDate = beijingDateLabel(leg.signalAt);
+    const endDate = shiftDateLabel(tradeDate, 10);
+    const barsKey = `bars|${leg.code}|${tradeDate}`;
+    if (!loads.has(barsKey)) {
+      loads.set(barsKey, () => memo.bars(leg.code, tradeDate, endDate));
+    }
+    const prevKey = `prev|${leg.code}|${tradeDate}`;
+    if (!loads.has(prevKey)) {
+      loads.set(prevKey, () => memo.prevClose(leg.code, tradeDate));
+    }
+    if (tradeDate === todayLabel) {
+      const lastKey = `last|${leg.code}`;
+      if (!loads.has(lastKey)) {
+        loads.set(lastKey, () => memo.latestPrice(leg.code));
+      }
+    }
+  }
+
+  await warmMarketLoads(loads, options.concurrency ?? PAPER_MARKET_PREFETCH_CONCURRENCY);
+}
+
+/**
+ * Warm the daily closes the NAV series will ask for.
+ *
+ * The NAV values every open position on every weekday of the window, and each
+ * (code, day) pair is a separate request. Only the codes that were bought and
+ * the days from the first entry onwards can ever be priced, so the warmed set
+ * stays small.
+ */
+export async function prefetchNavCloses(
+  entries: readonly { code: string; at: Date }[],
+  memo: MarketMemo,
+  window: { start: Date; asOf: Date },
+  options: { concurrency?: number } = {},
+): Promise<void> {
+  const days = beijingWeekdaysBetween(window.start, window.asOf);
+  if (days.length === 0) return;
+  const firstDayByCode = new Map<string, string>();
+  for (const entry of entries) {
+    const day = beijingDateLabel(entry.at);
+    const known = firstDayByCode.get(entry.code);
+    if (!known || day < known) firstDayByCode.set(entry.code, day);
+  }
+  const loads = new Map<string, () => Promise<unknown>>();
+  for (const [code, firstDay] of firstDayByCode) {
+    for (const day of days) {
+      if (day < firstDay) continue;
+      const key = `close|${code}|${day}`;
+      if (loads.has(key)) continue;
+      loads.set(key, () => memo.dailyClose(code, day));
+    }
+  }
+  await warmMarketLoads(loads, options.concurrency ?? PAPER_MARKET_PREFETCH_CONCURRENCY);
+}
+
 async function quoteOrNull<T>(load: () => Promise<T | null>): Promise<T | null> {
   try {
     return await load();
@@ -532,6 +635,10 @@ async function computeNav(
   const days = beijingWeekdaysBetween(window.start, window.asOf);
   if (days.length === 0) return [];
 
+  // Every open position is priced on every weekday: that is one request per
+  // (code, day) pair, and they are independent.
+  await prefetchNavCloses(sorted, memo, window);
+
   const nav: PaperNavPoint[] = [];
   let cursor = 0;
   let cash = INITIAL_CAPITAL;
@@ -661,6 +768,10 @@ export async function simulateChannelLegs(
       if (a.sourceTable !== b.sourceTable) return a.sourceTable === "Message" ? -1 : 1;
       return a.sourceId.localeCompare(b.sourceId);
     });
+
+  // The account state makes the replay sequential, so every quote would
+  // otherwise be fetched one after another. Warm the same memo keys first.
+  await prefetchMarketMemo(ordered, memo, { asOf });
 
   const state: RunningState = {
     cash: INITIAL_CAPITAL,
