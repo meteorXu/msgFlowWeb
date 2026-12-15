@@ -377,3 +377,31 @@ test("the verification refuses a release that lost rows", () => {
     "the verification does not read the captured invariants",
   );
 });
+
+test("every cron row runs through the timestamped wrapper", () => {
+  const cronPath = path.join(process.cwd(), "deploy", "debian", "msgflow-cron");
+  const cron = readFileSync(cronPath, "utf8");
+  const rows = cron
+    .split("\n")
+    .filter((line) => line.trim() && !line.trimStart().startsWith("#") && /\sroot\s/.test(line));
+  assert.ok(rows.length > 5, `expected the cron rows, found ${rows.length}`);
+  for (const row of rows) {
+    if (row.includes("msgflow-disk-maintenance") || row.includes("docker builder prune")) continue;
+    assert.ok(
+      row.includes("/usr/local/sbin/msgflow-cron-run"),
+      `cron row without the timestamped wrapper: ${row.trim()}`,
+    );
+  }
+  const wrapperPath = path.join(process.cwd(), "deploy", "debian", "msgflow-cron-run");
+  assert.ok(existsSync(wrapperPath), "the cron wrapper is missing");
+  const wrapper = readFileSync(wrapperPath, "utf8");
+  assert.ok(wrapper.includes("exit=$rc"), "the wrapper does not record the exit status");
+  assert.ok(
+    deployScript.includes("install -m 755 -o root -g root /app/msgFlowWeb/deploy/debian/msgflow-cron-run"),
+    "the deploy does not install the cron wrapper",
+  );
+  assert.ok(
+    verifyScript.includes("test -x /usr/local/sbin/msgflow-cron-run"),
+    "the verification does not check the cron wrapper",
+  );
+});

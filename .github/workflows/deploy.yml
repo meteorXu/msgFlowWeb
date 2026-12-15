@@ -298,6 +298,11 @@ jobs:
             install -m 644 -o root -g root "$CRON_SRC" /etc/cron.d/msgflow-cron.new
             test -s /etc/cron.d/msgflow-cron.new
             mv -f /etc/cron.d/msgflow-cron.new /etc/cron.d/msgflow-cron
+            # The cron log used to carry no timestamps, so a failing run could
+            # not be placed in time. Every row now runs through a wrapper that
+            # stamps the output and records the exit status.
+            install -m 755 -o root -g root /app/msgFlowWeb/deploy/debian/msgflow-cron-run /usr/local/sbin/msgflow-cron-run
+            test -x /usr/local/sbin/msgflow-cron-run
             systemctl reload cron || systemctl restart cron
             systemctl is-active cron
             echo ">>> cron installed and reloaded"
@@ -390,6 +395,8 @@ jobs:
             echo ">>> 容器内分类预检通过"
             test -f /etc/cron.d/msgflow-cron
             test "$(stat -c '%a %U %G' /etc/cron.d/msgflow-cron)" = "644 root root"
+            test -x /usr/local/sbin/msgflow-cron-run
+            grep -Fq '/usr/local/sbin/msgflow-cron-run' /etc/cron.d/msgflow-cron
             grep -Eq '^CRON_TZ=Asia/Shanghai$' /etc/cron.d/msgflow-cron
             grep -Fq 'api/cron/paper?drain=1&limit=10&classifyLimit=200' /etc/cron.d/msgflow-cron
             grep -Fq 'Authorization: Bearer ${CRON_SECRET}' /etc/cron.d/msgflow-cron

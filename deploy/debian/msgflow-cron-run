@@ -1,0 +1,17 @@
+﻿#!/bin/bash
+# Run a cron command and stamp its output with the time.
+#
+# The cron log used to be a bare concatenation of payloads whose first line was
+# from June, so a failing run could not be placed in time - finding when a 500
+# happened meant correlating the nginx log by hand. Every line now carries the
+# time of the run, and the exit status of the command follows it.
+set -o pipefail
+
+stamp() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+run_stamp="$(stamp)"
+
+echo "[$run_stamp] start: $*"
+"$@" 2>&1 | awk -v ts="$run_stamp" '{ print "[" ts "] " $0; fflush() }'
+rc=${PIPESTATUS[0]}
+echo "[$(stamp)] exit=$rc"
+exit "$rc"
