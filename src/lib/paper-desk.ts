@@ -138,6 +138,21 @@ export function createMarketMemo(provider: PaperMarketProvider) {
     cache.set(key, pending);
     return pending;
   };
+  /**
+   * One daily series per code and range. The per-day close refetched the
+   * same 20 day window for every day of the same code, which is what made the
+   * NAV the most expensive part of a replay.
+   */
+  const series = (code: string, startDate: string, endDate: string) =>
+    once(`series|${code}|${startDate}|${endDate}`, () => {
+      const loadSeries = provider.series;
+      return loadSeries
+        ? loadSeries(code, startDate, endDate)
+        : provider.dailyClose(code, endDate).then((close) =>
+            close == null ? [] : [{ time: endDate, close } as DailyBar],
+          );
+    });
+
   return {
     bars: (code: string, startDate: string, endDate: string) =>
       once(`bars|${code}|${startDate}|${endDate}`, () => provider.bars(code, startDate, endDate)),
@@ -147,28 +162,10 @@ export function createMarketMemo(provider: PaperMarketProvider) {
       once(`close|${code}|${date}`, () => provider.dailyClose(code, date)),
     latestPrice: (code: string) =>
       once(`last|${code}`, () => (provider.latestPrice ? provider.latestPrice(code) : Promise.resolve(null))),
-    /**
-     * One daily series per code and range. The per-day close used to refetch
-     * the same 20 day window for every day of the same code, which is what
-     * made the NAV the most expensive part of a replay.
-     */
-    series: (code: string, startDate: string, endDate: string) =>
-      once(`series|${code}|${startDate}|${endDate}`, () => {
-        const loadSeries = provider.series;
-        return loadSeries
-          ? loadSeries(code, startDate, endDate)
-          : provider.dailyClose(code, endDate).then((close) =>
-              close == null ? [] : [{ time: endDate, close } as DailyBar],
-            );
-      }),
+    series,
     closeInSeries: (code: string, date: string, startDate: string, endDate: string) =>
       once(`close|${code}|${date}`, async () => {
-        const loadSeries = provider.series;
-        const rows = loadSeries
-          ? await loadSeries(code, startDate, endDate)
-          : await provider.dailyClose(code, date).then((close) =>
-              close == null ? [] : [{ time: date, close } as DailyBar],
-            );
+        const rows = await series(code, startDate, endDate);
         return dailyCloseFromSeries(rows, date);
       }),
   };
