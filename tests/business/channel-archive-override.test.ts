@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import test from "node:test";
 import { applyIntradayOverrideOverlay } from "@/lib/channel-archive";
 import type { IntradayResult } from "@/lib/intraday-signals";

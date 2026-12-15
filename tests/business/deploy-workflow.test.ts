@@ -412,31 +412,34 @@ test("every cron row runs through the timestamped wrapper", () => {
 
 test("a migration is only applied after a database dump with room for it", () => {
   // A compressed dump of this database measures 402 MB and the volume has
-  // under 9 GB free, so a dump per deploy would fill the disk. The dump is
+  // under 14 GB free, so a dump per deploy would fill the disk. The dump is
   // taken when a migration is pending, the deploy refuses to migrate without
   // room, and only the last two dumps are kept.
-  const statusAt = deployScript.indexOf("prisma migrate status");
-  const dumpAt = deployScript.indexOf("pg_dump");
+  const scriptPath = path.join(process.cwd(), "scripts", "take-migration-dump.sh");
+  assert.ok(existsSync(scriptPath), "the migration dump script is missing");
+  const script = readFileSync(scriptPath, "utf8");
+  assert.ok(
+    deployScript.includes("scripts/take-migration-dump.sh"),
+    "the deploy does not take a database dump before it migrates",
+  );
+  assert.ok(
+    script.includes("have not yet been applied"),
+    "the dump is not tied to a pending migration",
+  );
+  assert.ok(script.includes("pg_dump"), "the script does not dump the database");
+  assert.ok(
+    /FREE_MB.*-lt.*MIN_FREE_MB/s.test(script),
+    "the script does not check that the disk has room for the dump",
+  );
+  assert.ok(script.includes("sha256sum"), "the script does not record the checksum");
+  assert.ok(script.includes("db-migration-"), "the dump has no name of its own");
+  assert.ok(script.includes('KEEP:-2'), "the dumps are not pruned to two");
   const migrateAt = deployScript.indexOf("prisma migrate deploy");
-  assert.ok(statusAt > 0, "the deploy does not check for pending migrations");
-  assert.ok(dumpAt > 0, "the deploy does not take a database dump");
-  assert.ok(statusAt < dumpAt, "the dump must be decided before it is taken");
-  assert.ok(dumpAt < migrateAt, "the dump must be taken before the migration runs");
+  const dumpAt = deployScript.indexOf("scripts/take-migration-dump.sh");
+  assert.ok(migrateAt > 0, "the migration step is missing");
   assert.ok(
-    deployScript.includes("have not yet been applied"),
-    "the pending migration detection does not match the wording of prisma migrate status",
-  );
-  assert.ok(
-    /FREE_MB.*-lt 2048/.test(deployScript),
-    "the deploy does not check that the disk has room for the dump",
-  );
-  assert.ok(
-    deployScript.includes("db-migration-"),
-    "the migration dump has no name of its own",
-  );
-  assert.ok(
-    deployScript.includes('tail -n "+3"'),
-    "the migration dumps are not pruned",
+    dumpAt > 0 && dumpAt < migrateAt,
+    "the dump must be taken before the migration runs",
   );
 });
 

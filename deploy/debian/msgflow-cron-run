@@ -1,4 +1,4 @@
-﻿#!/bin/bash
+#!/bin/bash
 # Run a cron command and stamp its output with the time.
 #
 # The cron log used to be a bare concatenation of payloads whose first line was
