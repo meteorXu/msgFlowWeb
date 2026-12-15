@@ -117,3 +117,13 @@ CRON_TZ=Asia/Shanghai
 # 磁盘维护:清理构建缓存/悬空镜像/旧部署备份与 staging,检查水位并在超标时告警。
 # 每天一次(构建缓存凌晨清,水位检查和备份清理放在白天,便于人工看到告警)。
 30 4 * * * root /usr/local/sbin/msgflow-disk-maintenance >> /var/log/msgflow-disk.log 2>&1
+
+# OCR queue consumers: reclaim their memory.
+#
+# The consumers are Python processes that keep the high-water mark of every
+# pass; after a few hours each of them holds several hundred megabytes that
+# the kernel pages out to swap on this 1.9 GB host. The number of consumers is
+# not changed - they exist to drain the image OCR queue quickly - the footprint
+# is reclaimed instead. The script belongs to the collector repository and is
+# installed by its own deploy.
+30 */6 * * *   root /usr/bin/python3 /app/msgflowtrading/scripts/restart_ocr_consumers.py >> /var/log/msgflow-cron.log 2>&1

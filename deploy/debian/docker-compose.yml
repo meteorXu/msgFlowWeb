@@ -89,6 +89,11 @@ services:
       DATABASE_URL: "${DATABASE_URL}"
       REDIS_URL: redis://redis:6379
       NODE_ENV: production
+      # The host has 1.9 GB of RAM and the OCR workers take a large part of
+      # it. Without a cap the server heap grows until the kernel pages it out
+      # to swap, which slows every request down. The cap keeps the heap in
+      # the box; the application works well below it.
+      NODE_OPTIONS: "--max-old-space-size=512"
       PORT: 3000
       HOSTNAME: 0.0.0.0
       TZ: Asia/Shanghai
