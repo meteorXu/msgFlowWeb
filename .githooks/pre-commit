@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+set -eu
+
+repo_root=$(git rev-parse --show-toplevel)
+workspace_root=$(cd "$repo_root/.." && pwd)
+ledger="$workspace_root/msgflowtrading/PROJECT_TODO.md"
+validator="$workspace_root/msgflowtrading/scripts/verify_project_todo.py"
+
+test -f "$ledger"
+test -f "$validator"
+python "$validator" "$ledger" --max-age-days 7 >/dev/null

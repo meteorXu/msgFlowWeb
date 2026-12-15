@@ -17,6 +17,16 @@ step() { printf "\n\033[1m=== %s ===\033[0m\n" "$1"; }
 ok()   { printf "  \033[32mOK\033[0m  %s\n" "$1"; }
 bad()  { printf "  \033[31mFAIL\033[0m  %s\n" "$1"; FAIL=1; }
 
+step "TODO gate"
+WORKSPACE_ROOT="$(cd .. && pwd)"
+TODO_LEDGER="$WORKSPACE_ROOT/msgflowtrading/PROJECT_TODO.md"
+TODO_VALIDATOR="$WORKSPACE_ROOT/msgflowtrading/scripts/verify_project_todo.py"
+if [ -f "$TODO_LEDGER" ] && [ -f "$TODO_VALIDATOR" ] && python "$TODO_VALIDATOR" "$TODO_LEDGER" --max-age-days 7; then
+  ok "TODO ledger passed"
+else
+  bad "TODO ledger missing, stale, or invalid"
+fi
+
 step "0/6 未跟踪文件（漏 git add 的文件）"
 UNTRACKED="$(git ls-files --others --exclude-standard | grep -v '^\.tmp_' | grep -v '^tmp_' || true)"
 if [ -n "$UNTRACKED" ]; then
