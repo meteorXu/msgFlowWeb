@@ -167,7 +167,6 @@ jobs:
               --exclude='.env.local'
               --exclude='.env.production'
               --exclude='workspace'
-              --exclude='deploy/debian/docker-compose.yml'
               --exclude='deploy/debian/msgflowweb.env'
               --exclude='.deployed_commit'
               --exclude='.deployed_verified'
