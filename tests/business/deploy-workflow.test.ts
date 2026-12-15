@@ -58,7 +58,7 @@ const allScripts = workflow
 const ciMigrateAt = workflow.indexOf("run: npx prisma migrate deploy");
 const ciVerifyAt = workflow.indexOf("run: node prisma/verify-schema.mjs");
 const productionMigrateAt = workflow.indexOf(
-  "run --rm --no-deps -T app ./node_modules/.bin/prisma migrate deploy < /dev/null",
+  "./node_modules/.bin/prisma migrate deploy < /dev/null",
 );
 const productionVerifyAt = workflow.indexOf(
   "run --rm --no-deps -T app node prisma/verify-schema.mjs < /dev/null",
@@ -437,5 +437,21 @@ test("a migration is only applied after a database dump with room for it", () =>
   assert.ok(
     deployScript.includes('tail -n "+3"'),
     "the migration dumps are not pruned",
+  );
+});
+
+test("the migrations run with the owner connection, not the runtime role", () => {
+  // The application runtime must not be a PostgreSQL superuser, so the deploy
+  // needs a separate connection for the schema changes.
+  assert.ok(
+    deployScript.includes("MIGRATION_DATABASE_URL"),
+    "the deploy does not use a separate migration connection",
+  );
+  const migrateAt = deployScript.indexOf("prisma migrate deploy");
+  assert.ok(migrateAt > 0, "the migration step is missing");
+  const window = deployScript.slice(Math.max(0, migrateAt - 400), migrateAt);
+  assert.ok(
+    window.includes('-e DATABASE_URL="$MIGRATION_DATABASE_URL"'),
+    "the migration still runs with the runtime connection",
   );
 });
