@@ -111,6 +111,22 @@ JSON payloads and URL paths (`/intraday?date=2026-12-11`), so counting dates
 with `grep -o` over the whole file mixes `createdAt` values with path
 parameters. Count the parsed column, not every occurrence of a date string.
 
+### An overridden value can be stale for months
+
+`docker-compose.yml` pinned the application connection string itself, so the
+`DATABASE_URL` in the env file was never used - and it had been wrong the whole
+time. When the runtime was moved to a least-privilege role, the deploy started
+to use that stale value and failed with `P1000: Authentication failed`. Build
+such a value from the single source of truth (the password the database
+actually uses) instead of inheriting it from a value nobody reads.
+
+### Flags belong before the service name
+
+`docker compose run --rm -T app -e DATABASE_URL=... cmd` passes `-e` and the
+URL to the command, not to compose: compose only parses the options that come
+before the service name. The failure shows up as a Node syntax error from the
+command it tried to run.
+
 ## Diagnosing production
 
 - A cron endpoint that answers `200 {"ok":true,...}` with a **null field** has
