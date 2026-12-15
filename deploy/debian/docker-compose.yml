@@ -3,6 +3,22 @@ services:
     image: postgres:17-bookworm
     container_name: msgflow-postgres
     restart: unless-stopped
+    # The host has 1.9 GB of RAM. The PostgreSQL defaults (and an
+    # effective_cache_size of 4 GB) make the planner assume a cache that does
+    # not exist here, so it picks index scans and larger sorts than the box
+    # can afford. These values are the measured ones for this host.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=40
     environment:
       POSTGRES_DB: msgflow
       POSTGRES_USER: msgflow
