@@ -188,3 +188,62 @@ test("message decision lookup is read-only and scoped to the ready live ledger",
   assert.deepEqual(messageIdJoin.values, ["m-1", "m-2"]);
   assert.equal(calls[0].values[2], "rules-ready");
 });
+
+test("ledger watermark binds UTC wall-clock text for timezone-less columns", async () => {
+  const { resolveSignalLedgerWatermark } = await import("@/lib/signal-ledger-read");
+  const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
+  const db = {
+    $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
+      calls.push({ sql: query.join("?"), values });
+      return [{ decidedAtMax: null }];
+    },
+  } as never;
+
+  await resolveSignalLedgerWatermark({
+    start: new Date("2026-12-15T01:25:00.000Z"),
+    end: new Date("2026-12-15T07:00:00.000Z"),
+    channelIds: ["ch-1"],
+    db,
+  });
+
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].values.slice(0, 2), [
+    "2026-12-15T01:25:00.000",
+    "2026-12-15T07:00:00.000",
+  ]);
+  assert.doesNotMatch(calls[0].sql, /2026-12-15T01:25:00\.000Z/);
+});
+
+test("ledger read binds UTC wall-clock text instead of Date objects", async () => {
+  const { readSignalLedger } = await import("@/lib/signal-ledger-read");
+  const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
+  const db = {
+    $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
+      calls.push({ sql: query.join("?"), values });
+      return [];
+    },
+  } as never;
+
+  await readSignalLedger({
+    start: new Date("2026-12-15T01:25:00.000Z"),
+    end: new Date("2026-12-15T07:00:00.000Z"),
+    channelIds: null,
+    actions: ["buy", "sell"],
+    readyVersion: {
+      ruleVersion: "rules-ready",
+      activeChannelCount: 1,
+      completedChannelCount: 1,
+      current: true,
+      ready: true,
+    },
+    db,
+  });
+
+  assert.equal(calls.length, 1);
+  const values = calls[0].values as unknown[];
+  assert.ok(values.includes("2026-12-15T01:25:00.000"));
+  assert.ok(values.includes("2026-12-15T07:00:00.000"));
+  assert.ok(values.every((value) => !(value instanceof Date)));
+  assert.match(calls[0].sql, />= \?\:\:timestamp/);
+  assert.match(calls[0].sql, /<= \?\:\:timestamp/);
+});

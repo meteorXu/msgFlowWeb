@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from "@/lib/db";
 import { extractSuccessfulOcrFromJson } from "@/lib/text-normalize";
+import { utcWallClockTimestamp } from "@/lib/postgres-time";
 import { SIGNAL_RULE_VERSION, type TradingAction } from "@/lib/trading-signal";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
@@ -239,14 +240,16 @@ export async function resolveSignalLedgerWatermark(
 ): Promise<{ decidedAtMax: Date | null }> {
   const db = options.db ?? prisma;
   if (options.channelIds?.length === 0) return { decidedAtMax: null };
+  const start = utcWallClockTimestamp(options.start);
+  const end = utcWallClockTimestamp(options.end);
   const scope = options.channelIds
     ? Prisma.sql`AND "channelId" IN (${Prisma.join(options.channelIds)})`
     : Prisma.empty;
   const rows = await db.$queryRaw<Array<{ decidedAtMax: Date | null }>>`
     SELECT MAX("decidedAt") AS "decidedAtMax"
     FROM "SignalClassification"
-    WHERE "messageAt" >= ${options.start}
-      AND "messageAt" <= ${options.end}
+    WHERE "messageAt" >= ${start}::timestamp
+      AND "messageAt" <= ${end}::timestamp
       ${scope}
   `;
   return { decidedAtMax: rows[0]?.decidedAtMax ?? null };
@@ -361,6 +364,8 @@ export async function readSignalLedger(
     ? Prisma.sql`AND task."channelId" IN (${Prisma.join(options.channelIds)})`
     : Prisma.empty;
   const actions = Prisma.join(options.actions.map((action) => Prisma.sql`${action}`));
+  const start = utcWallClockTimestamp(options.start);
+  const end = utcWallClockTimestamp(options.end);
   const rows = await db.$queryRaw<Array<{
     id: string;
     originalMessageId: string | null;
@@ -417,8 +422,8 @@ export async function readSignalLedger(
       AND channel.category IS NULL
       AND ledger."signalContextVersion" = channel."signalContextVersion"
       AND ledger.action IN (${actions})
-      AND ledger."messageAt" >= ${options.start}
-      AND ledger."messageAt" <= ${options.end}
+      AND ledger."messageAt" >= ${start}::timestamp
+      AND ledger."messageAt" <= ${end}::timestamp
       ${scope}
     ORDER BY ledger."messageAt" ASC, ledger.id ASC
   `;
@@ -444,8 +449,8 @@ export async function readSignalLedger(
                  (task."sourceTable" = 'Message' AND EXISTS (
                    SELECT 1 FROM "Message" AS source
                    WHERE source.id = task."sourceId"
-                     AND source."createdAt" >= ${options.start}
-                     AND source."createdAt" <= ${options.end}
+                     AND source."createdAt" >= ${start}::timestamp
+                     AND source."createdAt" <= ${end}::timestamp
                      AND source."channelId" <> ''
                      AND EXISTS (
                        SELECT 1 FROM "Channel" AS channel
@@ -460,8 +465,8 @@ export async function readSignalLedger(
                  OR (task."sourceTable" = 'MessageHistory' AND EXISTS (
                    SELECT 1 FROM "MessageHistory" AS source
                    WHERE source.id = task."sourceId"
-                     AND source."messageCreatedAt" >= ${options.start}
-                     AND source."messageCreatedAt" <= ${options.end}
+                     AND source."messageCreatedAt" >= ${start}::timestamp
+                     AND source."messageCreatedAt" <= ${end}::timestamp
                      AND EXISTS (
                        SELECT 1 FROM "Channel" AS channel
                        WHERE channel.id = source."channelId"
@@ -483,8 +488,8 @@ export async function readSignalLedger(
                  (task."sourceTable" = 'Message' AND EXISTS (
                    SELECT 1 FROM "Message" AS source
                    WHERE source.id = task."sourceId"
-                     AND source."createdAt" >= ${options.start}
-                     AND source."createdAt" <= ${options.end}
+                     AND source."createdAt" >= ${start}::timestamp
+                     AND source."createdAt" <= ${end}::timestamp
                      AND EXISTS (
                        SELECT 1 FROM "Channel" AS channel
                        WHERE channel.id = source."channelId"
@@ -497,8 +502,8 @@ export async function readSignalLedger(
                  OR (task."sourceTable" = 'MessageHistory' AND EXISTS (
                    SELECT 1 FROM "MessageHistory" AS source
                    WHERE source.id = task."sourceId"
-                     AND source."messageCreatedAt" >= ${options.start}
-                     AND source."messageCreatedAt" <= ${options.end}
+                     AND source."messageCreatedAt" >= ${start}::timestamp
+                     AND source."messageCreatedAt" <= ${end}::timestamp
                      AND EXISTS (
                        SELECT 1 FROM "Channel" AS channel
                        WHERE channel.id = source."channelId"
@@ -515,8 +520,8 @@ export async function readSignalLedger(
       FROM "Message" AS source
       JOIN "Message" AS message ON message.id = source.id
       JOIN "Channel" AS channel ON channel.id = message."channelId"
-      WHERE message."createdAt" >= ${options.start}
-        AND message."createdAt" <= ${options.end}
+      WHERE message."createdAt" >= ${start}::timestamp
+        AND message."createdAt" <= ${end}::timestamp
         AND channel."isActive" = TRUE
         AND channel."isListed" = TRUE
         AND channel.category IS NULL
@@ -525,8 +530,8 @@ export async function readSignalLedger(
       SELECT history."originalMessageId" AS "logicalId", history."channelId", history."messageCreatedAt" AS "messageAt"
       FROM "MessageHistory" AS history
       JOIN "Channel" AS channel ON channel.id = history."channelId"
-      WHERE history."messageCreatedAt" >= ${options.start}
-        AND history."messageCreatedAt" <= ${options.end}
+      WHERE history."messageCreatedAt" >= ${start}::timestamp
+        AND history."messageCreatedAt" <= ${end}::timestamp
         AND channel."isActive" = TRUE
         AND channel."isListed" = TRUE
         AND channel.category IS NULL

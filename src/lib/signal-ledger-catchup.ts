@@ -14,6 +14,9 @@ import {
   SIGNAL_CLASSIFICATION_CHANNEL_WHERE,
   isSignalClassificationChannel,
 } from "@/lib/signal-classification-scope";
+import { utcWallClockTimestamp } from "@/lib/postgres-time";
+
+export { utcWallClockTimestamp } from "@/lib/postgres-time";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -22,15 +25,6 @@ export const SIGNAL_LEDGER_TASK_RETRY_DELAY_MS = 60_000;
 export const SIGNAL_LEDGER_TASK_MAX_ATTEMPTS = 5;
 export const SIGNAL_LEDGER_TASK_BATCH_SIZE = 200;
 export const SIGNAL_CLASSIFICATION_ENQUEUE_BATCH_SIZE = 500;
-
-/**
- * Prisma's DateTime carries a UTC instant, while these PostgreSQL columns are
- * timestamp(3) without time zone. Binding the formatted wall clock explicitly
- * keeps lease and availability comparisons independent of the host timezone.
- */
-export function utcWallClockTimestamp(value: Date): string {
-  return value.toISOString().replace("Z", "");
-}
 
 export interface EnqueueSignalClassificationInput {
   sourceTable: "Message" | "MessageHistory";
