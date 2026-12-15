@@ -43,6 +43,13 @@ export interface SignalLedgerReadResult {
   complete: boolean;
   activeChannelCount: number;
   completedChannelCount: number;
+  /** True when the caller requested and received a window coverage snapshot. */
+  coverageChecked: boolean;
+  /** Window-level completeness: every in-scope source has a current ledger decision. */
+  sourceCount: number | null;
+  classifiedCount: number | null;
+  pendingTaskCount: number | null;
+  failedTaskCount: number | null;
 }
 
 export interface SignalLedgerReadOptions {
@@ -53,6 +60,12 @@ export interface SignalLedgerReadOptions {
   db?: DbClient;
   /** Reuse a version resolved for the same request/cache identity. */
   readyVersion?: ReadySignalLedgerVersion;
+  /**
+   * Archive writes need window-level proof that every source has a decision and
+   * no task is pending/failed. Page reads deliberately skip this expensive
+   * aggregate.
+   */
+  includeCoverage?: boolean;
 }
 
 export interface ReadyVersionCandidate {
@@ -330,11 +343,22 @@ export async function readSignalLedger(
       complete: false,
       activeChannelCount: version.activeChannelCount,
       completedChannelCount: version.completedChannelCount,
+      coverageChecked: false,
+      sourceCount: null,
+      classifiedCount: null,
+      pendingTaskCount: null,
+      failedTaskCount: null,
     };
   }
 
   const scope = options.channelIds
     ? Prisma.sql`AND ledger."channelId" IN (${Prisma.join(options.channelIds)})`
+    : Prisma.empty;
+  const channelScope = options.channelIds
+    ? Prisma.sql`AND source."channelId" IN (${Prisma.join(options.channelIds)})`
+    : Prisma.empty;
+  const taskScope = options.channelIds
+    ? Prisma.sql`AND task."channelId" IN (${Prisma.join(options.channelIds)})`
     : Prisma.empty;
   const actions = Prisma.join(options.actions.map((action) => Prisma.sql`${action}`));
   const rows = await db.$queryRaw<Array<{
@@ -399,33 +423,177 @@ export async function readSignalLedger(
     ORDER BY ledger."messageAt" ASC, ledger.id ASC
   `;
 
+  type WindowCoverage = {
+    sourceCount: bigint;
+    classifiedCount: bigint;
+    pendingTaskCount: bigint;
+    failedTaskCount: bigint;
+  };
+  let windowCoverage: WindowCoverage | null = null;
+  if (options.includeCoverage) {
+    const [coverage] = await db.$queryRaw<WindowCoverage[]>`
+    SELECT COUNT(*)::bigint AS "sourceCount",
+           COUNT(ledger.id)::bigint AS "classifiedCount",
+           (
+             SELECT COUNT(*)::bigint
+             FROM "SignalClassificationTask" AS task
+             WHERE task."ruleVersion" = ${version.ruleVersion}
+               AND task.status IN ('pending', 'processing')
+               ${taskScope}
+               AND (
+                 (task."sourceTable" = 'Message' AND EXISTS (
+                   SELECT 1 FROM "Message" AS source
+                   WHERE source.id = task."sourceId"
+                     AND source."createdAt" >= ${options.start}
+                     AND source."createdAt" <= ${options.end}
+                     AND source."channelId" <> ''
+                     AND EXISTS (
+                       SELECT 1 FROM "Channel" AS channel
+                       WHERE channel.id = source."channelId"
+                         AND channel."isActive" = TRUE
+                         AND channel."isListed" = TRUE
+                         AND channel.category IS NULL
+                         AND task."signalContextVersion" = channel."signalContextVersion"
+                     )
+                     ${channelScope}
+                 )
+                 OR (task."sourceTable" = 'MessageHistory' AND EXISTS (
+                   SELECT 1 FROM "MessageHistory" AS source
+                   WHERE source.id = task."sourceId"
+                     AND source."messageCreatedAt" >= ${options.start}
+                     AND source."messageCreatedAt" <= ${options.end}
+                     AND EXISTS (
+                       SELECT 1 FROM "Channel" AS channel
+                       WHERE channel.id = source."channelId"
+                         AND channel."isActive" = TRUE
+                         AND channel."isListed" = TRUE
+                         AND channel.category IS NULL
+                         AND task."signalContextVersion" = channel."signalContextVersion"
+                     )
+                 )))
+               )
+           )::bigint AS "pendingTaskCount",
+           (
+             SELECT COUNT(*)::bigint
+             FROM "SignalClassificationTask" AS task
+             WHERE task."ruleVersion" = ${version.ruleVersion}
+               AND task.status = 'failed'
+               ${taskScope}
+               AND (
+                 (task."sourceTable" = 'Message' AND EXISTS (
+                   SELECT 1 FROM "Message" AS source
+                   WHERE source.id = task."sourceId"
+                     AND source."createdAt" >= ${options.start}
+                     AND source."createdAt" <= ${options.end}
+                     AND EXISTS (
+                       SELECT 1 FROM "Channel" AS channel
+                       WHERE channel.id = source."channelId"
+                         AND channel."isActive" = TRUE
+                         AND channel."isListed" = TRUE
+                         AND channel.category IS NULL
+                         AND task."signalContextVersion" = channel."signalContextVersion"
+                     )
+                 ))
+                 OR (task."sourceTable" = 'MessageHistory' AND EXISTS (
+                   SELECT 1 FROM "MessageHistory" AS source
+                   WHERE source.id = task."sourceId"
+                     AND source."messageCreatedAt" >= ${options.start}
+                     AND source."messageCreatedAt" <= ${options.end}
+                     AND EXISTS (
+                       SELECT 1 FROM "Channel" AS channel
+                       WHERE channel.id = source."channelId"
+                         AND channel."isActive" = TRUE
+                         AND channel."isListed" = TRUE
+                         AND channel.category IS NULL
+                         AND task."signalContextVersion" = channel."signalContextVersion"
+                     )
+                 )))
+               )
+           )::bigint AS "failedTaskCount"
+    FROM (
+      SELECT message.id AS "logicalId", message."channelId", message."createdAt" AS "messageAt"
+      FROM "Message" AS source
+      JOIN "Message" AS message ON message.id = source.id
+      JOIN "Channel" AS channel ON channel.id = message."channelId"
+      WHERE message."createdAt" >= ${options.start}
+        AND message."createdAt" <= ${options.end}
+        AND channel."isActive" = TRUE
+        AND channel."isListed" = TRUE
+        AND channel.category IS NULL
+        ${channelScope}
+      UNION ALL
+      SELECT history."originalMessageId" AS "logicalId", history."channelId", history."messageCreatedAt" AS "messageAt"
+      FROM "MessageHistory" AS history
+      JOIN "Channel" AS channel ON channel.id = history."channelId"
+      WHERE history."messageCreatedAt" >= ${options.start}
+        AND history."messageCreatedAt" <= ${options.end}
+        AND channel."isActive" = TRUE
+        AND channel."isListed" = TRUE
+        AND channel.category IS NULL
+        ${channelScope}
+        AND NOT EXISTS (
+          SELECT 1 FROM "Message" AS current_message
+          WHERE current_message.id = history."originalMessageId"
+        )
+    ) AS source
+    LEFT JOIN "SignalClassification" AS ledger
+      ON ledger."channelId" = source."channelId"
+     AND ledger."ruleVersion" = ${version.ruleVersion}
+     AND ledger."signalContextVersion" = (
+       SELECT channel."signalContextVersion" FROM "Channel" AS channel WHERE channel.id = source."channelId"
+     )
+     AND ((ledger."sourceTable" = 'Message' AND ledger."sourceId" = source."logicalId")
+       OR (ledger."sourceTable" = 'MessageHistory' AND ledger."originalMessageId" = source."logicalId"))
+    `;
+    windowCoverage = coverage ?? null;
+  }
+
+  const deduped = new Map<string, SignalLedgerRow>();
+  for (const row of rows) {
+    const id = row.originalMessageId ?? row.sourceId;
+    const key = `${row.channelId}:${id}`;
+    const existing = deduped.get(key);
+    if (existing && existing.sourceTable === "Message") continue;
+    if (existing && row.sourceTable === "MessageHistory" && !existing.sourceTable) continue;
+    deduped.set(key, {
+      id,
+      sourceTable: row.sourceTable === "MessageHistory" ? "MessageHistory" : "Message",
+      sourceId: row.sourceId,
+      channelId: row.channelId,
+      channelName: row.channelName || "",
+      channelIcon: row.channelIcon,
+      content: row.content,
+      images: row.images,
+      ocrTexts: (() => {
+        const archivedOcr = row.sourceTable === "MessageHistory"
+          ? extractSuccessfulOcrFromJson(row.images)
+          : [];
+        const liveOcr = parseStringArray(row.ocrTextsJson);
+        return liveOcr.length > 0 ? liveOcr : archivedOcr;
+      })(),
+      messageAt: row.messageAt,
+      action: row.action as LedgerAction,
+      confidence: row.confidence,
+      matched: parseStringArray(row.matchedJson),
+      signalContextVersion: row.signalContextVersion,
+      ruleVersion: row.ruleVersion,
+    });
+  }
+  const dedupedRows = Array.from(deduped.values()).sort((a, b) => {
+    const byTime = a.messageAt.getTime() - b.messageAt.getTime();
+    return byTime !== 0 ? byTime : a.id.localeCompare(b.id);
+  });
+
   return {
     version,
-    rows: rows.map((row) => {
-      const archivedOcr = row.sourceTable === "MessageHistory"
-        ? extractSuccessfulOcrFromJson(row.images)
-        : [];
-      const liveOcr = parseStringArray(row.ocrTextsJson);
-      return {
-        id: row.originalMessageId ?? row.sourceId,
-        sourceTable: row.sourceTable === "MessageHistory" ? "MessageHistory" : "Message",
-        sourceId: row.sourceId,
-        channelId: row.channelId,
-        channelName: row.channelName || "",
-        channelIcon: row.channelIcon,
-        content: row.content,
-        images: row.images,
-        ocrTexts: liveOcr.length > 0 ? liveOcr : archivedOcr,
-        messageAt: row.messageAt,
-        action: row.action as LedgerAction,
-        confidence: row.confidence,
-        matched: parseStringArray(row.matchedJson),
-        signalContextVersion: row.signalContextVersion,
-        ruleVersion: row.ruleVersion,
-      };
-    }),
+    rows: dedupedRows,
     complete: version.current,
     activeChannelCount: version.activeChannelCount,
     completedChannelCount: version.completedChannelCount,
+    coverageChecked: windowCoverage !== null,
+    sourceCount: windowCoverage ? Number(windowCoverage.sourceCount) : null,
+    classifiedCount: windowCoverage ? Number(windowCoverage.classifiedCount) : null,
+    pendingTaskCount: windowCoverage ? Number(windowCoverage.pendingTaskCount) : null,
+    failedTaskCount: windowCoverage ? Number(windowCoverage.failedTaskCount) : null,
   };
 }

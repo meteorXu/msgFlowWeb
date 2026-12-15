@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterArchivedIntraday, filterArchivedPlan } from "@/lib/channel-archive";
+import {
+  filterArchivedIntraday,
+  filterArchivedPlan,
+  isArchiveLedgerTrustworthy,
+} from "@/lib/channel-archive";
 import type { IntradayResult } from "@/lib/intraday-signals";
 import type { PlanMessageResult } from "@/lib/plan-messages";
 
@@ -173,4 +177,50 @@ test("归档读出来时汇总整个拿掉（汇总是全局的，不能漏给�
   // 不限范围时也不能带出去 —— 归档是全局的，汇总要走单独的读法
   const unfiltered = filterArchivedIntraday(payload, null);
   assert.equal((unfiltered as unknown as Record<string, unknown>).digest, undefined);
+});
+
+test("归档门禁拒绝不完整或未就绪的账本", () => {
+  const base = {
+    ledgerComplete: true,
+    ledgerReady: true,
+    ledgerActiveChannelCount: 96,
+    ledgerCompletedChannelCount: 96,
+    ledgerCoverageChecked: true,
+    ledgerSourceCount: 100,
+    ledgerClassifiedCount: 100,
+    ledgerPendingTaskCount: 0,
+    ledgerFailedTaskCount: 0,
+  };
+  assert.equal(isArchiveLedgerTrustworthy(base), true);
+  assert.equal(isArchiveLedgerTrustworthy({ ...base, ledgerComplete: false }), false);
+  assert.equal(isArchiveLedgerTrustworthy({ ...base, ledgerReady: false }), false);
+  assert.equal(isArchiveLedgerTrustworthy({ ...base, ledgerActiveChannelCount: 0 }), false);
+  assert.equal(
+    isArchiveLedgerTrustworthy({ ...base, ledgerCompletedChannelCount: 95 }),
+    false,
+  );
+  assert.equal(isArchiveLedgerTrustworthy({ ...base, ledgerPendingTaskCount: 1 }), false);
+  assert.equal(isArchiveLedgerTrustworthy({ ...base, ledgerFailedTaskCount: 1 }), false);
+  assert.equal(isArchiveLedgerTrustworthy({ ...base, ledgerClassifiedCount: 99 }), false);
+});
+
+test("完整账本的真实零信号可以归档", () => {
+  assert.equal(
+    isArchiveLedgerTrustworthy({
+      ledgerComplete: true,
+      ledgerReady: true,
+      ledgerActiveChannelCount: 1,
+      ledgerCompletedChannelCount: 1,
+      ledgerCoverageChecked: true,
+      ledgerSourceCount: 0,
+      ledgerClassifiedCount: 0,
+      ledgerPendingTaskCount: 0,
+      ledgerFailedTaskCount: 0,
+    }),
+    true,
+  );
+});
+
+test("旧归档载荷缺少账本元数据时不能通过归档门禁", () => {
+  assert.equal(isArchiveLedgerTrustworthy({}), false);
 });

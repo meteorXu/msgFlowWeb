@@ -39,8 +39,8 @@ export function staleChannelDigestKeys(
  * ChannelSessionArchive 的归档载荷里了。归档之后还留着实时那份，
  * 下一个交易日的 09:00-09:30 就会被页面当成「今天的汇总」读出来。
  *
- * 只清单频道记录，不动合并结果 channel_digest_intraday：
- * 后者只在 readChannelDigestSnapshot 里用作 updatedAt/headline 的来源。
+ * 同时清掉该类型的合并结果。它没有 sessionDate，无法单独证明属于哪一场；
+ * 所以只在该类型的归档完成后清理，避免实时摘要继续冒充已完成场次。
  *
  * @param kind 汇总类型
  * @param keys 库里现有的单频道汇总键
@@ -50,7 +50,8 @@ export function realtimeSnapshotKeysAfterArchive(
   keys: string[],
 ): string[] {
   const prefix = `${CHANNEL_KEY_PREFIX}:${kind}:`;
-  return keys.filter((key) => key.startsWith(prefix));
+  const mergedKey = `channel_digest_${kind}`;
+  return keys.filter((key) => key.startsWith(prefix) || key === mergedKey);
 }
 
 /**

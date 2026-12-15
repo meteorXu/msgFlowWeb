@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { enqueuePaperRebuild, type PaperRebuildJobRecord } from "@/lib/paper-rebuild-jobs";
 import {
   OVERRIDE_KIND_LABELS,
@@ -22,10 +22,13 @@ export type { OverrideKind };
 /** A batch of human overrides: messageId -> kind. */
 export type OverrideMap = Map<string, OverrideKind>;
 
-export async function readOverrides(messageIds?: string[]): Promise<OverrideMap> {
+export async function readOverrides(
+  messageIds?: string[],
+  db: PrismaClient | Prisma.TransactionClient = prisma,
+): Promise<OverrideMap> {
   // Human overrides are rare; reading the small table is cheaper than a large IN query.
   void messageIds;
-  const rows = await prisma.signalOverride.findMany({
+  const rows = await db.signalOverride.findMany({
     select: { messageId: true, kind: true },
   });
   const map: OverrideMap = new Map();

@@ -609,7 +609,10 @@ export function assembleDigestFromRecords(
  * 归档存的是**全局**的每频道记录，读的时候再按订阅过滤 ——
  * 频道内容是按订阅卖的。
  */
-export async function readChannelDigestSnapshot(kind: DigestKind): Promise<{
+export async function readChannelDigestSnapshot(
+  kind: DigestKind,
+  sessionDate?: string | null,
+): Promise<{
   updatedAt: string;
   headline: string | null;
   channels: Record<string, ChannelDigestRecord>;
@@ -626,6 +629,7 @@ export async function readChannelDigestSnapshot(kind: DigestKind): Promise<{
     try {
       const record = JSON.parse(row.value) as ChannelDigestRecord;
       if (!record?.channel) continue;
+      if (sessionDate && record.sessionDate !== sessionDate) continue;
       channels[record.channel] = record;
     } catch {
       // 跳过坏行
@@ -633,7 +637,9 @@ export async function readChannelDigestSnapshot(kind: DigestKind): Promise<{
   }
   if (Object.keys(channels).length === 0) return null;
 
-  const merged = await readDigest(kind);
+  // A merged digest has no sessionDate. When archiving a specific session,
+  // reading it would leak a previous/next session headline and timestamp.
+  const merged = sessionDate ? null : await readDigest(kind);
   const updatedAt =
     merged?.updatedAt ??
     Object.values(channels)

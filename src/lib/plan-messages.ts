@@ -1,4 +1,5 @@
 import { cachedJson } from "@/lib/cache";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { channelScopeWhere, getVisibleChannelIds } from "@/lib/subscription-scope";
 import { excludeNewsRelation } from "@/lib/channel-category";
 import { prisma } from "@/lib/db";
@@ -97,6 +98,17 @@ export interface PlanMessageResult {
   reviewCount: number;
   /** 被人工改判移出本页的消息（只有管理员拿得到） */
   movedMessages?: MovedPlanMessage[];
+  /** 账本读取是否覆盖全部活跃频道；归档门禁必须依赖它，而不是靠结果是否为空。 */
+  ledgerComplete?: boolean;
+  ledgerReady?: boolean;
+  ledgerRuleVersion?: string;
+  ledgerActiveChannelCount?: number;
+  ledgerCompletedChannelCount?: number;
+  ledgerCoverageChecked?: boolean;
+  ledgerSourceCount?: number | null;
+  ledgerClassifiedCount?: number | null;
+  ledgerPendingTaskCount?: number | null;
+  ledgerFailedTaskCount?: number | null;
 }
 
 /** 单次最多取多少条候选消息（按时间倒序）。 */
@@ -186,10 +198,30 @@ export async function getPlanMessages(
 /** 某个交易日的盘前计划（归档和历史回溯用）。 */
 export async function getPlanMessagesForTradingDate(
   tradingDate: string,
+  opts: { includeCoverage?: boolean } = {},
 ): Promise<PlanMessageResult> {
   const { start, end } = await planWindowForTradingDate(tradingDate);
-  const readyVersion = await resolveReadySignalLedgerVersion();
-  return loadPlanMessagesInWindow(start, end, null, MAX_PER_CHANNEL, MAX_CANDIDATES, readyVersion);
+  const load = (
+    readyVersion: ReadySignalLedgerVersion,
+    db: PrismaClient | Prisma.TransactionClient = prisma,
+  ) =>
+    loadPlanMessagesInWindow(
+      start,
+      end,
+      null,
+      MAX_PER_CHANNEL,
+      MAX_CANDIDATES,
+      readyVersion,
+      opts.includeCoverage === true,
+      db,
+    );
+  if (!opts.includeCoverage) {
+    return load(await resolveReadySignalLedgerVersion());
+  }
+  return prisma.$transaction(async (tx) => {
+    const readyVersion = await resolveReadySignalLedgerVersion(tx);
+    return load(readyVersion, tx);
+  }, { isolationLevel: "RepeatableRead" });
 }
 
 /**
@@ -218,6 +250,7 @@ export async function loadOverriddenPlanMessages(
   windowStart: Date,
   windowEnd: Date,
   channelIds: string[] | null,
+  db: PrismaClient | Prisma.TransactionClient = prisma,
 ): Promise<
   Array<{
     id: string;
@@ -229,13 +262,13 @@ export async function loadOverriddenPlanMessages(
   }>
 > {
   const manualIds = (
-    await prisma.signalOverride.findMany({
+    await db.signalOverride.findMany({
       where: { kind: { in: ["plan", "review"] } },
       select: { messageId: true },
     })
   ).map((row) => row.messageId);
   if (manualIds.length === 0) return [];
-  return prisma.message.findMany({
+  return db.message.findMany({
     where: {
       id: { in: manualIds },
       createdAt: { gte: windowStart, lte: windowEnd },
@@ -263,6 +296,8 @@ async function loadPlanMessagesInWindow(
   perChannelLimit: number,
   maxCandidates: number,
   readyVersion: ReadySignalLedgerVersion,
+  includeCoverage = false,
+  db: PrismaClient | Prisma.TransactionClient = prisma,
 ): Promise<PlanMessageResult> {
 
   const ledger = await readSignalLedger({
@@ -271,6 +306,8 @@ async function loadPlanMessagesInWindow(
     channelIds,
     actions: ["plan", "review"],
     readyVersion,
+    includeCoverage,
+    db,
   });
   type PlanReadRow = PlanWindowRow & {
     action: "plan" | "review" | null;
@@ -302,13 +339,14 @@ async function loadPlanMessagesInWindow(
     start,
     planSessionWindowEnd(end),
     channelIds,
+    db,
   );
   const windowIds = new Set(rows.map((row) => row.id));
   rows.push(...overridden
     .filter((row) => !windowIds.has(row.id))
     .map((row): PlanReadRow => ({ ...row, action: null, matched: [] })));
 
-  const overrides = await readOverrides(rows.map((row) => row.id));
+  const overrides = await readOverrides(rows.map((row) => row.id), db);
 
   const groups = new Map<string, PlanChannelGroup>();
   const moved: MovedPlanMessage[] = [];
@@ -407,5 +445,15 @@ async function loadPlanMessagesInWindow(
     planCount,
     reviewCount,
     movedMessages: moved.length > 0 ? moved : undefined,
+    ledgerComplete: ledger.complete,
+    ledgerReady: ledger.version.ready,
+    ledgerRuleVersion: ledger.version.ruleVersion,
+    ledgerActiveChannelCount: ledger.activeChannelCount,
+    ledgerCompletedChannelCount: ledger.completedChannelCount,
+    ledgerCoverageChecked: ledger.coverageChecked,
+    ledgerSourceCount: ledger.sourceCount,
+    ledgerClassifiedCount: ledger.classifiedCount,
+    ledgerPendingTaskCount: ledger.pendingTaskCount,
+    ledgerFailedTaskCount: ledger.failedTaskCount,
   };
 }

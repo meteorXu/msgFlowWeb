@@ -67,26 +67,30 @@ test("这一场有动静但摘要失败的频道，记录要留着", () => {
   assert.deepEqual(staleChannelDigestKeys(existing, active), []);
 });
 
-test("归档后清掉实时快照，只命中对应的那一类", () => {
+test("归档后清掉实时快照和该类型的合并结果", () => {
   const existing = [
     "channel_digest_channel:intraday:盘面说",
     "channel_digest_channel:intraday:BS小圈",
     "channel_digest_channel:plan:盘面说",
     "register_code:abc",
     "channel_digest_intraday",
+    "channel_digest_plan",
   ];
   const intraday = realtimeSnapshotKeysAfterArchive("intraday", existing);
   assert.deepEqual(intraday, [
     "channel_digest_channel:intraday:盘面说",
     "channel_digest_channel:intraday:BS小圈",
+    "channel_digest_intraday",
   ]);
-  // 合并结果和别的类型都不碰 —— 否则归档会顺手清掉别的表
-  assert.ok(!intraday.includes("channel_digest_intraday"));
+  // 别的类型都不碰 —— 否则归档会顺手清掉别的表
   assert.ok(!intraday.includes("channel_digest_channel:plan:盘面说"));
   assert.ok(!intraday.includes("register_code:abc"));
 
   const plan = realtimeSnapshotKeysAfterArchive("plan", existing);
-  assert.deepEqual(plan, ["channel_digest_channel:plan:盘面说"]);
+  assert.deepEqual(plan, [
+    "channel_digest_channel:plan:盘面说",
+    "channel_digest_plan",
+  ]);
 });
 
 test("按场次过滤时，缺期戳的记录一律不要", () => {

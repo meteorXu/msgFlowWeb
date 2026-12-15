@@ -1,4 +1,5 @@
 import { cachedJson } from "@/lib/cache";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import {
   readOverrides,
   resolveFinalSignalAction,
@@ -86,6 +87,17 @@ export interface IntradayResult {
   sellCount: number;
   /** 被人工改判移出本页的消息（只有管理员拿得到） */
   movedMessages?: MovedIntradaySignal[];
+  /** 账本读取是否覆盖全部活跃频道；归档门禁必须依赖它，而不是靠 signals 是否为空。 */
+  ledgerComplete?: boolean;
+  ledgerReady?: boolean;
+  ledgerRuleVersion?: string;
+  ledgerActiveChannelCount?: number;
+  ledgerCompletedChannelCount?: number;
+  ledgerCoverageChecked?: boolean;
+  ledgerSourceCount?: number | null;
+  ledgerClassifiedCount?: number | null;
+  ledgerPendingTaskCount?: number | null;
+  ledgerFailedTaskCount?: number | null;
 }
 
 /**
@@ -188,18 +200,31 @@ export async function getIntradaySignals(
 /** 某个交易日的盘中信号（归档和历史回溯用）。 */
 export async function getIntradaySignalsForTradingDate(
   tradingDate: string,
+  opts: { includeCoverage?: boolean } = {},
 ): Promise<IntradayResult> {
   const window = intradayWindowForTradingDate(tradingDate);
-  const readyVersion = await resolveReadySignalLedgerVersion();
-  return loadIntradaySignalsInWindow(
-    window.start,
-    window.end,
-    tradingDate,
-    null,
-    MAX_PER_CHANNEL,
-    MAX_CANDIDATES,
-    readyVersion,
-  );
+  const load = (
+    readyVersion: ReadySignalLedgerVersion,
+    db: PrismaClient | Prisma.TransactionClient = prisma,
+  ) =>
+    loadIntradaySignalsInWindow(
+      window.start,
+      window.end,
+      tradingDate,
+      null,
+      MAX_PER_CHANNEL,
+      MAX_CANDIDATES,
+      readyVersion,
+      opts.includeCoverage === true,
+      db,
+    );
+  if (!opts.includeCoverage) {
+    return load(await resolveReadySignalLedgerVersion());
+  }
+  return prisma.$transaction(async (tx) => {
+    const readyVersion = await resolveReadySignalLedgerVersion(tx);
+    return load(readyVersion, tx);
+  }, { isolationLevel: "RepeatableRead" });
 }
 
 async function loadIntradaySignalsInWindow(
@@ -210,6 +235,8 @@ async function loadIntradaySignalsInWindow(
   perChannelLimit: number,
   maxCandidates: number,
   readyVersion: ReadySignalLedgerVersion,
+  includeCoverage = false,
+  db: PrismaClient | Prisma.TransactionClient = prisma,
 ): Promise<IntradayResult> {
   const ledger = await readSignalLedger({
     start,
@@ -217,6 +244,8 @@ async function loadIntradaySignalsInWindow(
     channelIds,
     actions: ["buy", "sell", "plan", "review"],
     readyVersion,
+    includeCoverage,
+    db,
   });
   type IntradayWindowRow = {
     id: string;
@@ -250,7 +279,7 @@ async function loadIntradaySignalsInWindow(
    * 回看昨天那一场时它才会出现。
    */
   const manualTradeIds = (
-    await prisma.signalOverride.findMany({
+    await db.signalOverride.findMany({
       where: { kind: { in: ["buy", "sell"] } },
       select: { messageId: true },
     })
@@ -258,7 +287,7 @@ async function loadIntradaySignalsInWindow(
   const windowIds = new Set(rows.map((row) => row.id));
   const outsideIds = manualTradeIds.filter((id) => !windowIds.has(id));
   if (outsideIds.length > 0) {
-    const outsideRows = await prisma.message.findMany({
+    const outsideRows = await db.message.findMany({
       where: {
         id: { in: outsideIds },
         // 属于这一场的时间范围
@@ -281,7 +310,7 @@ async function loadIntradaySignalsInWindow(
     })));
   }
 
-  const overrides = await readOverrides(rows.map((row) => row.id));
+  const overrides = await readOverrides(rows.map((row) => row.id), db);
 
   const channels = new Map<string, IntradayChannel>();
   const moved: MovedIntradaySignal[] = [];
@@ -402,6 +431,16 @@ async function loadIntradaySignalsInWindow(
     buyCount,
     sellCount,
     movedMessages: moved.length > 0 ? moved : undefined,
+    ledgerComplete: ledger.complete,
+    ledgerReady: ledger.version.ready,
+    ledgerRuleVersion: ledger.version.ruleVersion,
+    ledgerActiveChannelCount: ledger.activeChannelCount,
+    ledgerCompletedChannelCount: ledger.completedChannelCount,
+    ledgerCoverageChecked: ledger.coverageChecked,
+    ledgerSourceCount: ledger.sourceCount,
+    ledgerClassifiedCount: ledger.classifiedCount,
+    ledgerPendingTaskCount: ledger.pendingTaskCount,
+    ledgerFailedTaskCount: ledger.failedTaskCount,
   };
 }
 

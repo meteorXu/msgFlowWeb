@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { createHash } from "node:crypto";
 import {
   assembleDigestFromRecords,
   readChannelDigestSnapshot,
@@ -15,7 +16,7 @@ import { appendUniqueOcrText } from "@/lib/text-normalize";
 import { readOverrides } from "@/lib/signal-overrides";
 import { cropMovedMessagesForRole } from "@/lib/signal-ledger-cache";
 import { CHANNEL_KEY_PREFIX, realtimeSnapshotKeysAfterArchive } from "@/lib/channel-digest-keys";
-import { logInfo } from "@/lib/server-log";
+import { logInfo, logWarn } from "@/lib/server-log";
 import { beijingDateLabel, planWindowForTradingDate } from "@/lib/session-window";
 import { fetchRecentTradingDays, lastClosedSessionUtc } from "@/lib/trading-calendar";
 import type { IntradayResult } from "@/lib/intraday-signals";
@@ -37,6 +38,66 @@ import type { PlanMessageResult } from "@/lib/plan-messages";
  */
 
 export type ArchiveKind = "plan" | "intraday";
+
+/**
+ * An archive is an immutable historical statement. A zero-signal session is
+ * valid only when the ledger actually covered every active channel; otherwise
+ * an incomplete backfill would be frozen as "nothing happened".
+ */
+type ArchiveLedgerSnapshot = Pick<
+  PlanMessageResult | IntradayResult,
+  | "ledgerComplete"
+  | "ledgerReady"
+  | "ledgerActiveChannelCount"
+  | "ledgerCompletedChannelCount"
+  | "ledgerCoverageChecked"
+  | "ledgerSourceCount"
+  | "ledgerClassifiedCount"
+  | "ledgerPendingTaskCount"
+  | "ledgerFailedTaskCount"
+>;
+
+export function isArchiveLedgerTrustworthy(
+  result: ArchiveLedgerSnapshot,
+): boolean {
+  const active = result.ledgerActiveChannelCount ?? 0;
+  const completed = result.ledgerCompletedChannelCount ?? 0;
+  const source = result.ledgerSourceCount;
+  const classified = result.ledgerClassifiedCount;
+  return result.ledgerComplete === true
+    && result.ledgerReady === true
+    && result.ledgerCoverageChecked === true
+    && active > 0
+    && completed >= active
+    && result.ledgerPendingTaskCount === 0
+    && result.ledgerFailedTaskCount === 0
+    && source !== null
+    && classified !== null
+    && source !== undefined
+    && classified !== undefined
+    && classified >= source;
+}
+
+function archiveLedgerLogFields(result: PlanMessageResult | IntradayResult) {
+  return {
+    ledgerComplete: result.ledgerComplete ?? false,
+    ledgerReady: result.ledgerReady ?? false,
+    ledgerRuleVersion: result.ledgerRuleVersion ?? null,
+    activeChannelCount: result.ledgerActiveChannelCount ?? 0,
+    completedChannelCount: result.ledgerCompletedChannelCount ?? 0,
+    coverageChecked: result.ledgerCoverageChecked ?? false,
+    sourceCount: result.ledgerSourceCount ?? null,
+    classifiedCount: result.ledgerClassifiedCount ?? null,
+    pendingTaskCount: result.ledgerPendingTaskCount ?? null,
+    failedTaskCount: result.ledgerFailedTaskCount ?? null,
+  };
+}
+
+function archiveLedgerStateFingerprint(result: PlanMessageResult | IntradayResult): string {
+  return createHash("sha256")
+    .update(JSON.stringify({ meta: archiveLedgerLogFields(result), rows: result }))
+    .digest("hex");
+}
 
 export interface ArchivedSession {
   tradingDate: string;
@@ -83,12 +144,34 @@ export async function archivePlanSession(now = new Date()): Promise<{
     });
     return null;
   }
-  const plan = await getPlanMessagesForTradingDate(tradingDate);
+  const plan = await getPlanMessagesForTradingDate(tradingDate, { includeCoverage: true });
+  if (!isArchiveLedgerTrustworthy(plan)) {
+    logWarn("channel_archive", "archive_skipped_incomplete_ledger", {
+      kind: "plan",
+      tradingDate,
+      ...archiveLedgerLogFields(plan),
+      signals: plan.total,
+    });
+    return null;
+  }
   // 汇总一起归档 —— 盘前计划的汇总是这一场的结论，
   // 收盘后页面就切到下一场了，这一份得留在历史里。
-  const digest = await readChannelDigestSnapshot("plan");
-  await upsertArchive("plan", tradingDate, { ...plan, digest });
-  return { tradingDate, count: plan.total };
+  const digest = await readChannelDigestSnapshot("plan", tradingDate);
+  const finalPlan = await getPlanMessagesForTradingDate(tradingDate, { includeCoverage: true });
+  const planFingerprint = archiveLedgerStateFingerprint(plan);
+  const finalPlanFingerprint = archiveLedgerStateFingerprint(finalPlan);
+  if (!isArchiveLedgerTrustworthy(finalPlan) || planFingerprint !== finalPlanFingerprint) {
+    logWarn("channel_archive", "archive_skipped_ledger_changed_during_digest", {
+      kind: "plan",
+      tradingDate,
+      before: archiveLedgerLogFields(plan),
+      after: archiveLedgerLogFields(finalPlan),
+      fingerprintChanged: planFingerprint !== finalPlanFingerprint,
+    });
+    return null;
+  }
+  await upsertArchive("plan", tradingDate, { ...finalPlan, digest });
+  return { tradingDate, count: finalPlan.total };
 }
 
 /**
@@ -112,7 +195,16 @@ export async function archiveIntradaySession(now = new Date()): Promise<{
   }
   const tradingDate = lastClosed;
 
-  const intraday = await getIntradaySignalsForTradingDate(tradingDate);
+  const intraday = await getIntradaySignalsForTradingDate(tradingDate, { includeCoverage: true });
+  if (!isArchiveLedgerTrustworthy(intraday)) {
+    logWarn("channel_archive", "archive_skipped_incomplete_ledger", {
+      kind: "intraday",
+      tradingDate,
+      ...archiveLedgerLogFields(intraday),
+      signals: intraday.totalSignals,
+    });
+    return null;
+  }
 
   // 收盘归档前先把这一场的汇总补齐 —— 盘中汇总最后一次是 14:30，
   // 收盘那半小时（尾盘）的动静不在里面。归档的信号和汇总要对得上。
@@ -120,8 +212,21 @@ export async function archiveIntradaySession(now = new Date()): Promise<{
   if (tradingDate === beijingDateLabel(now)) {
     await refreshIntradayDigest(now, { force: true }).catch(() => null);
   }
-  const digest = await readChannelDigestSnapshot("intraday");
-  await upsertArchive("intraday", tradingDate, { ...intraday, digest });
+  const digest = await readChannelDigestSnapshot("intraday", tradingDate);
+  const finalIntraday = await getIntradaySignalsForTradingDate(tradingDate, { includeCoverage: true });
+  const intradayFingerprint = archiveLedgerStateFingerprint(intraday);
+  const finalIntradayFingerprint = archiveLedgerStateFingerprint(finalIntraday);
+  if (!isArchiveLedgerTrustworthy(finalIntraday) || intradayFingerprint !== finalIntradayFingerprint) {
+    logWarn("channel_archive", "archive_skipped_ledger_changed_during_digest", {
+      kind: "intraday",
+      tradingDate,
+      before: archiveLedgerLogFields(intraday),
+      after: archiveLedgerLogFields(finalIntraday),
+      fingerprintChanged: intradayFingerprint !== finalIntradayFingerprint,
+    });
+    return null;
+  }
+  await upsertArchive("intraday", tradingDate, { ...finalIntraday, digest });
 
   // 归档完就把**实时快照**清掉。
   //
@@ -131,11 +236,11 @@ export async function archiveIntradaySession(now = new Date()): Promise<{
   // 这一场的内容已经随 payload 进了 ChannelSessionArchive，回看照旧能看。
   await clearRealtimeDigestSnapshot("intraday");
 
-  return { tradingDate, count: intraday.totalSignals };
+  return { tradingDate, count: finalIntraday.totalSignals };
 }
 
 /**
- * 清掉某一类汇总的实时快照（单频道记录）。
+ * 清掉某一类汇总的实时快照（单频道记录 + 该类型的合并结果）。
  *
  * 归档已经把它复制进 ChannelSessionArchive，实时这份留着只会
  * 在下一个交易日的窗口里冒充当期内容。
@@ -144,8 +249,14 @@ export async function clearRealtimeDigestSnapshot(
   kind: ArchiveKind,
 ): Promise<number> {
   const prefix = `${CHANNEL_KEY_PREFIX}:${kind}:`;
+  const mergedKey = `channel_digest_${kind}`;
   const rows = await prisma.systemSettings.findMany({
-    where: { key: { startsWith: prefix } },
+    where: {
+      OR: [
+        { key: { startsWith: prefix } },
+        { key: mergedKey },
+      ],
+    },
     select: { key: true },
   });
   const keys = realtimeSnapshotKeysAfterArchive(
