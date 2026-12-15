@@ -438,7 +438,7 @@ export async function readSignalLedger(
   if (options.includeCoverage) {
     const [coverage] = await db.$queryRaw<WindowCoverage[]>`
     SELECT COUNT(*)::bigint AS "sourceCount",
-           COUNT(ledger.id)::bigint AS "classifiedCount",
+           (COUNT(message_ledger.id) + COUNT(history_ledger.id))::bigint AS "classifiedCount",
            (
              SELECT COUNT(*)::bigint
              FROM "SignalClassificationTask" AS task
@@ -516,7 +516,7 @@ export async function readSignalLedger(
                )
            )::bigint AS "failedTaskCount"
     FROM (
-      SELECT message.id AS "logicalId", message."channelId", message."createdAt" AS "messageAt"
+      SELECT message.id AS "messageId", NULL::text AS "historyId", message."channelId", message."createdAt" AS "messageAt"
       FROM "Message" AS source
       JOIN "Message" AS message ON message.id = source.id
       JOIN "Channel" AS channel ON channel.id = message."channelId"
@@ -527,7 +527,7 @@ export async function readSignalLedger(
         AND channel.category IS NULL
         ${channelScope}
       UNION ALL
-      SELECT history."originalMessageId" AS "logicalId", history."channelId", history."messageCreatedAt" AS "messageAt"
+      SELECT NULL::text AS "messageId", history.id AS "historyId", history."channelId", history."messageCreatedAt" AS "messageAt"
       FROM "MessageHistory" AS history
       JOIN "Channel" AS channel ON channel.id = history."channelId"
       WHERE history."messageCreatedAt" >= ${start}::timestamp
@@ -541,14 +541,29 @@ export async function readSignalLedger(
           WHERE current_message.id = history."originalMessageId"
         )
     ) AS source
-    LEFT JOIN "SignalClassification" AS ledger
-      ON ledger."channelId" = source."channelId"
-     AND ledger."ruleVersion" = ${version.ruleVersion}
-     AND ledger."signalContextVersion" = (
+    -- One join per source table instead of one join with an OR. The OR forced
+    -- PostgreSQL to fetch every candidate ledger row from the heap (the
+    -- MessageHistory branch matches on originalMessageId, which the
+    -- (channelId, sourceTable, sourceId) index cannot serve), which turned a
+    -- 2k-row window into 20 seconds of random reads. Splitting the join keeps
+    -- both branches on the unique ledger index, so the lookup becomes an
+    -- index-only scan.
+    LEFT JOIN "SignalClassification" AS message_ledger
+      ON message_ledger."sourceTable" = 'Message'
+     AND message_ledger."sourceId" = source."messageId"
+     AND message_ledger."channelId" = source."channelId"
+     AND message_ledger."ruleVersion" = ${version.ruleVersion}
+     AND message_ledger."signalContextVersion" = (
        SELECT channel."signalContextVersion" FROM "Channel" AS channel WHERE channel.id = source."channelId"
      )
-     AND ((ledger."sourceTable" = 'Message' AND ledger."sourceId" = source."logicalId")
-       OR (ledger."sourceTable" = 'MessageHistory' AND ledger."originalMessageId" = source."logicalId"))
+    LEFT JOIN "SignalClassification" AS history_ledger
+      ON history_ledger."sourceTable" = 'MessageHistory'
+     AND history_ledger."sourceId" = source."historyId"
+     AND history_ledger."channelId" = source."channelId"
+     AND history_ledger."ruleVersion" = ${version.ruleVersion}
+     AND history_ledger."signalContextVersion" = (
+       SELECT channel."signalContextVersion" FROM "Channel" AS channel WHERE channel.id = source."channelId"
+     )
     `;
     windowCoverage = coverage ?? null;
   }

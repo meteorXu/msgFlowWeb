@@ -224,7 +224,15 @@ export async function getIntradaySignalsForTradingDate(
   return prisma.$transaction(async (tx) => {
     const readyVersion = await resolveReadySignalLedgerVersion(tx);
     return load(readyVersion, tx);
-  }, { isolationLevel: "RepeatableRead" });
+  }, {
+    isolationLevel: "RepeatableRead",
+    // Prisma's default interactive transaction deadline is 5s and its default
+    // pool wait is 2s. The window coverage query over a full trading session
+    // needs more headroom than that, and a short deadline turned a slow read
+    // into "Transaction already closed" instead of a slower answer.
+    maxWait: 15_000,
+    timeout: 60_000,
+  });
 }
 
 async function loadIntradaySignalsInWindow(
