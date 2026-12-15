@@ -288,8 +288,9 @@ jobs:
             # The application runtime must not be a superuser, so the
             # migrations run with the separate owner connection. The runtime
             # role may read and write the tables but may not alter them.
-            MIGRATION_DATABASE_URL="$(grep -E '^MIGRATION_DATABASE_URL=' /app/msgflowweb.env | head -1 | cut -d= -f2- | tr -d "'\"")"
-            test -n "$MIGRATION_DATABASE_URL"
+            OWNER_PASSWORD="$(grep -E '^POSTGRES_PASSWORD=' /app/msgflowweb.env | head -1 | cut -d= -f2- | tr -d "'\"")"
+            test -n "$OWNER_PASSWORD"
+            MIGRATION_DATABASE_URL="postgresql://msgflow:${OWNER_PASSWORD}@postgres:5432/msgflow?schema=public"
             "${COMPOSE[@]}" run --rm --no-deps -T -e DATABASE_URL="$MIGRATION_DATABASE_URL" app ./node_modules/.bin/prisma migrate deploy < /dev/null
             # Assert the real PostgreSQL identifiers after migration, not just
             # the migration ledger. A ledger entry can be finished while a
