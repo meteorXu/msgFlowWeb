@@ -18,7 +18,13 @@ import { cropMovedMessagesForRole } from "@/lib/signal-ledger-cache";
 import { CHANNEL_KEY_PREFIX, realtimeSnapshotKeysAfterArchive } from "@/lib/channel-digest-keys";
 import { logInfo, logWarn } from "@/lib/server-log";
 import { beijingDateLabel, planWindowForTradingDate } from "@/lib/session-window";
-import { fetchRecentTradingDays, lastClosedSessionUtc } from "@/lib/trading-calendar";
+import {
+  fetchRecentTradingDays,
+  isTradingDate,
+  isValidDateLabel,
+  isWeekendDate,
+  lastClosedSessionUtc,
+} from "@/lib/trading-calendar";
 import type { IntradayResult } from "@/lib/intraday-signals";
 import type { PlanMessageResult } from "@/lib/plan-messages";
 
@@ -180,20 +186,76 @@ export async function archivePlanSession(now = new Date()): Promise<{
  * 由 cron 在每个交易日 15:05 调用 —— 收盘后马上落库，
  * 这样当天的盘中明细当天就能回看，不用等到第二天早上。
  */
-export async function archiveIntradaySession(now = new Date()): Promise<{
+export type ArchiveTradingDateDecision =
+  | { ok: true; tradingDate: string }
+  | {
+      ok: false;
+      reason: "not_a_date_label" | "in_the_future" | "not_yet_closed" | "not_a_trading_day";
+    };
+
+/**
+ * Decide whether an explicit trading date may be (re)archived.
+ *
+ * The scheduled path always archives the last closed session. A backfill may
+ * only target a session that already ended: a date in the future has no
+ * evidence yet, and the current date is still being written to, so archiving
+ * it by hand would capture a half-finished session.
+ */
+export function resolveArchiveTradingDate(
+  value: string,
+  today: string,
+  tradingDays: readonly string[],
+): ArchiveTradingDateDecision {
+  if (!isValidDateLabel(value)) return { ok: false, reason: "not_a_date_label" };
+  if (value > today) return { ok: false, reason: "in_the_future" };
+  if (value === today) return { ok: false, reason: "not_yet_closed" };
+  if (isWeekendDate(value)) return { ok: false, reason: "not_a_trading_day" };
+  if (tradingDays.length > 0) {
+    const earliest = tradingDays.reduce((min, day) => (day < min ? day : min), tradingDays[0]);
+    // Only enforce the calendar for dates the calendar actually covers.
+    if (value >= earliest && !isTradingDate(value, [...tradingDays])) {
+      return { ok: false, reason: "not_a_trading_day" };
+    }
+  }
+  return { ok: true, tradingDate: value };
+}
+
+export async function archiveIntradaySession(
+  now = new Date(),
+  targetTradingDate?: string | null,
+): Promise<{
   tradingDate: string;
   count: number;
 } | null> {
   // 刚结束的那一场 —— 最后一个「收盘已过」的交易日
-  const lastClosed = await lastClosedSessionUtc(now);
-  if (!lastClosed) {
-    logInfo("channel_archive", "archive_skipped_calendar_unavailable", {
-      kind: "intraday",
-      tradingDate: beijingDateLabel(now),
-    });
-    return null;
+  let tradingDate: string;
+  if (targetTradingDate) {
+    const tradingDays = await fetchRecentTradingDays();
+    const decision = resolveArchiveTradingDate(
+      targetTradingDate,
+      beijingDateLabel(now),
+      tradingDays,
+    );
+    if (!decision.ok) {
+      logWarn("channel_archive", "archive_rejected_trading_date", {
+        kind: "intraday",
+        requested: targetTradingDate,
+        reason: decision.reason,
+      });
+      return null;
+    }
+    tradingDate = decision.tradingDate;
+  } else {
+    const lastClosed = await lastClosedSessionUtc(now);
+    if (!lastClosed) {
+      logInfo("channel_archive", "archive_skipped_calendar_unavailable", {
+        kind: "intraday",
+        tradingDate: beijingDateLabel(now),
+      });
+      return null;
+    }
+    tradingDate = lastClosed;
   }
-  const tradingDate = lastClosed;
 
   const intraday = await getIntradaySignalsForTradingDate(tradingDate, { includeCoverage: true });
   if (!isArchiveLedgerTrustworthy(intraday)) {
@@ -234,7 +296,7 @@ export async function archiveIntradaySession(now = new Date()): Promise<{
   // /intraday 在 09:25 之后（窗口判成 isToday）会把它读出来，
   // 用户看到的就是「今天的汇总其实是上一场收盘时写的那份」。
   // 这一场的内容已经随 payload 进了 ChannelSessionArchive，回看照旧能看。
-  await clearRealtimeDigestSnapshot("intraday");
+  await clearRealtimeDigestSnapshot("intraday", tradingDate);
 
   return { tradingDate, count: finalIntraday.totalSignals };
 }
@@ -247,7 +309,20 @@ export async function archiveIntradaySession(now = new Date()): Promise<{
  */
 export async function clearRealtimeDigestSnapshot(
   kind: ArchiveKind,
+  sessionDate?: string,
 ): Promise<number> {
+  // The realtime snapshot is what the live page is currently showing. It may
+  // only be cleared when the archived session is the one on screen. A backfill
+  // of an older session must keep it: the archive already holds a copy of that
+  // session's summary, and keeping the rows keeps the backfill idempotent
+  // instead of replacing a good payload with an empty digest on a re-run.
+  if (sessionDate && sessionDate !== beijingDateLabel(new Date())) {
+    logInfo("channel_archive", "realtime_digest_snapshot_kept", {
+      kind,
+      sessionDate,
+    });
+    return 0;
+  }
   const prefix = `${CHANNEL_KEY_PREFIX}:${kind}:`;
   const mergedKey = `channel_digest_${kind}`;
   const rows = await prisma.systemSettings.findMany({
