@@ -11,7 +11,6 @@ BACKUP_DIR="${BACKUP_DIR:-/app/backups}"
 KEEP="${KEEP:-3}"
 POSTGRES_CONTAINER="${POSTGRES_CONTAINER:-msgflow-postgres}"
 OWNER_USER="${OWNER_USER:-msgflow}"
-DATABASE_NAME="${DATABASE_NAME:-msgflow}"
 MIN_FREE_MB="${MIN_FREE_MB:-2048}"
 
 FREE_MB="$(df -Pm / | awk 'NR==2 { print $4 }')"
@@ -24,11 +23,15 @@ fi
 STAMP="$(date +%Y%m%d_%H%M%S)"
 TARGET="$BACKUP_DIR/base-backup-$STAMP.tar.gz"
 
-# -Ft -z writes a compressed tar to stdout, -X stream keeps the write ahead
-# log of the backup inside the same archive, so one file is everything the
-# recovery needs.
+# The write ahead log cannot be streamed into a tar on stdout, so the backup
+# is written into a directory inside the container and packed there.
+docker exec "$POSTGRES_CONTAINER" rm -rf /tmp/base-backup
 docker exec "$POSTGRES_CONTAINER" pg_basebackup \
-  -U "$OWNER_USER" -D - -Ft -z -X stream --checkpoint=fast > "$TARGET"
+  -U "$OWNER_USER" -D /tmp/base-backup -Ft -z -X stream --checkpoint=fast
+docker exec "$POSTGRES_CONTAINER" tar -czf /tmp/base-backup.tar.gz -C /tmp base-backup
+docker cp "$POSTGRES_CONTAINER:/tmp/base-backup.tar.gz" "$TARGET"
+docker exec "$POSTGRES_CONTAINER" rm -rf /tmp/base-backup /tmp/base-backup.tar.gz
+
 test -s "$TARGET"
 sha256sum "$TARGET" | tee "$TARGET.sha256"
 

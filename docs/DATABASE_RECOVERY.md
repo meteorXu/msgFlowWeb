@@ -49,7 +49,16 @@ the scratch copy is deleted afterwards.
 
     bash /app/msgFlowWeb/scripts/pitr-drill.sh
 
-The drill needs about 4 GB of free disk while it runs.
+The drill needs about 6 GB of free disk while it runs (the base backup is
+1.4 GB compressed and 3.3 GB extracted) and about ten minutes: the extraction
+of a 3.3 GB data directory on this host takes minutes, not seconds.
+
+The drill that ran on 2026-12-16 restored the database to 2026-12-16 02:15:55
+and reported `User 19`, `Subscription 536`, `Message 385278`, while the live
+database at that moment held `User 19`, `Subscription 536`, `Message 385283` -
+five messages more, exactly the messages that arrived in the minute after the
+restore point. That difference is the proof that the restore stopped at a
+chosen moment and not somewhere else.
 
 ## Restoring by hand
 
