@@ -104,6 +104,16 @@ const forbiddenIndexes = [
   "OcrFailureEvent_requestStatus_occurredAt_idx",
 ];
 const forbiddenConstraints = ["SignalOverride_messageId_fkey"];
+// The user tables must reference "User" everywhere, not only in production:
+// the foreign keys are what turn "a user was deleted" into "the subscriptions
+// of that user were deleted as well", and a database without them loses the
+// whole class of accident.
+const expectedUserForeignKeys = [
+  "Subscription_userId_fkey",
+  "PointsHistory_userId_fkey",
+  "ChannelStar_userId_fkey",
+  "PageEvent_userId_fkey",
+];
 
 const prisma = new PrismaClient();
 
@@ -125,15 +135,25 @@ try {
   `;
   const actualColumns = new Set(columns.map((row) => `${row.table_name}.${row.column_name}`));
   const actualIndexes = new Set(indexes.map((row) => row.indexname));
+  const userConstraints = await prisma.$queryRaw`
+    SELECT conname
+    FROM pg_constraint
+    WHERE confrelid = '"User"'::regclass
+  `;
   const actualConstraints = new Set(constraints.map((row) => row.conname));
+  const actualUserForeignKeys = new Set(userConstraints.map((row) => row.conname));
   const missingColumns = Object.entries(expectedColumns).flatMap(([table, names]) =>
     names.filter((name) => !actualColumns.has(`${table}.${name}`)).map((name) => `${table}.${name}`),
   );
   const missingIndexes = expectedIndexes.filter((name) => !actualIndexes.has(name));
+  const missingUserForeignKeys = expectedUserForeignKeys.filter(
+    (name) => !actualUserForeignKeys.has(name),
+  );
   const unexpectedIndexes = forbiddenIndexes.filter((name) => actualIndexes.has(name));
   const unexpectedConstraints = forbiddenConstraints.filter((name) => actualConstraints.has(name));
   const failures = [
     ...missingColumns.map((name) => `missing ${name}`),
+    ...missingUserForeignKeys.map((name) => `missing ${name}`),
     ...missingIndexes.map((name) => `missing index ${name}`),
     ...unexpectedIndexes.map((name) => `unexpected index ${name}`),
     ...unexpectedConstraints.map((name) => `unexpected constraint ${name}`),
