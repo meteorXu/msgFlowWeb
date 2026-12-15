@@ -75,7 +75,7 @@ export async function GET(req: NextRequest) {
       dateCheck.status === "valid" ? dateCheck.date : null,
       false,
       (value) => readArchivedSession(value),
-      () => getIntradaySignals(userId, isVip, undefined, { isAdmin }),
+      () => getIntradaySignals(userId, isVip, undefined, { isAdmin, channelIds }),
     );
     if (lookup.source === "missing") {
       return NextResponse.json(

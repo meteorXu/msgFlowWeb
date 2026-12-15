@@ -22,30 +22,55 @@ export function isAdminUser(user: { role?: string | null } | null | undefined): 
  * 用户页面一律按订阅过滤，管理员也一样：
  * 管理员的优势是能改判分类，不是能看到别人买的频道。
  */
-export async function getVisibleChannelIds(
+/**
+ * The visible channel scope of one user, resolved with a single query.
+ *
+ * The ids and the names came from two separate functions that each ran the
+ * same subscription query, so every page that needed both paid for the query
+ * twice, and every poll of the intraday API paid for it once more inside
+ * `getIntradaySignals`. One query returns both.
+ */
+export interface VisibleChannelScope {
+  channelIds: string[];
+  channelNames: Set<string>;
+}
+
+export async function getVisibleChannelScope(
   userId: string,
   isVip: boolean,
-): Promise<string[] | null> {
+): Promise<VisibleChannelScope> {
   const subscriptions = await prisma.subscription.findMany({
     where: {
       userId,
       OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
       channel: { isActive: true, isListed: true },
     },
-    select: { channelId: true },
+    select: { channelId: true, channel: { select: { name: true } } },
   });
-  const ids = subscriptions.map((row) => row.channelId);
+  const channelIds = subscriptions.map((row) => row.channelId);
+  const channelNames = new Set(subscriptions.map((row) => row.channel.name));
 
   // VIP 能看智库频道（不需要逐个订阅）
   if (isVip) {
     const research = await prisma.channel.findMany({
       where: { category: "research", isActive: true, isListed: true },
-      select: { id: true },
+      select: { id: true, name: true },
     });
-    for (const row of research) ids.push(row.id);
+    for (const row of research) {
+      channelIds.push(row.id);
+      channelNames.add(row.name);
+    }
   }
 
-  return Array.from(new Set(ids));
+  return { channelIds: Array.from(new Set(channelIds)), channelNames };
+}
+
+export async function getVisibleChannelIds(
+  userId: string,
+  isVip: boolean,
+): Promise<string[] | null> {
+  const scope = await getVisibleChannelScope(userId, isVip);
+  return scope.channelIds;
 }
 
 /** 把频道 id 数组变成 Prisma 的 where 片段（null = 不限）。 */
@@ -65,22 +90,6 @@ export async function getVisibleChannelNames(
   userId: string,
   isVip: boolean,
 ): Promise<Set<string> | null> {
-  const rows = await prisma.subscription.findMany({
-    where: {
-      userId,
-      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-      channel: { isActive: true, isListed: true },
-    },
-    select: { channel: { select: { name: true } } },
-  });
-  const names = new Set(rows.map((row) => row.channel.name));
-
-  if (isVip) {
-    const research = await prisma.channel.findMany({
-      where: { category: "research", isActive: true, isListed: true },
-      select: { name: true },
-    });
-    for (const row of research) names.add(row.name);
-  }
-  return names;
+  const scope = await getVisibleChannelScope(userId, isVip);
+  return scope.channelNames;
 }

@@ -155,7 +155,13 @@ export async function getPlanMessages(
   userId: string | null,
   isVip = false,
   now = new Date(),
-  opts: { perChannelLimit?: number; maxCandidates?: number; isAdmin?: boolean } = {},
+  opts: {
+    perChannelLimit?: number;
+    maxCandidates?: number;
+    isAdmin?: boolean;
+    /** The caller already resolved the visible channels; do not query again. */
+    channelIds?: string[] | null;
+  } = {},
 ): Promise<PlanMessageResult> {
   // 这个页面每次打开都要扫上千条消息 —— 缓存键带上「最新一条消息的时间」，
   // ingest 一落库键就变了，缓存立刻失效。安静时键不变，缓存继续复用。
@@ -165,9 +171,11 @@ export async function getPlanMessages(
   const maxCandidates = opts.maxCandidates ?? MAX_CANDIDATES;
   const isAdmin = opts.isAdmin === true;
   const { start, end } = await planWindow(now);
-  const channelIds = scope
-    ? await getVisibleChannelIds(scope.userId, scope.isVip)
-    : null;
+  const channelIds = opts.channelIds !== undefined
+    ? opts.channelIds
+    : scope
+      ? await getVisibleChannelIds(scope.userId, scope.isVip)
+      : null;
   const { identity, readyVersion } = await resolveSignalLedgerCacheIdentity({
     channelIds,
     start,

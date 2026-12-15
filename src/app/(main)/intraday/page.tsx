@@ -8,7 +8,7 @@ import { auth } from "@/lib/auth";
 import { readDigestForUser, type ChannelDigest } from "@/lib/channel-digest";
 import { getIntradaySignals } from "@/lib/intraday-signals";
 import { emptyIntradaySession } from "@/lib/intraday-session-view";
-import { getVisibleChannelIds, getVisibleChannelNames } from "@/lib/subscription-scope";
+import { getVisibleChannelScope } from "@/lib/subscription-scope";
 import {
   fetchRecentTradingDays,
   filterTradingDates,
@@ -43,10 +43,11 @@ export default async function IntradayPage({
   // **没有归档就明确说没有** —— 以前是静默退回实时数据，
   // 于是你选哪天看到的都是别的日期的东西，回看等于坏了。
   // 归档是全局落的库，读的时候按订阅过滤 —— 频道内容是按订阅卖的
-  const [visibleChannelIds, visibleChannelNames] = await Promise.all([
-    userId ? getVisibleChannelIds(userId, isVip) : Promise.resolve(null),
-    userId ? getVisibleChannelNames(userId, isVip) : Promise.resolve(null),
-  ]);
+  // One query for the whole visible scope: the ids and the names used to be
+  // two functions that each ran the same subscription query.
+  const visibleScope = userId ? await getVisibleChannelScope(userId, isVip) : null;
+  const visibleChannelIds = visibleScope?.channelIds ?? null;
+  const visibleChannelNames = visibleScope?.channelNames ?? null;
   const tradingDays = await fetchRecentTradingDays();
   const dateCheck = await resolveTradingDate(date, tradingDays, async (value) =>
     Boolean(await readArchivedIntradayFor(value, visibleChannelIds, { isAdmin })),
@@ -65,7 +66,10 @@ export default async function IntradayPage({
           requested,
           isToday,
           (date) => readArchivedIntradayFor(date, visibleChannelIds, { isAdmin }),
-          () => getIntradaySignals(userId, isVip, undefined, { isAdmin }),
+          () => getIntradaySignals(userId, isVip, undefined, {
+            isAdmin,
+            channelIds: visibleChannelIds,
+          }),
         );
   const missingArchive = lookup.source === "missing";
   const invalidDate = dateCheck.status !== "none" && dateCheck.status !== "valid";

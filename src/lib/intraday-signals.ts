@@ -158,7 +158,13 @@ export async function getIntradaySignals(
   userId: string | null,
   isVip = false,
   now = new Date(),
-  opts: { perChannelLimit?: number; maxCandidates?: number; isAdmin?: boolean } = {},
+  opts: {
+    perChannelLimit?: number;
+    maxCandidates?: number;
+    isAdmin?: boolean;
+    /** The caller already resolved the visible channels; do not query again. */
+    channelIds?: string[] | null;
+  } = {},
 ): Promise<IntradayResult> {
   // 盘中信号要快，所以缓存不能按固定时长算 ——
   // 缓存键带上「最新一条消息的时间」，ingest 一落库键就变了，缓存立刻失效，
@@ -169,9 +175,14 @@ export async function getIntradaySignals(
   const maxCandidates = opts.maxCandidates ?? MAX_CANDIDATES;
   const isAdmin = opts.isAdmin === true;
   const window = await intradayWindow(now);
-  const channelIds = scope
-    ? await getVisibleChannelIds(scope.userId, scope.isVip)
-    : null;
+  // The route already resolved the visible channels for the archive check, so
+  // resolving them a second time here was a duplicated subscription query on
+  // every poll.
+  const channelIds = opts.channelIds !== undefined
+    ? opts.channelIds
+    : scope
+      ? await getVisibleChannelIds(scope.userId, scope.isVip)
+      : null;
   const { identity, readyVersion } = await resolveSignalLedgerCacheIdentity({
     channelIds,
     start: window.start,

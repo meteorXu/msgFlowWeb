@@ -59,7 +59,7 @@ export async function GET(req: NextRequest) {
       dateCheck.status === "valid" ? dateCheck.date : null,
       false,
       (value) => readArchivedPlanFor(value, channelIds, { isAdmin }),
-      () => getPlanMessages(userId, isVip, undefined, { isAdmin }),
+      () => getPlanMessages(userId, isVip, undefined, { isAdmin, channelIds }),
     );
     if (lookup.source === "missing") {
       return NextResponse.json(
