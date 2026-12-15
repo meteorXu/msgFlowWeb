@@ -42,6 +42,10 @@ jobs:
           repository: meteorXu/msgFlowTrading
           path: workspace
           ref: master
+          # The default GITHUB_TOKEN is scoped to this repository only. A
+          # cross-repository checkout of a private repo fails with
+          # "Repository not found" unless a token that can read both is used.
+          token: ${{ secrets.LEDGER_REPO_TOKEN }}
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -83,6 +87,10 @@ jobs:
           repository: meteorXu/msgFlowTrading
           path: workspace
           ref: master
+          # The default GITHUB_TOKEN is scoped to this repository only. A
+          # cross-repository checkout of a private repo fails with
+          # "Repository not found" unless a token that can read both is used.
+          token: ${{ secrets.LEDGER_REPO_TOKEN }}
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -162,6 +170,7 @@ jobs:
               --exclude='deploy/debian/docker-compose.yml'
               --exclude='deploy/debian/msgflowweb.env'
               --exclude='.deployed_commit'
+              --exclude='.deployed_verified'
               --exclude='dev.db'
               --exclude='sync_state/'
             )
@@ -302,6 +311,24 @@ jobs:
             /usr/local/sbin/msgflow-disk-maintenance || true
             df -h / | tail -1
             SRC_CHANGED=0
+
+            # The deployment marker records the release that is actually running.
+            # Post-deploy assertions (health probe, paper drain, site 200) belong
+            # to verification: when one of them fails the release is still live,
+            # so leaving .deployed_commit on the previous SHA makes the running
+            # code and the reported release disagree. The verification outcome is
+            # recorded separately in .deployed_verified.
+            running_image="$(docker inspect msgflow-web --format '{{.Image}}' 2>/dev/null)"
+            loaded_image="$(docker image inspect msgflowweb:latest --format '{{.Id}}' 2>/dev/null)"
+            if [ "$running_image" != "$loaded_image" ]; then
+              echo "ERROR: running container is not the image that was just loaded"
+              echo "  running=$running_image"
+              echo "  loaded =$loaded_image"
+              exit 1
+            fi
+            echo "${{ github.sha }}" > /app/msgFlowWeb/.deployed_commit
+            test "$(cat /app/msgFlowWeb/.deployed_commit)" = "${{ github.sha }}"
+            echo ">>> deployed_commit = ${{ github.sha }}"
           DEPLOY_SCRIPT
           sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" 'bash -s' < "$RUNNER_TEMP/deploy-web.sh"
       - name: Verify Web
@@ -312,6 +339,7 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/verify-web.sh" <<'VERIFY_SCRIPT'
             set -e
+            trap 'echo ">>> VERIFY FAILED at line $LINENO"' ERR
             # 等应用真的起来再验收。容器刚重建时 Next 还在起，
             # 头几秒 /api/health 会连不上 —— 直接验会误判成部署失败。
             echo ">>> 等待应用就绪"
@@ -364,9 +392,14 @@ jobs:
               | grep -q '"drain":true'
             echo ">>> authenticated paper rebuild drain verified"
             test "$(curl -ksS -o /dev/null -w '%{http_code}' https://www.msgflow.vip/)" = "200"
-            # 标记写在全部校验通过之后 —— 之前标记先写、校验后做，
-            # 部署失败时 .deployed_commit 会指向一个根本没上线的版本。
-            echo "${{ github.sha }}" > /app/msgFlowWeb/.deployed_commit
+            # .deployed_commit was written by the deploy step and means "the release
+            # that is running"; assert it is this SHA, then record the verification
+            # outcome separately. The two markers disagreeing means the release
+            # deployed but its verification failed, which is exactly the state an
+            # operator needs to see.
             test "$(cat /app/msgFlowWeb/.deployed_commit)" = "${{ github.sha }}"
+            echo "${{ github.sha }}" > /app/msgFlowWeb/.deployed_verified
+            test "$(cat /app/msgFlowWeb/.deployed_verified)" = "${{ github.sha }}"
+            echo ">>> deployed_verified = ${{ github.sha }}"
           VERIFY_SCRIPT
           sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" 'bash -s' < "$RUNNER_TEMP/verify-web.sh"
