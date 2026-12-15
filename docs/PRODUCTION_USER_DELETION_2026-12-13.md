@@ -183,6 +183,88 @@ The local `sub_prod.tsv` file is a dated snapshot and must not be treated as the
 current production source of truth. Re-query production before making another data
 change.
 
+## Confirmed remaining gaps (audit of 2026-12-15)
+
+Two child tables of the deleted users were never part of the recovery. Their
+exact loss was measured on 2026-12-15 against the surviving backups.
+
+### PageEvent
+
+Every row of 2026-12-09 .. 2026-12-12 is gone:
+
+| day | rows now | successful `POST /api/track` in nginx |
+| --- | --- | --- |
+| 2026-12-07 | 458 | 174 |
+| 2026-12-08 | 475 | 210 |
+| 2026-12-09 | 0 | 256 |
+| 2026-12-10 | 0 | 156 |
+| 2026-12-11 | 0 | 178 |
+| 2026-12-12 | 0 | 10 |
+| 2026-12-13 | 55 | 39 |
+| 2026-12-14 | 292 | 164 |
+
+Neighbouring days hold 1.4 to 2.4 rows per successful tracking request
+(2026-12-07: 174 requests, 458 rows), so the four empty days held roughly a
+thousand events that were written and then removed together with the users.
+
+No backup holds them:
+
+- `msgflow_before_paper_rebuild_20261203_043809.dump` ends at 2026-12-02.
+- `msgflow_pre_intraday_news_cleanup_20261214_224423.dump` holds only the
+  2026-12-13 and 2026-12-14 rows.
+- `pre-user-recovery-20261215.dump` matches the live table row for row.
+- The `dec09_audit` snapshot carried inside those dumps stops at 2026-12-08.
+
+**Unrecoverable.** The 2026-12-09 .. 2026-12-12 page-view events are gone.
+
+### PointsHistory
+
+Points are awarded on registration, invitation, subscription and refund, so the
+table is sparse by nature. The gap is proven by the balances instead of by the
+traffic: five users carry a balance larger than the sum of their history, and
+none of them has a row between 2026-12-09 and 2026-12-13.
+
+| user | balance | history sum | missing |
+| --- | --- | --- | --- |
+| 103451559@qq.com | 79022 | 72573 | 6449 |
+| 1079330867@qq.com | 6140 | 2601 | 3539 |
+| hejun5817@163.com | 10531 | 8931 | 1600 |
+| ccsun7758@126.com | 41112 | 39672 | 1440 |
+| codex-acceptance-20261213@local.invalid | 50 | 0 | 50 |
+
+That is 13,078 points of history without a ledger row. The same backup audit
+applies: `pre-user-recovery-20261215.dump` carries the same 824 dated rows as
+the live table, and the 2026-12-14 dump holds only four, all dated 2026-12-14.
+
+**Unrecoverable.** The 2026-12-09 .. 2026-12-13 points ledger is gone. The
+balances are correct, only the audit trail is missing.
+
+### The recovery itself lost nothing
+
+Both tables were compared against the pre-recovery dump row by row: the live
+`PageEvent` table matches `pre-user-recovery-20261215.dump` exactly for every
+date, and `PointsHistory` differs only by the single row written after that
+dump was taken. The loss happened in the 2026-12-13 cascade, not in the
+2026-12-15 recovery, and no further write is required to "repair" these tables.
+
+### Read-only SQL for the next audit
+
+```sql
+-- rows per day of the tracking table
+SELECT to_char("createdAt", 'YYYY-MM-DD') AS day, count(*)
+FROM "PageEvent" GROUP BY 1 ORDER BY 1;
+
+-- balances that no longer have a matching history
+SELECT u.email, u.points AS balance, coalesce(sum(h.amount), 0) AS history_sum
+FROM "User" u
+LEFT JOIN "PointsHistory" h ON h."userId" = u.id
+GROUP BY u.id, u.email, u.points
+HAVING u.points - coalesce(sum(h.amount), 0) <> 0;
+
+-- what a backup holds for one table (pg_restore lives in the container)
+docker exec -i msgflow-postgres pg_restore -a -t PageEvent -f - < /app/backups/pre-user-recovery-20261215.dump
+```
+
 ## Mandatory controls before production work
 
 ### Database roles

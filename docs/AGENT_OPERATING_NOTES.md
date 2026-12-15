@@ -1,4 +1,4 @@
-﻿# Agent operating notes (Windows workspace)
+# Agent operating notes (Windows workspace)
 
 Hard-won operating rules for agents working this repository from the Windows
 workspace. Every entry below is a mistake that actually happened here, with the
@@ -88,6 +88,20 @@ you need.
   available locally: `public.SealedBox(public.PublicKey(key, encoder=encoding.Base64Encoder)).encrypt(...)`.
 - Push through the proxy only: `git -c http.proxy=http://127.0.0.1:7890 push origin master`.
   The proxy is for git/GitHub traffic only, never for the deployed application.
+
+### A verification that silently measures nothing is worse than no check
+
+`pg_restore` is not on the production host's PATH (it lives in the postgres
+container), so `pg_restore ... 2>/dev/null | grep -c ...` reported "0 rows"
+for every backup - the tool was missing, not the data missing. Before trusting
+a negative result, confirm the tool exists and that the extraction actually
+produced rows. The same trap applies to a `docker cp` that silently copied
+nothing and to a `grep` pattern that matched no column.
+
+Second trap in the same investigation: the raw dump text contains dates inside
+JSON payloads and URL paths (`/intraday?date=2026-12-11`), so counting dates
+with `grep -o` over the whole file mixes `createdAt` values with path
+parameters. Count the parsed column, not every occurrence of a date string.
 
 ## Diagnosing production
 
