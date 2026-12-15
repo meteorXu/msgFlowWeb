@@ -140,3 +140,50 @@ command it tried to run.
 - Production data repair: dump the affected tables first
   (`pg_dump --data-only --table=...`), record the sha256, use an explicit
   predicate, and keep the dump path in the ledger entry.
+
+## Tooling traps that cost real time (2026-12-16)
+
+### `tsc --noEmit` with `incremental: true` hides errors
+
+The repository sets `"incremental": true`, so a local `tsc --noEmit` reuses
+`tsconfig.tsbuildinfo` and **does not re-report the errors of files it
+believes are unchanged**. Locally the type check was green; the CI gate,
+which checks out the code fresh, failed with
+`tests/business/deploy-workflow.test.ts:431 - This regular expression flag is
+only available when targeting 'es2018' or later` (the `s` flag against
+`target: ES2017`). Three releases were blocked by one line that the local
+check could not see.
+
+Always run the honest check before a commit:
+
+    node node_modules/typescript/bin/tsc --noEmit --incremental false
+
+`npm run typecheck:full` does the same, and deleting
+`tsconfig.tsbuildinfo` forces the next run to be complete.
+
+### A PowerShell pipe mangles non-ASCII source text
+
+`@'...'@ | python -` sends the here-string through the console code page, so
+Chinese comments inside the script arrive as GBK bytes and every `assert old
+in s` fails with no useful message. Write the patch script to a file with
+`[System.IO.File]::WriteAllText(path, text, (New-Object System.Text.UTF8Encoding($false)))`
+and run it as a file; then the text is UTF-8 end to end.
+
+### `git push` writes its progress to stderr
+
+PowerShell turns any stderr output into a `NativeCommandError`, so a
+successful push looks like a failure. Read the text (`master -> master`),
+not the exit code, and do not retry a push that already landed.
+
+### `apply_patch` is not usable on this machine
+
+The wrapper `apply_patch.bat` points at `apply_patch.exe`, which is not
+present in the tool directory. Use a UTF-8 python script file instead.
+
+### A rehearsal in a transaction needs the whole script in one file
+
+`\i file.sql` inside a transaction executes the file's own `BEGIN`/`ROLLBACK`
+and ends the outer transaction early, so the objects created "before" the
+probe disappear and the probe runs outside the transaction it was supposed to
+be rolled back. Put `BEGIN;` + migration + probe + `ROLLBACK;` into a single
+file.

@@ -55,6 +55,17 @@ const expectedColumns = {
     "claimToken",
     "lastError",
   ],
+  DataAuditLog: [
+    "tableName",
+    "operation",
+    "rowId",
+    "actor",
+    "sessionUser",
+    "applicationName",
+    "clientAddr",
+    "statement",
+    "at",
+  ],
   SignalClassificationRun: [
     "channelId",
     "signalContextVersion",
@@ -77,6 +88,8 @@ const expectedIndexes = [
   "MessageImage_imageKey_idx",
   "PageEvent_userId_createdAt_idx",
   "PageEvent_createdAt_idx",
+  "DataAuditLog_tableName_at_idx",
+  "DataAuditLog_at_idx",
 ];
 const forbiddenIndexes = [
   "SignalClassification_source_rule_context_key",

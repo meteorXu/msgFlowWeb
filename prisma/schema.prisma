@@ -681,6 +681,27 @@ model PaperRebuildJob {
 // (name / KOL nickname) creates one keyed by signalContextVersion. It never
 // overwrites an earlier decision. SignalOverride remains the human layer above
 // this ledger.
+/// Destructive statements on the business tables are recorded here.
+///
+/// The 2026-12-13 loss had to be reconstructed from backups because the
+/// database attributed nothing: a DELETE or a TRUNCATE now leaves a row
+/// that names the session, the role and the statement that did it.
+model DataAuditLog {
+  id              String   @id @default(cuid())
+  tableName       String
+  operation       String // "DELETE" | "UPDATE" | "TRUNCATE"
+  rowId           String?
+  actor           String
+  sessionUser     String?
+  applicationName String?
+  clientAddr      String?
+  statement       String?
+  at              DateTime @default(now())
+
+  @@index([tableName, at(sort: Desc)], map: "DataAuditLog_tableName_at_idx")
+  @@index([at(sort: Desc)], map: "DataAuditLog_at_idx")
+}
+
 model SignalClassification {
   id                   String   @id @default(cuid())
   sourceTable          String // "Message" | "MessageHistory"
