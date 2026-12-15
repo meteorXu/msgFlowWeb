@@ -6,18 +6,25 @@ import {
   refreshIntradayDigest,
   type ChannelDigest,
 } from "@/lib/channel-digest";
-import { getIntradaySignalsForTradingDate } from "@/lib/intraday-signals";
+import {
+  getIntradaySignalsForTradingDate,
+  loadOverriddenIntradayMessages,
+} from "@/lib/intraday-signals";
 import {
   getPlanMessagesForTradingDate,
   loadOverriddenPlanMessages,
   planSessionWindowEnd,
 } from "@/lib/plan-messages";
 import { appendUniqueOcrText } from "@/lib/text-normalize";
-import { readOverrides } from "@/lib/signal-overrides";
+import { readOverrides, type OverrideKind } from "@/lib/signal-overrides";
 import { cropMovedMessagesForRole } from "@/lib/signal-ledger-cache";
 import { CHANNEL_KEY_PREFIX, realtimeSnapshotKeysAfterArchive } from "@/lib/channel-digest-keys";
 import { logInfo, logWarn } from "@/lib/server-log";
-import { beijingDateLabel, planWindowForTradingDate } from "@/lib/session-window";
+import {
+  beijingDateLabel,
+  intradayWindowForTradingDate,
+  planWindowForTradingDate,
+} from "@/lib/session-window";
 import {
   fetchRecentTradingDays,
   isTradingDate,
@@ -25,7 +32,12 @@ import {
   isWeekendDate,
   lastClosedSessionUtc,
 } from "@/lib/trading-calendar";
-import type { IntradayResult } from "@/lib/intraday-signals";
+import type {
+  IntradayChannel,
+  IntradayResult,
+  IntradaySignal,
+  MovedIntradaySignal,
+} from "@/lib/intraday-signals";
 import type { PlanMessageResult } from "@/lib/plan-messages";
 
 /**
@@ -653,6 +665,136 @@ export async function readArchivedPlanFor(
   };
 }
 
+/**
+ * Beijing wall-clock label of a message inside an archived session.
+ *
+ * The archived payload stores "HH:MM" for its own entries, so a message that
+ * is added later has to use the same shape.
+ */
+function archivedIntradayTimeLabel(createdAt: Date): string {
+  return new Date(createdAt.getTime() + 8 * 3600_000).toISOString().slice(11, 16);
+}
+
+/**
+ * Read one archived intraday session for a subscriber.
+ *
+ * The archive is the snapshot taken at the close, but a human verdict that was
+ * changed afterwards still belongs to that session. The overlay mirrors the
+ * live page: an administrator who judged a message to be a trade gets it in
+ * the archived trade list, and a message that stopped being a trade leaves the
+ * list (admins still see it in the moved list so the decision can be undone).
+ */
+export interface OverriddenIntradayMessage {
+  id: string;
+  content: string;
+  createdAt: Date;
+  images?: string | null;
+  channel: { id: string; name: string; kolNickname: string | null; icon: string | null };
+  imagesList: { ocrText: string | null }[];
+}
+
+/**
+ * Merge the human verdicts that were made after the snapshot into an archived
+ * session.
+ *
+ * A message that was judged to be a trade after the close belongs to that
+ * session, and a message that stopped being a trade leaves it. Everything the
+ * archive already contains stays untouched unless a verdict says otherwise.
+ */
+export function applyIntradayOverrideOverlay(
+  filtered: IntradayResult,
+  overrides: ReadonlyMap<string, OverrideKind>,
+  overridden: readonly OverriddenIntradayMessage[],
+): {
+  channels: IntradayChannel[];
+  buyCount: number;
+  sellCount: number;
+  totalSignals: number;
+  moved: MovedIntradaySignal[];
+} {
+  const channels: IntradayChannel[] = filtered.channels.map((channel) => ({
+    ...channel,
+    buys: [...channel.buys],
+    sells: [...channel.sells],
+  }));
+  const moved: MovedIntradaySignal[] = [...(filtered.movedMessages ?? [])];
+  const known = new Set(
+    channels.flatMap((channel) => [...channel.buys, ...channel.sells].map((item) => item.id)),
+  );
+
+  const dropWhenRejudged = (
+    channel: IntradayChannel,
+    items: IntradaySignal[],
+  ): IntradaySignal[] => items.filter((item) => {
+    const override = overrides.get(item.id);
+    if (!override || override === item.action) return true;
+    moved.push({
+      id: item.id,
+      channelId: item.channelId,
+      channelName: channel.name,
+      content: item.content,
+      createdAt: item.createdAt,
+      timeLabel: item.timeLabel,
+      matched: item.matched,
+      override,
+    });
+    return false;
+  });
+
+  for (const channel of channels) {
+    channel.buys = dropWhenRejudged(channel, channel.buys);
+    channel.sells = dropWhenRejudged(channel, channel.sells);
+  }
+
+  for (const row of overridden) {
+    const override = overrides.get(row.id);
+    if (override !== "buy" && override !== "sell") continue;
+    if (known.has(row.id)) continue;
+    const content = appendUniqueOcrText(
+      row.content,
+      row.imagesList.map((image) => image.ocrText).filter((text): text is string => Boolean(text)),
+    );
+    if (!content.trim()) continue;
+    let channel = channels.find((entry) => entry.channelId === row.channel.id);
+    if (!channel) {
+      channel = {
+        channelId: row.channel.id,
+        name: row.channel.name,
+        icon: row.channel.icon,
+        buys: [],
+        sells: [],
+        total: 0,
+      };
+      channels.push(channel);
+    }
+    const item: IntradaySignal = {
+      id: row.id,
+      channelId: row.channel.id,
+      content,
+      createdAt: row.createdAt.toISOString(),
+      timeLabel: archivedIntradayTimeLabel(row.createdAt),
+      action: override,
+      matched: [],
+      override,
+    };
+    if (override === "buy") channel.buys.push(item);
+    else channel.sells.push(item);
+  }
+
+  for (const channel of channels) {
+    channel.total = channel.buys.length + channel.sells.length;
+  }
+  const buyCount = channels.reduce((sum, channel) => sum + channel.buys.length, 0);
+  const sellCount = channels.reduce((sum, channel) => sum + channel.sells.length, 0);
+  return {
+    channels,
+    buyCount,
+    sellCount,
+    totalSignals: buyCount + sellCount,
+    moved,
+  };
+}
+
 export async function readArchivedIntradayFor(
   tradingDate: string,
   channelIds: string[] | null,
@@ -661,7 +803,23 @@ export async function readArchivedIntradayFor(
   const payload = await readArchivedIntraday(tradingDate);
   if (!payload) return null;
   const filtered = filterArchivedIntraday(payload, channelIds);
-  return { ...filtered, movedMessages: cropMovedMessagesForRole(filtered.movedMessages, opts.isAdmin === true) };
+  const isAdmin = opts.isAdmin === true;
+  const window = intradayWindowForTradingDate(tradingDate);
+  const overridden = await loadOverriddenIntradayMessages(window.start, window.end, channelIds);
+  if (overridden.length === 0) {
+    return { ...filtered, movedMessages: cropMovedMessagesForRole(filtered.movedMessages, isAdmin) };
+  }
+
+  const overrides = await readOverrides(overridden.map((row) => row.id));
+  const merged = applyIntradayOverrideOverlay(filtered, overrides, overridden);
+  return {
+    ...filtered,
+    channels: merged.channels,
+    buyCount: merged.buyCount,
+    sellCount: merged.sellCount,
+    totalSignals: merged.totalSignals,
+    movedMessages: cropMovedMessagesForRole(merged.moved, isAdmin),
+  };
 }
 
 /** 有归档的日期列表（倒序）。 */

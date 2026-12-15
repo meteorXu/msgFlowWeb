@@ -198,6 +198,49 @@ export async function getIntradaySignals(
 }
 
 /** 某个交易日的盘中信号（归档和历史回溯用）。 */
+/**
+ * Load the messages an administrator has re-classified inside a window.
+ *
+ * The archived session is a snapshot taken at the close. A verdict that was
+ * changed afterwards still belongs to that session, so the archived review has
+ * to know about it: a message judged as a trade has to show up, and a message
+ * that stopped being a trade has to disappear.
+ */
+export async function loadOverriddenIntradayMessages(
+  windowStart: Date,
+  windowEnd: Date,
+  channelIds: string[] | null,
+  db: PrismaClient | Prisma.TransactionClient = prisma,
+): Promise<Array<{
+  id: string;
+  content: string;
+  createdAt: Date;
+  images: string | null;
+  channel: { id: string; name: string; kolNickname: string | null; icon: string | null };
+  imagesList: { ocrText: string | null }[];
+}>> {
+  const manualIds = (
+    await db.signalOverride.findMany({ select: { messageId: true } })
+  ).map((row) => row.messageId);
+  if (manualIds.length === 0) return [];
+  return db.message.findMany({
+    where: {
+      id: { in: manualIds },
+      createdAt: { gte: windowStart, lte: windowEnd },
+      channel: { isActive: true, isListed: true, ...excludeNewsRelation },
+      ...channelScopeWhere(channelIds),
+    },
+    select: {
+      id: true,
+      content: true,
+      createdAt: true,
+      images: true,
+      channel: { select: { id: true, name: true, kolNickname: true, icon: true } },
+      imagesList: { where: { ocrStatus: "success" }, select: { ocrText: true } },
+    },
+  });
+}
+
 export async function getIntradaySignalsForTradingDate(
   tradingDate: string,
   opts: { includeCoverage?: boolean } = {},
