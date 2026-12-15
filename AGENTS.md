@@ -34,6 +34,8 @@ The canonical server layout is `/app/msgFlowWeb`, `/app/msgflowtrading`, `/app/m
 
 Before changing CI/CD, verify the same target path in Git, Docker Compose, systemd, webhook scripts, and running process command lines. The Trading deployment must back up runtime state, stop services and child processes, update the checkout, restore `.env`/`sync_config.json`/`tmp_state`, restart the complete process tree, and verify settings, message ingest, and OCR independently.
 
+Read `docs/AGENT_OPERATING_NOTES.md` before running shell commands, editing files, or calling the GitHub API from this workspace: it lists the PowerShell quoting traps, the `rg -r` trap, the cross-repository Actions token requirement, and the production diagnosis rules that this workspace has already paid for.
+
 On Windows, PowerShell does not support Bash heredocs or Bash redirection. After any command failure, inspect the exact error and current state before retrying. For database repair, back up first, count and sample records second, and use an explicit predicate before cleanup or re-ingest.
 
 Never run an unqualified `DELETE`, `TRUNCATE`, or Prisma `deleteMany({})` against production. Read `docs/PRODUCTION_USER_DELETION_2026-12-13.md` before any core-user or subscription data operation. The application runtime must not use a PostgreSQL superuser.
