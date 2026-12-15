@@ -16,13 +16,19 @@ const CALENDAR_FAILURE_CACHE_KEY = "trading-calendar:days:fail:v2";
 const CALENDAR_TTL_SECONDS = 3600;
 const CALENDAR_FAILURE_TTL_SECONDS = 30;
 
+// Provider endpoints are verified against the live services: the
+// `fqkline/get` route answers `{"msg":"param error"}` and the
+// `quotes.sina.cn` route answers `null`, which left the calendar empty and
+// silently disabled every session archive. These two forms were re-measured
+// from the production host on 2026-12-15 and both include the current
+// trading day.
 const EASTMONEY_URL =
   "https://push2his.eastmoney.com/api/qt/stock/kline/get" +
   "?secid=1.000001&klt=101&fqt=0&lmt=5000&end=20500101&fields1=f1,f2,f3&fields2=f51";
 const TENCENT_URL =
-  "https://ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,,,5000,qfq";
+  "https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=sh000001,day,,,640";
 const SINA_URL =
-  "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketData.getKLineData" +
+  "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData" +
   "?symbol=sh000001&scale=240&ma=no&datalen=5000";
 
 const DATE_LABEL_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -31,17 +37,19 @@ const WEEKDAY = new Intl.DateTimeFormat("en-US", {
   weekday: "short",
 });
 
-type CalendarProvider = {
+export type CalendarProvider = {
   name: "eastmoney" | "tencent" | "sina";
   url: string;
   headers?: Record<string, string>;
 };
 
-const PROVIDERS: CalendarProvider[] = [
+export const CALENDAR_PROVIDERS: CalendarProvider[] = [
   { name: "eastmoney", url: EASTMONEY_URL, headers: { Referer: "https://quote.eastmoney.com/" } },
   { name: "tencent", url: TENCENT_URL },
   { name: "sina", url: SINA_URL },
 ];
+
+const PROVIDERS = CALENDAR_PROVIDERS;
 
 function uniqueValidDates(values: unknown[]): string[] {
   return Array.from(
@@ -81,6 +89,14 @@ const PARSERS: Record<CalendarProvider["name"], (payload: unknown) => string[]> 
   tencent: parseTencentTradingDays,
   sina: parseSinaTradingDays,
 };
+
+/** Parse one provider payload with the parser that matches its shape. */
+export function parseCalendarPayload(
+  provider: CalendarProvider["name"],
+  payload: unknown,
+): string[] {
+  return PARSERS[provider](payload);
+}
 
 async function fetchProvider(provider: CalendarProvider): Promise<string[]> {
   const response = await fetch(provider.url, {

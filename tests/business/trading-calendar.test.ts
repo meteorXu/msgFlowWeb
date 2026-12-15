@@ -10,6 +10,8 @@ import {
   parseSinaTradingDays,
   parseTencentTradingDays,
   resolveTradingDate,
+  CALENDAR_PROVIDERS,
+  parseCalendarPayload,
 } from "@/lib/trading-calendar";
 
 const TRADING_DAYS = [
@@ -126,4 +128,55 @@ test("date parameter states are explicit", () => {
     status: "non_trading",
     date: null,
   });
+});
+
+test("the calendar providers use endpoints that still answer", () => {
+  // The `fqkline/get` route answers `{"msg":"param error"}` and the
+  // `quotes.sina.cn` route answers `null`. Both were live in production while
+  // every session archive silently skipped itself.
+  const tencent = CALENDAR_PROVIDERS.find((provider) => provider.name === "tencent");
+  const sina = CALENDAR_PROVIDERS.find((provider) => provider.name === "sina");
+  assert.ok(tencent, "the tencent calendar provider is missing");
+  assert.ok(sina, "the sina calendar provider is missing");
+  assert.ok(
+    tencent.url.includes("appstock/app/kline/kline"),
+    `the tencent calendar endpoint is not the verified one: ${tencent.url}`,
+  );
+  assert.ok(
+    sina.url.includes("money.finance.sina.com.cn/quotes_service/api/json_v2.php"),
+    `the sina calendar endpoint is not the verified one: ${sina.url}`,
+  );
+});
+
+test("at least one calendar provider answers with a parseable trading calendar", async () => {
+  const outcomes = await Promise.all(
+    CALENDAR_PROVIDERS.map(async (provider) => {
+      try {
+        const response = await fetch(provider.url, {
+          headers: provider.headers,
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!response.ok) return { name: provider.name, state: `http_${response.status}`, days: [] as string[] };
+        const payload: unknown = await response.json();
+        return { name: provider.name, state: "ok", days: parseCalendarPayload(provider.name, payload) };
+      } catch {
+        return { name: provider.name, state: "network", days: [] as string[] };
+      }
+    }),
+  );
+
+  // No network at all in this environment: skip instead of failing the suite.
+  if (outcomes.every((outcome) => outcome.state === "network")) return;
+
+  const usable = outcomes.filter((outcome) => outcome.days.length > 0);
+  assert.ok(
+    usable.length > 0,
+    `no calendar provider returned trading days: ${JSON.stringify(
+      outcomes.map((outcome) => `${outcome.name}:${outcome.state}`),
+    )}`,
+  );
+  for (const outcome of usable) {
+    const last = outcome.days[outcome.days.length - 1];
+    assert.match(last, /^\d{4}-\d{2}-\d{2}$/);
+  }
 });
