@@ -1,4 +1,4 @@
-﻿import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from "@prisma/client";
 import { readFileSync } from "node:fs";
 
 /**
@@ -12,13 +12,12 @@ import { readFileSync } from "node:fs";
  *
  * Usage: node scripts/check-invariants.mjs <snapshot.json>
  */
+// The snapshot lives on the host while the check runs inside the container,
+// so the snapshot is either a path inside the container or standard input.
 const snapshotPath = process.argv[2];
-if (!snapshotPath) {
-  console.error("usage: check-invariants.mjs <snapshot.json>");
-  process.exit(2);
-}
-
-const before = JSON.parse(readFileSync(snapshotPath, "utf8"));
+const before = JSON.parse(
+  snapshotPath ? readFileSync(snapshotPath, "utf8") : readFileSync(0, "utf8"),
+);
 const prisma = new PrismaClient();
 
 async function orphanCount(table, foreignKey) {

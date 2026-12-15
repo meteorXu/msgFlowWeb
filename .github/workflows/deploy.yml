@@ -372,7 +372,7 @@ jobs:
             # whatever the health endpoint says.
             COMPOSE=(docker compose --env-file /app/msgflowweb.env -f /app/msgFlowWeb/deploy/debian/docker-compose.yml)
             test -f /app/backups/invariants-latest.json
-            "${COMPOSE[@]}" run --rm --no-deps -T app node scripts/check-invariants.mjs /app/backups/invariants-latest.json < /dev/null
+            "${COMPOSE[@]}" run --rm --no-deps -T app node scripts/check-invariants.mjs < /app/backups/invariants-latest.json
             echo ">>> business invariants verified"
             docker ps --format '{{.Names}} {{.Status}}' | grep '^msgflow-web .*healthy'
 
