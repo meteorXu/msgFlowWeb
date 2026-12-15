@@ -224,3 +224,12 @@ test("完整账本的真实零信号可以归档", () => {
 test("旧归档载荷缺少账本元数据时不能通过归档门禁", () => {
   assert.equal(isArchiveLedgerTrustworthy({}), false);
 });
+
+test("an archived session is not reported as today", () => {
+  // The payload stores the flag of the moment it was written, so an archived
+  // session would claim to be today forever and the page would label a
+  // historical session as the current one.
+  const payload = { ...INTRADAY_PAYLOAD, date: "2020-01-02", isToday: true } as never;
+  const filtered = filterArchivedIntraday(payload, null);
+  assert.equal(filtered.isToday, false);
+});

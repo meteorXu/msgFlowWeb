@@ -555,7 +555,11 @@ export function filterArchivedIntraday(
   // 留在这里就等于把别人买的频道的要点发给用户了。
   // 汇总有单独的读法：readArchivedIntradayDigestFor，按订阅过滤后再组装。
   const { digest: _digest, ...signals } = payload as ArchivedIntradayPayload;
-  if (!channelIds) return signals as IntradayResult;
+  // The archive stores the flag of the moment it was written, so an archived
+  // session claims to be "today" forever. The page labels the session with it,
+  // so it has to be recomputed for the date that is being read.
+  const isToday = signals.date === beijingDateLabel(new Date());
+  if (!channelIds) return { ...signals, isToday } as IntradayResult;
   const allowed = new Set(channelIds);
   const channels = signals.channels.filter((channel) =>
     allowed.has(channel.channelId),
@@ -564,6 +568,7 @@ export function filterArchivedIntraday(
   const sellCount = channels.reduce((sum, c) => sum + c.sells.length, 0);
   return {
     ...signals,
+    isToday,
     channels,
     buyCount,
     sellCount,
