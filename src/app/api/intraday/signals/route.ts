@@ -38,8 +38,19 @@ export async function GET(req: NextRequest) {
   const date = req.nextUrl.searchParams.get("date");
   const tradingDays = await fetchRecentTradingDays();
   const channelIds = await getVisibleChannelIds(userId, isVip);
+  // The archived payload is read once per request: the existence check and the
+  // lookup below need the same session, and reading it twice doubles the
+  // ledger work of every historical view.
+  const archivedSessions = new Map<string, Promise<IntradayResult | null>>();
+  const readArchivedSession = (value: string) => {
+    const cached = archivedSessions.get(value);
+    if (cached) return cached;
+    const pending = readArchivedIntradayFor(value, channelIds, { isAdmin });
+    archivedSessions.set(value, pending);
+    return pending;
+  };
   const dateCheck = await resolveTradingDate(date, tradingDays, async (value) =>
-    Boolean(await readArchivedIntradayFor(value, channelIds, { isAdmin })),
+    Boolean(await readArchivedSession(value)),
   );
   if (dateCheck.status === "invalid") {
     return NextResponse.json(
@@ -63,7 +74,7 @@ export async function GET(req: NextRequest) {
     const lookup = await loadArchivedOrLive<IntradayResult>(
       dateCheck.status === "valid" ? dateCheck.date : null,
       false,
-      (value) => readArchivedIntradayFor(value, channelIds, { isAdmin }),
+      (value) => readArchivedSession(value),
       () => getIntradaySignals(userId, isVip, undefined, { isAdmin }),
     );
     if (lookup.source === "missing") {

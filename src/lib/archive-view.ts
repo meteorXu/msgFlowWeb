@@ -43,3 +43,17 @@ export async function loadArchivedOrLive<T>(
 export function shouldPollLive(isHistorical: boolean, autoRefresh: boolean): boolean {
   return !isHistorical && autoRefresh;
 }
+
+/**
+ * Whether the live polling may run in the current visibility state.
+ *
+ * A background tab does not need fresh data, and polling it anyway spends the
+ * database on a window nobody looks at. Coming back to the tab refreshes
+ * right away instead of waiting for the next tick.
+ */
+export function shouldPollInVisibility(
+  visibilityState: "visible" | "hidden",
+  shouldPoll: boolean,
+): boolean {
+  return shouldPoll && visibilityState === "visible";
+}

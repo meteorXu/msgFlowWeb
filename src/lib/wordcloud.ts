@@ -25,18 +25,38 @@ export const WORD_CLOUD_CACHE = {
   market: {
     wordsKey: "word_cloud",
     updatedAtKey: "word_cloud_updated_at",
+    watermarkKey: "word_cloud_watermark",
     description: "Top 50 market high-frequency words",
   },
   research: {
     wordsKey: "word_cloud_research",
     updatedAtKey: "word_cloud_research_updated_at",
+    watermarkKey: "word_cloud_research_watermark",
     description: "Top 50 research high-frequency words",
   },
 } as const satisfies Record<WordCloudScope, {
   wordsKey: string;
   updatedAtKey: string;
+  watermarkKey: string;
   description: string;
 }>;
+
+/**
+ * Whether the cloud has to be recomputed.
+ *
+ * The corpus is a rolling window, so a watermark that did not move means the
+ * same messages are in it and the result cannot have changed. The hourly cron
+ * then skips the scan of the whole window instead of recomputing it.
+ */
+export function shouldRecomputeWordCloud(
+  storedWatermark: string | null,
+  currentWatermark: string | null,
+  hasCache: boolean,
+): boolean {
+  if (!hasCache) return true;
+  if (!currentWatermark) return false;
+  return storedWatermark !== currentWatermark;
+}
 
 /**
  * 词云白名单 —— 只统计三类词:
@@ -280,12 +300,72 @@ export async function recomputeAndPersistWordCloud(scope: WordCloudScope): Promi
   return words;
 }
 
+
+/**
+ * The fingerprint of the corpus behind a scope.
+ *
+ * The row count and the newest message together change whenever the window
+ * gains or loses a message, which is exactly when the cloud can differ.
+ */
+export async function wordCloudWatermark(scope: WordCloudScope): Promise<string | null> {
+  const since = wordCloudWindowStart();
+  const rows = scope === "research"
+    ? await prisma.$queryRaw<{ count: bigint; newest: Date | null }[]>`
+      SELECT count(*)::bigint AS count, MAX(m."createdAt") AS newest
+      FROM "Message" m
+      JOIN "Channel" c ON c.id = m."channelId"
+      WHERE m."createdAt" >= ${since}
+        AND c."isActive" = true
+        AND c."category" = 'research'
+        AND c."name" NOT IN (${Prisma.join(EXCLUDED_CHANNEL_NAMES)})
+    `
+    : await prisma.$queryRaw<{ count: bigint; newest: Date | null }[]>`
+      SELECT count(*)::bigint AS count, MAX(m."createdAt") AS newest
+      FROM "Message" m
+      JOIN "Channel" c ON c.id = m."channelId"
+      WHERE m."createdAt" >= ${since}
+        AND c."isActive" = true
+        AND c."isListed" = true
+        AND c."category" IS DISTINCT FROM 'research'
+        AND c."category" IS DISTINCT FROM 'news'
+        AND c."name" NOT IN (${Prisma.join(EXCLUDED_CHANNEL_NAMES)})
+    `;
+  const row = rows[0];
+  if (!row || Number(row.count ?? 0) === 0) return null;
+  return `${Number(row.count)}:${row.newest ? new Date(row.newest).toISOString() : ""}`;
+}
+
+export async function readWordCloudWatermark(scope: WordCloudScope): Promise<string | null> {
+  const row = await prisma.systemSettings.findUnique({
+    where: { key: WORD_CLOUD_CACHE[scope].watermarkKey },
+    select: { value: true },
+  });
+  return row?.value ?? null;
+}
+
+async function persistWordCloudWatermark(scope: WordCloudScope, watermark: string | null): Promise<void> {
+  if (!watermark) return;
+  await prisma.systemSettings.upsert({
+    where: { key: WORD_CLOUD_CACHE[scope].watermarkKey },
+    update: { value: watermark, description: "Word cloud corpus watermark" },
+    create: { key: WORD_CLOUD_CACHE[scope].watermarkKey, value: watermark, description: "Word cloud corpus watermark" },
+  });
+}
+
 export async function recomputeAndPersistWordClouds(scopes: WordCloudScope[] = WORD_CLOUD_SCOPES) {
   const nowIso = new Date().toISOString();
+  const cached = await readWordCloudCache();
   const results = await Promise.all(scopes.map(async (scope) => {
+    const watermark = await wordCloudWatermark(scope);
+    const storedWatermark = await readWordCloudWatermark(scope);
+    const hasCache = (cached[scope]?.words?.length ?? 0) > 0;
+    if (!shouldRecomputeWordCloud(storedWatermark, watermark, hasCache)) {
+      return [scope, cached[scope]?.words ?? []] as const;
+    }
     const words = await calculateWordCloud(scope);
     if (words.length > 0) {
       await persistWordCloud(scope, words, nowIso);
+      await persistWordCloudWatermark(scope, watermark);
     }
     return [scope, words] as const;
   }));

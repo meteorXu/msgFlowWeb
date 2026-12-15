@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Filter, RefreshCw, Search } from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
-import { shouldPollLive } from "@/lib/archive-view";
+import { shouldPollInVisibility, shouldPollLive } from "@/lib/archive-view";
 import {
   beijingClock,
   beijingDateTime,
@@ -258,13 +258,37 @@ export function IntradayFeed({
   }, [isHistorical, result.date]);
 
   useEffect(() => {
-    // 历史归档不会变，轮询实时数据只会把当天的内容塞进来
-    if (!shouldPollLive(isHistorical, autoRefresh)) return;
-    const timer = window.setInterval(() => {
-      void poll();
-    }, POLL_INTERVAL_MS);
-    return () => {
+    // A hidden tab does not need fresh data. Polling it anyway spends the
+    // database on a window nobody looks at; coming back refreshes at once.
+    const pollingAllowed = shouldPollLive(isHistorical, autoRefresh);
+    if (!pollingAllowed) return;
+    let timer: number | null = null;
+    const start = () => {
+      if (timer !== null) return;
+      timer = window.setInterval(() => {
+        void poll();
+      }, POLL_INTERVAL_MS);
+    };
+    const stop = () => {
+      if (timer === null) return;
       window.clearInterval(timer);
+      timer = null;
+    };
+    const onVisibilityChange = () => {
+      if (shouldPollInVisibility(document.visibilityState, pollingAllowed)) {
+        void poll();
+        start();
+      } else {
+        stop();
+      }
+    };
+    if (shouldPollInVisibility(document.visibilityState, pollingAllowed)) {
+      start();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [autoRefresh, poll, isHistorical]);
 
