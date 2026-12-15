@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAnyBearerSecret } from "@/lib/bearer-auth";
+import { logError } from "@/lib/server-log";
 import {
   archiveIntradaySession,
   archivePlanSession,
@@ -58,6 +59,9 @@ async function handle(req: NextRequest) {
       finishedAt: new Date().toISOString(),
     });
   } catch (error) {
+    // A swallowed error leaves only a bare 500 in the response, and the cron
+    // log carries no timestamp, so the failure window cannot be reconstructed.
+    logError("channel_archive", "archive_failed", error, { kind, requestedDate });
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : "failed" },
       { status: 500 },

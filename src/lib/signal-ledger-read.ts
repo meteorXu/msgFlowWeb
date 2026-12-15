@@ -498,7 +498,7 @@ export async function readSignalLedger(
                          AND channel.category IS NULL
                          AND task."signalContextVersion" = channel."signalContextVersion"
                      )
-                 ))
+                 )
                  OR (task."sourceTable" = 'MessageHistory' AND EXISTS (
                    SELECT 1 FROM "MessageHistory" AS source
                    WHERE source.id = task."sourceId"
