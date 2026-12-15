@@ -50,6 +50,14 @@ pipes.
 `Remove-Item` / `rm` are rejected by the tool policy. Delete temp files with
 `python -c "import os; os.remove('path')"`.
 
+### The test runner does not type check
+
+`node --test --require ./scripts/register-ts-tests.cjs` transpiles the test
+files without checking their types, so a test that imports a type from the
+wrong module passes locally and breaks the CI gate (`tsc --noEmit` runs there).
+Run `node node_modules/typescript/bin/tsc --noEmit` after adding or editing any
+test file, not only after editing `src`.
+
 ### Never truncate the diagnostic you came for
 
 `curl ... | head -c 800` cut off a Prisma error message and cost a full

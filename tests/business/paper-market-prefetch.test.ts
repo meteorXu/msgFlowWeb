@@ -1,6 +1,7 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import test from "node:test";
-import { simulateChannelLegs, type PaperTradeLeg } from "@/lib/paper-desk";
+import { simulateChannelLegs } from "@/lib/paper-desk";
+import type { PaperTradeLeg } from "@/lib/paper-trading";
 
 function leg(sourceId: string, code: string, at: string): PaperTradeLeg {
   return {
