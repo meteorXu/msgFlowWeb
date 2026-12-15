@@ -187,3 +187,10 @@ and ends the outer transaction early, so the objects created "before" the
 probe disappear and the probe runs outside the transaction it was supposed to
 be rolled back. Put `BEGIN;` + migration + probe + `ROLLBACK;` into a single
 file.
+
+### PowerShell does not escape quotes with a backslash
+
+`git commit -m "text with \"quotes\""` sends the backslashes through, the
+double quotes end the argument, and git fails with a confusing
+`--[no-]pathspec-file-nul` error that says nothing about the message. Use a
+single quoted PowerShell string (`git commit -m 'text with "quotes"'`).
