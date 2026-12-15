@@ -260,6 +260,13 @@ jobs:
             # the last two dumps; it lives in the repository so it can also be
             # run by hand after an operational accident.
             bash /app/msgFlowWeb/scripts/take-migration-dump.sh
+            # The migrations run with the owner connection, because the runtime
+            # role may not alter the schema. The owner password comes from the
+            # env file the server owns; it never appears in the image or in
+            # the repository.
+            OWNER_PASSWORD="$(grep -E '^POSTGRES_PASSWORD=' /app/msgflowweb.env | head -1 | cut -d= -f2- | tr -d "'\"")"
+            test -n "$OWNER_PASSWORD"
+            MIGRATION_DATABASE_URL="postgresql://msgflow:${OWNER_PASSWORD}@postgres:5432/msgflow?schema=public"
             "${COMPOSE[@]}" run --rm --no-deps -T -e DATABASE_URL="$MIGRATION_DATABASE_URL" app ./node_modules/.bin/prisma migrate deploy < /dev/null
             # Assert the real PostgreSQL identifiers after migration, not just
             # the migration ledger. A ledger entry can be finished while a

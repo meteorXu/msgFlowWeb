@@ -458,3 +458,17 @@ test("the migrations run with the owner connection, not the runtime role", () =>
     "the migration still runs with the runtime connection",
   );
 });
+
+test("the migrations run with a connection that is actually defined", () => {
+  // The migration step used the owner connection, but the line that built it
+  // was removed while the step kept using it: prisma then started with an
+  // empty DATABASE_URL and every deploy died with a validation error that
+  // said nothing about the missing variable.
+  const assignAt = deployScript.indexOf("MIGRATION_DATABASE_URL=");
+  const useAt = deployScript.indexOf('-e DATABASE_URL="$MIGRATION_DATABASE_URL"');
+  assert.ok(assignAt >= 0, "the migration connection is never built");
+  assert.ok(useAt >= 0, "the migration step does not use the owner connection");
+  assert.ok(assignAt < useAt, "the migration connection is used before it is built");
+  assert.match(deployScript, /OWNER_PASSWORD=/);
+  assert.match(deployScript, /test -n "\$OWNER_PASSWORD"/);
+});
