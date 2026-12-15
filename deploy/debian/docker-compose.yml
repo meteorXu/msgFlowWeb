@@ -67,7 +67,10 @@ services:
     env_file:
       - /app/msgflowweb.env
     environment:
-      DATABASE_URL: "postgresql://msgflow:${POSTGRES_PASSWORD}@postgres:5432/msgflow?schema=public&connection_limit=10&pool_timeout=20"
+      # The runtime connection comes from /app/msgflowweb.env: the application
+      # must not be the PostgreSQL superuser. Hardcoding the owner here would
+      # silently put the superuser back into the application.
+      DATABASE_URL: "${DATABASE_URL}"
       REDIS_URL: redis://redis:6379
       NODE_ENV: production
       PORT: 3000

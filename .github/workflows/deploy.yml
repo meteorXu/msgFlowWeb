@@ -402,6 +402,13 @@ jobs:
             done
             # 健康检查探 DB（/api/health），不要只看容器"活着"。
             curl -fsS http://127.0.0.1:3000/api/health | grep -q '"db":"up"'
+            # The application runtime must not be a PostgreSQL superuser.
+            RUNTIME_USER="$(sed -nE 's#^DATABASE_URL=.postgresql://([^:]+):.*#\1#p' /app/msgflowweb.env | head -1)"
+            test -n "$RUNTIME_USER"
+            test "$RUNTIME_USER" != "msgflow"
+            docker exec msgflow-postgres psql -U msgflow -d msgflow -A -t -c "select rolsuper from pg_roles where rolname = '$RUNTIME_USER';" | grep -qx f
+            echo ">>> the runtime role $RUNTIME_USER is not a superuser"
+
             # Business invariants: a release that empties a table is not healthy,
             # whatever the health endpoint says.
             COMPOSE=(docker compose --env-file /app/msgflowweb.env -f /app/msgFlowWeb/deploy/debian/docker-compose.yml)
