@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadPaperDailyLeaderboard } from "@/lib/paper-daily-leaderboard";
+import {
+  loadPaperDailyLeaderboard,
+  PAPER_DAILY_LEADERBOARD_MAX_ROWS,
+} from "@/lib/paper-daily-leaderboard";
 import { fetchRecentTradingDays, resolveTradingDate } from "@/lib/trading-calendar";
 
 export const dynamic = "force-dynamic";
 
 /**
- * GET /api/paper/leaderboard?date=YYYY-MM-DD&limit=20
+ * GET /api/paper/leaderboard?date=YYYY-MM-DD[&limit=N]
  *
  * The leaderboard of the simulation for one trading day: the channels that
  * traded, ranked by the profit of that day.
@@ -16,8 +19,11 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(req: NextRequest) {
   const dateParam = req.nextUrl.searchParams.get("date")?.trim() || undefined;
-  const limitParam = Number(req.nextUrl.searchParams.get("limit") ?? 20);
-  const limit = Number.isFinite(limitParam) ? Math.min(Math.max(Math.trunc(limitParam), 1), 100) : 20;
+  // No limit by default: the board lists every channel that traded that day.
+  const limitParam = Number(req.nextUrl.searchParams.get("limit") ?? PAPER_DAILY_LEADERBOARD_MAX_ROWS);
+  const limit = Number.isFinite(limitParam)
+    ? Math.min(Math.max(Math.trunc(limitParam), 1), PAPER_DAILY_LEADERBOARD_MAX_ROWS)
+    : PAPER_DAILY_LEADERBOARD_MAX_ROWS;
 
   try {
     const tradingDays = await fetchRecentTradingDays();

@@ -104,9 +104,16 @@ export function buildPaperDailyLeaderboard(input: {
   };
 }
 
+/**
+ * The safety net of the read path. The board lists every channel that traded
+ * that day; this only keeps a runaway day from answering with thousands of
+ * rows.
+ */
+export const PAPER_DAILY_LEADERBOARD_MAX_ROWS = 500;
+
 export async function loadPaperDailyLeaderboard(
   tradingDate: string,
-  limit = 20,
+  limit = PAPER_DAILY_LEADERBOARD_MAX_ROWS,
 ): Promise<PaperDailyLeaderboard> {
   const [navRows, tradeRows, channels] = await Promise.all([
     prisma.paperNav.findMany({

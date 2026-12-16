@@ -43,7 +43,7 @@ export default function RecapPage() {
         // falls back to the previous trading day, the board falls back with it.
         try {
           const boardRes = await fetch(
-            `/api/paper/leaderboard?date=${encodeURIComponent(d.date)}&limit=20`,
+            `/api/paper/leaderboard?date=${encodeURIComponent(d.date)}`,
             { cache: "no-store", signal: AbortSignal.timeout(20_000) },
           );
           if (boardRes.ok) {
