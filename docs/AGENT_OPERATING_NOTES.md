@@ -226,3 +226,32 @@ alone can never stop the scheduled work again.
 The tell was in `/var/log/msgflow-cron.log`: every row ends with `exit=126`
 and the same `Permission denied`. `exit=126` means "the command could not be
 run", not "the command failed" - it is never an application error.
+
+### The lint gate knows about `Date.now()` in a render (2026-12-16)
+
+`react-hooks/purity` refuses an impure call while a component renders. The
+intraday page wanted to say how far behind the classification is, and the
+first version called `Date.now()` inside a `useMemo` - the release was
+blocked by the lint gate ("Cannot call impure function during render",
+`react-hooks/purity`). The clock of a page is a **state** that the poll
+moves, not a call while rendering: a render has to be repeatable, the same
+props have to produce the same picture.
+
+Run the lint before the commit, the same way the gate does:
+
+    node node_modules/eslint/bin/eslint.js .
+
+`npx` does not run here (the execution policy blocks the `.ps1` shim) and
+`node node_modules/.bin/next` is a shell script, not a JavaScript file.
+
+### A patch script that asserts half way through writes nothing (2026-12-16)
+
+A patch script that rewrites three files and asserts in the middle wrote
+the first file and stopped at the assert - the second file kept its old
+content and the import of the third was left dangling. The symptom was a
+page that imported a helper it never called.
+
+Write the patch so that it either writes everything or nothing: collect the
+new content in memory, assert on all of it, and write at the end. And
+after every patch, run the typecheck **and** the lint - the typecheck
+cannot see an unused import.
