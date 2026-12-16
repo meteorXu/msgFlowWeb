@@ -26,8 +26,10 @@ function clampDays(raw: string | null): number {
  * rebuild jobs. Keeping that order in one cron prevents the paper ledger from
  * replaying before the new classification decisions are durable.
  * `enqueueAll=1` queues every subscribable KOL channel for a full
- * classification plus replay without draining in the same request. The legacy
- * rolling-window replay remains available for explicit diagnostics.
+ * classification plus replay without draining in the same request.
+ * `enqueueAll=1&classify=0` replays the ledger as it is, without
+ * classifying the messages again. The legacy rolling-window replay remains
+ * available for explicit diagnostics.
  */
 async function handle(req: NextRequest) {
   const authError = requireAnyBearerSecret(req, [
@@ -40,9 +42,13 @@ async function handle(req: NextRequest) {
   const params = req.nextUrl.searchParams;
   if (params.get("enqueueAll") === "1") {
     try {
+      // `classify=0` replays the ledger without re-classifying it. A change
+      // in the fill rules (a limit is a price now) needs the paper state to
+      // be derived again, but the messages did not change - classifying them
+      // again would cost half an hour of CPU for the same answer.
       const result = await enqueueAllPaperRebuilds(undefined, {
         reason: `all-channel-backfill:${SIGNAL_RULE_VERSION}:90d`,
-        needsClassification: true,
+        needsClassification: params.get("classify") !== "0",
       });
       return NextResponse.json({
         ok: true,

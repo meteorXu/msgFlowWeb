@@ -117,10 +117,16 @@ export function priceLimitRatio(code: string, name: string): number {
 }
 
 /**
- * 用「昨收 + 今日分钟线」判断这根 K 线是否已被封死。
+ * 涨停跌停是价格，不是墙（2026-12-16）。
  *
- * 只有一种情况买不进：整根 K 线都贴在涨停价（low === 涨停价）。
- * 盘中打开过涨停（low < 涨停价）是能成交的，不能一刀切。
+ * 原来这里判断 K 线是不是被封死：整根都贴在涨停价上就买不进，整根贴在
+ * 跌停价上就卖不掉，量价没测全的 K 线落在涨跌停价上算「不可验证」。
+ *
+ * 现在不再挡单。模拟盘要回答的是「这个 KOL 做了什么决定」，不是市场
+ * 微观结构：他把话说出来了，就算封板也得成交，而且 A 股的 T+1 规则仍然
+ * 留着 —— 那是市场的规则，不是微观结构。
+ *
+ * 保留了这两个函数：历史订单里还有这些状态，报表要能读它们。
  */
 export function isLimitLocked(
   bar: MinuteBar,
@@ -128,8 +134,6 @@ export function isLimitLocked(
   ratio: number,
   side: OrderSide,
 ): boolean {
-  // Without measured high/low we cannot tell a sealed board from an intraday
-  // reopen. Refuse to guess: the caller rejects the order as unverifiable.
   if (!bar.ohlcComplete) return false;
   if (!Number.isFinite(prevClose) || prevClose <= 0) return false;
   const limitUp = Math.round(prevClose * (1 + ratio) * 100) / 100;
@@ -170,9 +174,6 @@ export function planFill(params: {
   const {
     side,
     bar,
-    prevClose,
-    code,
-    name,
     availableShares,
     totalValue,
     existingPositionValue = 0,
@@ -184,35 +185,6 @@ export function planFill(params: {
   }
   if (bar.volume <= 0) {
     return { side, qty: 0, fillPrice: 0, fee: 0, status: "rejected_suspended" };
-  }
-
-  const ratio = priceLimitRatio(code, name);
-  // A trends2 bar carries one price per minute, so high/low are not measured.
-  // Inside the limit band that is harmless: the bar provably is not sealed.
-  // At/over the limit it is not: we cannot tell a sealed board from an
-  // intraday reopen, so the order must surface as unverifiable.
-  if (!bar.ohlcComplete && Number.isFinite(prevClose) && prevClose > 0) {
-    const limitUp = Math.round(prevClose * (1 + ratio) * 100) / 100;
-    const limitDown = Math.round(prevClose * (1 - ratio) * 100) / 100;
-    const atLimit = side === "buy" ? bar.open >= limitUp - 0.001 : bar.open <= limitDown + 0.001;
-    if (atLimit) {
-      return {
-        side,
-        qty: 0,
-        fillPrice: bar.open,
-        fee: 0,
-        status: "rejected_unverifiable_limit",
-      };
-    }
-  }
-  if (isLimitLocked(bar, prevClose, ratio, side)) {
-    return {
-      side,
-      qty: 0,
-      fillPrice: bar.open,
-      fee: 0,
-      status: side === "buy" ? "rejected_limit_up" : "rejected_limit_down",
-    };
   }
 
   if (side === "sell") {

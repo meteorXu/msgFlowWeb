@@ -914,9 +914,11 @@ test('collectTradeLegs resolves only rows that lack a pre-resolved verdict', asy
   assert.deepEqual(legs.map((leg) => leg.sourceId).sort(), ['legacy', 'pre']);
 });
 
-test('planFill refuses to guess a sealed board when high/low were not measured', () => {
-  // 10% board, prevClose 20 => limitUp 22.00. The bar printed 22.00 with no OHLC.
-  const unverifiable = planFill({
+test('a limit price is a price, not a wall', () => {
+  // 10% board, prevClose 20 => limitUp 22.00. The bar printed 22.00 with no
+  // OHLC. The simulation answers "what did this KOL decide", not "is there a
+  // counterparty on the board", so the order fills at the limit price.
+  const atLimit = planFill({
     side: 'buy',
     bar: bar({ open: 22, high: 22, low: 22, close: 22, ohlcComplete: false }),
     prevClose: 20,
@@ -925,8 +927,9 @@ test('planFill refuses to guess a sealed board when high/low were not measured',
     availableShares: 0,
     totalValue: INITIAL_CAPITAL,
   });
-  assert.equal(unverifiable.status, 'rejected_unverifiable_limit');
-  assert.equal(unverifiable.qty, 0);
+  assert.equal(atLimit.status, 'filled');
+  assert.ok(atLimit.qty > 0);
+  assert.equal(atLimit.fillPrice, 22);
 
   // Below the band the same partial bar still fills: no lock is possible.
   const insideBand = planFill({
@@ -1076,7 +1079,7 @@ test('paper execution never invents a fill when no later minute bar exists', asy
   assert.equal(simulation.orders[0]?.fillPrice, null);
 });
 
-test('a limit-down sell queues intraday and fills when the board reopens', async () => {
+test('a limit-down sell fills at the next bar, sealed or not', async () => {
   const channelId = 'paper-limit-down-reopen';
   const legs = [
     paperLeg({
@@ -1132,14 +1135,16 @@ test('a limit-down sell queues intraday and fills when the board reopens', async
   );
 
   const sell = simulation.orders[1]!;
+  // The first bar after the signal is sealed at the limit. The limit is a
+  // price, so the order fills right there instead of waiting for a reopen.
   assert.equal(sell.status, 'filled');
   assert.equal(sell.fillPrice, 35.19);
-  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T02:19:00.000Z');
-  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T02:19:00.000Z');
+  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T01:49:00.000Z');
+  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T01:49:00.000Z');
   assert.equal(simulation.positions.some((position) => position.code === '603324'), false);
 });
 
-test('a fully sealed limit-down sell stays rejected and keeps the position', async () => {
+test('a sealed limit-down sell fills at the limit price', async () => {
   const channelId = 'paper-limit-down-sealed';
   const legs = [
     paperLeg({
@@ -1195,11 +1200,13 @@ test('a fully sealed limit-down sell stays rejected and keeps the position', asy
   );
 
   const sell = simulation.orders[1]!;
-  assert.equal(sell.status, 'rejected_limit_down');
-  assert.equal(sell.fillAt, null);
-  assert.equal(sell.fillBarAt, null);
+  // The board never reopens and the sell still fills: the limit is a price.
+  assert.equal(sell.status, 'filled');
+  assert.equal(sell.fillPrice, 35.19);
+  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T01:49:00.000Z');
+  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T01:49:00.000Z');
   assert.equal(sell.nextBarOpen, 35.19);
-  assert.equal(simulation.positions.some((position) => position.code === '603324'), true);
+  assert.equal(simulation.positions.some((position) => position.code === '603324'), false);
 });
 
 test('same-day sells respect T+1 and a next-day sell consumes settled shares', async () => {
