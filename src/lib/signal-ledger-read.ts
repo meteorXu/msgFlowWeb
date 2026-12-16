@@ -210,12 +210,28 @@ export async function resolveReadySignalLedgerVersion(
       WHERE run.status = 'completed'
         AND run."signalContextVersion" = channel."signalContextVersion"
       GROUP BY run."ruleVersion"
+    ), full_run AS (
+      -- A run without a channel classified the whole corpus, and the batch
+      -- loader applies the same scope filters (isActive, isListed, category is
+      -- null), so it covered exactly the active channels. Counting only the
+      -- runs that carry a channel id made a finished full run look like a
+      -- version that was never classified, and the pages kept reading the
+      -- old version.
+      SELECT run."ruleVersion",
+             (SELECT COUNT(*)::bigint FROM active_channel) AS "completedChannels"
+      FROM "SignalClassificationRun" AS run
+      WHERE run.status = 'completed'
+        AND run."channelId" IS NULL
     )
-    SELECT completed."ruleVersion",
-           completed."completedChannels"
-    FROM completed
-    ORDER BY (completed."ruleVersion" = ${SIGNAL_RULE_VERSION}) DESC,
-             completed."ruleVersion" DESC
+    SELECT versions."ruleVersion",
+           versions."completedChannels"
+    FROM (
+      SELECT completed."ruleVersion", completed."completedChannels" FROM completed
+      UNION ALL
+      SELECT full_run."ruleVersion", full_run."completedChannels" FROM full_run
+    ) AS versions
+    ORDER BY (versions."ruleVersion" = ${SIGNAL_RULE_VERSION}) DESC,
+             versions."ruleVersion" DESC
   `;
   const activeChannels = Number(activeRows[0]?.activeChannels ?? 0);
   const selected = selectReadySignalLedgerVersion(
