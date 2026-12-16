@@ -38,7 +38,7 @@ const WEEKDAY = new Intl.DateTimeFormat("en-US", {
 });
 
 export type CalendarProvider = {
-  name: "eastmoney" | "tencent" | "sina";
+  name: "eastmoney" | "tencent" | "sina" | "hithink";
   url: string;
   headers?: Record<string, string>;
 };
@@ -48,6 +48,44 @@ export const CALENDAR_PROVIDERS: CalendarProvider[] = [
   { name: "tencent", url: TENCENT_URL },
   { name: "sina", url: SINA_URL },
 ];
+
+/**
+ * The official Tonghuashun calendar.
+ *
+ * The three public sources are index klines scraped from three sites, and
+ * they fail independently - on 2026-12-16 the calendar was unavailable in the
+ * afternoon and every session archive silently skipped itself. The official
+ * service answers with the trading days of the last year and is one request.
+ *
+ * The key is read from the environment when the provider is built, never at
+ * module level: the provider list is exported and printed by the tests, and a
+ * credential must not end up in a log line.
+ */
+const HITHINK_CALENDAR_URL =
+  "https://fuyao.aicubes.cn/api/a-share/calendar/trading-days";
+
+export function hithinkCalendarProvider(): CalendarProvider | null {
+  const apiKey = process.env.HITHINK_FINANCE_API_KEY?.trim();
+  if (!apiKey) return null;
+  return {
+    name: "hithink",
+    url: HITHINK_CALENDAR_URL,
+    headers: { "X-api-key": apiKey },
+  };
+}
+
+/**
+ * Every calendar source that is available right now.
+ *
+ * The official source comes first: it is the one that answers with the
+ * trading days themselves and not with an index kline. The three public
+ * sources stay as the fallback, so a missing key or an outage of the
+ * official service changes nothing.
+ */
+export function calendarProviders(): CalendarProvider[] {
+  const official = hithinkCalendarProvider();
+  return official ? [official, ...CALENDAR_PROVIDERS] : CALENDAR_PROVIDERS;
+}
 
 const PROVIDERS = CALENDAR_PROVIDERS;
 
@@ -76,6 +114,32 @@ export function parseTencentTradingDays(payload: unknown): string[] {
   );
 }
 
+/**
+ * Parse the official service's trading days.
+ *
+ * The envelope is `{code, message, request_id, data}` and the business code
+ * decides the outcome: HTTP 200 with `code != 0` is a failure, not a
+ * calendar. The days come as `yyyyMMdd` in the Asia/Shanghai timezone.
+ */
+export function parseHithinkTradingDays(payload: unknown): string[] {
+  const envelope = payload as {
+    code?: unknown;
+    data?: { item?: unknown } | null;
+  } | null;
+  if (!envelope || envelope.code !== 0) return [];
+  const items = envelope.data?.item;
+  if (!Array.isArray(items)) return [];
+  return uniqueValidDates(
+    items.map((item) => {
+      const raw = (item as { date?: unknown } | null)?.date;
+      if (typeof raw !== "string") return "";
+      const compact = raw.replace(/[^0-9]/g, "");
+      if (compact.length !== 8) return "";
+      return `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`;
+    }),
+  );
+}
+
 /** Parse Sina's array of `{ day: "YYYY-MM-DD" }` rows. */
 export function parseSinaTradingDays(payload: unknown): string[] {
   if (!Array.isArray(payload)) return [];
@@ -88,6 +152,7 @@ const PARSERS: Record<CalendarProvider["name"], (payload: unknown) => string[]> 
   eastmoney: parseEastmoneyTradingDays,
   tencent: parseTencentTradingDays,
   sina: parseSinaTradingDays,
+  hithink: parseHithinkTradingDays,
 };
 
 /** Parse one provider payload with the parser that matches its shape. */
@@ -153,7 +218,7 @@ export async function fetchRecentTradingDays(): Promise<string[]> {
       try {
         // Race independent providers. A blocked provider must not delay the
         // healthy one, while any valid calendar still wins over an outage.
-        return await firstNonEmptyCalendar(PROVIDERS.map(fetchProvider));
+        return await firstNonEmptyCalendar(calendarProviders().map(fetchProvider));
       } catch {
         return cachedJson(
           CALENDAR_FAILURE_CACHE_KEY,

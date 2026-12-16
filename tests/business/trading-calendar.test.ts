@@ -7,6 +7,7 @@ import {
   isTradingDate,
   isValidDateLabel,
   parseEastmoneyTradingDays,
+  parseHithinkTradingDays,
   parseSinaTradingDays,
   parseTencentTradingDays,
   resolveTradingDate,
@@ -71,6 +72,27 @@ test("calendar providers parse their independent response shapes", () => {
     ]),
     ["2026-11-11", "2026-11-12"],
   );
+});
+
+test("the official calendar answers with the trading days themselves", () => {
+  // The envelope decides: HTTP 200 with a business code that is not zero is a
+  // failure, not a calendar.
+  assert.deepEqual(
+    parseHithinkTradingDays({
+      code: 0,
+      data: {
+        item: [
+          { date_ms: 1765814400000, date: "20251216" },
+          { date_ms: 1765900800000, date: "20251217" },
+          { date: "2025121" },
+          { nothing: true },
+        ],
+      },
+    }),
+    ["2025-12-16", "2025-12-17"],
+  );
+  assert.deepEqual(parseHithinkTradingDays({ code: 2003, data: null }), []);
+  assert.deepEqual(parseHithinkTradingDays({ code: 0, data: { item: [] } }), []);
 });
 
 test("an empty calendar fails closed instead of guessing weekdays", () => {
