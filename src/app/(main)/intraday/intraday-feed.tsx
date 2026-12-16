@@ -126,6 +126,12 @@ export function IntradayFeed({
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [lastUpdated, setLastUpdated] = useState(() => beijingClock());
   const [pollError, setPollError] = useState<string | null>(null);
+  /**
+   * The clock of the page. It is a state and not `Date.now()` in the render,
+   * because a render has to be repeatable: the same props have to produce the
+   * same picture. The clock moves with the poll.
+   */
+  const [nowMs, setNowMs] = useState(() => Date.now());
   /** 正在改判的消息 id */
   const [pendingOverride, setPendingOverride] = useState<string | null>(null);
   const [overrideError, setOverrideError] = useState<string | null>(null);
@@ -246,6 +252,7 @@ export function IntradayFeed({
         setPollError(null);
         return;
       }
+      setNowMs(Date.now());
       const nextSignature = signature(next.channels);
       if (nextSignature !== signatureRef.current) {
         signatureRef.current = nextSignature;
@@ -343,14 +350,10 @@ export function IntradayFeed({
    * waiting says exactly that - the classification of the newest messages is
    * behind.
    */
-  const behind = useMemo(() => {
-    if (isHistorical || !data.isToday) return null;
-    const oldest = data.oldestPendingTaskAt ? new Date(data.oldestPendingTaskAt) : null;
-    if (!oldest || Number.isNaN(oldest.getTime())) return null;
-    const minutes = Math.floor((Date.now() - oldest.getTime()) / 60000);
-    if (minutes < 10) return null;
-    return { minutes, count: data.pendingTaskCount ?? 0, oldest };
-  }, [data, isHistorical]);
+  const behind = useMemo(
+    () => (isHistorical ? null : classificationBacklog(data, new Date(nowMs))),
+    [data, isHistorical, nowMs],
+  );
 
   const windowLabel = `${beijingDateTime(data.windowStart)} → ${beijingDateTime(data.windowEnd)}`;
   const shareDate = beijingDateTime(data.windowEnd).slice(0, 5);
