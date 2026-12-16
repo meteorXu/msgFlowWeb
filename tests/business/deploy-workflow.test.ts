@@ -423,6 +423,41 @@ test("every cron row runs through the timestamped wrapper", () => {
   );
 });
 
+test("the scripts the cron runs must be executable, and the release must prove it", () => {
+  // 2026-12-16: the cron started to call the heavy job wrapper as a program
+  // while git recorded it as 100644. rsync -a carried the mode to the server,
+  // the kernel refused to run the file, and every heavy job died with exit
+  // 126: the paper drain (the incremental classification), the digests, the
+  // word cloud and the archives. The pages still answered - with a morning
+  // that never moved again.
+  assert.ok(
+    deployScript.includes("chmod +x /app/msgFlowWeb/scripts/*.sh"),
+    "the deploy must give the shell scripts their execute bit back",
+  );
+  assert.ok(
+    verifyScript.includes("the cron cannot run"),
+    "the verification must fail when a script the cron calls cannot be run",
+  );
+  assert.ok(
+    verifyScript.includes("heavy-job-run.sh --exclusive"),
+    "the verification must run the heavy job wrapper once",
+  );
+
+  // The mode bit alone must never be able to stop the scheduled work.
+  const cronPath = path.join(process.cwd(), "deploy", "debian", "msgflow-cron");
+  const cron = readFileSync(cronPath, "utf8");
+  const wrapperRows = cron
+    .split("\n")
+    .filter((line) => line.includes("heavy-job-run.sh") && !line.trimStart().startsWith("#"));
+  assert.ok(wrapperRows.length > 0, "no cron row uses the heavy job wrapper");
+  for (const row of wrapperRows) {
+    assert.ok(
+      row.includes("/bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh"),
+      `the cron row must call the wrapper through bash: ${row.trim()}`,
+    );
+  }
+});
+
 test("a migration is only applied after a database dump with room for it", () => {
   // A compressed dump of this database measures 402 MB and the volume has
   // under 14 GB free, so a dump per deploy would fill the disk. The dump is

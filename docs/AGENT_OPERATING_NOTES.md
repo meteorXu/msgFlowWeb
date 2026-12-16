@@ -194,3 +194,35 @@ file.
 double quotes end the argument, and git fails with a confusing
 `--[no-]pathspec-file-nul` error that says nothing about the message. Use a
 single quoted PowerShell string (`git commit -m 'text with "quotes"'`).
+
+### A script without the execute bit kills every cron job at once (2026-12-16)
+
+`git update-index --chmod=+x` was missing, so every shell script in the
+repository was recorded as `100644`. The deploy copies the tree with
+`rsync -a`, which carries the modes, so `/app/msgFlowWeb/scripts/*.sh`
+landed on the server as `-rw-r--r--`. The moment a cron row started to call
+one of them as a program (the heavy job wrapper, 2026-12-16), cron answered
+`Permission denied` and exited with **126** - and every job that goes through
+that wrapper died at once: the paper drain (the incremental classification),
+the digests, the word cloud, the archives. The pages still answered, they
+just answered with a frozen morning, and nothing in the health endpoint said
+so.
+
+The rule: a script that cron or a deploy step calls must be executable, and
+the release must prove it. Three layers now guard it:
+
+1. `git update-index --chmod=+x` for every `*.sh` (the mode travels with the
+   file).
+2. The deploy step runs `chmod +x /app/msgFlowWeb/scripts/*.sh` after the
+   rsync, so a lost bit cannot reach the server.
+3. The verify step lists every `/app/msgFlowWeb/*.sh` the cron mentions and
+   fails the release when one of them is not executable, and then runs the
+   wrapper once through the cron wrapper itself.
+
+The cron rows now also call the wrapper through `/bin/bash`, so a mode bit
+alone can never stop the scheduled work again.
+
+**When a page is "stuck in the morning", check the schedule before the data.**
+The tell was in `/var/log/msgflow-cron.log`: every row ends with `exit=126`
+and the same `Permission denied`. `exit=126` means "the command could not be
+run", not "the command failed" - it is never an application error.

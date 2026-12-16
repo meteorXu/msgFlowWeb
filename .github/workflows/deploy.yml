@@ -197,6 +197,13 @@ jobs:
             rsync -a --delete "${SYNC_EXCLUDES[@]}" "$STAGE/" /app/msgFlowWeb/
             SRC_CHANGED=1
 
+            # The cron runs the heavy job wrapper as a program, so the wrapper
+            # needs its execute bit. Git carries the bit now and rsync -a copies
+            # the modes, but a script that lost it (a new file added without the
+            # mode, a merge that dropped it) makes every heavy job die with exit
+            # 126 and freezes the pages on a stale morning (2026-12-16).
+            chmod +x /app/msgFlowWeb/scripts/*.sh
+
             # 构建前预检:同一个路径不能有两个页面/路由处理器。
             # 把路由组段 (group) 归一化后再比较,命中即中止并给出可读信息。
             DUP=$(find /app/msgFlowWeb/src/app \( -name 'page.tsx' -o -name 'route.ts' \) 2>/dev/null \
@@ -414,6 +421,19 @@ jobs:
             test -f /etc/cron.d/msgflow-cron
             test "$(stat -c '%a %U %G' /etc/cron.d/msgflow-cron)" = "644 root root"
             test -x /usr/local/sbin/msgflow-cron-run
+            # Every script the cron calls must be executable, and the wrapper
+            # must really run. A release that leaves them without the bit
+            # passes every other check and still kills the scheduled work.
+            NOT_EXECUTABLE=""
+            for script in $(grep -o '/app/msgFlowWeb/[A-Za-z0-9._/-]*\.sh' /etc/cron.d/msgflow-cron | sort -u); do
+              if [ ! -x "$script" ]; then NOT_EXECUTABLE="$NOT_EXECUTABLE $script"; fi
+            done
+            if [ -n "$NOT_EXECUTABLE" ]; then
+              echo "ERROR: the cron cannot run:$NOT_EXECUTABLE"
+              exit 1
+            fi
+            /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --exclusive /bin/bash -lc 'exit 0'
+            echo ">>> the heavy job wrapper runs"
             grep -Fq '/usr/local/sbin/msgflow-cron-run' /etc/cron.d/msgflow-cron
             grep -Eq '^CRON_TZ=Asia/Shanghai$' /etc/cron.d/msgflow-cron
             grep -Fq 'api/cron/paper?drain=1&limit=10&classifyLimit=200' /etc/cron.d/msgflow-cron

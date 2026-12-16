@@ -24,7 +24,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 CRON_TZ=Asia/Shanghai
 
 # Media summaries: 07:40 Tue-Sat Shanghai time.
-40 7 * * 2-6 root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/media-summaries"' >> /var/log/msgflow-cron.log 2>&1
+40 7 * * 2-6 root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/media-summaries"' >> /var/log/msgflow-cron.log 2>&1
 
 # Premarket brief: 08:00, 08:30, 09:00, 09:30 Mon-Fri Shanghai time.
 #
@@ -39,10 +39,10 @@ CRON_TZ=Asia/Shanghai
 # 13 万输出 token —— 一天四次太贵，而窗口是「最近 24 小时」，
 # 早晚各一次已经够用：0 点那轮是全量（当天第一轮），
 # 12 点那轮只处理新增消息。
-0 0,12 * * * root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/research-digest"' >> /var/log/msgflow-cron.log 2>&1
+0 0,12 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/research-digest"' >> /var/log/msgflow-cron.log 2>&1
 
 # Research hot-table archive: keep recent research messages fast, move older rows to MessageHistory.
-20 3 * * * root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --exclusive /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/archive-messages?retentionDays=7&batchSize=1000"' >> /var/log/msgflow-cron.log 2>&1
+20 3 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --exclusive /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/archive-messages?retentionDays=7&batchSize=1000"' >> /var/log/msgflow-cron.log 2>&1
 
 # Daily recap: 15:50 after close, Mon-Fri, every 3 hours (15:50 / 18:50 / 21:50 / 00:50 / 03:50).
 # 没有这一条,/recap 页面与工作台的「今日情报总览」一直是空的。
@@ -59,28 +59,28 @@ CRON_TZ=Asia/Shanghai
 # 那一行是 11-09 00:43 改的,结果当天起复盘、词云、研报摘要、归档全停,
 # 而且 /recap 一直显示 11-06 那份空报告,没有任何报错提示。
 # 小时字段里的 "*/n" 和 "a-b/n" 是支持的,"a/n" 不支持 —— 所以这里写死列表。
-50 15,18,21,0,3 * * 1-5 root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap"' >> /var/log/msgflow-cron.log 2>&1
+50 15,18,21,0,3 * * 1-5 root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap"' >> /var/log/msgflow-cron.log 2>&1
 
 # 补生成:检查最近一份复盘,残缺(一条结论都没有)就重新生成。
 # 单独一个任务、每天一次就够了 —— 兜底而已,不需要频繁。
 # 每天(含非交易日)都跑,因为出问题的往往是节假日那几天。
-50 8 * * * root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap-repair"' >> /var/log/msgflow-cron.log 2>&1
+50 8 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap-repair"' >> /var/log/msgflow-cron.log 2>&1
 
 # 群内观点增量刷新:每 3 小时一次。
 # 收盘到次日开盘前各群还会继续聊复盘,这段窗口里复盘里的 KOL 观点要跟着更新。
 # 只把新增的讨论发给模型做合并,行情事实不重算 —— 比整份重生成省一个数量级的 token。
 # 窗口之外(盘中)或没有新讨论时,接口直接返回 skipped,不调模型。
-0 */3 * * * root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap-refresh"' >> /var/log/msgflow-cron.log 2>&1
+0 */3 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/daily-recap-refresh"' >> /var/log/msgflow-cron.log 2>&1
 
 # 交易区间证据归档:每个交易日两次,好按日期回溯。
 #   09:40 kind=plan   上一场收盘 -> 今天 09:30 的盘前计划,归到今天名下
 #   15:05 kind=intraday 刚结束那一场的盘中交易,归到刚结束那一天名下
 # 收盘后就落库,当天晚上就能回看,不用等到第二天早上。
 # 09:40 —— 在 09:30 的汇总之后，归档才能带上那一份最终结论。
-40 9 * * * root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --exclusive /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 600 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
+40 9 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --exclusive /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 600 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
 # 超时给到 30 分钟：归档前会先把这一场的汇总补齐（收盘那半小时的动静
 # 盘中汇总最后一次是 14:30，没覆盖到）—— 加上补齐本身要七八分钟。
-5 15 * * * root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --exclusive /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 1800 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
+5 15 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --exclusive /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 1800 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-archive?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
 
 # 盘前计划汇总:一天三次 —— 凌晨 0 点、早上 8:00、早上 9:30。
 # 计划内容收盘后到次日开盘前陆续发布,三次递进就能覆盖住;
@@ -89,23 +89,23 @@ CRON_TZ=Asia/Shanghai
 # 9:30 再收口到集合竞价尾声，覆盖 08:00-09:30；后一次覆盖前一次的记录。
 # 超时给到 15 分钟：一次要跑三四十个频道（每频道一次模型调用），
 # 实测 3~7 分钟 —— 240 秒会把它掐在半路上。
-0 0 * * * root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
-0 8 * * * root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
-30 9 * * * root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
+0 0 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
+0 8 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
+30 9 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
 
 # 盘中交易汇总:交易时段 09:30、10:00、10:30、11:00、11:30、13:30、14:30。
 # 12:30 不跑（午休时段没有新增盘中信息）；10:00/11:00 为整点补跑。
 # 信号本身是实时的(ingest 落库就失效缓存),慢的是这份汇总 ——
 # 它做的是噪音剔除,不需要更频繁地重跑。
-0 10,11 * * 1-5 root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
-30 9,10,11,13,14 * * 1-5 root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
+0 10,11 * * 1-5 root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
+30 9,10,11,13,14 * * 1-5 root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=intraday"' >> /var/log/msgflow-cron.log 2>&1
 
 # Durable paper rebuild queue: drain channel edits and manual signal overrides.
-*/2 * * * * root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --exclusive /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 1800 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/paper?drain=1&limit=10&classifyLimit=200"' >> /var/log/msgflow-cron.log 2>&1
+*/2 * * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --exclusive /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 1800 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/paper?drain=1&limit=10&classifyLimit=200"' >> /var/log/msgflow-cron.log 2>&1
 
 # Word cloud: hourly. It scans a rolling 24-hour corpus, so running every five
 # minutes only duplicated the same work.
-0 * * * * root /usr/local/sbin/msgflow-cron-run /app/msgFlowWeb/scripts/heavy-job-run.sh --exclusive /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud"' >> /var/log/msgflow-cron.log 2>&1
+0 * * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --exclusive /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/wordcloud"' >> /var/log/msgflow-cron.log 2>&1
 
 # Docker build cache: affects only future build speed, not running containers/images/volumes.
 # 每天清理:一次完整构建会新增十几 GB 缓存,而整盘只有 49G。
