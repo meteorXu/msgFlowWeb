@@ -4,7 +4,9 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DailyRecapReportView } from "@/components/daily-recap-report";
+import { buildMarketFactSheet } from "@/lib/daily-recap-prompt";
 import type { DailyRecapReport } from "@/lib/daily-recap-types";
+import type { MarketSnapshot } from "@/lib/market-data";
 
 /**
  * The recap ends with the facts of the official service: the stocks that
@@ -80,6 +82,76 @@ test("the recap shows the auction benchmark and the seats of the day", () => {
   assert.match(html, /二六三/);
   assert.match(html, /深南东路/);
   assert.match(html, /浙大网新/);
+});
+
+test("the two sections name the source of the data", () => {
+  // The service asks for the source to be attributed wherever its data is
+  // used, so the attribution sits with the data and not only in the note.
+  const data = emptyReport();
+  data.auctionBenchmark = [
+    { code: "600171", name: "\u4e0a\u6d77\u8d1d\u5cad", auctionPct: 1.33, tags: [] },
+  ];
+  data.dragonTiger = [
+    {
+      code: "002467",
+      name: "\u4e8c\u516d\u4e09",
+      changePct: 10.08,
+      netValue: 156000000,
+      limitReason: null,
+      rangeDays: 1,
+      orgNetValue: null,
+    },
+  ];
+
+  const html = renderToStaticMarkup(React.createElement(DailyRecapReportView, { data }));
+
+  assert.equal((html.match(/\u6570\u636e\u6765\u6e90\uff1a\u540c\u82b1\u987a\u91d1\u878d\u6570\u636e/g) ?? []).length, 2);
+});
+
+test("the fact sheet tells the model to attribute the data it uses", () => {
+  const snapshot = {
+    tradingDay: "2026-12-16",
+    indices: [],
+    marketTurnover: null,
+    breadth: {
+      up: null, down: null, flat: null, total: null, limitUp: null, limitDown: null,
+      brokenLimitUp: null, sealRate: null, temperature: null, advanceRatio: null,
+    },
+    activeSectors: [],
+    weakSectors: [],
+    limitUpGroups: [],
+    maxLimitHeight: 0,
+    mainInflowTop: [],
+    turnoverTop: [],
+    sources: ["hithink:auction"],
+    degraded: false,
+    auctionBenchmark: [
+      { code: "600171", name: "\u4e0a\u6d77\u8d1d\u5cad", auctionPct: 1.33, tags: ["\u6a21\u62df\u82af\u7247"] },
+    ],
+    dragonTiger: [
+      {
+        code: "002467",
+        name: "\u4e8c\u516d\u4e09",
+        changePct: 10.08,
+        netValue: 156000000,
+        netRate: 0.1,
+        buyValue: 200000000,
+        sellValue: 44000000,
+        limitReason: "\u7f51\u7edc\u5b89\u5168",
+        rangeDays: 1,
+        orgNetValue: null,
+        hotMoneyNetValue: null,
+      },
+    ],
+    hotMoneySeats: [
+      { name: "\u6df1\u5357\u4e1c\u8def", netValue: 256000000, stocks: [] },
+    ],
+  } as unknown as MarketSnapshot;
+
+  const sheet = buildMarketFactSheet(snapshot);
+
+  assert.match(sheet, /\u6765\u6e90:\u540c\u82b1\u987a\u91d1\u878d\u6570\u636e/);
+  assert.equal((sheet.match(/\u6765\u6e90:\u540c\u82b1\u987a\u91d1\u878d\u6570\u636e/g) ?? []).length, 3);
 });
 
 test("without the facts the sections are not rendered", () => {

@@ -9,6 +9,8 @@ export const DAILY_RECAP_SYSTEM_PROMPT = `你是"海鲸"的盘后复盘助手。
 3. 严禁编造股票名称与代码。个股只能从【行情事实表】的名单里选。
 4. 群讨论只作为"各 KOL 的公开观点"转述，不得把 KOL 的观点表述成已确认的事实。
 5. 用户问未来时，正确做法是给出"需要观察什么"，而不是给出答案。
+6. 引用【行情事实表】里的「竞价风向标」「龙虎榜」「龙虎榜游资席位」时（这三块来自同花顺金融数据），
+   必须在用到的那句里注明来源，例如"（来源:同花顺金融数据）"。其他行情事实不用署名。
 
 ## 写作风格
 - 像一个有经验的复盘员在讲盘，不是研报腔，也不是新闻通稿。
@@ -106,7 +108,7 @@ export function buildMarketFactSheet(snap: MarketSnapshot): string {
 
   if (snap.auctionBenchmark.length) {
     lines.push("");
-    lines.push("— 竞价风向标(集合竞价) —");
+    lines.push("— 竞价风向标(集合竞价，来源:同花顺金融数据) —");
     for (const row of snap.auctionBenchmark.slice(0, 12)) {
       lines.push(
         `${row.name}(${row.code}) 竞价 ${row.auctionPct === null ? "?" : `${row.auctionPct >= 0 ? "+" : ""}${row.auctionPct.toFixed(2)}%`}` +
@@ -117,7 +119,7 @@ export function buildMarketFactSheet(snap: MarketSnapshot): string {
 
   if (snap.dragonTiger.length) {
     lines.push("");
-    lines.push("— 龙虎榜(净买入前10) —");
+    lines.push("— 龙虎榜(净买入前10，来源:同花顺金融数据) —");
     for (const row of snap.dragonTiger.slice(0, 10)) {
       lines.push(
         `${row.name}(${row.code}) 涨跌幅 ${row.changePct === null ? "?" : `${row.changePct.toFixed(2)}%`} ` +
@@ -130,7 +132,7 @@ export function buildMarketFactSheet(snap: MarketSnapshot): string {
 
   if (snap.hotMoneySeats.length) {
     lines.push("");
-    lines.push("— 龙虎榜游资席位(净买入前8) —");
+    lines.push("— 龙虎榜游资席位(净买入前8，来源:同花顺金融数据) —");
     for (const seat of snap.hotMoneySeats.slice(0, 8)) {
       const names = seat.stocks.slice(0, 5).map((s) => s.name).join("、");
       lines.push(

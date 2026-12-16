@@ -763,6 +763,7 @@ export function DailyRecapReportView({
             <SectionHead no="13" title="竞价风向标" note="集合竞价" />
             <div className="border-t border-ink/10 pt-4">
               <AuctionBenchmark rows={data.auctionBenchmark ?? []} />
+              <p className="mt-3 text-[11px] text-ink-mute">数据来源：同花顺金融数据</p>
             </div>
           </section>
         )}
@@ -773,6 +774,7 @@ export function DailyRecapReportView({
             <SectionHead no="14" title="龙虎榜" note="上榜个股与游资席位" />
             <div className="border-t border-ink/10 pt-4">
               <DragonTigerBoard stocks={data.dragonTiger ?? []} seats={data.hotMoneySeats ?? []} />
+              <p className="mt-3 text-[11px] text-ink-mute">数据来源：同花顺金融数据</p>
             </div>
           </section>
         ) : null}
