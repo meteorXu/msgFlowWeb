@@ -80,8 +80,21 @@ export function splitFailedImageKey(imageKey: string | null | undefined) {
   };
 }
 
+/**
+ * The identity of a failure is the failure itself, not the moment it was
+ * seen.
+ *
+ * The hash used to carry the timestamp, so every attempt of the same broken
+ * picture wrote a new row: the table held 119639 rows and 78919 of them were
+ * the same image key, which is carried by 176438 messages - about 114
+ * attempts for the same picture. The picture is gone at the source and will
+ * never come back, so every attempt was the same failure again.
+ *
+ * Without the timestamp the same failure collapses into one row, and the
+ * sync updates that row (when it happened last, how many attempts).
+ */
 export function buildOcrFailureEventHash(input: {
-  occurredAt: Date;
+  occurredAt?: Date;
   failedImageKey: string;
   stage: string;
   provider: string;
@@ -91,7 +104,6 @@ export function buildOcrFailureEventHash(input: {
   accountName?: string | null;
 }) {
   return [
-    input.occurredAt.toISOString(),
     input.failedImageKey,
     input.stage,
     input.provider,
@@ -294,10 +306,35 @@ export async function syncOcrFailureEvents(events: OcrFailureSyncEventInput[]) {
     return { created: 0, skipped: events.length };
   }
 
-  const inserted = await prisma.ocrFailureEvent.createMany({
-    data: rows,
-    skipDuplicates: true,
+  // The failure is the same one, so the existing row is updated instead of a
+  // new row being written for every attempt: the last time it happened and
+  // how many attempts it took are the facts worth keeping.
+  const existing = await prisma.ocrFailureEvent.findMany({
+    where: { eventHash: { in: rows.map((row) => row.eventHash) } },
+    select: { eventHash: true, occurredAt: true, attempts: true },
   });
+  const existingByHash = new Map(existing.map((row) => [row.eventHash, row]));
+  const updates = rows.filter((row) => existingByHash.has(row.eventHash));
+  for (const row of updates) {
+    const previous = existingByHash.get(row.eventHash)!;
+    const occurredAt =
+      previous.occurredAt && previous.occurredAt > row.occurredAt
+        ? previous.occurredAt
+        : row.occurredAt;
+    const attempts = Math.max(previous.attempts ?? 0, row.attempts ?? 0) + 1;
+    await prisma.ocrFailureEvent.update({
+      where: { eventHash: row.eventHash },
+      data: { occurredAt, attempts, updatedAt: new Date() },
+    });
+  }
+
+  const fresh = rows.filter((row) => !existingByHash.has(row.eventHash));
+  const inserted = fresh.length
+    ? await prisma.ocrFailureEvent.createMany({
+        data: fresh,
+        skipDuplicates: true,
+      })
+    : { count: 0 };
 
   return {
     created: inserted.count,

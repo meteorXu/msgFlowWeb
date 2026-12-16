@@ -54,6 +54,46 @@ test("buildOcrFailureEventHash is stable for same failure payload", () => {
   assert.equal(hash1, hash2);
 });
 
+test("the same failure is the same row, whatever time it was seen", () => {
+  // The hash used to carry the timestamp, so every attempt of the same
+  // broken picture wrote a new row: 79846 rows for one deleted image key.
+  const hash1 = buildOcrFailureEventHash({
+    occurredAt: new Date("2026-08-06T00:22:37+08:00"),
+    failedImageKey: "img#boundary3",
+    stage: "primary",
+    provider: "siliconflow",
+    status: "retry_split",
+    errorCode: null,
+    fallbackReason: "truncated_retry_split",
+    accountName: "sf-1",
+  });
+  const hash2 = buildOcrFailureEventHash({
+    occurredAt: new Date("2026-12-16T14:59:59+08:00"),
+    failedImageKey: "img#boundary3",
+    stage: "primary",
+    provider: "siliconflow",
+    status: "retry_split",
+    errorCode: null,
+    fallbackReason: "truncated_retry_split",
+    accountName: "sf-1",
+  });
+
+  assert.equal(hash1, hash2);
+
+  // A different failure is a different row.
+  const other = buildOcrFailureEventHash({
+    occurredAt: new Date("2026-08-06T00:22:37+08:00"),
+    failedImageKey: "img#boundary3",
+    stage: "primary",
+    provider: "siliconflow",
+    status: "error",
+    errorCode: null,
+    fallbackReason: "truncated_retry_split",
+    accountName: "sf-1",
+  });
+  assert.notEqual(hash1, other);
+});
+
 test("isTerminalOcrFailureEventStatus only keeps terminal OCR failures", () => {
   assert.equal(isTerminalOcrFailureEventStatus("error"), true);
   assert.equal(isTerminalOcrFailureEventStatus("failed"), true);
