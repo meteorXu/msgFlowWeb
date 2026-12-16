@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
 import { DailyRecapReportView } from "@/components/daily-recap-report";
 import type { DailyRecapReport } from "@/lib/daily-recap-types";
+import type { PaperDailyLeaderboard } from "@/lib/paper-daily-leaderboard";
 
 /** 接口在"当天还没生成"时会回退到上一个交易日的复盘。 */
 type RecapResponse = DailyRecapReport & { isPreviousTradingDay?: boolean };
@@ -14,6 +15,8 @@ export default function RecapPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notReady, setNotReady] = useState(false);
+  /** The leaderboard of the simulation for the day of the report. */
+  const [leaderboard, setLeaderboard] = useState<PaperDailyLeaderboard | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -36,6 +39,20 @@ export default function RecapPage() {
         if (!res.ok) throw new Error("复盘生成失败");
         const d = (await res.json()) as RecapResponse;
         if (!cancelled) setData(d);
+        // The leaderboard belongs to the day of the report - when the report
+        // falls back to the previous trading day, the board falls back with it.
+        try {
+          const boardRes = await fetch(
+            `/api/paper/leaderboard?date=${encodeURIComponent(d.date)}&limit=20`,
+            { cache: "no-store", signal: AbortSignal.timeout(20_000) },
+          );
+          if (boardRes.ok) {
+            const board = (await boardRes.json()) as PaperDailyLeaderboard;
+            if (!cancelled) setLeaderboard(board);
+          }
+        } catch {
+          // The board is an extra: the recap is still worth showing without it.
+        }
       } catch (e) {
         if (cancelled) return;
         if (e instanceof DOMException && e.name === "TimeoutError") {
@@ -86,7 +103,9 @@ export default function RecapPage() {
 
       {!loading && !error && data && (
         <ShareableCardView
-          renderCard={({ cardId }) => <DailyRecapReportView data={data} cardId={cardId} />}
+          renderCard={({ cardId }) => (
+            <DailyRecapReportView data={data} cardId={cardId} leaderboard={leaderboard} />
+          )}
           shareFilename={`${data.date}-盘后复盘.png`}
         />
       )}

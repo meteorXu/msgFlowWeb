@@ -1,0 +1,150 @@
+import { prisma } from "@/lib/db";
+
+/**
+ * The leaderboard of the simulation for one trading day.
+ *
+ * The recap answers "what did the market do today". This answers "who made
+ * money today" - the channels that traded in the simulation, ranked by the
+ * profit of that day.
+ *
+ * The number is not computed here: the paper desk writes the value of the
+ * account of every channel at the end of every trading day (`PaperNav`), and
+ * the orders of the day say who actually traded. Reading both is a question
+ * for the database, not for this page.
+ */
+export interface PaperDailyLeaderboardRow {
+  rank: number;
+  channelId: string;
+  name: string;
+  icon: string | null;
+  /** The profit of that day. */
+  dayPnl: number;
+  /** The profit since the simulation started. */
+  cumPnl: number;
+  totalValue: number;
+  positionCount: number;
+  /** The filled orders of that day. */
+  trades: number;
+  /** The buys and the sells of that day. */
+  buys: number;
+  sells: number;
+}
+
+export interface PaperDailyLeaderboard {
+  tradingDate: string;
+  rows: PaperDailyLeaderboardRow[];
+  /** Every channel that traded that day, before the cut. */
+  totalChannels: number;
+}
+
+function toNumber(value: unknown): number {
+  if (value === null || value === undefined) return 0;
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function buildPaperDailyLeaderboard(input: {
+  tradingDate: string;
+  navRows: Array<{
+    channelId: string;
+    dayPnl: unknown;
+    cumPnl: unknown;
+    totalValue: unknown;
+    positionCount: number;
+  }>;
+  tradeRows: Array<{ channelId: string; side: string; count: number }>;
+  channelNames: Map<string, { name: string; icon: string | null }>;
+  limit: number;
+}): PaperDailyLeaderboard {
+  const tradesByChannel = new Map<string, { buys: number; sells: number; trades: number }>();
+  for (const row of input.tradeRows) {
+    const current = tradesByChannel.get(row.channelId) ?? { buys: 0, sells: 0, trades: 0 };
+    if (row.side === "buy") current.buys += row.count;
+    else if (row.side === "sell") current.sells += row.count;
+    current.trades += row.count;
+    tradesByChannel.set(row.channelId, current);
+  }
+
+  const rows: PaperDailyLeaderboardRow[] = [];
+  for (const nav of input.navRows) {
+    const trades = tradesByChannel.get(nav.channelId);
+    // Only the channels that traded that day belong on the board.
+    if (!trades || trades.trades === 0) continue;
+    const channel = input.channelNames.get(nav.channelId);
+    rows.push({
+      rank: 0,
+      channelId: nav.channelId,
+      name: channel?.name ?? nav.channelId,
+      icon: channel?.icon ?? null,
+      dayPnl: toNumber(nav.dayPnl),
+      cumPnl: toNumber(nav.cumPnl),
+      totalValue: toNumber(nav.totalValue),
+      positionCount: nav.positionCount,
+      trades: trades.trades,
+      buys: trades.buys,
+      sells: trades.sells,
+    });
+  }
+
+  // The profit of the day decides the order; the cumulative profit breaks a
+  // tie, the channel id breaks the rest so the board never flickers.
+  rows.sort((a, b) => {
+    if (b.dayPnl !== a.dayPnl) return b.dayPnl - a.dayPnl;
+    if (b.cumPnl !== a.cumPnl) return b.cumPnl - a.cumPnl;
+    return a.channelId.localeCompare(b.channelId);
+  });
+  rows.forEach((row, index) => {
+    row.rank = index + 1;
+  });
+
+  return {
+    tradingDate: input.tradingDate,
+    rows: rows.slice(0, Math.max(1, input.limit)),
+    totalChannels: rows.length,
+  };
+}
+
+export async function loadPaperDailyLeaderboard(
+  tradingDate: string,
+  limit = 20,
+): Promise<PaperDailyLeaderboard> {
+  const [navRows, tradeRows, channels] = await Promise.all([
+    prisma.paperNav.findMany({
+      where: { tradingDate },
+      select: {
+        channelId: true,
+        dayPnl: true,
+        cumPnl: true,
+        totalValue: true,
+        positionCount: true,
+      },
+    }),
+    prisma.paperOrder.groupBy({
+      by: ["channelId", "side"],
+      where: { tradingDate, status: "filled" },
+      _count: { _all: true },
+    }),
+    prisma.channel.findMany({
+      where: { isActive: true, isListed: true },
+      select: { id: true, name: true, icon: true },
+    }),
+  ]);
+
+  return buildPaperDailyLeaderboard({
+    tradingDate,
+    navRows: navRows.map((row) => ({
+      channelId: row.channelId,
+      dayPnl: row.dayPnl,
+      cumPnl: row.cumPnl,
+      totalValue: row.totalValue,
+      positionCount: row.positionCount,
+    })),
+    tradeRows: tradeRows.map((row) => ({
+      channelId: row.channelId,
+      side: row.side,
+      count: row._count._all,
+    })),
+    channelNames: new Map(channels.map((channel) => [channel.id, { name: channel.name, icon: channel.icon }])),
+    limit,
+  });
+}

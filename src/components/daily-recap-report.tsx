@@ -1,5 +1,6 @@
 import { beijingStamp } from "@/components/report-kit";
 import type { DailyRecapReport } from "@/lib/daily-recap-types";
+import type { PaperDailyLeaderboard } from "@/lib/paper-daily-leaderboard";
 import type { StockRankRow } from "@/lib/market-data";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +36,66 @@ function tone(v: number | null | undefined): string {
   if (v > 0) return "text-red-600";
   if (v < 0) return "text-emerald-600";
   return "text-ink-mute";
+}
+
+function money(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value.toLocaleString("zh-CN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/**
+ * The leaderboard of the simulation for the day: the channels that traded,
+ * ranked by the profit of that day.
+ */
+function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
+  if (board.rows.length === 0) {
+    return <p className="py-4 text-center text-xs text-ink-mute">当日模拟盘无成交</p>;
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[520px] text-sm">
+        <thead>
+          <tr className="border-b border-ink/10 text-left text-[11px] uppercase tracking-wider text-ink-mute">
+            <th className="px-4 py-2 font-normal">#</th>
+            <th className="px-2 py-2 font-normal">频道</th>
+            <th className="px-2 py-2 text-right font-normal">当日盈亏</th>
+            <th className="px-2 py-2 text-right font-normal">累计盈亏</th>
+            <th className="px-2 py-2 text-right font-normal">成交</th>
+            <th className="px-4 py-2 text-right font-normal">持仓</th>
+          </tr>
+        </thead>
+        <tbody>
+          {board.rows.map((row) => (
+            <tr key={row.channelId} className="border-b border-ink/5 last:border-0">
+              <td className="px-4 py-2 font-mono text-xs text-ink-mute">
+                {String(row.rank).padStart(2, "0")}
+              </td>
+              <td className="px-2 py-2">
+                <span className="font-medium text-ink">{row.name}</span>
+                <span className="ml-1.5 font-mono text-[11px] text-ink-mute">
+                  {row.buys}买/{row.sells}卖
+                </span>
+              </td>
+              <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.dayPnl))}>
+                {money(row.dayPnl)}
+              </td>
+              <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.cumPnl))}>
+                {money(row.cumPnl)}
+              </td>
+              <td className="px-2 py-2 text-right font-mono text-xs text-ink-soft">{row.trades}</td>
+              <td className="px-4 py-2 text-right font-mono text-xs text-ink-soft">
+                {row.positionCount}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function SectionHead({ no, title, note }: { no: string; title: string; note?: string }) {
@@ -139,9 +200,11 @@ function RankTable({
 export function DailyRecapReportView({
   data,
   cardId,
+  leaderboard,
 }: {
   data: DailyRecapReport;
   cardId?: string;
+  leaderboard?: PaperDailyLeaderboard | null;
 }) {
   const b = data.breadth;
   const strength = data.sentimentStrength;
@@ -582,6 +645,22 @@ export function DailyRecapReportView({
                   <p className="mt-2 text-[13px] leading-6 text-ink-soft">{item.viewpoint}</p>
                 </div>
               ))}
+            </div>
+          </section>
+        )}
+
+        {/* 13 实盘龙虎榜 —— 当天有模拟盘成交的频道，按当日盈利排名 */}
+        {leaderboard && leaderboard.rows.length > 0 && (
+          <section>
+            <SectionHead no="13" title="实盘龙虎榜" note={leaderboard.tradingDate} />
+            <div className="border-t border-ink/10 pt-4">
+              <PaperLeaderboard board={leaderboard} />
+              {leaderboard.totalChannels > leaderboard.rows.length ? (
+                <p className="mt-3 text-xs text-ink-mute">
+                  当日共有 {leaderboard.totalChannels} 个频道在模拟盘有成交，列出前{" "}
+                  {leaderboard.rows.length} 名。
+                </p>
+              ) : null}
             </div>
           </section>
         )}
