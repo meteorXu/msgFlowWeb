@@ -579,8 +579,9 @@ async function fetchBreadthFromTemperature() {
  * that were strong at the auction with their wind vane tags.
  */
 export function parseAuctionBenchmark(payload: unknown): AuctionBenchmarkRow[] {
-  const data = (payload as { data?: { item?: unknown } | null } | null)?.data;
-  const items = data?.item;
+  // The client already unwrapped the envelope: this is the `data` of the
+  // answer, so the rows sit in `item`.
+  const items = (payload as { item?: unknown } | null)?.item;
   if (!Array.isArray(items)) return [];
   const rows: AuctionBenchmarkRow[] = [];
   for (const item of items) {
@@ -615,9 +616,11 @@ export function parseDragonTiger(payload: unknown): {
   stocks: DragonTigerStockRow[];
   hotMoney: HotMoneySeat[];
 } {
-  const data = (payload as {
-    data?: { stock_items?: unknown; hot_money_items?: unknown } | null;
-  } | null)?.data;
+  // The data of the answer: the stocks and the seats sit next to each other.
+  const data = payload as {
+    stock_items?: unknown;
+    hot_money_items?: unknown;
+  } | null;
   const stocks: DragonTigerStockRow[] = [];
   for (const item of Array.isArray(data?.stock_items) ? data.stock_items : []) {
     const row = item as Record<string, unknown> | null;
@@ -736,6 +739,9 @@ export async function fetchMarketSnapshot(
       return { stocks: [] as DragonTigerStockRow[], hotMoney: [] as HotMoneySeat[] };
     }),
   ]);
+
+  if (auctionBenchmark.length > 0) sources.push("hithink:auction");
+  if (dragonTiger.stocks.length > 0) sources.push("hithink:dragon_tiger");
 
   const [mainInflowRows, turnoverRows] = await Promise.all([
     fetchClistRanking(
