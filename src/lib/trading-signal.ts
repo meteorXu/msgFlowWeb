@@ -1160,7 +1160,29 @@ interface SpeakerBlockHead {
   strong: boolean;
 }
 
-function findSpeakerBlockHeads(text: string): SpeakerBlockHead[] {
+/**
+ * A speaker label is a name, not a sentence and not a heading.
+ *
+ * The head patterns accept anything in front of a colon, so ordinary text
+ * was read as a speaker: "围绕节点附近，题材有两样东西：" is a sentence that
+ * ends with a colon, and "1、指数：" is a numbered heading. Both of them
+ * were treated as another person talking, which destroyed the message: the
+ * body after such a label was masked as a foreign speaker, and a message
+ * with a strong head plus one of them was dropped as a chat transcript.
+ *
+ * A name does not contain Chinese punctuation and does not start with a
+ * digit.
+ */
+const SPEAKER_LABEL_PUNCTUATION = /[\u3000-\u303f\uff00-\uffef,;.!?]/;
+
+function isSpeakerLabel(label: string): boolean {
+  if (!label) return false;
+  if (SPEAKER_LABEL_PUNCTUATION.test(label)) return false;
+  if (/^[0-9]/.test(label)) return false;
+  return true;
+}
+
+function findSpeakerBlockHeads(text: string, kolNickname?: string | null): SpeakerBlockHead[] {
   const heads: SpeakerBlockHead[] = [];
   for (const [pattern, timestampFirst] of [
     [SPEAKER_BLOCK_HEAD_RE, false] as const,
@@ -1174,9 +1196,28 @@ function findSpeakerBlockHeads(text: string): SpeakerBlockHead[] {
       if (!label) continue;
       const normalizedLabel = normalizeSpeakerIdentity(label);
       if (NON_SPEAKER_HEAD_LABELS.has(normalizedLabel)) continue;
+      if (!isSpeakerLabel(label)) continue;
       const strong = timestampFirst
         || new RegExp(String.raw`\s+${KOL_HEADER_TIMESTAMP}\s*$`, 'u').test(match[0].trimEnd());
       heads.push({ start: match.index + markerOffset, label, strong });
+    }
+  }
+
+  // The configured nickname at the head of the message is the owner, even
+  // when the timestamp is written in a form the patterns do not know
+  // ("郦小七 21:49:53"). Without it the numbered headings of the message
+  // ("1、指数：") look like the only speakers in the message and their
+  // blocks get masked.
+  const nickname = normalizeSpeakerIdentity(kolNickname?.trim() || '');
+  if (nickname) {
+    const head = text.slice(0, nickname.length + 2);
+    if (normalizeSpeakerIdentity(head.slice(0, nickname.length)) === nickname) {
+      const duplicate = heads.some(
+        (entry) => entry.start === 0 && normalizeSpeakerIdentity(entry.label) === nickname,
+      );
+      if (!duplicate) {
+        heads.unshift({ start: 0, label: nickname, strong: true });
+      }
     }
   }
   return heads;
@@ -1194,7 +1235,7 @@ function hasUnverifiedMultiSpeakerLog(
   kolNickname?: string | null,
 ): boolean {
   if (resolveSignalSpeakerIdentity(channelName, kolNickname)) return false;
-  const heads = findSpeakerBlockHeads(text);
+  const heads = findSpeakerBlockHeads(text, kolNickname);
   const labels = new Set(heads.map((head) => normalizeSpeakerIdentity(head.label)));
   return labels.size >= 2 && heads.some((head) => head.strong);
 }
@@ -1207,10 +1248,14 @@ function maskForeignSpeakerBlocks(
   const expected = resolveSignalSpeakerIdentity(channelName, kolNickname);
   if (!expected) return text;
 
-  const heads = findSpeakerBlockHeads(text);
+  const heads = findSpeakerBlockHeads(text, kolNickname);
 
   const distinctLabels = new Set(heads.map((head) => normalizeSpeakerIdentity(head.label)));
-  const allowBareLabels = distinctLabels.size >= 2;
+  // A strong head is the owner of the message. When the owner is known, the
+  // labels without a timestamp inside the message are the owner's own
+  // headings, not other people talking.
+  const ownerKnown = heads.some((head) => head.strong);
+  const allowBareLabels = distinctLabels.size >= 2 && !ownerKnown;
   const effectiveHeads = heads.filter((head) => head.strong || allowBareLabels);
   if (effectiveHeads.length === 0) return text;
 
@@ -2455,7 +2500,7 @@ export function findTradeActionHits(
  *   未配置 KOL 昵称时，多发言人且带聊天时间结构的整条消息无法确认本人，
  *   分类与模拟盘动作命中均直接返回空，不靠 channelName 猜测作者。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-09.v15";
+export const SIGNAL_RULE_VERSION = "2026-12-16.v16";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
