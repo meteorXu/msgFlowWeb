@@ -130,4 +130,7 @@ CRON_TZ=Asia/Shanghai
 # The point in time recovery pieces: a base backup once a night and the
 # write ahead log archive trimmed to its budget every hour.
 30 3 * * * root /usr/local/sbin/msgflow-cron-run bash /app/msgFlowWeb/scripts/take-base-backup.sh
+# The data that cannot be collected again is copied off the server every
+# night; it is a few megabytes, the base backup is 1.4 GB.
+0 4 * * * root /usr/local/sbin/msgflow-cron-run bash /app/msgFlowWeb/scripts/take-identity-dump.sh
 5 * * * * root /usr/local/sbin/msgflow-cron-run bash /app/msgFlowWeb/scripts/rotate-wal-archive.sh

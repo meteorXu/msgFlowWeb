@@ -8,7 +8,7 @@
 set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-/app/backups}"
-KEEP="${KEEP:-3}"
+KEEP="${KEEP:-2}"
 POSTGRES_CONTAINER="${POSTGRES_CONTAINER:-msgflow-postgres}"
 OWNER_USER="${OWNER_USER:-msgflow}"
 MIN_FREE_MB="${MIN_FREE_MB:-2048}"
