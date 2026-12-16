@@ -696,19 +696,33 @@ async function resolveDesiredImageStates(imageRows: ImageRow[]): Promise<Desired
   const existingSuccess = new Map<string, string>();
   const existingDeleted = new Set<string>();
   for (const keyBatch of chunkItems(imageKeys, IMAGE_KEY_QUERY_BATCH_SIZE)) {
+    // One row per image key, not one row per message.
+    //
+    // An image key is not unique: the image that 176438 messages carry
+    // (a picture that is forwarded from channel to channel) has one row per
+    // message, and the plain lookup read all of them - 177788 rows for a
+    // single ingest, which took minutes and filled the memory of the
+    // application until the kernel killed it. What the caller needs is the
+    // text of the key, so the query asks for one row per key.
     const [existingSuccessRows, existingDeletedRows] = await Promise.all([
-      prisma.messageImage.findMany({
-        where: {
-          imageKey: { in: keyBatch },
-          ocrStatus: "success",
-          ocrText: { not: null },
-        },
-        select: { imageKey: true, ocrText: true },
-      }),
-      prisma.messageImage.findMany({
-        where: { imageKey: { in: keyBatch }, ocrStatus: "resource_deleted" },
-        select: { imageKey: true },
-      }),
+      prisma.$queryRaw<Array<{ imageKey: string; ocrText: string | null }>>`
+        SELECT keys.key AS "imageKey", found."ocrText"
+        FROM unnest(${keyBatch}::text[]) AS keys(key)
+        LEFT JOIN LATERAL (
+          SELECT image."ocrText"
+          FROM "MessageImage" AS image
+          WHERE image."imageKey" = keys.key
+            AND image."ocrStatus" = 'success'
+            AND image."ocrText" IS NOT NULL
+          LIMIT 1
+        ) AS found ON true
+      `,
+      prisma.$queryRaw<Array<{ imageKey: string }>>`
+        SELECT DISTINCT "imageKey"
+        FROM "MessageImage"
+        WHERE "imageKey" = ANY(${keyBatch}::text[])
+          AND "ocrStatus" = 'resource_deleted'
+      `,
     ]);
     for (const row of existingSuccessRows) {
       const text = row.ocrText?.trim();
