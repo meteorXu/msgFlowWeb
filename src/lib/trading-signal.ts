@@ -692,11 +692,34 @@ const SCREENSHOT_MARKERS: string[] = [
   "自选股", "持仓股", "分时 日K", "日K 周K", "量比", "市盈TTM", "流通", "前复权", "筹码",
 ];
 
-/** 泛指的卖出主语 —— 「有人集体减仓」「很多人只知道割肉」不是本人操作。 */
+/**
+ * 主语是别人时，这一段的动作不是本人的（2026-12-16）。
+ *
+ * KOL 自己频道里缺主语时主语就是他，所以「600519 加仓」是他本人的操作。
+ * 但句子点出了别的主语，动作就属于那个主语：「对，大哥出手了」不是他卖出，
+ * 「木头姐地板剁蛋英伟达」不是他卖出，「机器人开局惯性冲高之后 还是偏兑现的」
+ * 说的是板块，不是人。
+ *
+ * 判断只看分句：主语词必须出现在动作词之前的同一分句里；
+ * 带第一人称（「我买了」）或跟随词（「跟着大哥买」）时保留 —— 那说明施事是人。
+ */
 const GENERIC_TRADE_SUBJECTS: string[] = [
   "有人", "很多人", "大家", "散户", "投资者", "别人", "他们", "你们", "谁都", "不少人",
   "资金", "主力", "机构", "基金", "公司", "股东", "高管", "北向", "外资",
+  "大哥", "大姐", "大聪明", "木头姐", "群友", "同学", "各位", "小散",
+  "游资", "席位", "量化", "个股", "盘面", "板块", "题材", "指数", "大盘",
+  "方向", "机器人", "各方", "各路", "同行", "圈子",
 ];
+
+/**
+ * 「跟着」标记 —— 跟着别人做依然是本人的操作。
+ */
+const FOLLOW_MARKERS = ["跟着", "跟随", "随他", "随你", "跟你"];
+
+/**
+ * 第一人称 —— 说话人自己是主语。
+ */
+const SPEAKER_SUBJECT_MARKERS = ["我", "俺", "咱", "本人", "自己"];
 
 /** 祈使式关注短语 —— 有这些时，关注是结论。 */
 const WATCH_IMPERATIVE_TERMS: string[] = [
@@ -1318,6 +1341,16 @@ export function isForeignSignalSpeaker(
 const QUESTION_TAIL_RE =
   /(?:有没有|要不要|能不能|该不该|是不是|会不会|怎么|如何|什么|哪[个只些]|吗|呢|嘛)\s*[？?][ \tA-Za-z]{0,4}$|[？?][ \tA-Za-z]{0,4}$|(?:哪些|什么|多少|几个|哪只|哪位)[\s ]*$|(?:能|可以|行|好|该|要|会|买|加|减|上|下|看|做|关注)[^，,。；;！!\n\r]{0,24}(?<!得)不\s*$/;
 
+/**
+ * An interrogative word without a question mark.
+ *
+ * "好当家虽然小亏，旋极总是加仓加对了吧" and "从东方海洋卖出的中银烟台会不会都买德龙"
+ * are questions, but the question tail needs a question mark and these have
+ * none - so the action inside them was read as the person's own trade.
+ */
+const INTERROGATIVE_WITHOUT_MARK_RE =
+  /(?:会不会|是不是|能不能|要不要|该不该|有没有|行不行|好不好|对不对|可不可以|能否|对吧|是吧|行吧|好吧|好吗|行吗|是吗|了吧)[^，,。；;！!\n\r]{0,12}$/;
+
 /** 没有问号的反问句也能表达「这也能叫有把握？」。 */
 const RHETORICAL_QUESTION_RE =
   /(?:能有多大|哪来的|凭什么|难道|怎么会|有什么(?:信心|理由|逻辑|底气)?|谁给(?:你)?[^，,。；;！!\n\r]{0,8}(?:信心|勇气|理由))[^，,。；;！!\n\r]{0,48}(?:买|卖|加仓|减仓|低吸|追涨|上车|下车|做多|做空|持有)/;
@@ -1457,6 +1490,9 @@ const NEGATIONS = [
   "并未买入", "并未卖出", "未买入", "未卖出", "未加仓", "未减仓",
   "不要买", "不要卖", "不要加", "不要减", "不能买", "不能卖",
   "没买", "没卖", "没加", "没减", "没进", "没上",
+  "没出手", "不出手", "没减仓", "不出货",
+  // 「今天不要着急抄底」—— 劝阻也是一种否定，垫词在中间。
+  "不要",
   "不加", "不减", "不追", "别追", "别买", "别卖", "勿追", "勿买", "勿加", "勿减",
   "不是买", "不是卖", "没必要买", "没必要卖",
   "不建议", "不推荐", "不宜", "不用", "无需", "没必要", "不能追",
@@ -1523,6 +1559,19 @@ const CONDITIONAL_MARKERS = [
   "等跌到", "等到", "回踩", "站稳", "突破",
   "若是", "若回踩", "若跌破", "若突破", "若站上", "若不能",
   "的话",
+];
+
+/**
+ * 出现在动作词之前的条件、纪律和假设（2026-12-16）。
+ *
+ * 「27.88不破，趋势就没问题，反弹减」把条件放在第一个分句、动作放在第二个，
+ * 只看分句永远看不到条件，所以这里读整条消息：这类动作说的是一条规则
+ * （不破就…、按纪律…）、一种方法（战法…）、一个猜测（估计要买到一个亿了）
+ * 或者一堂课（9991的单子就买了好几笔），不是本人已经成交。
+ */
+const HYPOTHESIS_CONTEXT_MARKERS = [
+  "不破", "才会", "就会", "按纪律", "纪律", "战法", "估计", "假设", "模拟盘",
+  "跌破", "回踩", "等修复", "的单子", "如果", "假如", "要是", "万一",
 ];
 
 /**
@@ -1609,7 +1658,9 @@ export function isQuestionClauseAt(text: string, index: number): boolean {
   const tail = text[end] === "？" || text[end] === "?" ? text[end] : "";
   const clause = (text.slice(start, end) + tail).trim();
   if (!clause) return false;
-  return QUESTION_TAIL_RE.test(clause) || RHETORICAL_QUESTION_RE.test(clause);
+  return QUESTION_TAIL_RE.test(clause)
+    || RHETORICAL_QUESTION_RE.test(clause)
+    || INTERROGATIVE_WITHOUT_MARK_RE.test(clause);
 }
 
 /** 把 [start, end) 换成等长空格（保留换行），偏移不变。 */
@@ -1711,7 +1762,7 @@ function maskQuotedHeads(text: string): string {
  */
 function maskQaBlocks(text: string): string {
   const spans: Array<[number, number]> = [];
-  const labelRe = /(?:问|问题|答|回答)\s*[:：]/g;
+  const labelRe = /(?:提问|问|问题|答|回答)\s*[:：]?/g;
   let match: RegExpExecArray | null;
   while ((match = labelRe.exec(text)) !== null) {
     const start = match.index;
@@ -1808,7 +1859,7 @@ export function prepareSignalText(
  */
 const NEGATION_FILLERS = [
   "考虑", "轻易", "盲目", "随意", "随便",
-  "去", "要", "会", "能", "可以", "再", "先", "急着", "打算",
+  "去", "要", "会", "能", "可以", "再", "先", "急着", "着急", "打算",
   // 「不建议追涨打板」「不是买点」—— 中间夹的动词/判断词要先剥掉
   "追涨", "追高", "追", "是",
 ];
@@ -2378,6 +2429,42 @@ function findTermHits(
 }
 
 /**
+ * 这个动作是不是「本人已经成交」（2026-12-16）。
+ *
+ * 从 148 条人工改判里读出来的结论：一条买卖信号要同时满足四件事 ——
+ * 施事是本人、断言是已成交、有具体标的、就在此刻。这里管前两件：
+ *
+ *   - **主语是别人**：句子点出了别的主语（大哥、木头姐、机器人、主力……），
+ *     动作就属于那个主语，不是说话人的。
+ *   - **前面是条件、纪律、方法或假设**：这类动作说的是一条规则
+ *     （不破就…、按纪律…）、一种战法、一个猜测或者一堂课，
+ *     不是一次已经发生的成交。
+ *
+ * 返回 "not-mine" 时命中作废，返回 "hypothesis" 时降级成经验。
+ */
+function personalTradeAssertion(
+  text: string,
+  hit: TermHit,
+): "trade" | "not-mine" | "hypothesis" {
+  const [clauseStart] = tradeClauseRangeAt(text, hit.start);
+  const head = text.slice(clauseStart, hit.start);
+  const speaker = SPEAKER_SUBJECT_MARKERS.some((marker) => head.includes(marker));
+  if (!speaker) {
+    const followed = FOLLOW_MARKERS.some((marker) => head.includes(marker));
+    if (!followed && GENERIC_TRADE_SUBJECTS.some((word) => head.includes(word))) {
+      return "not-mine";
+    }
+    // 条件和假设常常在**上一个**分句里（「27.88不破，趋势就没问题，反弹减」），
+    // 只看分句看不到，所以这里往前读一小段。
+    const window = text.slice(Math.max(0, hit.start - 48), hit.start);
+    if (HYPOTHESIS_CONTEXT_MARKERS.some((marker) => window.includes(marker))) {
+      return "hypothesis";
+    }
+  }
+  return "trade";
+}
+
+/**
  * 把明显不是「本人交易动作」的命中剔掉。
  *
  * 盘中买卖最容易出这几种噪音（2026-11-19 审计）：
@@ -2419,16 +2506,21 @@ function suppressNoiseHits(text: string, hits: TermHit[]): TermHit[] {
       return false;
     }
     // 「有人集体减仓」「很多人只知道割肉」—— 泛指别人，不是本人操作
+    // 施事是本人吗？条件/纪律/假设在前面吗？—— 只有这一处说了算，
+    // 免得两套主语规则互相打架（「跟着大哥买」是本人的操作）。
+    let assertion: "trade" | "not-mine" | "hypothesis" = "trade";
     if (hit.action === "sell" || hit.action === "buy") {
-      const [clauseStart] = tradeClauseRangeAt(text, hit.start);
-      const head = text.slice(clauseStart, hit.start);
-      if (GENERIC_TRADE_SUBJECTS.some((word) => head.includes(word)) && !head.includes("我")) {
-        return false;
-      }
+      assertion = personalTradeAssertion(text, hit);
+      if (assertion === "not-mine") return false;
       const near = text.slice(Math.max(0, hit.start - 12), hit.start);
       if (NON_TRADE_VEHICLE_MARKERS.some((word) => near.includes(word))) return false;
     }
     if (hit.action !== "buy" && hit.action !== "sell") return true;
+    // 前面是条件、纪律、方法或假设 —— 这不是一次成交，降级成经验。
+    if (assertion === "hypothesis") {
+      hit.action = "experience";
+      return true;
+    }
     // 券商界面/盘口截图
     if (brokerUi) return false;
     // 不是 A 股
@@ -2539,8 +2631,24 @@ export function findTradeActionHits(
  * 2026-12-09 v15：
  *   未配置 KOL 昵称时，多发言人且带聊天时间结构的整条消息无法确认本人，
  *   分类与模拟盘动作命中均直接返回空，不靠 channelName 猜测作者。
+ *
+ * 2026-12-16 v16/v17：
+ *   说话人标签必须像名字；栏目体裁（早点/盘中/收盘/复盘/问题解答）优先于正文。
+ *
+ * 2026-12-16 v18：
+ *   从 148 条人工改判里读出来的六类误判一次性落地 ——
+ *   1) 没有问号的问句（对了吧 / 会不会 / 是不是）不再当成陈述；
+ *   2) 群里的「提问 / 回答」整段遮罩，不再当成播主自己的操作；
+ *   3) 主语是别人（大哥、木头姐、机器人、主力、盘面……）时，那一句的动作不是本人的；
+ *   4) 条件、纪律、战法（不破就…、按纪律…、回踩后的买点）不再算成交；
+ *   5) 否定与劝阻（没出手、不出手、不要着急抄底）不再算成交；
+ *   6) 教学与假设（估计要买到一个亿了、9991的单子就买了好几笔）不再算成交。
+ *
+ *   实测（148 条人工改判）：假委托 47 → 27，漏判仍然是 1，
+ *   两天的筛查（99 个频道 8567 条）被标记的消息 48 → 45，
+ *   「正文说了本人成交、判定却不是买卖」这一类没有变多。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-16.v17";
+export const SIGNAL_RULE_VERSION = "2026-12-16.v18";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
