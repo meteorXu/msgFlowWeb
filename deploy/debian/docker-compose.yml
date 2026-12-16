@@ -84,7 +84,9 @@ services:
     deploy:
       resources:
         limits:
-          memory: 640m
+          # The database measured 87 MB with a 128 MB shared buffer; 384 MB
+          # leaves room for a vacuum and for the connections.
+          memory: 384m
           cpus: "2.0"
     stop_grace_period: 30s
     healthcheck:
@@ -97,7 +99,7 @@ services:
     image: redis:7-alpine
     container_name: msgflow-redis
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "192mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
     logging:
       driver: json-file
       options:
@@ -106,9 +108,10 @@ services:
     deploy:
       resources:
         limits:
-          # The cache holds at most 192 MB, and the container needs a little
-          # more for itself, so 256 MB is the smallest honest limit.
-          memory: 256m
+          # The cache holds at most 96 MB and measured 7 MB, so the limit is
+          # small; the three limits together stay below the memory of the
+          # host (1024 + 384 + 128 = 1536 MB of 1941 MB).
+          memory: 128m
           cpus: "1.0"
     stop_grace_period: 15s
     healthcheck:
@@ -160,10 +163,11 @@ services:
       resources:
         limits:
           # The heap of the application is capped at 512 MB by
-          # --max-old-space-size, and the measured resident memory is 490 MB.
-          # 768 MB leaves room for the heap to fill without letting the
-          # container eat the memory of the host.
-          memory: 768m
+          # --max-old-space-size. The cgroup counts the page cache of the
+          # container as well, and the kernel killed the application at 544 MB
+          # of anonymous memory with a 768 MB limit, so the limit has to sit
+          # above the heap plus the cache.
+          memory: 1024m
           cpus: "2.0"
     stop_grace_period: 30s
     # 健康检查要探数据库（/api/health 走 SELECT 1），
