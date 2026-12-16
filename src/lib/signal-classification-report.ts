@@ -198,8 +198,12 @@ export async function reconcileSignalClassifications(
            message."createdAt" AS "messageAt",
            message.content
     FROM "Message" AS message
+    JOIN "Channel" AS message_channel ON message_channel.id = message."channelId"
     WHERE message.id <= ${messageMaxId}
       AND (${channelId}::text IS NULL OR message."channelId" = ${channelId})
+      AND message_channel."isActive" = TRUE
+      AND message_channel."isListed" = TRUE
+      AND message_channel.category IS NULL
     UNION ALL
     -- A row can be live at snapshot time, then archived before the runner
     -- reaches it. The classifier still owns the logical Message identity in
@@ -224,9 +228,13 @@ export async function reconcileSignalClassifications(
            history."messageCreatedAt" AS "messageAt",
            history.content
     FROM "MessageHistory" AS history
+    JOIN "Channel" AS history_channel ON history_channel.id = history."channelId"
     WHERE history.id <= ${historyMaxId}
       AND history."archivedAt" < ${snapshotAt}
       AND (${channelId}::text IS NULL OR history."channelId" = ${channelId})
+      AND history_channel."isActive" = TRUE
+      AND history_channel."isListed" = TRUE
+      AND history_channel.category IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM "Message" AS current_message
         WHERE current_message.id = history."originalMessageId"
@@ -251,7 +259,8 @@ export async function reconcileSignalClassifications(
        AND ledger."sourceId" = source."sourceId"
        AND ledger."channelId" = source."channelId"
        AND ledger."ruleVersion" = ${params.ruleVersion}
-       AND ledger."signalContextVersion" = ${signalContextVersion}
+       AND (${signalContextVersion}::int IS NULL
+            OR ledger."signalContextVersion" = ${signalContextVersion})
       GROUP BY ledger.outcome
     `,
   ]);

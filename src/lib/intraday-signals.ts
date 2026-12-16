@@ -99,6 +99,16 @@ export interface IntradayResult {
   ledgerClassifiedCount?: number | null;
   ledgerPendingTaskCount?: number | null;
   ledgerFailedTaskCount?: number | null;
+  /**
+   * How far behind the classification of the live window is.
+   *
+   * The window can be complete (the rule version covers every channel) and
+   * still be an hour old: on 2026-12-16 the cron was dead from 12:57 and
+   * the page kept serving the morning of the day without a word. The oldest
+   * task that is still waiting is the honest measure of that.
+   */
+  pendingTaskCount?: number | null;
+  oldestPendingTaskAt?: string | null;
 }
 
 /**
@@ -154,6 +164,52 @@ function signalTimeLabel(createdAt: Date, now: Date): string {
  * @param userId 传 null 表示不限范围 —— 后台的 LLM 汇总用这个；
  *                用户页面传自己的 id，只看得到自己订阅的频道。
  */
+/**
+ * How much of the live window is still waiting to be classified.
+ *
+ * The tasks are queued by the ingest, so a task that is still waiting says
+ * that a message of the window is not in the ledger yet. The oldest one says
+ * for how long the pipeline has not moved.
+ */
+async function readPendingClassificationTasks(): Promise<{
+  pendingTaskCount: number | null;
+  oldestPendingTaskAt: Date | null;
+}> {
+  const rows = await prisma.$queryRaw<Array<{ count: bigint; oldest: Date | null }>>`
+    SELECT COUNT(*)::bigint AS count, MIN("createdAt") AS oldest
+    FROM "SignalClassificationTask"
+    WHERE status IN ('pending', 'processing')
+  `;
+  const row = rows[0];
+  return {
+    pendingTaskCount: row ? Number(row.count) : null,
+    oldestPendingTaskAt: row?.oldest ?? null,
+  };
+}
+
+/**
+ * How far behind the classification of the live window is.
+ *
+ * The oldest task that is still waiting says for how long the pipeline has
+ * not moved. Ten minutes is the line: the drain runs every two minutes, so
+ * a task that waits longer than that is a backlog, not the normal churn.
+ */
+export function classificationBacklog(
+  result: {
+    isToday?: boolean;
+    oldestPendingTaskAt?: string | null;
+    pendingTaskCount?: number | null;
+  },
+  now: Date = new Date(),
+): { minutes: number; count: number } | null {
+  if (!result.isToday) return null;
+  const oldest = result.oldestPendingTaskAt ? new Date(result.oldestPendingTaskAt) : null;
+  if (!oldest || Number.isNaN(oldest.getTime())) return null;
+  const minutes = Math.floor((now.getTime() - oldest.getTime()) / 60000);
+  if (minutes < 10) return null;
+  return { minutes, count: result.pendingTaskCount ?? 0 };
+}
+
 export async function getIntradaySignals(
   userId: string | null,
   isVip = false,
@@ -205,9 +261,15 @@ export async function getIntradaySignals(
       readyVersion,
     ),
   );
+  // The freshness is read outside the cache: the cache holds the window for
+  // five minutes, and the point of this number is to say that the window is
+  // not moving.
+  const freshness = await readPendingClassificationTasks();
   return {
     ...base,
     movedMessages: cropMovedMessagesForRole(base.movedMessages, isAdmin),
+    pendingTaskCount: freshness.pendingTaskCount,
+    oldestPendingTaskAt: freshness.oldestPendingTaskAt?.toISOString() ?? null,
   };
 }
 

@@ -13,7 +13,11 @@ import {
   type OverrideKind,
 } from "@/components/report-kit";
 import { cn } from "@/lib/utils";
-import type { IntradayChannel, IntradayResult } from "@/lib/intraday-signals";
+import {
+  classificationBacklog,
+  type IntradayChannel,
+  type IntradayResult,
+} from "@/lib/intraday-signals";
 import { isSameIntradaySession } from "@/lib/intraday-session-view";
 import { IntradayReportCard } from "./intraday-report-card";
 
@@ -330,11 +334,35 @@ export function IntradayFeed({
     }
   };
 
+  /**
+   * The page has to be honest about its own freshness.
+   *
+   * On 2026-12-16 the cron was dead for eighty minutes: the window was
+   * complete, the rule version covered every channel, and the page served
+   * the morning of the day without a word. The oldest task that is still
+   * waiting says exactly that - the classification of the newest messages is
+   * behind.
+   */
+  const behind = useMemo(() => {
+    if (isHistorical || !data.isToday) return null;
+    const oldest = data.oldestPendingTaskAt ? new Date(data.oldestPendingTaskAt) : null;
+    if (!oldest || Number.isNaN(oldest.getTime())) return null;
+    const minutes = Math.floor((Date.now() - oldest.getTime()) / 60000);
+    if (minutes < 10) return null;
+    return { minutes, count: data.pendingTaskCount ?? 0, oldest };
+  }, [data, isHistorical]);
+
   const windowLabel = `${beijingDateTime(data.windowStart)} → ${beijingDateTime(data.windowEnd)}`;
   const shareDate = beijingDateTime(data.windowEnd).slice(0, 5);
 
   return (
     <div className="space-y-4">
+      {behind ? (
+        <p className="rounded-lg border border-amber-200/70 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          分类落后 {behind.minutes} 分钟
+          {behind.count > 0 ? `（还有 ${behind.count} 条在排队）` : ""}
+        </p>
+      ) : null}
       <ShareableCardView
         renderCard={({ cardId }) => (
           <IntradayReportCard
