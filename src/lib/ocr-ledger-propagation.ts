@@ -33,7 +33,10 @@ export async function applySuccessfulOcrToImage(
   const updated = await db.messageImage.updateMany({
     where: {
       imageKey: options.rootImageKey,
-      NOT: { ocrStatus: "success" },
+      // A resource that is gone at the source stays gone: the text that
+      // arrives later is a stale copy of a picture that was deleted, and one
+      // picture is carried by 178469 messages.
+      NOT: { ocrStatus: { in: ["success", "resource_deleted"] } },
     },
     data: {
       ocrStatus: "success",

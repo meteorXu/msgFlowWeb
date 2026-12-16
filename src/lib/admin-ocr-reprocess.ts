@@ -184,21 +184,49 @@ export async function syncOcrFailureEvents(events: OcrFailureSyncEventInput[]) {
   }
 
   const rootImageKeys = Array.from(new Set(normalized.map((item) => item.rootImageKey)));
-  const imageRows = await prisma.messageImage.findMany({
-    where: { imageKey: { in: rootImageKeys } },
-    select: {
-      imageKey: true,
+  // One row per image key.
+  //
+  // The map below only keeps one row per key, but the lookup read every row
+  // that carries the key - and one picture is carried by 178469 messages, so
+  // the sync read 178469 joined rows into the application and filled the
+  // memory of the container within seconds of the start.
+  const imageRows = await prisma.$queryRaw<Array<{
+    imageKey: string;
+    feishuMsgId: string | null;
+    createdAt: Date | null;
+    channelId: string | null;
+    channelName: string | null;
+  }>>`
+    SELECT keys.key AS "imageKey",
+           found."feishuMsgId",
+           found."createdAt",
+           found."channelId",
+           found."channelName"
+    FROM unnest(${rootImageKeys}::text[]) AS keys(key)
+    LEFT JOIN LATERAL (
+      SELECT message."feishuMsgId",
+             message."createdAt",
+             message."channelId",
+             channel.name AS "channelName"
+      FROM "MessageImage" AS image
+      JOIN "Message" AS message ON message.id = image."messageId"
+      LEFT JOIN "Channel" AS channel ON channel.id = message."channelId"
+      WHERE image."imageKey" = keys.key
+      LIMIT 1
+    ) AS found ON true
+  `;
+  const imageRowByKey = new Map(imageRows.map((row) => [
+    row.imageKey,
+    {
+      imageKey: row.imageKey,
       message: {
-        select: {
-          feishuMsgId: true,
-          createdAt: true,
-          channelId: true,
-          channel: { select: { name: true } },
-        },
+        feishuMsgId: row.feishuMsgId,
+        createdAt: row.createdAt,
+        channelId: row.channelId,
+        channel: { name: row.channelName },
       },
     },
-  });
-  const imageRowByKey = new Map(imageRows.map((row) => [row.imageKey, row]));
+  ]));
 
   const deduped = new Map<string, {
     eventHash: string;
@@ -343,11 +371,16 @@ export async function listAdminOcrFailures(filters: AdminOcrFailureFilters) {
   }
 
   const rootKeys = Array.from(groupedByImage.keys());
+  // One row per image key: the map below keeps one row per key anyway, and
+  // one picture is carried by 178469 messages, so the plain lookup read all
+  // of them into the application.
   const imageRows = rootKeys.length
-    ? await prisma.messageImage.findMany({
-        where: { imageKey: { in: rootKeys } },
-        select: { imageKey: true, ocrStatus: true, ocrText: true },
-      })
+    ? await prisma.$queryRaw<Array<{ imageKey: string; ocrStatus: string; ocrText: string | null }>>`
+        SELECT DISTINCT ON ("imageKey") "imageKey", "ocrStatus", "ocrText"
+        FROM "MessageImage"
+        WHERE "imageKey" = ANY(${rootKeys}::text[])
+        ORDER BY "imageKey", id
+      `
     : [];
   const imageByKey = new Map(imageRows.map((row) => [row.imageKey, row]));
 
