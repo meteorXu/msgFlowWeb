@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { applyCorporateAction, fetchAdjustmentEvents, type AdjustmentEvent } from "@/lib/adjustment-factors";
 import { type Prisma } from '@prisma/client';
 import {
   INITIAL_CAPITAL,
@@ -706,6 +707,20 @@ async function computeNav(
   let previousTotal = INITIAL_CAPITAL;
   const positions = new Map<string, { qty: number; avgCost: number }>();
 
+  // The corporate actions of the codes that are held: on the ex day the
+  // holder gets the dividend and the bonus shares, so the raw price drop is
+  // not a loss of the account. The events of a code do not change, and the
+  // answer is cached for a day.
+  const eventsByCode = new Map<string, AdjustmentEvent[]>();
+  const eventsFor = async (code: string): Promise<AdjustmentEvent[]> => {
+    let events = eventsByCode.get(code);
+    if (!events) {
+      events = await fetchAdjustmentEvents(code, seriesStart, seriesEnd).catch(() => []);
+      eventsByCode.set(code, events);
+    }
+    return events;
+  };
+
   for (const day of days) {
     // Apply every entry that happened on or before this day before valuing it.
     while (cursor < sorted.length && beijingDateLabel(sorted[cursor]!.at) <= day) {
@@ -726,6 +741,16 @@ async function computeNav(
         }
       }
       cursor += 1;
+    }
+
+    // 除权除息：先让持仓拿到分红和送股，再按当天的收盘价估值。
+    for (const [code, position] of [...positions]) {
+      const events = await eventsFor(code);
+      for (const event of events) {
+        if (event.exDate !== day) continue;
+        const { dividendCash } = applyCorporateAction(position, event);
+        cash += dividendCash;
+      }
     }
 
     let marketValue = 0;
