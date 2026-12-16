@@ -196,6 +196,14 @@ export function shouldApplyImageStatusUpdate(
   incomingText: string | null | undefined,
 ): boolean {
   if (incomingStatus === "success") {
+    // A resource that is gone at the source stays gone.
+    //
+    // The text that arrives later is a stale copy of a picture that was
+    // deleted, and one picture is carried by 178324 messages: letting the
+    // success overwrite the terminal state rewrote all of them on every
+    // ingest, and the next ingest (the source says deleted again) wrote
+    // them back. The site spent its memory on that fight.
+    if (currentStatus === "resource_deleted") return false;
     return currentStatus !== "success" || !String(incomingText ?? "").trim();
   }
   if (incomingStatus === "failed") {
@@ -757,10 +765,12 @@ async function resolveDesiredImageStates(imageRows: ImageRow[]): Promise<Desired
 
 function imagePropagationCandidateWhere(state: DesiredImageState) {
   if (state.ocrStatus === "success") {
+    // Only the rows that are still waiting for a text. The rows whose
+    // resource is gone keep that state: the text is stale for them.
     return {
       imageKey: state.imageKey,
       OR: [
-        { ocrStatus: { not: "success" } },
+        { ocrStatus: { notIn: ["success", "resource_deleted"] } },
         { ocrStatus: "success", ocrText: null },
         { ocrStatus: "success", ocrText: "" },
       ],
