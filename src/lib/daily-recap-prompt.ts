@@ -104,6 +104,41 @@ export function buildMarketFactSheet(snap: MarketSnapshot): string {
     }
   }
 
+  if (snap.auctionBenchmark.length) {
+    lines.push("");
+    lines.push("— 竞价风向标(集合竞价) —");
+    for (const row of snap.auctionBenchmark.slice(0, 12)) {
+      lines.push(
+        `${row.name}(${row.code}) 竞价 ${row.auctionPct === null ? "?" : `${row.auctionPct >= 0 ? "+" : ""}${row.auctionPct.toFixed(2)}%`}` +
+          `${row.tags.length ? ` ${row.tags.join("/")}` : ""}`,
+      );
+    }
+  }
+
+  if (snap.dragonTiger.length) {
+    lines.push("");
+    lines.push("— 龙虎榜(净买入前10) —");
+    for (const row of snap.dragonTiger.slice(0, 10)) {
+      lines.push(
+        `${row.name}(${row.code}) 涨跌幅 ${row.changePct === null ? "?" : `${row.changePct.toFixed(2)}%`} ` +
+          `净买入 ${((row.netValue ?? 0) / 1e8).toFixed(2)}亿` +
+          `${row.orgNetValue ? ` 机构净买入 ${(row.orgNetValue / 1e8).toFixed(2)}亿` : ""}` +
+          `${row.limitReason ? ` 原因:${row.limitReason}` : ""}`,
+      );
+    }
+  }
+
+  if (snap.hotMoneySeats.length) {
+    lines.push("");
+    lines.push("— 龙虎榜游资席位(净买入前8) —");
+    for (const seat of snap.hotMoneySeats.slice(0, 8)) {
+      const names = seat.stocks.slice(0, 5).map((s) => s.name).join("、");
+      lines.push(
+        `${seat.name} 合计净买入 ${((seat.netValue ?? 0) / 1e8).toFixed(2)}亿${names ? ` (${names})` : ""}`,
+      );
+    }
+  }
+
   if (snap.mainInflowTop.length) {
     lines.push("");
     lines.push("— 主力净流入榜(前10) —");

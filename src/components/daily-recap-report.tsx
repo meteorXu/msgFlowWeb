@@ -1,5 +1,10 @@
 import { beijingStamp } from "@/components/report-kit";
-import type { DailyRecapReport } from "@/lib/daily-recap-types";
+import type {
+  DailyRecapReport,
+  RecapAuctionRow,
+  RecapDragonTigerRow,
+  RecapSeatRow,
+} from "@/lib/daily-recap-types";
 import type { PaperDailyLeaderboard } from "@/lib/paper-daily-leaderboard";
 import type { StockRankRow } from "@/lib/market-data";
 import { cn } from "@/lib/utils";
@@ -94,6 +99,109 @@ function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/**
+ * The stocks that were strong at the call auction.
+ *
+ * The KOLs trade the auction ("竞价最强的是神州信息"), so the auction is a
+ * fact the report can point at.
+ */
+function AuctionBenchmark({ rows }: { rows: RecapAuctionRow[] }) {
+  if (rows.length === 0) {
+    return <p className="py-4 text-center text-xs text-ink-mute">今日无竞价风向标数据</p>;
+  }
+  return (
+    <ol className="divide-y divide-ink/5">
+      {rows.map((row, index) => (
+        <li key={row.code} className="flex items-baseline gap-3 py-2 first:pt-0 last:pb-0">
+          <span className="w-6 shrink-0 font-mono text-xs text-ink-mute">
+            {String(index + 1).padStart(2, "0")}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="font-medium text-ink">{row.name}</span>
+            <span className="ml-1.5 font-mono text-[11px] text-ink-mute">{row.code}</span>
+            {row.tags.length ? (
+              <span className="ml-2 text-[11px] text-ink-mute">{row.tags.join(" / ")}</span>
+            ) : null}
+          </span>
+          <span className={cn("shrink-0 font-mono text-xs", tone(row.auctionPct))}>
+            {pct(row.auctionPct)}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/**
+ * The seats that moved the day.
+ *
+ * The institutions and the 游资 of the dragon tiger list: the KOLs talk about
+ * the seats all the time ("席位溢价", "彩田路会自己造板块").
+ */
+function DragonTigerBoard({
+  stocks,
+  seats,
+}: {
+  stocks: RecapDragonTigerRow[];
+  seats: RecapSeatRow[];
+}) {
+  if (stocks.length === 0 && seats.length === 0) {
+    return <p className="py-4 text-center text-xs text-ink-mute">今日无龙虎榜数据</p>;
+  }
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      {stocks.length ? (
+        <div>
+          <h3 className="text-[13px] font-bold text-ink">上榜个股</h3>
+          <ul className="mt-2 divide-y divide-ink/5">
+            {stocks.slice(0, 10).map((row) => (
+              <li key={row.code} className="py-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[13px] text-ink-soft">
+                    <span className="font-medium text-ink">{row.name}</span>
+                    <span className="ml-1.5 font-mono text-[11px] text-ink-mute">{row.code}</span>
+                    {row.rangeDays && row.rangeDays > 1 ? (
+                      <span className="ml-1.5 text-[11px] text-ink-mute">{row.rangeDays}日榜</span>
+                    ) : null}
+                  </span>
+                  <span className={cn("shrink-0 font-mono text-xs", tone(row.netValue))}>
+                    {yi(row.netValue)}
+                  </span>
+                </div>
+                {row.limitReason ? (
+                  <p className="mt-0.5 text-[11px] leading-5 text-ink-mute">{row.limitReason}</p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {seats.length ? (
+        <div>
+          <h3 className="text-[13px] font-bold text-ink">游资席位</h3>
+          <ul className="mt-2 divide-y divide-ink/5">
+            {seats.slice(0, 8).map((seat) => (
+              <li key={seat.name} className="py-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[13px] font-medium text-ink">{seat.name}</span>
+                  <span className={cn("shrink-0 font-mono text-xs", tone(seat.netValue))}>
+                    {yi(seat.netValue)}
+                  </span>
+                </div>
+                {seat.stocks.length ? (
+                  <p className="mt-0.5 text-[11px] leading-5 text-ink-mute">
+                    {seat.stocks.slice(0, 4).map((s) => s.name).join("、")}
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -649,10 +757,30 @@ export function DailyRecapReportView({
           </section>
         )}
 
-        {/* 13 实盘龙虎榜 —— 当天有模拟盘成交的频道，按当日盈利排名 */}
+        {/* 13 竞价风向标 —— 集合竞价里最强的那些 */}
+        {(data.auctionBenchmark?.length ?? 0) > 0 && (
+          <section>
+            <SectionHead no="13" title="竞价风向标" note="集合竞价" />
+            <div className="border-t border-ink/10 pt-4">
+              <AuctionBenchmark rows={data.auctionBenchmark ?? []} />
+            </div>
+          </section>
+        )}
+
+        {/* 14 龙虎榜 —— 上榜个股与游资席位 */}
+        {(data.dragonTiger?.length ?? 0) > 0 || (data.hotMoneySeats?.length ?? 0) > 0 ? (
+          <section>
+            <SectionHead no="14" title="龙虎榜" note="上榜个股与游资席位" />
+            <div className="border-t border-ink/10 pt-4">
+              <DragonTigerBoard stocks={data.dragonTiger ?? []} seats={data.hotMoneySeats ?? []} />
+            </div>
+          </section>
+        ) : null}
+
+        {/* 15 实盘龙虎榜 —— 当天有模拟盘成交的频道，按当日盈利排名 */}
         {leaderboard && leaderboard.rows.length > 0 && (
           <section>
-            <SectionHead no="13" title="实盘龙虎榜" note={leaderboard.tradingDate} />
+            <SectionHead no="15" title="实盘龙虎榜" note={leaderboard.tradingDate} />
             <div className="border-t border-ink/10 pt-4">
               <PaperLeaderboard board={leaderboard} />
               {leaderboard.totalChannels > leaderboard.rows.length ? (

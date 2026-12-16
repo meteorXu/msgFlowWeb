@@ -59,6 +59,35 @@ export interface RecapKolInsight {
   mentions: number;
 }
 
+/** 竞价风向标的一行。 */
+export interface RecapAuctionRow {
+  code: string;
+  name: string;
+  /** 集合竞价涨跌幅(%) */
+  auctionPct: number | null;
+  tags: string[];
+}
+
+/** 龙虎榜的一行。 */
+export interface RecapDragonTigerRow {
+  code: string;
+  name: string;
+  changePct: number | null;
+  /** 净买入(元) */
+  netValue: number | null;
+  limitReason: string | null;
+  rangeDays: number | null;
+  /** 机构净买入(元) */
+  orgNetValue: number | null;
+}
+
+/** 一个游资席位。 */
+export interface RecapSeatRow {
+  name: string;
+  netValue: number | null;
+  stocks: { code: string; name: string; netValue: number | null }[];
+}
+
 export interface DailyRecapReport {
   /** 2026-10-26 */
   date: string;
@@ -143,6 +172,13 @@ export interface DailyRecapReport {
     mainline: string[];
     position: string[];
   };
+
+  /** 13 竞价风向标 · 集合竞价里最强的那些(同花顺官方) */
+  auctionBenchmark: RecapAuctionRow[];
+  /** 14 龙虎榜 · 当日上榜的股票(同花顺官方) */
+  dragonTiger: RecapDragonTigerRow[];
+  /** 14 龙虎榜里的游资席位(同花顺官方) */
+  hotMoneySeats: RecapSeatRow[];
 
   /** 12 群内观点 · 收盘后每 3 小时增量刷新 */
   kolInsights?: RecapKolInsight[];

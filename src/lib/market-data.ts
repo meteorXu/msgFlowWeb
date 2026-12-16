@@ -1,4 +1,5 @@
 import { loadStockTemperature } from "@/lib/stock-temperature-service";
+import { hithinkGet } from "@/lib/hithink-finance";
 
 /**
  * 盘后复盘 · 行情数据层
@@ -68,6 +69,51 @@ export interface LimitUpStock {
   changePct: number | null;
 }
 
+/**
+ * The stocks that were strong at the call auction (the official service).
+ *
+ * The KOLs trade the auction: "竞价最强的是神州信息", "昨天有的可以加仓做T".
+ * Until now nothing could check those claims.
+ */
+export interface AuctionBenchmarkRow {
+  code: string;
+  name: string;
+  /** 集合竞价涨跌幅(%) */
+  auctionPct: number | null;
+  /** 短线风向标标签(高开/放量…) */
+  tags: string[];
+}
+
+/** One row of the dragon tiger list. */
+export interface DragonTigerStockRow {
+  code: string;
+  name: string;
+  /** 当日涨跌幅(%) */
+  changePct: number | null;
+  /** 龙虎榜净买入(元) */
+  netValue: number | null;
+  /** 净买入占比(小数) */
+  netRate: number | null;
+  buyValue: number | null;
+  sellValue: number | null;
+  /** 涨跌停原因 */
+  limitReason: string | null;
+  /** 上榜区间天数:1 = 当日榜,3 = 3 日榜 */
+  rangeDays: number | null;
+  /** 机构净买入(元) */
+  orgNetValue: number | null;
+  /** 游资合计净买入(元) */
+  hotMoneyNetValue: number | null;
+}
+
+/** One seat (游资) of the dragon tiger list. */
+export interface HotMoneySeat {
+  name: string;
+  /** 合计净买入(元) */
+  netValue: number | null;
+  stocks: { code: string; name: string; netValue: number | null }[];
+}
+
 export interface MarketSnapshot {
   /** 请求的北京日期 YYYY-MM-DD */
   tradingDay: string;
@@ -100,6 +146,12 @@ export interface MarketSnapshot {
   weakSectors: { name: string; count: number }[];
   mainInflowTop: StockRankRow[];
   turnoverTop: StockRankRow[];
+  /** 竞价风向标(同花顺官方) */
+  auctionBenchmark: AuctionBenchmarkRow[];
+  /** 龙虎榜(同花顺官方) */
+  dragonTiger: DragonTigerStockRow[];
+  /** 龙虎榜里的游资席位(同花顺官方) */
+  hotMoneySeats: HotMoneySeat[];
   /** 实际成功的数据源 */
   sources: string[];
   /** 是否存在降级(某个源失败) */
@@ -520,6 +572,127 @@ async function fetchBreadthFromTemperature() {
 
 // ---------------------------------------------------------------- 聚合
 
+/**
+ * Parse the auction benchmark of the official service.
+ *
+ * The envelope carries `code == 0` for a success; the rows are the stocks
+ * that were strong at the auction with their wind vane tags.
+ */
+export function parseAuctionBenchmark(payload: unknown): AuctionBenchmarkRow[] {
+  const data = (payload as { data?: { item?: unknown } | null } | null)?.data;
+  const items = data?.item;
+  if (!Array.isArray(items)) return [];
+  const rows: AuctionBenchmarkRow[] = [];
+  for (const item of items) {
+    const row = item as {
+      ticker?: unknown;
+      name?: unknown;
+      auction_pct?: unknown;
+      tags?: unknown;
+    } | null;
+    const code = String(row?.ticker ?? "").trim();
+    if (!code) continue;
+    rows.push({
+      code,
+      name: String(row?.name ?? "").trim(),
+      auctionPct: num(row?.auction_pct),
+      tags: Array.isArray(row?.tags)
+        ? row.tags.map((tag) => String(tag).trim()).filter(Boolean)
+        : [],
+    });
+  }
+  return rows;
+}
+
+/**
+ * Parse the dragon tiger list of the official service.
+ *
+ * Two lists come back: the stocks (with the net buy of the seats, the reason
+ * of the limit and the range of the list) and the seats themselves (the
+ * 游资, the money that moves).
+ */
+export function parseDragonTiger(payload: unknown): {
+  stocks: DragonTigerStockRow[];
+  hotMoney: HotMoneySeat[];
+} {
+  const data = (payload as {
+    data?: { stock_items?: unknown; hot_money_items?: unknown } | null;
+  } | null)?.data;
+  const stocks: DragonTigerStockRow[] = [];
+  for (const item of Array.isArray(data?.stock_items) ? data.stock_items : []) {
+    const row = item as Record<string, unknown> | null;
+    const code = String(row?.ticker ?? "").trim();
+    if (!code) continue;
+    const change = num(row?.change);
+    stocks.push({
+      code,
+      name: String(row?.name ?? "").trim(),
+      changePct: change === null ? null : change * 100,
+      netValue: num(row?.net_value),
+      netRate: num(row?.net_rate),
+      buyValue: num(row?.buy_value),
+      sellValue: num(row?.sell_value),
+      limitReason: row?.limit_reason ? String(row.limit_reason).trim() : null,
+      rangeDays: num(row?.range_days),
+      orgNetValue: num(row?.org_net_value),
+      hotMoneyNetValue: num(row?.hot_money_net_value),
+    });
+  }
+  const hotMoney: HotMoneySeat[] = [];
+  for (const item of Array.isArray(data?.hot_money_items) ? data.hot_money_items : []) {
+    const row = item as {
+      name?: unknown;
+      buying?: unknown;
+      rows?: unknown;
+    } | null;
+    const name = String(row?.name ?? "").trim();
+    if (!name) continue;
+    const seatStocks: HotMoneySeat["stocks"] = [];
+    for (const stock of Array.isArray(row?.rows) ? row.rows : []) {
+      const entry = stock as { ticker?: unknown; name?: unknown; hot_money_item_net_value?: unknown } | null;
+      const code = String(entry?.ticker ?? "").trim();
+      if (!code) continue;
+      seatStocks.push({
+        code,
+        name: String(entry?.name ?? "").trim(),
+        netValue: num(entry?.hot_money_item_net_value),
+      });
+    }
+    hotMoney.push({ name, netValue: num(row?.buying), stocks: seatStocks });
+  }
+  return { stocks, hotMoney };
+}
+
+/** The stocks that were strong at the auction of that day. */
+export async function fetchAuctionBenchmark(
+  tradingDay: string,
+): Promise<AuctionBenchmarkRow[]> {
+  const payload = await hithinkGet<unknown>("/api/a-share/auction/short-term-benchmark", {
+    date: tradingDay,
+  });
+  return payload ? parseAuctionBenchmark(payload) : [];
+}
+
+/** The dragon tiger list and the seats of that day. */
+export async function fetchDragonTiger(tradingDay: string): Promise<{
+  stocks: DragonTigerStockRow[];
+  hotMoney: HotMoneySeat[];
+}> {
+  const [all, hotMoney] = await Promise.all([
+    hithinkGet<unknown>("/api/a-share/special-data/dragon-tiger-list", {
+      date: tradingDay,
+      board_type: "all",
+    }),
+    hithinkGet<unknown>("/api/a-share/special-data/dragon-tiger-list", {
+      date: tradingDay,
+      board_type: "hot_money",
+    }),
+  ]);
+  const stocks = all ? parseDragonTiger(all).stocks : [];
+  const seats = hotMoney ? parseDragonTiger(hotMoney).hotMoney : [];
+  return { stocks, hotMoney: seats };
+}
+
 export async function fetchMarketSnapshot(
   tradingDay: string = beijingDayLabel(),
 ): Promise<MarketSnapshot> {
@@ -549,6 +722,20 @@ export async function fetchMarketSnapshot(
         limitDown: EmPoolRow[];
       };
     });
+
+  // The official service: the stocks that were strong at the call auction and
+  // the seats that moved the day. Both are facts about the market that the
+  // KOLs talk about every morning and every evening.
+  const [auctionBenchmark, dragonTiger] = await Promise.all([
+    fetchAuctionBenchmark(tradingDay).catch(() => {
+      degradedFlags.push("auction");
+      return [] as AuctionBenchmarkRow[];
+    }),
+    fetchDragonTiger(tradingDay).catch(() => {
+      degradedFlags.push("dragonTiger");
+      return { stocks: [] as DragonTigerStockRow[], hotMoney: [] as HotMoneySeat[] };
+    }),
+  ]);
 
   const [mainInflowRows, turnoverRows] = await Promise.all([
     fetchClistRanking(
@@ -670,6 +857,9 @@ export async function fetchMarketSnapshot(
     weakSectors: toSectorList(weakMap).slice(0, 8),
     mainInflowTop,
     turnoverTop,
+    auctionBenchmark: auctionBenchmark ?? [],
+    dragonTiger: dragonTiger?.stocks ?? [],
+    hotMoneySeats: dragonTiger?.hotMoney ?? [],
     sources,
     degraded: degradedFlags.length > 0,
   };
