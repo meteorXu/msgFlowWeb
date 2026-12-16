@@ -13,11 +13,8 @@ import {
   type OverrideKind,
 } from "@/components/report-kit";
 import { cn } from "@/lib/utils";
-import {
-  classificationBacklog,
-  type IntradayChannel,
-  type IntradayResult,
-} from "@/lib/intraday-signals";
+import { classificationBacklog } from "@/lib/pipeline-freshness";
+import type { IntradayChannel, IntradayResult } from "@/lib/intraday-signals";
 import { isSameIntradaySession } from "@/lib/intraday-session-view";
 import { IntradayReportCard } from "./intraday-report-card";
 

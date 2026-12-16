@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classificationBacklog } from "@/lib/intraday-signals";
+import { classificationBacklog } from "@/lib/pipeline-freshness";
 
 /**
  * The page has to say when it is behind.
