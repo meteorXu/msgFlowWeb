@@ -255,3 +255,29 @@ Write the patch so that it either writes everything or nothing: collect the
 new content in memory, assert on all of it, and write at the end. And
 after every patch, run the typecheck **and** the lint - the typecheck
 cannot see an unused import.
+
+### A client component must not import a module that reaches the redis client (2026-12-16)
+
+The feed is a client component. It wanted one pure helper from
+`src/lib/intraday-signals.ts` - and that module imports the cache, the
+cache imports `ioredis`, and `ioredis` requires the node builtin `dns`. The
+release failed at the build with `Module not found: Can't resolve 'dns'`
+and the import trace showed the whole chain:
+
+    ./src/app/(main)/intraday/intraday-feed.tsx [Client Component Browser]
+    ./src/lib/intraday-signals.ts [Client Component Browser]
+    ./src/lib/cache.ts [Client Component Browser]
+    ./node_modules/ioredis/built/index.js [Client Component Browser]
+
+The type check, the lint and the tests all passed - only the build saw it.
+The helper now lives in `src/lib/pipeline-freshness.ts`, which imports
+nothing.
+
+Two lessons:
+
+* a helper that a client component uses belongs in a module without server
+  imports - the rule is "pure", not "small";
+* **build locally before you push**. `node node_modules/next/dist/bin/next
+  build` catches this class of error in about ninety seconds; the type
+  check cannot see it. The build fails on the static generation without a
+  database, that part is expected locally.
