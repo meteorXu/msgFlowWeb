@@ -173,6 +173,78 @@ export function selectReadySignalLedgerVersion(
  * The fallback is explicitly reported in `version.current=false`; callers can
  * surface watermark lag without falling back to request-time classification.
  */
+/**
+ * The newest version that is complete for every active channel.
+ *
+ * The live window prefers the current version, but a version that has been
+ * backfilled for the whole corpus is the safety net for the windows the
+ * current version does not cover yet: a rule version that is still being
+ * backfilled has no rows for today, and serving nothing is worse than
+ * serving the previous verdict.
+ */
+export async function resolveCompleteSignalLedgerVersion(
+  db: PrismaClient | Prisma.TransactionClient = prisma,
+): Promise<ReadySignalLedgerVersion | null> {
+  const activeRows = await db.$queryRaw<Array<{ activeChannels: bigint }>>`
+    SELECT COUNT(*)::bigint AS "activeChannels"
+    FROM "Channel"
+    WHERE "isActive" = TRUE
+      AND "isListed" = TRUE
+      AND category IS NULL
+  `;
+  const rows = await db.$queryRaw<Array<{
+    ruleVersion: string;
+    completedChannels: bigint;
+  }>>`
+    WITH active_channel AS (
+      SELECT id, "signalContextVersion"
+      FROM "Channel"
+      WHERE "isActive" = TRUE
+        AND "isListed" = TRUE
+        AND category IS NULL
+    ), completed AS (
+      SELECT run."ruleVersion",
+             COUNT(DISTINCT run."channelId")::bigint AS "completedChannels"
+      FROM "SignalClassificationRun" AS run
+      JOIN active_channel AS channel ON channel.id = run."channelId"
+      WHERE run.status = 'completed'
+        AND run."signalContextVersion" = channel."signalContextVersion"
+      GROUP BY run."ruleVersion"
+    ), full_run AS (
+      SELECT run."ruleVersion",
+             (SELECT COUNT(*)::bigint FROM active_channel) AS "completedChannels"
+      FROM "SignalClassificationRun" AS run
+      WHERE run.status = 'completed'
+        AND run."channelId" IS NULL
+    ), versions AS (
+      SELECT completed."ruleVersion", completed."completedChannels" FROM completed
+      UNION ALL
+      SELECT full_run."ruleVersion", full_run."completedChannels" FROM full_run
+    )
+    SELECT versions."ruleVersion",
+           MAX(versions."completedChannels")::bigint AS "completedChannels"
+    FROM versions
+    GROUP BY versions."ruleVersion"
+    ORDER BY versions."ruleVersion" DESC
+  `;
+  const activeChannels = Number(activeRows[0]?.activeChannels ?? 0);
+  const candidates = rows.map((row) => ({
+    ruleVersion: row.ruleVersion,
+    completedChannels: Number(row.completedChannels),
+  }));
+  const complete = candidates.find(
+    (row) => row.ruleVersion !== SIGNAL_RULE_VERSION && row.completedChannels >= activeChannels,
+  );
+  if (!complete) return null;
+  return {
+    ruleVersion: complete.ruleVersion,
+    current: false,
+    ready: true,
+    activeChannelCount: activeChannels,
+    completedChannelCount: complete.completedChannels,
+  };
+}
+
 export async function resolveReadySignalLedgerVersion(
   db: DbClient = prisma,
 ): Promise<ReadySignalLedgerVersion> {
@@ -224,12 +296,13 @@ export async function resolveReadySignalLedgerVersion(
         AND run."channelId" IS NULL
     )
     SELECT versions."ruleVersion",
-           versions."completedChannels"
+           MAX(versions."completedChannels")::bigint AS "completedChannels"
     FROM (
       SELECT completed."ruleVersion", completed."completedChannels" FROM completed
       UNION ALL
       SELECT full_run."ruleVersion", full_run."completedChannels" FROM full_run
     ) AS versions
+    GROUP BY versions."ruleVersion"
     ORDER BY (versions."ruleVersion" = ${SIGNAL_RULE_VERSION}) DESC,
              versions."ruleVersion" DESC
   `;
@@ -604,6 +677,17 @@ export async function readSignalLedger(
       pendingTaskCount: windowCoverage ? Number(windowCoverage.pendingTaskCount) : null,
       failedTaskCount: windowCoverage ? Number(windowCoverage.failedTaskCount) : null,
     });
+  }
+
+  // The current version is served for the live window, but a version that is
+  // still being backfilled has no rows for today: the fallback version then
+  // serves the window instead of nothing at all. The completeness gate stays
+  // for the archives, which read a finished session.
+  if (rows.length === 0 && version.current && !options.readyVersion) {
+    const fallback = await resolveCompleteSignalLedgerVersion(db);
+    if (fallback && fallback.ruleVersion !== version.ruleVersion) {
+      return readSignalLedger({ ...options, readyVersion: fallback });
+    }
   }
 
   const deduped = new Map<string, SignalLedgerRow>();
