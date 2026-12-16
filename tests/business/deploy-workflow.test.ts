@@ -299,8 +299,21 @@ test("production installs and verifies the authenticated paper rebuild cron", ()
     /api\/cron\/paper\?drain=1/.test(line) && !line.trimStart().startsWith("#"),
   );
   assert.equal(drainLines.length, 1, "paper drain must have exactly one scheduler row");
-  assert.ok(drainLines[0]?.includes("/usr/bin/flock -n /run/msgflow-paper-drain.lock"),
-    "paper drain must hold a host-wide non-blocking lock so cron ticks cannot overlap");
+  // The drain is one of the heavy jobs: it takes the heavy lock exclusively
+  // and skips its round when another heavy job holds it. The lock itself has
+  // to be non-blocking, otherwise the cron ticks would pile up.
+  assert.ok(drainLines[0]?.includes("heavy-job-run.sh --exclusive"),
+    "paper drain must take the heavy job lock exclusively");
+  const heavyRunner = readFileSync(path.join(process.cwd(), "scripts", "heavy-job-run.sh"), "utf8");
+  assert.match(heavyRunner, /FLOCK_ARGS=\(-x -n\)/,
+    "the exclusive heavy lock must not block the cron ticks");
+
+  const digestLines = cron.split("\n").filter((line) =>
+    /api\/cron\/channel-digest/.test(line) && !line.trimStart().startsWith("#"),
+  );
+  assert.ok(digestLines.length > 0, "the digest cron rows are missing");
+  assert.ok(digestLines.every((line) => line.includes("heavy-job-run.sh --shared")),
+    "the digests must take the heavy lock in shared mode so they can run together");
 
   assert.ok(verifyScript.includes("stat -c '%a %U %G' /etc/cron.d/msgflow-cron"),
     "production cron permissions are not verified");
