@@ -96,6 +96,36 @@ test("an action without a target inherits the subject of the message before it",
   assert.equal(inherited?.action, "sell");
 });
 
+test("the inherited subject never brings its direction with it", async () => {
+  // The previous message sold, this message buys: the direction belongs to the
+  // message that carries the action.
+  const rows = [
+    source({
+      sourceId: "m1",
+      messageId: "m1",
+      content: "东方海洋减仓",
+      signalAt: new Date("2026-12-16T06:50:26.000Z"),
+      ledgerAction: "sell",
+    }),
+    source({
+      sourceId: "m2",
+      messageId: "m2",
+      content: "加三分之一",
+      signalAt: new Date("2026-12-16T06:51:23.000Z"),
+      ledgerAction: "buy",
+    }),
+  ];
+
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-12-16T00:00:00Z"), end: new Date("2026-12-17T00:00:00Z") },
+    depsFor(rows),
+  );
+
+  const inherited = legs.find((leg) => leg.sourceId === "m2");
+  assert.equal(inherited?.code, "002086");
+  assert.equal(inherited?.action, "buy");
+});
+
 test("the inherited subject needs a recent and unambiguous message before it", () => {
   const history = [
     {

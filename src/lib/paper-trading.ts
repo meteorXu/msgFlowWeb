@@ -1459,7 +1459,11 @@ export async function collectTradeLegs(
           `[PAPER][inherited] channel=${row.channelId} target=${inherited.code} ` +
             `action=${action} from=${history?.sourceId ?? "?"}`,
         );
-        pushLegs(row, row.signalAt ?? new Date(), [inherited]);
+        // Only the target is inherited. The direction is the one of the message
+        // that carries the action: "减三分之一" says 减, and only 减.
+        pushLegs(row, row.signalAt ?? new Date(), [
+          { code: inherited.code, name: inherited.name, action },
+        ]);
         continue;
       }
     }
