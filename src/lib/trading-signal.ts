@@ -1336,6 +1336,46 @@ const BARE_COLUMN_TITLE_RE =
   /^[\s　]*(?:[【\[#]\s*(?:补充策略|策略合集|早评|午评|复盘|盘前策略|早盘策略|收评|今日复盘|明日策略)\s*[】\]#]?[\s　]*)+$/;
 
 /**
+ * 标题行里的体裁。
+ *
+ * 专栏类频道每天发同名的几栏，栏目标题就是体裁：
+ *
+ *   「【V专栏】《V专栏》--- 12-16早点 ---」      → 盘前计划
+ *   「【V专栏】《V专栏》--- 12-15 上午盘中---」  → 盘中播报
+ *   「《模拟教学》12-15收盘几句话」               → 收盘复盘
+ *   「《模拟实战教学》--- 模拟盘教学逻辑 ---」     → 模拟盘的计划
+ *
+ * 这些标题里带着日期和栏目名，正文里出现的「低吸」「止盈」说的是这一栏
+ * 里的内容，不是本人的新成交。标题的体裁压过正文的动作词。
+ *
+ * 只在第一行确实是标题时生效：第一行带书名号或方括号，或者以 --- 结尾。
+ * 「早盘低吸了600519」这种一整行的成交播报没有标题，不受影响。
+ */
+const TITLE_LINE_GENRE: Array<{ pattern: RegExp; action: TradingAction }> = [
+  { pattern: /早点|盘前几句话|早盘计划|开盘前|盘前/, action: "plan" },
+  { pattern: /模拟盘教学逻辑|教学逻辑/, action: "plan" },
+  { pattern: /上午盘中|下午盘中|盘中|中午几句话/, action: "experience" },
+  { pattern: /收盘几句话|收盘|复盘总结|复盘汇总|复盘/, action: "review" },
+  { pattern: /问题解答|会议纪要|纪要/, action: "research" },
+];
+
+function looksLikeTitleLine(line: string): boolean {
+  if (!line.trim()) return false;
+  if (line.includes("《") || line.includes("【")) return true;
+  return /-{3,}\s*$/.test(line.trim());
+}
+
+function detectTitleLineGenre(text: string): { action: TradingAction; term: string } | null {
+  const line = text.split("\n", 1)[0] ?? "";
+  if (!looksLikeTitleLine(line)) return null;
+  for (const { pattern, action } of TITLE_LINE_GENRE) {
+    const match = line.match(pattern);
+    if (match) return { action, term: match[0] };
+  }
+  return null;
+}
+
+/**
  * 体裁闸门 —— 这条消息整体是什么文体。
  *
  * 买卖信号要求「施事（本人）对具体标的做了买卖」。
@@ -2500,7 +2540,7 @@ export function findTradeActionHits(
  *   未配置 KOL 昵称时，多发言人且带聊天时间结构的整条消息无法确认本人，
  *   分类与模拟盘动作命中均直接返回空，不靠 channelName 猜测作者。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-16.v16";
+export const SIGNAL_RULE_VERSION = "2026-12-16.v17";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
@@ -2553,6 +2593,18 @@ export function detectTradingSignals(
       action: "research",
       matched: [genre],
       confidence: 0.9,
+      ruleVersion: SIGNAL_RULE_VERSION,
+    };
+  }
+
+  // The column title says what the message is. A titled message does not
+  // become a trade because its body mentions "低吸" or "止盈".
+  const titleGenre = detectTitleLineGenre(text);
+  if (titleGenre && !hasExplicitFirstPersonExecutedTrade(text)) {
+    return {
+      action: titleGenre.action,
+      matched: [titleGenre.term],
+      confidence: 0.85,
       ruleVersion: SIGNAL_RULE_VERSION,
     };
   }

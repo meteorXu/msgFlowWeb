@@ -6,6 +6,7 @@ import {
   selectReadySignalLedgerVersion,
   type ReadySignalLedgerVersion,
 } from "@/lib/signal-ledger-read";
+import { SIGNAL_RULE_VERSION } from "@/lib/trading-signal";
 
 const CURRENT = "current-rules";
 
@@ -110,7 +111,7 @@ test("resolver keeps the active-channel denominator when there are no completed 
   } as never;
 
   assert.deepEqual(await resolveReadySignalLedgerVersion(db), {
-    ruleVersion: "2026-12-09.v15",
+    ruleVersion: SIGNAL_RULE_VERSION,
     current: false,
     ready: false,
     activeChannelCount: 4,
