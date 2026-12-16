@@ -521,6 +521,50 @@ export function paperSourceAnchor(ingestedAt: Date | null): {
   };
 }
 
+/**
+ * How long a message keeps the subject of the sentence before it.
+ *
+ * 「减三分之一」 on its own has no subject: the stock is in the message
+ * before it ("东方海洋减仓"). The replay reads the messages of a channel in
+ * order, so the subject can be carried along the replay.
+ */
+export const INHERITED_TARGET_WINDOW_MS = 10 * 60_000;
+
+/** What the last messages of a channel traded. */
+export interface RecentTargetEntry {
+  at: number;
+  sourceId: string;
+  intents: readonly PaperActionIntent[];
+}
+
+/**
+ * The target of the action before this message.
+ *
+ * Three conditions, all of them needed:
+ *   - the message itself names no stock at all (otherwise it is not
+ *     anaphoric, it simply did not act);
+ *   - the previous action of the channel named exactly one target (an
+ *     ambiguous previous message carries no subject);
+ *   - it is recent enough (the window above).
+ *
+ * Only the target is inherited. The direction always comes from the message
+ * that carries the action - "减三分之一" says 减, and only 减.
+ */
+export function findInheritedTarget(
+  history: ReadonlyArray<RecentTargetEntry>,
+  currentAt: number,
+  windowMs = INHERITED_TARGET_WINDOW_MS,
+): PaperActionIntent | null {
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const entry = history[i]!;
+    if (currentAt - entry.at > windowMs) break;
+    if (entry.at > currentAt) continue;
+    if (entry.intents.length !== 1) continue;
+    return entry.intents[0]!;
+  }
+  return null;
+}
+
 export interface PaperTradeLeg {
   sourceTable: "Message" | "MessageHistory";
   sourceId: string;
@@ -1297,6 +1341,10 @@ export async function collectTradeLegs(
 
   const legs: PaperTradeLeg[] = [];
   const emitted = new Set<string>();
+  // The discourse state: what the last messages of each channel traded. A
+  // short message often has no subject of its own, and the subject of the
+  // sentence before it is the only thing that says which stock it is about.
+  const recentTargets = new Map<string, RecentTargetEntry[]>();
   // Logical identity of each source message already replayed. A live row and
   // its archive copy share originalMessageId, so this collapses them without
   // collapsing two genuinely separate posts that happen to read alike.
@@ -1387,8 +1435,33 @@ export async function collectTradeLegs(
       row.kolNickname,
       action,
     );
+    const channelHistory = recentTargets.get(row.channelId) ?? [];
+    channelHistory.push({
+      at: row.signalAt?.getTime() ?? 0,
+      sourceId: row.sourceId,
+      intents: intents.executable,
+    });
+    while (channelHistory.length > 5) channelHistory.shift();
+    recentTargets.set(row.channelId, channelHistory);
     for (const issue of intents.issues) {
       reportRejection(row, issue.action, issue.reason, issue.code, issue.name);
+    }
+    if (intents.executable.length === 0 && intents.issues.length === 0) {
+      // The message names no stock: the subject is the one of the message
+      // before it ("东方海洋减仓" / "减三分之一").
+      const inherited = findInheritedTarget(
+        channelHistory.slice(0, -1),
+        row.signalAt?.getTime() ?? 0,
+      );
+      if (inherited) {
+        const history = channelHistory[channelHistory.length - 2];
+        console.log(
+          `[PAPER][inherited] channel=${row.channelId} target=${inherited.code} ` +
+            `action=${action} from=${history?.sourceId ?? "?"}`,
+        );
+        pushLegs(row, row.signalAt ?? new Date(), [inherited]);
+        continue;
+      }
     }
     if (intents.executable.length === 0) {
       const etf = intents.etfs[0];

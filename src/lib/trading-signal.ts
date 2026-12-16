@@ -1617,6 +1617,37 @@ export function tradeClauseRangeAt(text: string, index: number): [number, number
 }
 
 /**
+ * Is the speaker the subject of the action in front of it?
+ *
+ * 「我减的只剩0.5了」—— the speaker acts. 「早上加的那些」—— the speaker
+ * does not, the phrase names things.
+ */
+export function hasFirstPersonSubjectBefore(text: string, index: number): boolean {
+  const [start] = tradeClauseRangeAt(text, index);
+  const head = text.slice(start, index);
+  return /[我俺咱]/.test(head);
+}
+
+/**
+ * The clause says the speaker was only thinking about it.
+ *
+ * 「原本是想着等尾盘减点慧博」—— the intent word is not next to the action
+ * (there is 「等尾盘」 in between), so the window around the action never
+ * sees it and the message became a sell. The intent is a property of the
+ * clause, not of the word right before the action.
+ */
+const PLAN_INTENT_CLAUSE_MARKERS = [
+  "原本是想着", "本来想", "原本想", "原本打算", "本来打算", "原计划",
+  "想着", "打算", "计划着",
+];
+
+export function hasPlanIntentBefore(text: string, index: number): boolean {
+  const [start] = tradeClauseRangeAt(text, index);
+  const head = text.slice(start, index);
+  return PLAN_INTENT_CLAUSE_MARKERS.some((marker) => head.includes(marker));
+}
+
+/**
  * A clause is conditional only when a condition marker appears before its
  * trade actions. Examples such as "宁德时代等跌到10元再买入" must not become
  * an immediate buy even though findTermHits intentionally filters that action.
@@ -1650,6 +1681,12 @@ function hasStockInClause(text: string, index: number): boolean {
  * 「益通-5%有没有人抄底？」问别人抄不抄，不是自己抄了。
  * 「都卖了?」是在确认，不是动作。
  */
+/**
+ * 「这个位置是抄底还是割肉」—— a choice between two actions is a question,
+ * not an instruction, even without a question mark.
+ */
+const ALTERNATIVE_QUESTION_RE = /是[^，,。；;！!\n\r]{1,10}还是/;
+
 export function isQuestionClauseAt(text: string, index: number): boolean {
   const [start, end] = tradeClauseRangeAt(text, index);
   if (end <= start) return false;
@@ -1660,7 +1697,8 @@ export function isQuestionClauseAt(text: string, index: number): boolean {
   if (!clause) return false;
   return QUESTION_TAIL_RE.test(clause)
     || RHETORICAL_QUESTION_RE.test(clause)
-    || INTERROGATIVE_WITHOUT_MARK_RE.test(clause);
+    || INTERROGATIVE_WITHOUT_MARK_RE.test(clause)
+    || ALTERNATIVE_QUESTION_RE.test(clause);
 }
 
 /** 把 [start, end) 换成等长空格（保留换行），偏移不变。 */
@@ -2309,6 +2347,22 @@ function findTermHits(
       if (isNegated(text, at, action, at + term.length)) continue;
       // 问句是在问别人，不是自己的操作（「都卖了?」「有没有人抄底？」）
       if (isQuestionClauseAt(text, at)) continue;
+      // 「早上加的」—— 单字动词后面跟着「的」，那是定语：说的是「早上加的
+      // 那些」，不是现在要加。2026-12-16 平凡之路 14:47「神州信息早上加的可以T
+      // 出去」因为一个「加」被判成买入，方向正好反了。
+      //
+      // 两条限制，缺一不可：
+      //   - 只针对单字动词（买入、翘跌停这些成词的写法不算，它们有自己的意思）；
+      //   - 动词前面没有第一人称。「我减的只剩0.5了」里的「减」是谓语，
+      //     那是一笔真的卖出。
+      if (
+        (action === "buy" || action === "sell") &&
+        term.length === 1 &&
+        text[at + term.length] === "的" &&
+        !hasFirstPersonSubjectBefore(text, at)
+      ) {
+        continue;
+      }
       // 「追加关注 / 增加关注 / 更加关注」里的「加关注」只是子串巧合
       if (term === "加关注" && isJiaguanzhuInsideCompound(text, at)) continue;
       // 新闻语境的「关注到 / 关注度 / 引发关注」不是关注动作
@@ -2354,6 +2408,24 @@ function findTermHits(
         // sit after it: "冰山冷热，建议高开的话取关". Keep this a plan, but
         // allow a short nearby target window so the punctuation does not erase
         // the conditional context.
+        if (hasStockInClause(text, at) || hasStockNear(text, at, 24)) {
+          hits.push({
+            start: at,
+            end: at + term.length,
+            action: "plan",
+            term,
+            strong,
+            weight: 1,
+          });
+          for (let i = at; i < at + term.length; i += 1) taken[i] = true;
+        }
+        continue;
+      }
+      // 「原本是想着等尾盘减点慧博」—— 整句是想法，不是执行。
+      if (
+        (action === "buy" || action === "sell") &&
+        hasPlanIntentBefore(text, at)
+      ) {
         if (hasStockInClause(text, at) || hasStockNear(text, at, 24)) {
           hits.push({
             start: at,
@@ -2647,8 +2719,17 @@ export function findTradeActionHits(
  *   实测（148 条人工改判）：假委托 47 → 27，漏判仍然是 1，
  *   两天的筛查（99 个频道 8567 条）被标记的消息 48 → 45，
  *   「正文说了本人成交、判定却不是买卖」这一类没有变多。
+ *
+ * 2026-12-16 v19：
+ *   1) 单字动词后面跟着「的」是定语（早上加的那些），不是动作；动词前面
+ *      有第一人称时不算定语（我减的只剩0.5了 是一笔卖出）。
+ *   2) 整句是想法时是计划（原本是想着等尾盘减点慧博）—— 意图词和动作之间
+ *      可以隔着别的词，所以要看整句，不能只看动作前面的窗口。
+ *   3) 「是A还是B」是问句（这个位置是抄底还是割肉）。
+ *   4) 动作没有标的时，标的取自上一句（东方海洋减仓 / 减三分之一）——
+ *      这一条在模拟盘绑定成交标的时生效，不在分类里。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-16.v18";
+export const SIGNAL_RULE_VERSION = "2026-12-16.v19";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
