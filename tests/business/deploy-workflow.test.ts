@@ -520,3 +520,118 @@ test("the migrations run with a connection that is actually defined", () => {
   assert.match(deployScript, /OWNER_PASSWORD=/);
   assert.match(deployScript, /test -n "\$OWNER_PASSWORD"/);
 });
+test("manual deployers cannot run anymore", () => {
+  // 2026-12-17 (PROJECT_TODO item 47): a hand-run `docker compose up` built
+  // the image on the 1.9 GB host and started the container with a blank
+  // DATABASE_URL. The site went 503 for ten minutes. Both hand-run deployers
+  // are refused stubs now; this test keeps them refused.
+  const manualEntryPaths = ["scripts/deploy.py", "deploy.py"];
+  for (const rel of manualEntryPaths) {
+    const script = readFileSync(path.join(process.cwd(), rel), "utf8");
+    assert.ok(
+      script.includes("Manual deployment is disabled"),
+      `${rel} no longer refuses manual deployment`,
+    );
+    // The stub documents what it used to do, so the guard must look at code,
+    // not at the prose docstring.
+    const code = script.replace(/"""[\s\S]*?"""/g, "");
+    assert.ok(
+      !/paramiko|subprocess|docker compose/.test(code),
+      `${rel} still reaches SSH or compose`,
+    );
+    assert.match(script, /SystemExit\(2\)|exit\(2\)/, `${rel} must exit 2`);
+  }
+
+  // setup-cicd.sh used to install a webhook that deployed on every push,
+  // bypassing the gate and building Next.js on the production host.
+  const setup = readFileSync(path.join(process.cwd(), "setup-cicd.sh"), "utf8");
+  assert.ok(
+    setup.includes("setup-cicd.sh is retired"),
+    "setup-cicd.sh no longer refuses to install the webhook deploy path",
+  );
+  assert.ok(
+    !/docker compose build app/.test(setup),
+    "setup-cicd.sh still builds on the production host",
+  );
+});
+
+test("the docs no longer teach a manual deploy command", () => {
+  // Docs drift is how the next agent rediscovers the broken path.
+  const docs = [
+    "README.md",
+    "AGENTS.md",
+    "docs/DEBIAN_DEPLOY.md",
+    "docs/github-actions-setup.md",
+    "docs/ARCHITECTURE_MEMORY.md",
+  ];
+  for (const rel of docs) {
+    const doc = readFileSync(path.join(process.cwd(), rel), "utf8");
+    assert.ok(
+      !doc.includes("python deploy.py"),
+      `${rel} still tells someone to run python deploy.py`,
+    );
+    assert.ok(
+      !doc.includes("python scripts/deploy.py"),
+      `${rel} still tells someone to run python scripts/deploy.py`,
+    );
+  }
+});
+
+test("the trading webhook cannot deploy by request anymore", () => {
+  // The webhook on the trading host used to expose POST /deploy/manual, which
+  // ran trading-deploy.sh for anyone holding the token. GitHub Actions owns
+  // that release path too, so the route must answer 410 and the deploy
+  // helper must refuse to run.
+  const root = path.join(process.cwd(), "..", "msgflowtrading");
+  const webhook = readFileSync(path.join(root, "webhook_server.py"), "utf8");
+  assert.match(
+    webhook,
+    /"error": "manual deployment is disabled"/,
+    "the manual deploy route no longer refuses loudly",
+  );
+  // Only the gitlab route still starts threads for the disabled deployer; a
+  // request must never be able to.
+  const routeBodies = webhook.split("@app.route(").slice(1);
+  const manualRoute = routeBodies.find((part) => part.includes("'/deploy/manual'"));
+  assert.ok(manualRoute, "the manual deploy route is missing");
+  assert.ok(
+    manualRoute.includes("410"),
+    "the manual deploy route must answer 410 Gone",
+  );
+  assert.ok(
+    !/threading\.Thread\(target=deploy, daemon=True\)/.test(manualRoute),
+    "the manual deploy route can still start a deploy thread",
+  );
+  assert.ok(
+    !/threading\.Thread\(target=deploy, daemon=True\)/.test(
+      webhook.replace(/def gitlab_webhook\(\):[\s\S]*?\n@webhook/, ""),
+    ),
+    "a non-gitlab webhook route can still start a deploy thread",
+  );
+  assert.match(
+    webhook,
+    /GitHub Actions owns Trading deployment/,
+    "the webhook no longer names the owning release path",
+  );
+
+  // trading-deploy.sh must refuse a hand-run invocation. CI identifies itself
+  // with MSGFLOW_CI_RELEASE=1; the workflow is the only place that sets it.
+  const deploySh = readFileSync(
+    path.join(root, "deploy", "trading-deploy.sh"),
+    "utf8",
+  );
+  assert.match(deploySh, /MSGFLOW_CI_RELEASE/);
+  assert.ok(
+    deploySh.includes("trading-deploy.sh refused: manual deployment is disabled"),
+    "trading-deploy.sh no longer refuses a hand run",
+  );
+  const tradingWorkflow = readFileSync(
+    path.join(root, ".github", "workflows", "deploy.yml"),
+    "utf8",
+  );
+  assert.match(
+    tradingWorkflow,
+    /MSGFLOW_CI_RELEASE=1 SOURCE_DIR=/,
+    "the CI call to trading-deploy.sh no longer identifies itself",
+  );
+});

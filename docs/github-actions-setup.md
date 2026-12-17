@@ -129,20 +129,15 @@ git push origin master
 - ✅ 自动验证部署后的服务健康状态
 
 ### 回滚
-如果部署失败需要回滚：
+不要上服务器 `git reset --hard` 或手工重建。回滚同样走 CI：
 
-```bash
-ssh root@43.133.197.160
+1. 在 GitHub 上把 `master` 还原到上一个稳定提交（Revert 或新提交），推送；
+2. `Deploy Web` 工作流会重新跑门禁、构建、迁移和验收；
+3. 只回滚当前运行的版本而不改代码时，在 Actions 页面用 `workflow_dispatch`
+   重发对应的 `master` 提交。
 
-cd /opt/msgflow/msgFlowWeb
-git log --oneline -10  # 查看最近的提交
-git reset --hard <上一个稳定版本的 commit>
-
-export POSTGRES_PASSWORD="$(grep '^POSTGRES_PASSWORD=' /opt/msgflow/msgflowweb.env | cut -d= -f2-)"
-cd /opt/msgflow/msgFlowWeb/deploy/debian
-docker compose build app
-docker compose up -d app
-```
+`PROJECT_TODO.md` item 47 就是手工 `docker compose up` 把 `DATABASE_URL`
+覆盖成空字符串、站点 503 的事故。不要再执行那套命令。
 
 ## 故障排查
 
@@ -153,33 +148,33 @@ docker compose up -d app
 ```
 
 ### Docker 构建失败
-```
-错误: docker compose build app 失败
-解决: SSH 登录服务器手动检查 Docker 日志
-```
+构建在 GitHub runner 上完成，服务器只负责接收镜像。失败时先看 workflow 日志；
+不要 SSH 到服务器重新构建（1.9 GB 主机扛不住 Next.js 构建，item 47）。
 
 ### 服务验证失败
 ```
 错误: Service check failed (HTTP 000)
-解决: 
-1. 检查容器是否正常运行: docker compose ps
-2. 查看容器日志: docker compose logs app
-3. 检查 nginx 配置
+解决:
+1. 看 workflow 最后一步的验收输出，它已经采集了 docker compose ps / logs；
+2. 确认 `/app/msgflowweb.env` 的 DATABASE_URL 非空且带引号解析正确；
+3. 确认 nginx 配置后再重发 workflow，不要手工 docker compose up。
 ```
 
-## 本地部署脚本
+## 发布方式（只有一种）
 
-如果需要手动部署，可以使用项目根目录的 `deploy.py`:
+手工部署路径已于 2026-12-17 关闭：`deploy.py` 与 `scripts/deploy.py` 现在
+是拒绝执行的存根，退出码为 2。容器内 `DATABASE_URL` 被空字符串覆盖、站点
+503 的生产事故就是手工路径造成的，见 `PROJECT_TODO.md` item 47。
+
+发布只走 CI：
 
 ```bash
-python deploy.py
+git push origin master
 ```
 
-这个脚本会：
-- 检查 git 状态
-- 推送代码到 GitHub
-- SSH 连接到服务器
-- 执行部署流程
+`Deploy Web` 工作流会依次执行门禁（typecheck / lint / 业务测试 / schema
+校验）、在 runner 上构建镜像、传镜像、迁移、验收。需要重发当前 `master`
+时，在 Actions 页面手动触发同一个工作流的 `workflow_dispatch`。
 
 ## 相关链接
 
@@ -201,7 +196,7 @@ msgflowtrading/
 │   └── workflows/
 │       └── deploy.yml          # GitHub Actions workflow
 
-deploy.py                        # 本地手动部署脚本
+deploy.py                        # 已停用的手工入口（拒绝执行）
 docs/
 └── github-actions-setup.md      # 本文档
 ```

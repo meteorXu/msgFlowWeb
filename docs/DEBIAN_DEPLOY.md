@@ -305,7 +305,7 @@ described in
 [`PRODUCTION_USER_DELETION_2026-12-13.md`](PRODUCTION_USER_DELETION_2026-12-13.md).
 An unexpected count change must abort the release.
 
-**Current deployment method: CI/CD via Git push**
+**Current deployment method: CI only (Git push)**
 
 The project uses automated CI/CD. The workflow listens to the `master` branch; a push to
 another branch does not deploy production. To deploy reviewed updates:
@@ -314,7 +314,18 @@ another branch does not deploy production. To deploy reviewed updates:
 git push origin master
 ```
 
-The CI/CD pipeline will automatically build and deploy to production.
+The CI/CD pipeline runs the gate, builds the image on the runner, ships it, migrates and
+verifies the live site.
+
+**Manual deployment is disabled.** `scripts/deploy.py` and the root `deploy.py` are
+refusing stubs (exit 2); `setup-cicd.sh` and the trading webhook's `/deploy/manual` route
+were retired for the same reason. The reason is on record in
+[`../PROJECT_TODO.md`](../../msgflowtrading/PROJECT_TODO.md) item 47: a hand-run
+`docker compose up` without `--env-file` started the Web container with a blank
+`DATABASE_URL` and took the site down. If the site is broken and `master` is healthy,
+re-run the `Deploy Web` workflow from the Actions tab (`workflow_dispatch`); do not
+rebuild on the host. The host has 1.9 GB of RAM, and a Next.js build there has frozen
+the site before.
 
 ## 9. Backups
 

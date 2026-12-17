@@ -105,7 +105,10 @@ new orphan row must halt deployment. See
 - Nginx terminates HTTPS and proxies to `127.0.0.1:3000`
 - Linux cron calls scheduled API endpoints with `CRON_SECRET`
 
-For manual deployment or initial server setup, see `docs/DEBIAN_DEPLOY.md`. The
-production paths in that guide must match `/app/msgFlowWeb` and
-`/app/msgflowweb.env`; do not execute legacy `/opt/msgflow/msgFlowWeb` examples
-against the live host.
+For initial server setup see `docs/DEBIAN_DEPLOY.md`. Releases are CI-only:
+push to `master` (or run the `Deploy Web` workflow via `workflow_dispatch`) and
+let GitHub Actions build, ship, migrate and verify. The hand-run deployers were
+disabled on 2026-12-17 after one of them started the container with a blank
+`DATABASE_URL`; see `PROJECT_TODO.md` item 47. The production paths in the guide
+must match `/app/msgFlowWeb` and `/app/msgflowweb.env`; do not execute legacy
+`/opt/msgflow/msgFlowWeb` examples against the live host.

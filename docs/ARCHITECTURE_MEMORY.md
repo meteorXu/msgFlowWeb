@@ -60,4 +60,4 @@ Keep it updated when moving ownership boundaries or deleting legacy paths.
 
 - Before packaging build artifacts or deployment archives, run `git fetch` and `git pull --rebase` in the target repository first.
 - If pull/rebase reports code conflicts, stop immediately and ask the user whether to skip packaging/deployment or how to resolve the conflict. Do not package, deploy, force push, or overwrite remote/user changes while conflicts are unresolved.
-- Production deployment for `msgFlowWeb` is the Debian Docker Compose flow documented in `docs/DEBIAN_DEPLOY.md` and automated by `scripts/deploy.py`; do not substitute any other platform unless the user explicitly requests a platform change.
+- Production deployment for `msgFlowWeb` is the Debian Docker Compose flow documented in `docs/DEBIAN_DEPLOY.md`, and the only release path is the `Deploy Web` GitHub Actions workflow (push to `master`, or `workflow_dispatch`). The hand-run deployers (`scripts/deploy.py`, root `deploy.py`) are refused stubs since 2026-12-17; do not substitute any other platform unless the user explicitly requests a platform change.

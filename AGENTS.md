@@ -25,7 +25,8 @@ waiting for repeated confirmation.
 ## Deployment Guardrail
 
 - Production for this project is always the Debian Docker Compose flow in `docs/DEBIAN_DEPLOY.md`; never choose any hosted platform deployment path unless the user explicitly requests it.
-- Before any production deployment work, read `README.md`, `docs/DEBIAN_DEPLOY.md`, `scripts/deploy.py`, and `docs/PRODUCTION_USER_DELETION_2026-12-13.md`.
+- Before any production deployment work, read `README.md`, `docs/DEBIAN_DEPLOY.md`, and `docs/PRODUCTION_USER_DELETION_2026-12-13.md`.
+- Manual deployment is disabled. `scripts/deploy.py` and root `deploy.py` always exit 2; `setup-cicd.sh` and the trading webhook's `/deploy/manual` route were retired for the same reason. Release only through `.github/workflows/deploy.yml` (push to `master` or `workflow_dispatch`).
 - The canonical production target is the Tencent Cloud Debian host at `/app/msgFlowWeb`, deployed with Docker Compose and nginx.
 - If the user says "deploy to production" without naming a platform, default to the Debian Docker Compose flow above and verify it from repo docs before running any deployment command.
 ## Production Deployment Memory
