@@ -18,6 +18,8 @@ export interface ChannelFormData {
   isActive: boolean;
   isListed: boolean;
   ocrEnabled: boolean;
+  /** 关掉后仍打盘前计划/研报等标签，只是不再产生盘中买卖与模拟盘成交 */
+  signalsEnabled: boolean;
   isResearch: boolean;
   isNews: boolean;
   initTime: string;
@@ -38,6 +40,7 @@ export const DEFAULT_CHANNEL_FORM_DATA: ChannelFormData = {
   isActive: true,
   isListed: true,
   ocrEnabled: true,
+  signalsEnabled: true,
   isResearch: false,
   isNews: false,
   initTime: "",

@@ -17,6 +17,7 @@ import {
   type ChannelFormData,
 } from "@/lib/admin-channel-form";
 import { formatZhCnDateTime, formatZhCnDate } from "@/lib/format-utils";
+import { cn } from "@/lib/utils";
 import {
   normalizePollTier,
   POLL_TIER_DESCRIPTIONS,
@@ -39,6 +40,7 @@ interface Channel {
   isActive: boolean;
   isListed: boolean;
   ocrEnabled: boolean;
+  signalsEnabled: boolean;
   feishuChatIds: string;
   monthlyCost: number;
   weight: number;
@@ -212,6 +214,7 @@ export default function AdminChannelsPage() {
       isActive: channel.isActive,
       isListed: channel.isListed,
       ocrEnabled: channel.ocrEnabled ?? true,
+      signalsEnabled: channel.signalsEnabled ?? true,
       isResearch: channel.category === "research",
       isNews: channel.category === "news",
       initTime: channel.initTime || "",
@@ -690,6 +693,26 @@ export default function AdminChannelsPage() {
                   </span>
                 </span>
               </label>
+              <label className={cn(
+                "flex items-start gap-3 border border-ink/15 bg-paper-tint px-4 py-3",
+                formData.isResearch || formData.isNews ? "cursor-not-allowed opacity-55" : "cursor-pointer",
+              )}>
+                <input
+                  type="checkbox"
+                  checked={!formData.isResearch && !formData.isNews && formData.signalsEnabled}
+                  disabled={formData.isResearch || formData.isNews}
+                  onChange={(e) => setFormData({ ...formData, signalsEnabled: e.target.checked })}
+                  className="mt-1 h-4 w-4 accent-ink"
+                />
+                <span>
+                  <span className="block font-mono text-[10px] uppercase tracking-widest text-ink-mute">
+                    盘中买卖信号 · Trading signals
+                  </span>
+                  <span className="mt-1 block text-sm text-ink-soft">
+                    关闭后仍照常判断盘前计划、研报、复盘等标签，只是不再产生盘中买卖信号和模拟盘成交；研报与快讯类强制关闭。
+                  </span>
+                </span>
+              </label>
             </div>
             <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-ink/10">
               <Button
@@ -893,6 +916,11 @@ export default function AdminChannelsPage() {
                         ) : (
                           <span className="font-mono text-[10px] uppercase tracking-widest text-ft-red border border-ft-red/40 bg-ft-red/5 px-1.5 py-0.5">
                             下架
+                          </span>
+                        )}
+                        {channel.signalsEnabled === false && (
+                          <span className="font-mono text-[10px] uppercase tracking-widest text-slate-600 border border-slate-400/40 bg-slate-50 px-1.5 py-0.5">
+                            无买卖
                           </span>
                         )}
                         {channel.ocrEnabled === false && (

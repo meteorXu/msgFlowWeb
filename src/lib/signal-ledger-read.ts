@@ -252,11 +252,11 @@ export async function resolveReadySignalLedgerVersion(
   // first install or a rule-version backfill the CTE is empty, and deriving
   // the active count from it would hide the real "not ready" state.
   //
-  // The classification scope is "isActive AND isListed AND category IS NULL"
-  // (see enqueueAllPaperRebuilds / channel-list-service). The "category IS NULL"
-  // predicate is mandatory: without it the 7x24 news channel inflates the
-  // denominator past the channels any backfill ever classifies, so no rule
-  // version could ever reach "ready" and ledger-backed pages stay blank.
+  // The denominator is the *classification* scope (active + listed + category
+  // NULL), not the trading scope. Readiness has to cover every channel that
+  // gets ledger rows, because the plan/review labels of a channel with
+  // signalsEnabled = false are still served from this ledger. The trading
+  // switch is applied at the action level in `readSignalLedger`.
   const activeRows = await db.$queryRaw<Array<{ activeChannels: bigint }>>`
     SELECT COUNT(*)::bigint AS "activeChannels"
     FROM "Channel"
@@ -405,6 +405,7 @@ export async function readMessageSignalDecisions(
       AND channel."isActive" = TRUE
       AND channel."isListed" = TRUE
       AND channel.category IS NULL
+      AND (ledger.action NOT IN ('buy', 'sell') OR channel."signalsEnabled" = TRUE)
       AND ledger."sourceTable" = 'Message'
       AND ledger."sourceId" IN (${Prisma.join(options.messageIds)})
       AND ledger."ruleVersion" = ${options.version.ruleVersion}
@@ -458,6 +459,16 @@ export async function readSignalLedger(
     ? Prisma.sql`AND task."channelId" IN (${Prisma.join(options.channelIds)})`
     : Prisma.empty;
   const actions = Prisma.join(options.actions.map((action) => Prisma.sql`${action}`));
+  // A channel with signalsEnabled = false keeps its plan/review/research ledger
+  // rows but must never surface a buy/sell verdict: the operator turned trading
+  // off for it, not classification. The filter is row-level because one query
+  // serves both kinds of action (`/intraday` asks for all four).
+  const requestsTrades = options.actions.some(
+    (action) => action === "buy" || action === "sell",
+  );
+  const tradingGate = requestsTrades
+    ? Prisma.sql`AND (ledger.action NOT IN ('buy', 'sell') OR channel."signalsEnabled" = TRUE)`
+    : Prisma.empty;
   const start = utcWallClockTimestamp(options.start);
   const end = utcWallClockTimestamp(options.end);
   const rows = await db.$queryRaw<Array<{
@@ -518,6 +529,7 @@ export async function readSignalLedger(
       AND ledger.action IN (${actions})
       AND ledger."messageAt" >= ${start}::timestamp
       AND ledger."messageAt" <= ${end}::timestamp
+      ${tradingGate}
       ${scope}
     ORDER BY ledger."messageAt" ASC, ledger.id ASC
   `;

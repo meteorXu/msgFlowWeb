@@ -68,6 +68,7 @@ model Channel {
   monthlyCost                     Int                      @default(10)
   weight                          Int                      @default(5) // 推荐权重，值越大展示越靠前
   initTime                        String? // 同步起始时间，格式：YYYY-MM-DD HH:MM:SS
+  signalsEnabled                  Boolean                  @default(true) // 是否产出盘中买卖信号；false 仍照常分类并打盘前计划/研报等标签，只是不进模拟盘与盘中买卖
   category                        String? // "research" | "kol" | "macro" | null; header 智库专栏筛选用
   investmentStyle                 String? // AI提炼的投资风格标签，如"短线游资"、"中长线价值"、"题材追踪"、"宏观策略"
   pollTier                        String                   @default("normal") // 拉取档位 fast|normal|slow；决定 worker 多久拉一次这个频道
@@ -80,6 +81,7 @@ model Channel {
   profileEvidences                ChannelProfileEvidence[]
 
   @@index([isListed, isActive, weight])
+  @@index([signalsEnabled, isActive, isListed, category])
   @@index([category, isActive, isListed, weight])
 }
 

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { SIGNAL_TRADING_CHANNEL_WHERE } from "@/lib/signal-classification-scope";
 import { findStockMentionsInText, findStocksInText } from "@/lib/stock-names";
 import { extractSuccessfulOcrFromJson, normalizeHtmlWhitespace } from "@/lib/text-normalize";
 import {
@@ -864,9 +865,7 @@ export async function loadEligibleChannelIds(channelIds?: readonly string[]): Pr
   if (channelIds && channelIds.length === 0) return [];
   const rows = await prisma.channel.findMany({
     where: {
-      isActive: true,
-      isListed: true,
-      category: null,
+      ...SIGNAL_TRADING_CHANNEL_WHERE,
       ...(channelIds?.length ? { id: { in: [...channelIds] } } : {}),
     },
     select: { id: true },
@@ -973,9 +972,19 @@ async function defaultLoadMessages(params: {
   // be able to veto a ledger buy, and plan/review/watch must remove it from the
   // executable set. Only buy/sell overrides can resurrect a source row that the
   // ledger did not load, so only those ids need an explicit source lookup.
-  const overrideRows = await prisma.signalOverride.findMany({
-    select: { messageId: true, kind: true },
-  });
+  // A manual buy/sell can only resurrect a message of a channel that still
+  // accepts trades. Reading every override would let a channel with
+  // signalsEnabled = false keep trading through the back door: its rule rows
+  // are excluded above, but an old override row is not channel scoped.
+  // SignalOverride carries only a messageId (no relation), so the channel
+  // filter has to come from a join against the message table. Filtering in
+  // JS after the fact would load every override on the platform per rebuild.
+  const overrideRows = await prisma.$queryRaw<Array<{ messageId: string; kind: string }>>`
+    SELECT o."messageId", o.kind
+    FROM "SignalOverride" AS o
+    JOIN "Message" AS m ON m.id = o."messageId"
+    WHERE m."channelId" = ANY(${channelFilter}::text[])
+  `;
   const overrideByMessageId = new Map<string, OverrideKind>();
   for (const row of overrideRows) {
     if (isOverrideKind(row.kind)) overrideByMessageId.set(row.messageId, row.kind);

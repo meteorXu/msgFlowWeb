@@ -12,6 +12,7 @@ import {
   renewPaperRebuildLease,
   type PaperRebuildJobRecord,
 } from "@/lib/paper-rebuild-jobs";
+import { SIGNAL_TRADING_CHANNEL_WHERE } from "@/lib/signal-classification-scope";
 
 type QueryResolver = (query: Prisma.Sql) => unknown | Promise<unknown>;
 
@@ -143,7 +144,7 @@ test("enqueueAll covers every subscribable KOL channel with current context and 
     ],
   );
   assert.deepEqual(channelQuery, {
-    where: { isActive: true, isListed: true, category: null },
+    where: SIGNAL_TRADING_CHANNEL_WHERE,
     select: { id: true, signalContextVersion: true },
     orderBy: { id: "asc" },
   });

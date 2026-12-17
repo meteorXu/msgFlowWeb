@@ -64,3 +64,24 @@ test('normalizeAdminChannelInput trims KOL nickname and stores empty as null', (
   }, 'create');
   assert.equal(fallback.kolNickname, null);
 });
+
+test("normalizeAdminChannelInput defaults trading signals on for KOL channels", () => {
+  const data = normalizeAdminChannelInput({ name: "频道", chatId: "oc_1" }, "create");
+  assert.equal(data.signalsEnabled, true);
+
+  const off = normalizeAdminChannelInput(
+    { name: "频道", chatId: "oc_1", signalsEnabled: false },
+    "update",
+  );
+  assert.equal(off.signalsEnabled, false);
+});
+
+test("research and news channels can never enable trading signals", () => {
+  for (const category of ["research", "news"]) {
+    const data = normalizeAdminChannelInput(
+      { name: "频道", chatId: "oc_1", category, signalsEnabled: true },
+      "create",
+    );
+    assert.equal(data.signalsEnabled, false, `${category} should not trade`);
+  }
+});

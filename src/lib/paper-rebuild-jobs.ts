@@ -7,6 +7,7 @@ import {
   runSignalClassification,
 } from "@/lib/signal-classification";
 import { SIGNAL_RULE_VERSION } from "@/lib/trading-signal";
+import { SIGNAL_TRADING_CHANNEL_WHERE } from "@/lib/signal-classification-scope";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -171,11 +172,7 @@ export async function enqueueAllPaperRebuilds(
   options: EnqueueAllPaperRebuildsOptions = {},
 ): Promise<EnqueueAllPaperRebuildsResult> {
   const channels = await db.channel.findMany({
-    where: {
-      isActive: true,
-      isListed: true,
-      category: null,
-    },
+    where: SIGNAL_TRADING_CHANNEL_WHERE,
     select: { id: true, signalContextVersion: true },
     orderBy: { id: "asc" },
   });

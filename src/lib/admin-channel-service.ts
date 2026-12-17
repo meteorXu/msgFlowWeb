@@ -28,6 +28,7 @@ type ChannelInput = {
   isActive?: unknown;
   isListed?: unknown;
   ocrEnabled?: unknown;
+  signalsEnabled?: unknown;
   initTime?: unknown;
   category?: unknown;
   pollTier?: unknown;
@@ -63,6 +64,7 @@ type AdminChannelRow = {
   isActive: boolean;
   isListed: boolean;
   ocrEnabled: boolean;
+  signalsEnabled: boolean;
   feishuChatIds: string;
   monthlyCost: number;
   weight: number;
@@ -122,6 +124,13 @@ export function normalizeAdminChannelInput(input: ChannelInput, mode: "create" |
     ...(mode === "update" ? { isActive: typeof input.isActive === "boolean" ? input.isActive : true } : {}),
     isListed: category === "research" ? false : (typeof input.isListed === "boolean" ? input.isListed : true),
     ocrEnabled: typeof input.ocrEnabled === "boolean" ? input.ocrEnabled : true,
+    // 研报/快讯不是交易消息源,强制关掉盘中买卖；其余频道默认开启,
+    // 由管理员按频道单独调整。关闭只影响买卖与模拟盘，标签照常打。
+    signalsEnabled: category === "research" || category === "news"
+      ? false
+      : typeof input.signalsEnabled === "boolean"
+        ? input.signalsEnabled
+        : true,
     initTime: typeof input.initTime === "string" && input.initTime ? input.initTime : null,
     category,
     // 档位只接受 fast/normal/slow；缺失或非法一律落到 normal，
@@ -146,6 +155,7 @@ export async function listAdminChannels() {
       c."isActive",
       c."isListed",
       c."ocrEnabled",
+      c."signalsEnabled",
       c."feishuChatIds",
       c."monthlyCost",
       c.weight,
@@ -221,9 +231,10 @@ export async function updateAdminChannel(id: string, input: ChannelInput, adminI
       kolNickname: string | null;
       description: string | null;
       isListed: boolean;
+      signalsEnabled: boolean;
       signalContextVersion: number;
     }>>`
-      SELECT id, name, "kolNickname", description, "isListed", "signalContextVersion"
+      SELECT id, name, "kolNickname", description, "isListed", "signalsEnabled", "signalContextVersion"
       FROM "Channel"
       WHERE id = ${id}
       FOR UPDATE

@@ -341,13 +341,19 @@ async function claimNextTask(
       reason: string;
       attempts: number;
     }>>`
-      SELECT id, "sourceTable", "sourceId", "channelId", "ruleVersion",
-             "signalContextVersion", "reason", "attempts"
-      FROM "SignalClassificationTask"
-      WHERE "status" = 'pending'
-        AND "availableAt" <= (${utcWallClockTimestamp(options.now)}::timestamp)
-      ORDER BY "availableAt" ASC, "createdAt" ASC
-      FOR UPDATE SKIP LOCKED
+      SELECT task.id, task."sourceTable", task."sourceId", task."channelId",
+             task."ruleVersion", task."signalContextVersion", task.reason,
+             task.attempts
+      FROM "SignalClassificationTask" AS task
+      LEFT JOIN "Channel" AS channel ON channel.id = task."channelId"
+      WHERE task."status" = 'pending'
+        AND task."availableAt" <= (${utcWallClockTimestamp(options.now)}::timestamp)
+      -- 盘中买卖是分钟级需求；盘前计划/研报/复盘可以等。同一个 worker
+      -- 不做两条流水线,只把开启了买卖判断的频道排在队首,其余按原顺序
+      -- 消费,避免关掉 signalsEnabled 的频道挤占实时信号。
+      ORDER BY (channel."signalsEnabled" IS TRUE) DESC,
+               task."availableAt" ASC, task."createdAt" ASC
+      FOR UPDATE OF task SKIP LOCKED
       LIMIT 1
     `;
     const row = rows[0];
