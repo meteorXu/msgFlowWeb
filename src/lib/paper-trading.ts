@@ -1476,14 +1476,21 @@ export async function collectTradeLegs(
         row.signalAt?.getTime() ?? 0,
       );
       if (inherited) {
+        // Only the target is inherited. The direction is the one of the message
+        // that carries the action: "减三分之一" says 减, and only 减.
+        // An inherited target must not smuggle an anchorless row past the
+        // anchor gate: without a crawl instant there is no tradeable price, so
+        // the same rejection as an explicit target applies here.
+        if (row.signalAt == null) {
+          reportRejection(row, action, "rejected_no_anchor", inherited.code, inherited.name);
+          continue;
+        }
         const history = channelHistory[channelHistory.length - 2];
         console.log(
           `[PAPER][inherited] channel=${row.channelId} target=${inherited.code} ` +
             `action=${action} from=${history?.sourceId ?? "?"}`,
         );
-        // Only the target is inherited. The direction is the one of the message
-        // that carries the action: "减三分之一" says 减, and only 减.
-        pushLegs(row, row.signalAt ?? new Date(), [
+        pushLegs(row, row.signalAt, [
           { code: inherited.code, name: inherited.name, action },
         ]);
         continue;

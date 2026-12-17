@@ -714,6 +714,70 @@ test('a message without ingestedAt is rejected and never reaches the price engin
   assert.equal(rejections[0]!.code, '600519');
 });
 
+test('an inherited target never smuggles an anchorless row past the anchor gate', async () => {
+  // Production shape (2026-12-17, 1118 rows): a backfill batch where every row
+  // lacks ingestedAt. The first row names the stock, the next says only
+  // 减仓, so the subject is inherited. The old fallback stamped `new Date()`
+  // here and created a signal anchored at the replay instant.
+  const rejections: PaperRejectedIntent[] = [];
+  const anchorless = { signalAt: null, anchorSource: null, anchorMissing: true } as const;
+  const rows = [
+    source({ sourceId: 'a1', messageId: 'a1', content: '买入贵州茅台', ...anchorless }),
+    source({ sourceId: 'a2', messageId: 'a2', content: '减仓', ...anchorless }),
+  ];
+  const { deps } = depsFor(rows, ['ch_1'], async (params) =>
+    new Map(params.rows.map((row) => [
+      paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      }),
+      row.sourceId === 'a2' ? ('sell' as const) : ('buy' as const),
+    ])),
+  (rejection) => rejections.push(rejection));
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.deepEqual(legs, []);
+  const reasons = rejections.map((rejection) => [rejection.sourceId, rejection.reason]);
+  assert.deepEqual(reasons, [['a1', 'rejected_no_anchor'], ['a2', 'rejected_no_anchor']]);
+  assert.equal(rejections[1]!.code, '600519');
+});
+
+test('an inherited target still trades when both rows carry a crawl anchor', async () => {
+  const rows = [
+    source({ sourceId: 'b1', messageId: 'b1', content: '买入贵州茅台' }),
+    source({
+      sourceId: 'b2',
+      messageId: 'b2',
+      content: '减仓',
+      signalAt: new Date('2026-11-20T01:33:00.000Z'),
+    }),
+  ];
+  const { deps } = depsFor(rows, ['ch_1'], async (params) =>
+    new Map(params.rows.map((row) => [
+      paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      }),
+      row.sourceId === 'b2' ? ('sell' as const) : ('buy' as const),
+    ])));
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.deepEqual(legs.map((leg) => [leg.sourceId, leg.code, leg.action]), [
+    ['b1', '600519', 'buy'],
+    ['b2', '600519', 'sell'],
+  ]);
+});
+
 test('an approved message with no stock target is auditable instead of silent', async () => {
   const rejections: PaperRejectedIntent[] = [];
   const { deps } = depsFor(
