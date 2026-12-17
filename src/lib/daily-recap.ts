@@ -31,7 +31,7 @@ export const DAILY_RECAP_DISCLAIMER =
   "本报告为盘后信息聚合复盘，仅呈现公开行情数据与各 KOL / 机构公开观点，不构成任何投资建议或涨跌预测。市场有风险，决策需独立判断。";
 
 export const DAILY_RECAP_DATA_NOTE =
-  "数据包含沪深京主要 A 股，个别停牌、退市整理及新股口径可能与不同终端略有差异；主力资金为行情服务方基于成交的统计口径，不代表真实持仓变化。竞价风向标、龙虎榜与游资席位的数据来源为同花顺金融数据。图中观点不构成任何投资建议。";
+  "数据包含沪深京主要 A 股，个别停牌、退市整理及新股口径可能与不同终端略有差异；主力资金为行情服务方基于成交的统计口径，不代表真实持仓变化。龙虎榜与游资席位的数据来源为同花顺金融数据。图中观点不构成任何投资建议。";
 
 const SETTING_PREFIX = "daily_recap_";
 const REPORT_TYPE = "market_recap";
@@ -269,7 +269,6 @@ function buildReport(
     },
     mainInflowTop: snapshot.mainInflowTop,
     turnoverTop: snapshot.turnoverTop,
-    auctionBenchmark: snapshot.auctionBenchmark.slice(0, 20),
     dragonTiger: snapshot.dragonTiger.slice(0, 20),
     hotMoneySeats: snapshot.hotMoneySeats.slice(0, 10),
     limitUpGroups: snapshot.limitUpGroups,

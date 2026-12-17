@@ -59,15 +59,6 @@ export interface RecapKolInsight {
   mentions: number;
 }
 
-/** 竞价风向标的一行。 */
-export interface RecapAuctionRow {
-  code: string;
-  name: string;
-  /** 集合竞价涨跌幅(%) */
-  auctionPct: number | null;
-  tags: string[];
-}
-
 /** 龙虎榜的一行。 */
 export interface RecapDragonTigerRow {
   code: string;
@@ -179,14 +170,12 @@ export interface DailyRecapReport {
     position: string[];
   };
 
-  /** 12 竞价风向标 · 集合竞价里最强的那些(同花顺官方) */
-  auctionBenchmark: RecapAuctionRow[];
-  /** 13 龙虎榜 · 当日上榜的股票(同花顺官方) */
+  /** 12 龙虎榜 · 当日上榜的股票(同花顺官方) */
   dragonTiger: RecapDragonTigerRow[];
-  /** 13 龙虎榜里的游资席位(同花顺官方) */
+  /** 12 龙虎榜里的游资席位(同花顺官方) */
   hotMoneySeats: RecapSeatRow[];
 
-  /** 14 大V观点 · 收盘后每 3 小时增量刷新 */
+  /** 13 大V观点 · 收盘后每 3 小时增量刷新 */
   kolInsights?: RecapKolInsight[];
   /** 大V观点的最后更新时间（初次生成或刷新都会更新，用于展示） */
   kolUpdatedAt?: string | null;

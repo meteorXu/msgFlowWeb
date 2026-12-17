@@ -20,6 +20,8 @@ import {
 } from "@/components/report-kit";
 import { cn } from "@/lib/utils";
 import type { IntradayChannel, IntradaySignal, MovedIntradaySignal } from "@/lib/intraday-signals";
+import type { IntradayAuctionSnapshot } from "@/lib/intraday-auction-types";
+import { AuctionBenchmarkList } from "@/components/auction-benchmark-list";
 
 /**
  * 盘中交易卡片。
@@ -64,6 +66,8 @@ interface IntradayReportCardProps {
   onSelectEvidence: (row: EvidenceRow) => void;
   /** 管理员改判 —— 普通用户这一整块都不渲染 */
   isAdmin: boolean;
+  /** 这一场的竞价风向标（开盘集合竞价的事实，一天一份） */
+  auction?: IntradayAuctionSnapshot | null;
   overrideOptions: { kind: OverrideKind; label: string }[];
   pendingOverride: string | null;
   onOverride: (messageId: string, kind: OverrideKind) => void;
@@ -96,6 +100,7 @@ export function IntradayReportCard({
   onToggle,
   onSelectEvidence,
   isAdmin,
+  auction = null,
   overrideOptions,
   pendingOverride,
   onOverride,
@@ -105,6 +110,7 @@ export function IntradayReportCard({
   // 章节编号跟着实际渲染的段落走 —— 没有汇总就不占 01。
   const evidenceNo = digest || digestPending ? "02" : "01";
   const channelNo = digest || digestPending ? "03" : "02";
+  const auctionNo = digest || digestPending ? "04" : "03";
   const shownCount = channels.reduce(
     (n, channel) => n + channel.buys.length + channel.sells.length,
     0,
@@ -387,6 +393,19 @@ export function IntradayReportCard({
               })}
             </div>
           )}
+        </section>
+
+        {/* 竞价风向标 —— 开盘集合竞价里最强的那些，09:30 落库 */}
+        <section>
+          <SectionHead
+            no={auctionNo}
+            title="竞价风向标"
+            note={auction?.tradingDay ? `${auction.tradingDay} 集合竞价` : "集合竞价"}
+          />
+          <div className="border-t border-ink/10 pt-4">
+            <AuctionBenchmarkList rows={auction?.rows ?? []} />
+            <p className="mt-3 text-[11px] text-ink-mute">数据来源：同花顺金融数据</p>
+          </div>
         </section>
         </>
       )}

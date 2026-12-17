@@ -441,6 +441,7 @@ jobs:
             test "$(grep -Fc 'channel-digest?kind=intraday' /etc/cron.d/msgflow-cron)" = "2"
             grep -Fq '0 10,11 * * 1-5 root' /etc/cron.d/msgflow-cron
             grep -Fq '30 9,10,11,13,14 * * 1-5 root' /etc/cron.d/msgflow-cron
+            grep -Fq 'api/cron/intraday-auction' /etc/cron.d/msgflow-cron
             if grep -Fq '0,30 9-11 * * 1-5 root' /etc/cron.d/msgflow-cron; then
               echo 'ERROR: broad intraday cron schedule was installed'
               exit 1

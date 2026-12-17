@@ -48,9 +48,6 @@ test("the views of the KOL sit next to the board of the simulation", () => {
     },
     mainInflowTop: [],
     turnoverTop: [],
-    auctionBenchmark: [
-      { code: "600171", name: "上海贝岭", auctionPct: 1.33, tags: [] },
-    ],
     dragonTiger: [
       {
         code: "002467",
@@ -98,18 +95,18 @@ test("the views of the KOL sit next to the board of the simulation", () => {
     }),
   );
 
-  const auction = html.indexOf("竞价风向标");
   const dragon = html.indexOf("龙虎榜");
   const kol = html.indexOf("大V观点");
   const paper = html.indexOf("实盘龙虎榜");
 
-  assert.ok(auction > 0, "the auction section is missing");
-  assert.ok(dragon > auction, "the dragon tiger list comes after the auction");
+  // 竞价风向标已经挪到盘中交易，复盘里不该再出现
+  assert.equal(html.indexOf("竞价风向标"), -1, "the auction still renders in the recap");
+  assert.ok(dragon > 0, "the dragon tiger list is missing");
   assert.ok(kol > dragon, "the views of the KOL come after the market facts");
   assert.ok(paper > kol, "the board of the simulation comes right after the views of the KOL");
   // 编号必须与顺序一致：只查先后会漏掉重复的 12
-  assert.match(html, /14<\/span>大V观点/);
-  assert.match(html, /15<\/span>实盘龙虎榜/);
-  assert.match(html, /13<\/span>龙虎榜/);
+  assert.match(html, /13<\/span>大V观点/);
+  assert.match(html, /14<\/span>实盘龙虎榜/);
+  assert.match(html, /12<\/span>龙虎榜/);
   assert.doesNotMatch(html, /群内观点/);
 });

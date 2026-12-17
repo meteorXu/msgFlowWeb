@@ -2,7 +2,6 @@ import { PaperLeaderboard } from "@/components/paper-leaderboard";
 import { beijingStamp } from "@/components/report-kit";
 import type {
   DailyRecapReport,
-  RecapAuctionRow,
   RecapDragonTigerRow,
   RecapSeatRow,
 } from "@/lib/daily-recap-types";
@@ -57,39 +56,6 @@ function tone(v: number | null | undefined): string {
   if (v > 0) return "text-red-600";
   if (v < 0) return "text-emerald-600";
   return "text-ink-mute";
-}
-
-/**
- * The stocks that were strong at the call auction.
- *
- * The KOLs trade the auction ("竞价最强的是神州信息"), so the auction is a
- * fact the report can point at.
- */
-function AuctionBenchmark({ rows }: { rows: RecapAuctionRow[] }) {
-  if (rows.length === 0) {
-    return <p className="py-4 text-center text-xs text-ink-mute">今日无竞价风向标数据</p>;
-  }
-  return (
-    <ol className="divide-y divide-ink/5">
-      {rows.map((row, index) => (
-        <li key={row.code} className="flex items-baseline gap-3 py-2 first:pt-0 last:pb-0">
-          <span className="w-6 shrink-0 font-mono text-xs text-ink-mute">
-            {String(index + 1).padStart(2, "0")}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="font-medium text-ink">{row.name}</span>
-            <span className="ml-1.5 font-mono text-[11px] text-ink-mute">{row.code}</span>
-            {row.tags.length ? (
-              <span className="ml-2 text-[11px] text-ink-mute">{row.tags.join(" / ")}</span>
-            ) : null}
-          </span>
-          <span className={cn("shrink-0 font-mono text-xs", tone(row.auctionPct))}>
-            {pct(row.auctionPct)}
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
 }
 
 /**
@@ -691,21 +657,10 @@ export function DailyRecapReportView({
           </div>
         </section>
 
-        {/* 12 竞价风向标 —— 集合竞价里最强的那些 */}
-        {(data.auctionBenchmark?.length ?? 0) > 0 && (
-          <section>
-            <SectionHead no="12" title="竞价风向标" note="集合竞价" />
-            <div className="border-t border-ink/10 pt-4">
-              <AuctionBenchmark rows={data.auctionBenchmark ?? []} />
-              <p className="mt-3 text-[11px] text-ink-mute">数据来源：同花顺金融数据</p>
-            </div>
-          </section>
-        )}
-
-        {/* 13 龙虎榜 —— 上榜个股与游资席位 */}
+        {/* 12 龙虎榜 —— 上榜个股与游资席位 */}
         {(data.dragonTiger?.length ?? 0) > 0 || (data.hotMoneySeats?.length ?? 0) > 0 ? (
           <section>
-            <SectionHead no="13" title="龙虎榜" note="上榜个股与游资席位" />
+            <SectionHead no="12" title="龙虎榜" note="上榜个股与游资席位" />
             <div className="border-t border-ink/10 pt-4">
               <DragonTigerBoard stocks={data.dragonTiger ?? []} seats={data.hotMoneySeats ?? []} />
               <p className="mt-3 text-[11px] text-ink-mute">数据来源：同花顺金融数据</p>
@@ -713,11 +668,11 @@ export function DailyRecapReportView({
           </section>
         ) : null}
 
-        {/* 14 大V观点 —— 唯一会随时间变化的一块，收盘后每 3 小时增量刷新 */}
+        {/* 13 大V观点 —— 唯一会随时间变化的一块，收盘后每 3 小时增量刷新 */}
         {data.kolInsights && data.kolInsights.length > 0 && (
           <section>
             <SectionHead
-              no="14"
+              no="13"
               title="大V观点"
               note={
                 data.kolUpdatedAt
@@ -751,10 +706,10 @@ export function DailyRecapReportView({
           </section>
         )}
 
-        {/* 15 实盘龙虎榜 —— 当天有模拟盘成交的频道，按当日盈利排名 */}
+        {/* 14 实盘龙虎榜 —— 当天有模拟盘成交的频道，按当日盈利排名 */}
         {leaderboard && leaderboard.rows.length > 0 && (
           <section>
-            <SectionHead no="15" title="实盘龙虎榜" note={leaderboard.tradingDate} />
+            <SectionHead no="14" title="实盘龙虎榜" note={leaderboard.tradingDate} />
             <div className="border-t border-ink/10 pt-4">
               <PaperLeaderboard board={leaderboard} />
               {leaderboard.totalChannels > leaderboard.rows.length ? (

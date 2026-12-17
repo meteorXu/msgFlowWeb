@@ -4,13 +4,15 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DailyRecapReportView } from "@/components/daily-recap-report";
+import { AuctionBenchmarkList } from "@/components/auction-benchmark-list";
 import { buildMarketFactSheet } from "@/lib/daily-recap-prompt";
 import type { DailyRecapReport } from "@/lib/daily-recap-types";
 import type { MarketSnapshot } from "@/lib/market-data";
 
 /**
- * The recap ends with the facts of the official service: the stocks that
- * were strong at the call auction and the seats that moved the day.
+ * The recap ends with the facts of the official service: the dragon tiger
+ * list and the seats that moved the day. The auction wind vane lives on the
+ * intraday page, where it is a fact of the opening session.
  */
 function emptyReport(): DailyRecapReport {
   return {
@@ -40,7 +42,6 @@ function emptyReport(): DailyRecapReport {
     },
     mainInflowTop: [],
     turnoverTop: [],
-    auctionBenchmark: [],
     dragonTiger: [],
     hotMoneySeats: [],
     limitUpGroups: [],
@@ -50,11 +51,8 @@ function emptyReport(): DailyRecapReport {
   } as unknown as DailyRecapReport;
 }
 
-test("the recap shows the auction benchmark and the seats of the day", () => {
+test("the recap shows the dragon tiger list and the seats of the day", () => {
   const data = emptyReport();
-  data.auctionBenchmark = [
-    { code: "600171", name: "上海贝岭", auctionPct: 1.33, tags: ["模拟芯片"] },
-  ];
   data.dragonTiger = [
     {
       code: "002467",
@@ -76,21 +74,18 @@ test("the recap shows the auction benchmark and the seats of the day", () => {
 
   const html = renderToStaticMarkup(React.createElement(DailyRecapReportView, { data }));
 
-  assert.match(html, /竞价风向标/);
-  assert.match(html, /上海贝岭/);
+  // The auction is a fact of the opening session, not of the after-close report.
+  assert.doesNotMatch(html, /竞价风向标/);
   assert.match(html, /龙虎榜/);
   assert.match(html, /二六三/);
   assert.match(html, /深南东路/);
   assert.match(html, /浙大网新/);
 });
 
-test("the two sections name the source of the data", () => {
+test("the section names the source of the data", () => {
   // The service asks for the source to be attributed wherever its data is
   // used, so the attribution sits with the data and not only in the note.
   const data = emptyReport();
-  data.auctionBenchmark = [
-    { code: "600171", name: "\u4e0a\u6d77\u8d1d\u5cad", auctionPct: 1.33, tags: [] },
-  ];
   data.dragonTiger = [
     {
       code: "002467",
@@ -105,7 +100,7 @@ test("the two sections name the source of the data", () => {
 
   const html = renderToStaticMarkup(React.createElement(DailyRecapReportView, { data }));
 
-  assert.equal((html.match(/\u6570\u636e\u6765\u6e90\uff1a\u540c\u82b1\u987a\u91d1\u878d\u6570\u636e/g) ?? []).length, 2);
+  assert.equal((html.match(/\u6570\u636e\u6765\u6e90\uff1a\u540c\u82b1\u987a\u91d1\u878d\u6570\u636e/g) ?? []).length, 1);
 });
 
 test("the money of the seats is written in the unit it deserves", () => {
@@ -164,11 +159,8 @@ test("the fact sheet tells the model to attribute the data it uses", () => {
     maxLimitHeight: 0,
     mainInflowTop: [],
     turnoverTop: [],
-    sources: ["hithink:auction"],
+    sources: ["hithink:dragon_tiger"],
     degraded: false,
-    auctionBenchmark: [
-      { code: "600171", name: "\u4e0a\u6d77\u8d1d\u5cad", auctionPct: 1.33, tags: ["\u6a21\u62df\u82af\u7247"] },
-    ],
     dragonTiger: [
       {
         code: "002467",
@@ -192,7 +184,7 @@ test("the fact sheet tells the model to attribute the data it uses", () => {
   const sheet = buildMarketFactSheet(snapshot);
 
   assert.match(sheet, /\u6765\u6e90:\u540c\u82b1\u987a\u91d1\u878d\u6570\u636e/);
-  assert.equal((sheet.match(/\u6765\u6e90:\u540c\u82b1\u987a\u91d1\u878d\u6570\u636e/g) ?? []).length, 3);
+  assert.equal((sheet.match(/\u6765\u6e90:\u540c\u82b1\u987a\u91d1\u878d\u6570\u636e/g) ?? []).length, 2);
 });
 
 test("without the facts the sections are not rendered", () => {
@@ -202,4 +194,25 @@ test("without the facts the sections are not rendered", () => {
 
   assert.doesNotMatch(html, /竞价风向标/);
   assert.doesNotMatch(html, /龙虎榜/);
+});
+
+test("the intraday auction list renders the rows and their source", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(AuctionBenchmarkList, {
+      rows: [
+        { code: "600171", name: "\u4e0a\u6d77\u8d1d\u5cad", auctionPct: 1.33, tags: ["\u6a21\u62df\u82af\u7247"] },
+        { code: "000158", name: "\u5e38\u5c71\u5317\u660e", auctionPct: -2.5, tags: [] },
+      ],
+    }),
+  );
+
+  assert.match(html, /\u4e0a\u6d77\u8d1d\u5cad/);
+  assert.match(html, /\u6a21\u62df\u82af\u7247/);
+  assert.match(html, /\+1\.33%/);
+  assert.match(html, /-2\.50%/);
+
+  const empty = renderToStaticMarkup(
+    React.createElement(AuctionBenchmarkList, { rows: [] }),
+  );
+  assert.match(empty, /\u4eca\u65e5\u65e0\u7ade\u4ef7\u98ce\u5411\u6807\u6570\u636e/);
 });

@@ -14,6 +14,7 @@ import {
 } from "@/components/report-kit";
 import { cn } from "@/lib/utils";
 import { classificationBacklog } from "@/lib/pipeline-freshness";
+import type { IntradayAuctionSnapshot } from "@/lib/intraday-auction-types";
 import type { IntradayChannel, IntradayResult } from "@/lib/intraday-signals";
 import { isSameIntradaySession } from "@/lib/intraday-session-view";
 import { IntradayReportCard } from "./intraday-report-card";
@@ -51,6 +52,8 @@ interface IntradayFeedProps {
   digestPending?: string | null;
   /** 管理员才能改判分类 —— 普通用户连入口都看不到 */
   isAdmin: boolean;
+  /** 这一场的竞价风向标（开盘集合竞价的事实，一天一份） */
+  auction?: IntradayAuctionSnapshot | null;
 }
 
 /** 改判下拉里的类别。盘中这一页以「买入/卖出」为主。 */
@@ -103,6 +106,7 @@ export function IntradayFeed({
   digestPending,
   isAdmin,
   isHistorical = false,
+  auction = null,
 }: IntradayFeedProps) {
   /**
    * 客户端**不持有服务端的整份数据**。
@@ -115,8 +119,14 @@ export function IntradayFeed({
    * 现在只留「本次轮询拉回来的、且属于同一场」的那一份：
    * 服务端换了日期 → prop 直接生效（不靠 useState 初始化，没有中间态）。
    */
-  const [polled, setPolled] = useState<{ date: string; result: IntradayResult } | null>(null);
+  const [polled, setPolled] = useState<{
+    date: string;
+    result: IntradayResult;
+    auction: IntradayAuctionSnapshot | null;
+  } | null>(null);
   const data = polled && polled.date === result.date ? polled.result : result;
+  const auctionData =
+    polled && polled.date === result.date && polled.auction ? polled.auction : auction;
   const [keyword, setKeyword] = useState("");
   const [side, setSide] = useState<SideFilter>("all");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -240,7 +250,9 @@ export function IntradayFeed({
         return;
       }
       if (!res.ok) return;
-      const next = (await res.json()) as IntradayResult;
+      const next = (await res.json()) as IntradayResult & {
+        auction?: IntradayAuctionSnapshot | null;
+      };
       // 09:25 前服务端会返回“今天的空场次”；若浏览器还拿着上一场收到的
       // 旧响应，绝不能把它的日期改写成当前页面日期。保留当前空状态，
       // 下一次轮询在 09:25 后会拿到同一天的实时场次。
@@ -254,7 +266,11 @@ export function IntradayFeed({
       if (nextSignature !== signatureRef.current) {
         signatureRef.current = nextSignature;
         // 记上这场 —— 换了日期就自动作废（prop 直接生效）
-        setPolled({ date: result.date, result: next });
+        setPolled({
+          date: result.date,
+          result: next,
+          auction: next.auction ?? null,
+        });
       }
       setLastUpdated(beijingClock());
       setPollError(null);
@@ -388,6 +404,7 @@ export function IntradayFeed({
             pendingOverride={pendingOverride}
             onOverride={applyOverride}
             onRevertOverride={revertOverride}
+            auction={auctionData}
           />
         )}
         shareFilename={`${shareDate}-盘中交易.png`}

@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { loadArchivedOrLive } from "@/lib/archive-view";
 import { readArchivedIntradayFor } from "@/lib/channel-archive";
 import { getIntradaySignals, type IntradayResult } from "@/lib/intraday-signals";
+import { readIntradayAuction } from "@/lib/intraday-auction";
 import { emptyIntradaySession } from "@/lib/intraday-session-view";
 import { getVisibleChannelIds } from "@/lib/subscription-scope";
 import {
@@ -97,7 +98,11 @@ export async function GET(req: NextRequest) {
         { headers: { "Cache-Control": "private, no-store" } },
       );
     }
-    return NextResponse.json(payload, {
+    // The auction wind vane is market data of the same trading day, so the
+    // poll returns it with the signals: a page opened before 09:30 picks the
+    // list up without a reload.
+    const auction = await readIntradayAuction(payload.date).catch(() => null);
+    return NextResponse.json({ ...payload, auction }, {
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch (error) {

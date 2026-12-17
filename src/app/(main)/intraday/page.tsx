@@ -7,6 +7,7 @@ import {
 import { auth } from "@/lib/auth";
 import { readDigestForUser, type ChannelDigest } from "@/lib/channel-digest";
 import { getIntradaySignals } from "@/lib/intraday-signals";
+import { readIntradayAuction } from "@/lib/intraday-auction";
 import { emptyIntradaySession } from "@/lib/intraday-session-view";
 import { getVisibleChannelScope } from "@/lib/subscription-scope";
 import {
@@ -144,6 +145,13 @@ export default async function IntradayPage({
     }
   }
 
+  /**
+   * 竞价风向标是开盘集合竞价的事实，一天一份 —— 由 09:30 的 cron 落库，
+   * 页面只读。回看哪一天就读那一天，没开盘/没数据时是 null（前端给一句说明）。
+   * 它属于行情事实而不是频道内容，所以不按订阅过滤。
+   */
+  const auction = invalidDate ? null : await readIntradayAuction(result.date).catch(() => null);
+
   const archivedDates = filterTradingDates(
     await listArchivedDates(90).catch(() => []),
     tradingDays,
@@ -198,6 +206,7 @@ export default async function IntradayPage({
         digestPending={digestPending}
         isAdmin={isAdmin}
         isHistorical={!isToday}
+        auction={auction}
       />
 
       {/* 回看放在内容下方 —— 顶部的位置让给主要内容了 */}

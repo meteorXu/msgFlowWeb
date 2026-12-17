@@ -172,8 +172,6 @@ export interface MarketSnapshot {
   weakSectors: { name: string; count: number }[];
   mainInflowTop: StockRankRow[];
   turnoverTop: StockRankRow[];
-  /** 竞价风向标(同花顺官方) */
-  auctionBenchmark: AuctionBenchmarkRow[];
   /** 涨停结构与晋级统计(同花顺官方) */
   limitUpStatistics: LimitUpStatistics | null;
   /** 龙虎榜(同花顺官方) */
@@ -845,14 +843,10 @@ export async function fetchMarketSnapshot(
       };
     });
 
-  // The official service: the stocks that were strong at the call auction and
-  // the seats that moved the day. Both are facts about the market that the
-  // KOLs talk about every morning and every evening.
-  const [auctionBenchmark, limitUpStatistics, dragonTiger] = await Promise.all([
-    fetchAuctionBenchmark(tradingDay).catch(() => {
-      degradedFlags.push("auction");
-      return [] as AuctionBenchmarkRow[];
-    }),
+  // The official service: the structure of the limit-up boards and the seats
+  // that moved the day. Both are facts about the market that the KOLs talk
+  // about every evening.
+  const [limitUpStatistics, dragonTiger] = await Promise.all([
     fetchLimitUpStatistics(tradingDay).catch(() => {
       degradedFlags.push("limitUpStatistics");
       return null;
@@ -863,7 +857,6 @@ export async function fetchMarketSnapshot(
     }),
   ]);
 
-  if (auctionBenchmark.length > 0) sources.push("hithink:auction");
   if (limitUpStatistics) sources.push("hithink:limit_up_statistics");
   if (dragonTiger.stocks.length > 0) sources.push("hithink:dragon_tiger");
 
@@ -987,7 +980,6 @@ export async function fetchMarketSnapshot(
     weakSectors: toSectorList(weakMap).slice(0, 8),
     mainInflowTop,
     turnoverTop,
-    auctionBenchmark: auctionBenchmark ?? [],
     limitUpStatistics: limitUpStatistics ?? null,
     dragonTiger: dragonTiger?.stocks ?? [],
     hotMoneySeats: dragonTiger?.hotMoney ?? [],

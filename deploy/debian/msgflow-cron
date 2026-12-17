@@ -93,6 +93,11 @@ CRON_TZ=Asia/Shanghai
 0 8 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
 30 9 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 900 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/channel-digest?kind=plan"' >> /var/log/msgflow-cron.log 2>&1
 
+# 竞价风向标:开盘集合竞价的事实,一天一份。09:30 抓一次(此时已有数据),
+# 10:00 再跑一次只作重试 —— 已经有行就跳过,不会重复打同花顺。
+30 9 * * 1-5 root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 120 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/intraday-auction"' >> /var/log/msgflow-cron.log 2>&1
+0 10 * * 1-5 root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS --max-time 120 -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/intraday-auction"' >> /var/log/msgflow-cron.log 2>&1
+
 # 盘中交易汇总:交易时段 09:30、10:00、10:30、11:00、11:30、13:30、14:30。
 # 12:30 不跑（午休时段没有新增盘中信息）；10:00/11:00 为整点补跑。
 # 信号本身是实时的(ingest 落库就失效缓存),慢的是这份汇总 ——
