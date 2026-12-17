@@ -46,7 +46,7 @@ export interface ChannelDigest {
   /** 判定为「确实是」的消息 id —— 模型只审了其中一部分，其余两个集合之外的算「未复核」 */
   confirmedIds: string[];
   /** 参与汇总的原始条数 */
-  sourceCount: number;
+  sourceCount: number | null;
   model: string | null;
 }
 
@@ -241,6 +241,8 @@ interface ChannelSummary {
   noiseIds: string[];
   /** 这一档用的模型 */
   model: string;
+  /** 实际送入模型的原始消息条数 */
+  sourceCount: number;
 }
 
 /** 总结一个频道。返回 null 表示这个频道没总结出来。 */
@@ -284,6 +286,7 @@ async function summarizeChannel(
     confirmedIds,
     noiseIds,
     model: llm.model,
+    sourceCount: items.length,
   };
 }
 
@@ -393,6 +396,7 @@ async function refreshDigest(
       confirmedIds: summary.confirmedIds,
       noiseIds: summary.noiseIds,
       model: summary.model,
+      sourceCount: summary.sourceCount,
       updatedAt: new Date().toISOString(),
       sessionDate,
     };
@@ -427,7 +431,7 @@ async function refreshDigest(
     points: merged.points,
     confirmedIds: Array.from(new Set(confirmedIds)),
     noiseIds: Array.from(new Set(noiseIds)),
-    sourceCount: candidates.length,
+    sourceCount: summaries.reduce((sum, summary) => sum + summary.sourceCount, 0),
     // 各频道用的模型可能不一样（模型池轮换），取第一个当代表
     model: summaries[0]?.model ?? null,
   };
@@ -601,6 +605,8 @@ export interface ChannelDigestRecord {
   confirmedIds: string[];
   noiseIds: string[];
   model: string;
+  /** 实际送入模型的原始消息条数；旧记录缺失时为 null（未统计） */
+  sourceCount?: number | null;
   updatedAt: string;
   /**
    * 这一份覆盖的是哪一场（交易日 YYYY-MM-DD）。
@@ -666,7 +672,9 @@ export function assembleDigestFromRecords(
     points,
     confirmedIds: Array.from(new Set(confirmedIds)),
     noiseIds: Array.from(new Set(noiseIds)),
-    sourceCount: 0,
+    sourceCount: records.every((record) => typeof record.sourceCount === "number")
+      ? records.reduce((sum, record) => sum + (record.sourceCount ?? 0), 0)
+      : null,
     model: lead.model,
   };
 }

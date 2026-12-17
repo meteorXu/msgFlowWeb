@@ -17,6 +17,7 @@ function record(
     confirmedIds: [`${channel}-c1`],
     noiseIds: [`${channel}-n1`],
     model: "MiniMax-M3.1-Flash",
+    sourceCount: 1,
     updatedAt,
   };
 }
@@ -72,4 +73,18 @@ test("更新时间取最近的一条", () => {
     record("乙", ["二"], "2026-11-18T06:14:02.000Z"),
   ]);
   assert.equal(digest?.updatedAt, "2026-11-18T06:14:02.000Z");
+});
+
+test("sourceCount sums each channel's actual input count", () => {
+  const digest = assembleDigestFromRecords("intraday", [
+    record("A", ["one"]),
+    { ...record("B", ["two"]), sourceCount: 3 },
+  ]);
+  assert.equal(digest?.sourceCount, 4);
+});
+
+test("missing sourceCount is unknown, not zero", () => {
+  const legacy = { ...record("A", ["one"]) };
+  delete legacy.sourceCount;
+  assert.equal(assembleDigestFromRecords("intraday", [legacy])?.sourceCount, null);
 });

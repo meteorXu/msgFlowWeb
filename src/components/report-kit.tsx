@@ -64,8 +64,8 @@ export interface DigestView {
   noiseIds: string[];
   /** 模型判定为「确实是」的那几条 —— 其余是「未复核」 */
   confirmedIds: string[];
-  /** 参与汇总的原始条数 */
-  sourceCount: number;
+  /** 参与汇总的原始条数；旧记录缺失时为 null（未统计） */
+  sourceCount: number | null;
   model: string | null;
 }
 
@@ -152,7 +152,7 @@ export function DigestBlock({
       ) : null}
 
       <p className="mt-4 border-t border-ink/5 pt-3 text-[11px] text-ink-pale">
-        汇总 {digest.sourceCount} 条原始消息
+        {digest.sourceCount === null ? "汇总来源未统计" : "汇总 " + digest.sourceCount + " 条原始消息"}
         {digest.model ? ` · ${digest.model}` : ""}
         {digest.noiseIds.length > 0
           ? ` · 其中 ${digest.noiseIds.length} 条标为疑似噪音`
