@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { BookOpen, Check, ChevronDown, Gift, LayoutDashboard, Loader2, LogOut, Palette, ReceiptText, ShieldCheck, X, Zap } from "lucide-react";
 import { Brand } from "@/components/brand";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { AnimeAvatar } from "@/components/anime-avatar";
 import { getUserAvatarSrc, getUserAvatarThumbSrc, USER_AVATAR_ASSETS } from "@/lib/avatar-assets";
 import { cn } from "@/lib/utils";
@@ -169,6 +170,8 @@ export default function Header({
             </div>
 
             {/* 匿名态:只给登录/注册入口,不下发任何用户数据 */}
+            <ThemeToggle />
+
             {isAnonymous && (
               <div className="flex shrink-0 items-center gap-2">
                 <Link

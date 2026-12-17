@@ -27,7 +27,7 @@ export default async function PublicLayout({
   const user = authed?.user ?? null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-gray-50 overflow-x-hidden">
+    <div className="min-h-screen flex flex-col bg-background overflow-x-hidden">
       <Header
         points={user?.points ?? 0}
         userId={user?.id ?? "guest"}

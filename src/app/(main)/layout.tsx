@@ -12,7 +12,7 @@ export default async function MainLayout({
   const { session, user } = await getCurrentMainUser();
 
   return (
-    <div className="min-h-screen flex flex-col bg-gray-50 overflow-x-hidden">
+    <div className="min-h-screen flex flex-col bg-background overflow-x-hidden">
       <WatermarkOverlay userLabel={user.name ?? session.user.name ?? session.user.id} userId={session.user.id} />
       <Header
         points={user.points}
