@@ -108,6 +108,47 @@ test("the two sections name the source of the data", () => {
   assert.equal((html.match(/\u6570\u636e\u6765\u6e90\uff1a\u540c\u82b1\u987a\u91d1\u878d\u6570\u636e/g) ?? []).length, 2);
 });
 
+test("the money of the seats is written in the unit it deserves", () => {
+  // The seats move tens of millions, not billions: a value that rounds to
+  // "0亿" says nothing, so below one hundred million the unit is 万.
+  const data = emptyReport();
+  data.dragonTiger = [
+    {
+      code: "002467",
+      name: "\u4e8c\u516d\u4e09",
+      changePct: 10.08,
+      netValue: 36400000,
+      limitReason: null,
+      rangeDays: 1,
+      orgNetValue: null,
+    },
+    {
+      code: "000158",
+      name: "\u5e38\u5c71\u5317\u660e",
+      changePct: -10.02,
+      netValue: -364000000,
+      limitReason: null,
+      rangeDays: 1,
+      orgNetValue: null,
+    },
+  ];
+  data.hotMoneySeats = [
+    {
+      name: "\u6df1\u5357\u4e1c\u8def",
+      netValue: 256000000,
+      stocks: [],
+    },
+  ];
+
+  const html = renderToStaticMarkup(React.createElement(DailyRecapReportView, { data }));
+
+  assert.match(html, /3,640\u4e07/);
+  assert.match(html, /-3\.64\u4ebf/);
+  assert.match(html, /2\.56\u4ebf/);
+  // The old unit rounded the smaller value to nothing.
+  assert.doesNotMatch(html, />0\u4ebf</);
+});
+
 test("the fact sheet tells the model to attribute the data it uses", () => {
   const snapshot = {
     tradingDay: "2026-12-16",

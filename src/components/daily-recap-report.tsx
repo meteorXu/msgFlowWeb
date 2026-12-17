@@ -31,6 +31,21 @@ function yi(v: number | null | undefined): string {
   return `${(v / 1e8).toFixed(0)}亿`;
 }
 
+/**
+ * The money of the dragon tiger list.
+ *
+ * The seats move tens of millions and hundreds of millions, not billions: a
+ * value that rounds to "0亿" says nothing at all, so below one hundred
+ * million the unit becomes 万.
+ */
+function seatMoney(v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  const sign = v > 0 ? "+" : v < 0 ? "-" : "";
+  const abs = Math.abs(v);
+  if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`;
+  return `${sign}${Math.round(abs / 1e4).toLocaleString("zh-CN")}万`;
+}
+
 function num(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return "—";
   return v.toLocaleString("zh-CN");
@@ -169,7 +184,7 @@ function DragonTigerBoard({
                     ) : null}
                   </span>
                   <span className={cn("shrink-0 font-mono text-xs", tone(row.netValue))}>
-                    {yi(row.netValue)}
+                    {seatMoney(row.netValue)}
                   </span>
                 </div>
                 {row.limitReason ? (
@@ -189,7 +204,7 @@ function DragonTigerBoard({
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-[13px] font-medium text-ink">{seat.name}</span>
                   <span className={cn("shrink-0 font-mono text-xs", tone(seat.netValue))}>
-                    {yi(seat.netValue)}
+                    {seatMoney(seat.netValue)}
                   </span>
                 </div>
                 {seat.stocks.length ? (
