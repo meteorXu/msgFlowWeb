@@ -135,10 +135,9 @@ services:
     env_file:
       - /app/msgflowweb.env
     environment:
-      # The runtime connection comes from /app/msgflowweb.env: the application
-      # must not be the PostgreSQL superuser. Hardcoding the owner here would
-      # silently put the superuser back into the application.
-      DATABASE_URL: "${DATABASE_URL}"
+      # DATABASE_URL is supplied by env_file only. Do not repeat it here:
+      # `docker compose up` without a host DATABASE_URL expands this line to
+      # an empty string, which overrides env_file and makes /api/health 503.
       REDIS_URL: redis://redis:6379
       NODE_ENV: production
       # The host has 1.9 GB of RAM and the OCR workers take a large part of

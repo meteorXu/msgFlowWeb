@@ -127,6 +127,29 @@ URL to the command, not to compose: compose only parses the options that come
 before the service name. The failure shows up as a Node syntax error from the
 command it tried to run.
 
+### `environment` beats `env_file`, even when it is empty (2026-12-17)
+
+The reverse of that trap happened on 2026-12-17. The application service
+declared `DATABASE_URL: "${DATABASE_URL}"` under `environment` while also
+loading the real value from `env_file: /app/msgflowweb.env`. Compose lets
+`environment` override `env_file`. A manual `scripts/deploy.py` run exports
+only `POSTGRES_PASSWORD`, so the host `DATABASE_URL` was unset, the line
+expanded to an empty string, and the container started with a 0-byte value.
+The host, PostgreSQL and Redis were healthy; the Web container was
+`unhealthy` and `/api/health` returned 503.
+
+Rules that prevent a repeat:
+
+- Keep one owner for each runtime variable. If it is in `env_file`, do not
+  repeat it under `environment`.
+- After any manual deploy, read the value the container actually received:
+  `docker exec msgflow-web sh -c 'printf %s "$DATABASE_URL" | wc -c'`.
+  It must be greater than 0, not just present.
+- Parse a quoted `KEY='value'` line before exporting it; the single quotes
+  are file syntax, not part of the connection URL.
+- Treat "container Up" as meaningless; the healthcheck probes the database.
+
+
 ## Diagnosing production
 
 - A cron endpoint that answers `200 {"ok":true,...}` with a **null field** has

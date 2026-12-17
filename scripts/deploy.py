@@ -98,6 +98,14 @@ def main():
     rc, _ = run(cli, f"cd {COMPOSE_DIR} && {pgpw} && docker compose up -d app", stream=True, timeout=600)
     print(f"\n[up rc={rc}]")
 
+    print("\n===== verify runtime env =====")
+    rc, o = run(cli, 'docker exec msgflow-web sh -c \'printf %s "$DATABASE_URL" | wc -c\'', timeout=60)
+    db_len = o.strip()
+    print(f"DATABASE_URL bytes: {db_len}")
+    if not db_len.isdigit() or int(db_len) <= 0:
+        cli.close()
+        sys.exit("EMPTY DATABASE_URL: env_file was overridden; container cannot reach the database")
+
     print("\n===== verify =====")
     for m in args.markers:
         rc, o = run(cli, f"docker exec msgflow-web sh -c 'grep -rl \"{m}\" .next 2>/dev/null | wc -l'", timeout=60)
@@ -107,6 +115,11 @@ def main():
     for r in args.routes:
         rc, o = run(cli, f"curl -s -o /dev/null -w '%{{http_code}}' https://www.msgflow.vip{r}", timeout=60)
         print(f"http {r}: {o.strip()}")
+    rc, o = run(cli, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/health", timeout=60)
+    print(f"http /api/health: {o.strip()}")
+    if o.strip() != "200":
+        cli.close()
+        sys.exit("UNHEALTHY: /api/health is not 200 after the deploy")
     cli.close()
 
 
