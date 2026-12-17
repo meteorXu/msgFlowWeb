@@ -38,6 +38,17 @@ test("negation cancels the action", () => {
   assert.equal(detectTradingSignals("不再买"), null);
 });
 
+test("a trailing \u6ca1/\u4e0d + \u51fa\u624b negates the buy/sell term before it (2026-12-18 audit)", () => {
+  // 帝凌枫 2026-12-15 15:23：「常山跌停，慧博的日内最低这种崩溃性买点也没出手」是没动手，不是买入。
+  assert.equal(detectTradingSignals("这种崩溃性买点也没出手"), null);
+  assert.equal(detectTradingSignals("慧博的日内最低这种崩溃性买点也没出手"), null);
+  assert.equal(detectTradingSignals("慧博这里没出手"), null);
+  assert.equal(detectTradingSignals("这个买点没出手"), null);
+  // 不会误伤真实买入
+  const real = detectTradingSignals("慧博云通买入一点");
+  assert.equal(real?.action, "buy");
+});
+
 test("a bare 加 only counts when a stock is mentioned nearby", () => {
   // 有股票指代 -> 是信号
   const withStock = detectTradingSignals("加 600519");

@@ -1976,6 +1976,11 @@ function isNegated(
   // 从**这个词的后面**开始看 —— 「减仓？」的后缀在词之后。
   const to = Math.min(text.length, termEnd + NEGATION_WINDOW);
   const after = text.slice(termEnd, to);
+  // 「买点也没出手」「这里没出手」= 根本没动手，抵消任何方向的买卖动作。
+  // 单独的「没/不 + 出手/动手」不绑定买或卖，按通用否定处理。
+  if (/^[\s？?！!，,、。；;：:]{0,2}(?:也|都|还|仍|并|均|就|又)?(?:没(?:有)?|不)\s*(?:出手|动手)/.test(after)) {
+    return true;
+  }
   const forward = after.match(NEGATION_FORWARD_RE);
   if (forward) {
     const verb = forward[1];
@@ -2006,7 +2011,7 @@ function stripNegationFillers(window: string): string {
  * 只认紧跟在标点后的否定（中间不能隔别的词）——
  * 「减仓了，明天买回来」里的「买」不是否定。
  */
-const NEGATION_FORWARD_RE = /^[\s？?！!，,、。；;：:]{0,2}不\s*(买|卖|加|减|清|出|割|平)?/;
+const NEGATION_FORWARD_RE = /^[\s？?！!，,、。；;：:]{0,2}(?:也|都|还|仍|并|均|就|又)?(?:不|没(?:有)?)\s*(买|卖|加|减|清|出|割|平)?/;
 
 /**
  * 后向否定里的动词属于哪一类动作。
@@ -2728,8 +2733,12 @@ export function findTradeActionHits(
  *   3) 「是A还是B」是问句（这个位置是抄底还是割肉）。
  *   4) 动作没有标的时，标的取自上一句（东方海洋减仓 / 减三分之一）——
  *      这一条在模拟盘绑定成交标的时生效，不在分类里。
+ *
+ * 2026-12-18 v20：
+ *   动作后紧跟的「没/不出手」是通用否定 —— 「买点也没出手」「这里没出手」表示
+ *   根本没动手，即使前面命中「买点/买入」也要抵消，不再当成买入信号。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-16.v19";
+export const SIGNAL_RULE_VERSION = "2026-12-18.v20";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
