@@ -21,6 +21,10 @@ test("only the channels that traded that day are on the board", () => {
       // ch-c has a value of the account but did not trade that day.
       { channelId: "ch-c", dayPnl: 0, cumPnl: 100, totalValue: 100100, positionCount: 1 },
     ],
+    previousMonthTotalValues: new Map([
+      ["ch-a", 99000],
+      ["ch-b", 101200],
+    ]),
     tradeRows: [
       { channelId: "ch-a", side: "buy", count: 1 },
       { channelId: "ch-b", side: "sell", count: 2 },
@@ -36,6 +40,28 @@ test("only the channels that traded that day are on the board", () => {
   assert.equal(board.rows[0]?.trades, 2);
   assert.equal(board.rows[0]?.sells, 2);
   assert.equal(board.rows[1]?.buys, 1);
+  assert.equal(board.rows[1]?.monthPnl, 1100);
+  assert.equal(board.rows[0]?.monthPnl, -300);
+});
+
+test("the previous month close defines month PnL, and cum PnL is the fallback", () => {
+  const board = buildPaperDailyLeaderboard({
+    tradingDate: "2026-12-16",
+    navRows: [
+      { channelId: "ch-a", dayPnl: 100, cumPnl: 250, totalValue: 100250, positionCount: 1 },
+      { channelId: "ch-b", dayPnl: 100, cumPnl: 250, totalValue: 100250, positionCount: 1 },
+    ],
+    previousMonthTotalValues: new Map([["ch-a", 100000]]),
+    tradeRows: [
+      { channelId: "ch-a", side: "buy", count: 1 },
+      { channelId: "ch-b", side: "buy", count: 1 },
+    ],
+    channelNames,
+    limit: 20,
+  });
+
+  assert.equal(board.rows.find((row) => row.channelId === "ch-a")?.monthPnl, 250);
+  assert.equal(board.rows.find((row) => row.channelId === "ch-b")?.monthPnl, 250);
 });
 
 test("the profit of the day decides the order, the cumulative profit breaks a tie", () => {

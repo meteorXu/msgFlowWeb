@@ -85,6 +85,7 @@ test("the views of the KOL sit next to the board of the simulation", () => {
             name: "震哥",
             icon: null,
             dayPnl: 100,
+            monthPnl: 100,
             cumPnl: 100,
             totalValue: 100,
             positionCount: 1,

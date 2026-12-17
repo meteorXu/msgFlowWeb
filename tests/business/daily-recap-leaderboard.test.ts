@@ -56,6 +56,7 @@ const board: PaperDailyLeaderboard = {
       name: "震哥",
       icon: null,
       dayPnl: 14982.55,
+      monthPnl: 3200.55,
       cumPnl: 10021.64,
       totalValue: 114982.55,
       positionCount: 12,
@@ -69,6 +70,7 @@ const board: PaperDailyLeaderboard = {
       name: "苏三",
       icon: null,
       dayPnl: -1200,
+      monthPnl: -1500,
       cumPnl: -99048.25,
       totalValue: 98799.75,
       positionCount: 13,
@@ -91,9 +93,14 @@ test("the recap ends with the leaderboard of the simulation", () => {
   assert.match(html, /实盘龙虎榜/);
   assert.match(html, /震哥/);
   assert.match(html, /苏三/);
-  // The profit of the day and the cumulative profit are both on the board.
+  // The profit of the day, the profit of the month and the cumulative profit
+  // are on the board; the trade count and the buy/sell split are not.
   assert.match(html, /14,982\.55/);
+  assert.match(html, /3,200\.55/);
   assert.match(html, /-1,200\.00/);
+  assert.match(html, /当月盈亏/);
+  assert.doesNotMatch(html, /8买\/0卖/);
+  assert.doesNotMatch(html, /成交<\/th>/);
 });
 
 test("without a board the section is not rendered at all", () => {

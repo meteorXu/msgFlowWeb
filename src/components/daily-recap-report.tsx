@@ -83,8 +83,8 @@ function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
             <th className="px-4 py-2 font-normal">#</th>
             <th className="px-2 py-2 font-normal">频道</th>
             <th className="px-2 py-2 text-right font-normal">当日盈亏</th>
+            <th className="px-2 py-2 text-right font-normal">当月盈亏</th>
             <th className="px-2 py-2 text-right font-normal">累计盈亏</th>
-            <th className="px-2 py-2 text-right font-normal">成交</th>
             <th className="px-4 py-2 text-right font-normal">持仓</th>
           </tr>
         </thead>
@@ -96,17 +96,16 @@ function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
               </td>
               <td className="px-2 py-2">
                 <span className="font-medium text-ink">{row.name}</span>
-                <span className="ml-1.5 font-mono text-[11px] text-ink-mute">
-                  {row.buys}买/{row.sells}卖
-                </span>
               </td>
               <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.dayPnl))}>
                 {money(row.dayPnl)}
               </td>
+              <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.monthPnl))}>
+                {money(row.monthPnl)}
+              </td>
               <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.cumPnl))}>
                 {money(row.cumPnl)}
               </td>
-              <td className="px-2 py-2 text-right font-mono text-xs text-ink-soft">{row.trades}</td>
               <td className="px-4 py-2 text-right font-mono text-xs text-ink-soft">
                 {row.positionCount}
               </td>

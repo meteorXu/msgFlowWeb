@@ -19,6 +19,8 @@ export interface PaperDailyLeaderboardRow {
   icon: string | null;
   /** The profit of that day. */
   dayPnl: number;
+  /** The profit of the month through that day. */
+  monthPnl: number;
   /** The profit since the simulation started. */
   cumPnl: number;
   totalValue: number;
@@ -43,6 +45,10 @@ function toNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function monthStartOf(tradingDate: string): string {
+  return `${tradingDate.slice(0, 4)}-${tradingDate.slice(5, 7)}-01`;
+}
+
 export function buildPaperDailyLeaderboard(input: {
   tradingDate: string;
   navRows: Array<{
@@ -52,6 +58,7 @@ export function buildPaperDailyLeaderboard(input: {
     totalValue: unknown;
     positionCount: number;
   }>;
+  previousMonthTotalValues?: ReadonlyMap<string, unknown>;
   tradeRows: Array<{ channelId: string; side: string; count: number }>;
   channelNames: Map<string, { name: string; icon: string | null }>;
   limit: number;
@@ -71,14 +78,21 @@ export function buildPaperDailyLeaderboard(input: {
     // Only the channels that traded that day belong on the board.
     if (!trades || trades.trades === 0) continue;
     const channel = input.channelNames.get(nav.channelId);
+    const totalValue = toNumber(nav.totalValue);
+    const previousMonthTotalValue = input.previousMonthTotalValues?.get(nav.channelId);
+    const monthPnl =
+      previousMonthTotalValue === undefined
+        ? toNumber(nav.cumPnl)
+        : totalValue - toNumber(previousMonthTotalValue);
     rows.push({
       rank: 0,
       channelId: nav.channelId,
       name: channel?.name ?? nav.channelId,
       icon: channel?.icon ?? null,
       dayPnl: toNumber(nav.dayPnl),
+      monthPnl,
       cumPnl: toNumber(nav.cumPnl),
-      totalValue: toNumber(nav.totalValue),
+      totalValue,
       positionCount: nav.positionCount,
       trades: trades.trades,
       buys: trades.buys,
@@ -115,7 +129,7 @@ export async function loadPaperDailyLeaderboard(
   tradingDate: string,
   limit = PAPER_DAILY_LEADERBOARD_MAX_ROWS,
 ): Promise<PaperDailyLeaderboard> {
-  const [navRows, tradeRows, channels] = await Promise.all([
+  const [navRows, previousMonthNavRows, tradeRows, channels] = await Promise.all([
     prisma.paperNav.findMany({
       where: { tradingDate },
       select: {
@@ -126,6 +140,12 @@ export async function loadPaperDailyLeaderboard(
         positionCount: true,
       },
     }),
+    prisma.$queryRaw<Array<{ channelId: string; totalValue: unknown }>>`
+      SELECT DISTINCT ON ("channelId") "channelId", "totalValue"
+      FROM "PaperNav"
+      WHERE "tradingDate" < ${monthStartOf(tradingDate)}
+      ORDER BY "channelId", "tradingDate" DESC
+    `,
     prisma.paperOrder.groupBy({
       by: ["channelId", "side"],
       where: { tradingDate, status: "filled" },
@@ -137,6 +157,13 @@ export async function loadPaperDailyLeaderboard(
     }),
   ]);
 
+  const previousMonthTotalValues = new Map<string, unknown>();
+  for (const row of previousMonthNavRows) {
+    if (!previousMonthTotalValues.has(row.channelId)) {
+      previousMonthTotalValues.set(row.channelId, row.totalValue);
+    }
+  }
+
   return buildPaperDailyLeaderboard({
     tradingDate,
     navRows: navRows.map((row) => ({
@@ -146,6 +173,7 @@ export async function loadPaperDailyLeaderboard(
       totalValue: row.totalValue,
       positionCount: row.positionCount,
     })),
+    previousMonthTotalValues,
     tradeRows: tradeRows.map((row) => ({
       channelId: row.channelId,
       side: row.side,
