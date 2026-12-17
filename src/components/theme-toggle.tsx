@@ -31,7 +31,7 @@ export function ThemeToggle() {
       variant="ghost"
       size="sm"
       onClick={toggle}
-      className="h-9 w-9 px-0"
+      className="h-9 w-9 shrink-0 px-0"
       aria-label={theme === "light" ? "切换到暗色模式" : "切换到浅色模式"}
     >
       {theme === "light" ? (

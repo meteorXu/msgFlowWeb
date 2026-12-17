@@ -101,7 +101,7 @@ export default function ResearchChannelDigestPanel() {
 
   return (
     <Card className="overflow-hidden border-slate-200 shadow-sm">
-      <CardHeader className="border-b border-slate-200 bg-[linear-gradient(135deg,#f8fafc_0%,#ffffff_48%,#eff6ff_100%)] pb-4 pt-5">
+      <CardHeader className="border-b border-slate-200 bg-[linear-gradient(135deg,#f8fafc_0%,#ffffff_48%,#eff6ff_100%)] pb-4 pt-5 dark:bg-[linear-gradient(135deg,rgba(30,41,59,0.80)_0%,rgba(23,23,23,0.96)_48%,rgba(12,74,110,0.22)_100%)]">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-primary">
@@ -131,7 +131,7 @@ export default function ResearchChannelDigestPanel() {
         )}
       </CardHeader>
 
-      <CardContent className="bg-[linear-gradient(180deg,#ffffff_0%,#f8fafc_100%)] py-4">
+      <CardContent className="bg-[linear-gradient(180deg,#ffffff_0%,#f8fafc_100%)] py-4 dark:bg-[linear-gradient(180deg,rgba(23,23,23,0.98)_0%,rgba(30,41,59,0.72)_100%)]">
         {listLoading ? (
           <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -144,7 +144,7 @@ export default function ResearchChannelDigestPanel() {
         ) : (
           <div className="space-y-3">
             {!activated && (
-              <div className="rounded-md border border-sky-200/80 bg-[linear-gradient(135deg,rgba(239,246,255,0.95),rgba(255,255,255,0.98),rgba(245,158,11,0.08))] p-4 shadow-sm">
+              <div className="rounded-md border border-sky-200/80 bg-[linear-gradient(135deg,rgba(239,246,255,0.95),rgba(255,255,255,0.98),rgba(245,158,11,0.08))] p-4 shadow-sm dark:bg-[linear-gradient(135deg,rgba(12,74,110,0.28),rgba(23,23,23,0.96),rgba(120,53,15,0.14))]">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-700">

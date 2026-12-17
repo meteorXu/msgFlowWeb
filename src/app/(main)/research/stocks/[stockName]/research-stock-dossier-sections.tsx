@@ -143,7 +143,7 @@ function parseLinksJson(value: string | null): { id: string; url: string; urlTyp
 export function StockDossierHero({ stockName, dossier }: { stockName: string; dossier: ResearchDossier }) {
   const latestLabel = dossier.latestAt ? formatTime(dossier.latestAt) : "暂无";
   return (
-    <section className="overflow-hidden rounded-lg border border-slate-200 bg-[linear-gradient(135deg,#f8fafc,#fff,#eef6ff)]">
+    <section className="overflow-hidden rounded-lg border border-slate-200 bg-[linear-gradient(135deg,#f8fafc,#fff,#eef6ff)] dark:bg-[linear-gradient(135deg,rgba(30,41,59,0.80),rgba(23,23,23,0.96),rgba(12,74,110,0.22))]">
       <div className="grid gap-6 px-5 py-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:px-7">
         <div>
           <div className="mb-3 flex flex-wrap items-center gap-2">

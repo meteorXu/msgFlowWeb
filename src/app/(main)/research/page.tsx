@@ -121,7 +121,7 @@ function ResearchList() {
   return (
     <div className="mx-auto w-full max-w-5xl">
       <div className="relative mb-8 overflow-hidden rounded-lg border border-primary/20 p-8 md:p-10">
-        <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(14,116,144,0.10),rgba(255,255,255,0.88),rgba(245,158,11,0.10))]" />
+        <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(14,116,144,0.10),rgba(255,255,255,0.88),rgba(245,158,11,0.10))] dark:bg-[linear-gradient(135deg,rgba(14,116,144,0.24),rgba(23,23,23,0.96),rgba(245,158,11,0.16))]" />
 
         <div className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-end">
           <div>

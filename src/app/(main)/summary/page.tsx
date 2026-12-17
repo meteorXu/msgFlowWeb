@@ -87,11 +87,11 @@ function SummaryCard({
     <article
       id={cardId}
       className={cn(
-        "mx-auto overflow-hidden rounded-[30px] border border-slate-200/90 bg-[linear-gradient(180deg,#fffef8_0%,#ffffff_18%,#fffdf7_100%)] shadow-[0_28px_80px_-56px_rgba(15,23,42,0.5)]",
+        "mx-auto overflow-hidden rounded-[30px] border border-slate-200/90 bg-[linear-gradient(180deg,#fffef8_0%,#ffffff_18%,#fffdf7_100%)] shadow-[0_28px_80px_-56px_rgba(15,23,42,0.5)] dark:bg-[linear-gradient(180deg,rgba(32,29,23,0.98)_0%,rgba(23,23,23,0.98)_18%,rgba(24,24,24,0.98)_100%)]",
         desktop ? "max-w-3xl" : "max-w-md",
       )}
     >
-      <div className="border-b border-slate-200/80 bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.16),transparent_34%),radial-gradient(circle_at_top_right,rgba(245,158,11,0.15),transparent_32%),linear-gradient(180deg,#ffffff_0%,#fffdf8_100%)] px-5 py-5 sm:px-7">
+      <div className="border-b border-slate-200/80 bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.16),transparent_34%),radial-gradient(circle_at_top_right,rgba(245,158,11,0.15),transparent_32%),linear-gradient(180deg,#ffffff_0%,#fffdf8_100%)] px-5 py-5 dark:bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.10),transparent_34%),radial-gradient(circle_at_top_right,rgba(245,158,11,0.10),transparent_32%),linear-gradient(180deg,rgba(23,23,23,0.98)_0%,rgba(28,26,22,0.98)_100%)] sm:px-7">
         <div className="inline-flex items-center gap-2 rounded-full border border-sky-100 bg-white/90 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-sky-700">
           <Sparkles className="h-3.5 w-3.5" />
           Channel Summary
@@ -213,7 +213,7 @@ export default function SummaryPage() {
 
   return (
     <div className="relative mx-auto w-full max-w-md px-4 py-6 md:max-w-3xl">
-      <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-64 bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.14),transparent_36%),radial-gradient(circle_at_top_right,rgba(245,158,11,0.13),transparent_32%),linear-gradient(180deg,#fffef8_0%,rgba(255,255,255,0)_100%)]" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-64 bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.14),transparent_36%),radial-gradient(circle_at_top_right,rgba(245,158,11,0.13),transparent_32%),linear-gradient(180deg,#fffef8_0%,rgba(255,255,255,0)_100%)] dark:bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.08),transparent_36%),radial-gradient(circle_at_top_right,rgba(245,158,11,0.08),transparent_32%),linear-gradient(180deg,rgba(23,23,23,0.96)_0%,rgba(23,23,23,0)_100%)]" />
 
       <div className="mb-5 flex items-center justify-between gap-3">
         <Button

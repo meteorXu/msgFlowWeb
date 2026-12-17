@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteFooter from "@/components/site-footer";
 import { AdminNav } from "@/components/admin-nav";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export const metadata: Metadata = {
   robots: {
@@ -28,6 +29,7 @@ export default async function AdminLayout({
                 · 管理台
               </span>
             </Link>
+            <ThemeToggle />
             <AdminNav />
           </div>
         </div>

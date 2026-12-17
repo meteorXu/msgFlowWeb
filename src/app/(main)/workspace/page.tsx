@@ -22,22 +22,22 @@ const toneClasses: Record<LensTone, { chip: string; frame: string; accent: strin
   },
   amber: {
     chip: "border-amber-300 bg-amber-50 text-amber-800",
-    frame: "border-amber-200 bg-[linear-gradient(180deg,#fffdf7_0%,#ffffff_100%)]",
+    frame: "border-amber-200 bg-[linear-gradient(180deg,#fffdf7_0%,#ffffff_100%)] dark:bg-[linear-gradient(180deg,rgba(120,53,15,0.24)_0%,rgba(23,23,23,0.96)_100%)]",
     accent: "text-amber-900",
   },
   rose: {
     chip: "border-rose-300 bg-rose-50 text-rose-800",
-    frame: "border-rose-200 bg-[linear-gradient(180deg,#fff8f8_0%,#ffffff_100%)]",
+    frame: "border-rose-200 bg-[linear-gradient(180deg,#fff8f8_0%,#ffffff_100%)] dark:bg-[linear-gradient(180deg,rgba(127,29,29,0.24)_0%,rgba(23,23,23,0.96)_100%)]",
     accent: "text-rose-900",
   },
   sky: {
     chip: "border-sky-300 bg-sky-50 text-sky-800",
-    frame: "border-sky-200 bg-[linear-gradient(180deg,#f6fbff_0%,#ffffff_100%)]",
+    frame: "border-sky-200 bg-[linear-gradient(180deg,#f6fbff_0%,#ffffff_100%)] dark:bg-[linear-gradient(180deg,rgba(12,74,110,0.30)_0%,rgba(23,23,23,0.96)_100%)]",
     accent: "text-sky-900",
   },
   emerald: {
     chip: "border-emerald-300 bg-emerald-50 text-emerald-800",
-    frame: "border-emerald-200 bg-[linear-gradient(180deg,#f7fdf9_0%,#ffffff_100%)]",
+    frame: "border-emerald-200 bg-[linear-gradient(180deg,#f7fdf9_0%,#ffffff_100%)] dark:bg-[linear-gradient(180deg,rgba(6,78,59,0.30)_0%,rgba(23,23,23,0.96)_100%)]",
     accent: "text-emerald-900",
   },
 };
@@ -204,7 +204,7 @@ export default async function WorkspacePage() {
 
   return (
     <div className="w-full space-y-10 pb-4">
-      <section className="relative overflow-hidden rounded-xl border border-slate-200 bg-[linear-gradient(135deg,#fdfbf6_0%,#ffffff_52%,#f5f9ff_100%)] px-6 py-7 shadow-sm sm:px-8 sm:py-8">
+      <section className="relative overflow-hidden rounded-xl border border-slate-200 bg-[linear-gradient(135deg,#fdfbf6_0%,#ffffff_52%,#f5f9ff_100%)] px-6 py-7 shadow-sm dark:bg-[linear-gradient(135deg,rgba(88,54,18,0.18)_0%,rgba(23,23,23,0.96)_52%,rgba(12,74,110,0.22)_100%)] sm:px-8 sm:py-8">
         <div className="absolute inset-y-0 right-0 hidden w-[32%] bg-[radial-gradient(circle_at_top_right,rgba(14,165,233,0.12),transparent_62%)] lg:block" />
         <div className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-end">
           <div>
@@ -452,7 +452,7 @@ export default async function WorkspacePage() {
                 </>
               ) : (
                 <>
-                  <div className="rounded-lg border border-amber-200 bg-[linear-gradient(135deg,#fff8e8_0%,#ffffff_100%)] p-4 text-sm leading-7 text-slate-700">
+                  <div className="rounded-lg border border-amber-200 bg-[linear-gradient(135deg,#fff8e8_0%,#ffffff_100%)] p-4 text-sm leading-7 text-slate-700 dark:bg-[linear-gradient(135deg,rgba(120,53,15,0.24)_0%,rgba(23,23,23,0.96)_100%)]">
                     研究观察与摘要入口保留在工作台中，完整内容仍按现有 VIP 权限展示。
                   </div>
                   <div className="space-y-2 text-sm text-slate-600">

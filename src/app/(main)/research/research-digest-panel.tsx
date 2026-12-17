@@ -238,7 +238,7 @@ export default function ResearchDigestPanel() {
 
   return (
     <Card className="mb-8 overflow-hidden border-slate-200 shadow-sm">
-      <CardHeader className="border-b border-slate-200 bg-[linear-gradient(135deg,#f8fafc_0%,#ffffff_48%,#fff7ed_100%)] pb-4 pt-5">
+      <CardHeader className="border-b border-slate-200 bg-[linear-gradient(135deg,#f8fafc_0%,#ffffff_48%,#fff7ed_100%)] pb-4 pt-5 dark:bg-[linear-gradient(135deg,rgba(30,41,59,0.80)_0%,rgba(23,23,23,0.96)_48%,rgba(120,53,15,0.18)_100%)]">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-primary">
@@ -282,7 +282,7 @@ export default function ResearchDigestPanel() {
           </div>
         )}
       </CardHeader>
-      <CardContent className="bg-[linear-gradient(180deg,#ffffff_0%,#f8fafc_100%)] pt-0">
+      <CardContent className="bg-[linear-gradient(180deg,#ffffff_0%,#f8fafc_100%)] pt-0 dark:bg-[linear-gradient(180deg,rgba(23,23,23,0.98)_0%,rgba(30,41,59,0.72)_100%)]">
         {isLoading ? (
           <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />

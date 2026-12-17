@@ -44,7 +44,7 @@ export function FeatureCards({ subscriptionCount }: FeatureCardsProps) {
           transform: `perspective(1000px) rotateX(${rotation1.x}deg) rotateY(${rotation1.y}deg)`,
           transition: "transform 0.1s ease-out",
         }}
-        className="group relative min-h-36 overflow-hidden rounded-lg border border-amber-200 bg-[linear-gradient(135deg,#fff8e6_0%,#fff_58%,#f7fbff_100%)] p-5 shadow-sm hover:border-amber-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+        className="group relative min-h-36 overflow-hidden rounded-lg border border-amber-200 bg-[linear-gradient(135deg,#fff8e6_0%,#fff_58%,#f7fbff_100%)] p-5 shadow-sm hover:border-amber-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 dark:bg-[linear-gradient(135deg,rgba(120,53,15,0.24)_0%,rgba(23,23,23,0.96)_58%,rgba(12,74,110,0.18)_100%)]"
       >
         <div className="flex h-full flex-col justify-between gap-5">
           <div className="flex items-start justify-between gap-4">
@@ -116,7 +116,7 @@ export function FeatureCards({ subscriptionCount }: FeatureCardsProps) {
             transform: `perspective(1000px) rotateX(${rotation3.x}deg) rotateY(${rotation3.y}deg)`,
             transition: "transform 0.1s ease-out",
           }}
-          className="group relative min-h-36 overflow-hidden rounded-lg border border-purple-200 bg-[linear-gradient(135deg,#faf5ff_0%,#fff_58%,#f0f9ff_100%)] p-5 shadow-sm hover:border-purple-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
+          className="group relative min-h-36 overflow-hidden rounded-lg border border-purple-200 bg-[linear-gradient(135deg,#faf5ff_0%,#fff_58%,#f0f9ff_100%)] p-5 shadow-sm hover:border-purple-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 dark:bg-[linear-gradient(135deg,rgba(88,28,135,0.22)_0%,rgba(23,23,23,0.96)_58%,rgba(12,74,110,0.18)_100%)]"
         >
           <div className="flex h-full flex-col justify-between gap-5">
             <div className="flex items-start justify-between">
