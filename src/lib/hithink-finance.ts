@@ -10,6 +10,7 @@
  *   - `code == 0` is a success, `4001` is a rate limit (retry with a backoff)
  *   - the dates and the trading day windows are read in Asia/Shanghai
  */
+import { getRedisClient } from "@/lib/cache";
 import { logInfo, logWarn } from "@/lib/server-log";
 
 export const HITHINK_API_BASE = "https://fuyao.aicubes.cn";
@@ -43,6 +44,45 @@ export class HithinkBusinessError extends Error {
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_ATTEMPTS = 3;
 
+/**
+ * The budget of the key, measured from the answers of the service.
+ *
+ * The service answers with `X-RateLimit-Limit` and `X-RateLimit-Remaining`:
+ * the limit is 15 requests and the bucket refills at about two requests a
+ * second (measured on 2026-12-17: a burst of twenty parallel calls left 5.5
+ * remaining and the bucket was full again five seconds later).
+ *
+ * The daily facts cost four or five calls a day, so they are far below the
+ * limit. The calls that are not daily (the corporate actions of every code
+ * the simulation trades) would not fit - those go through the market dumps,
+ * one download instead of hundreds of requests.
+ *
+ * The client still paces itself: when the bucket is nearly empty it waits a
+ * moment, so a burst of callers spreads itself instead of hitting the limit.
+ */
+const RATE_LIMIT_HEADERS = {
+  limit: "x-ratelimit-limit",
+  remaining: "x-ratelimit-remaining",
+} as const;
+
+let lastKnownRemaining = Number.POSITIVE_INFINITY;
+
+function readBudget(headers: Headers): void {
+  const raw = headers.get(RATE_LIMIT_HEADERS.remaining);
+  if (raw === null) return;
+  const value = Number(raw);
+  if (Number.isFinite(value)) lastKnownRemaining = value;
+}
+
+/** Wait a little when the bucket is nearly empty. */
+async function paceAgainstBudget(): Promise<void> {
+  if (!Number.isFinite(lastKnownRemaining)) return;
+  if (lastKnownRemaining >= 2) return;
+  // Two requests a second: a bucket that is empty needs half a second per
+  // token. Waiting a second buys a couple of tokens.
+  await sleep(1000);
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -70,11 +110,13 @@ export async function hithinkGet<T>(
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
+      await paceAgainstBudget();
       const response = await fetch(url, {
         headers: { "X-api-key": apiKey, Accept: "application/json" },
         cache: "no-store",
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
+      readBudget(response.headers);
       if (!response.ok) {
         logWarn("hithink", "http_error", { path, status: response.status });
         return null;
@@ -123,4 +165,55 @@ export async function hithinkTradingDays(): Promise<HithinkEnvelope<unknown> | n
 
 export function logHithinkSource(source: string, ok: boolean): void {
   logInfo("hithink", "source", { source, ok });
+}
+
+/**
+ * A daily fact, cached by day.
+ *
+ * Two rules:
+ *   - a call that fails is **not** cached as an empty answer. A rate limit
+ *     must not leave the day without its facts for a whole day;
+ *   - the last good answer stays readable for a month, so a day that was
+ *     fetched before a failure still has its facts.
+ */
+export async function hithinkGetCached<T>(
+  cacheKey: string,
+  ttlSeconds: number,
+  path: string,
+  params: Record<string, string | number | undefined> = {},
+): Promise<T | null> {
+  const redis = getRedisClient();
+  if (redis) {
+    try {
+      const hit = await redis.get(cacheKey);
+      if (hit) return JSON.parse(hit) as T;
+    } catch {
+      // The cache is an optimisation: without it the call goes out.
+    }
+  }
+
+  const value = await hithinkGet<T>(path, params);
+  if (value === null) {
+    // The last good answer, even if it is older than the day.
+    if (redis) {
+      try {
+        const stale = await redis.get(`${cacheKey}:last-good`);
+        if (stale) return JSON.parse(stale) as T;
+      } catch {
+        // Best effort.
+      }
+    }
+    return null;
+  }
+
+  if (redis) {
+    try {
+      const serialized = JSON.stringify(value);
+      await redis.set(cacheKey, serialized, "EX", ttlSeconds);
+      await redis.set(`${cacheKey}:last-good`, serialized, "EX", 30 * 24 * 3600);
+    } catch {
+      // Best effort.
+    }
+  }
+  return value;
 }

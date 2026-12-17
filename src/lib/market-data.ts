@@ -1,5 +1,5 @@
 import { loadStockTemperature } from "@/lib/stock-temperature-service";
-import { hithinkGet } from "@/lib/hithink-finance";
+import { hithinkGet, hithinkGetCached } from "@/lib/hithink-finance";
 
 /**
  * 盘后复盘 · 行情数据层
@@ -84,6 +84,32 @@ export interface AuctionBenchmarkRow {
   tags: string[];
 }
 
+/**
+ * The structure of the limit ups of the day.
+ *
+ * The official service answers with the seal rate, the stocks that opened
+ * the board and the promotion rate of every board level - the promotion rate
+ * is the shortest term mood of the market: how many of yesterday's boards
+ * went on.
+ */
+export interface LimitUpStatistics {
+  tradeDate: string | null;
+  /** The seal rate (0-1): how many of the touched boards stayed sealed. */
+  sealRate: number | null;
+  /** The stocks that opened the board (炸板). */
+  openStockCount: number | null;
+  /** The stocks that sealed the board (涨停). */
+  limitUpStockCount: number | null;
+  /** The base of the seal rate (the stocks that touched the board). */
+  touchedLimitUpStockCount: number | null;
+  /** The promotion rate of the boards, weighted by the size of the level. */
+  promotionRate: number | null;
+  /** The height of the highest board. */
+  maxBoardHeight: number | null;
+  /** Every board level with its count and its promotion rate. */
+  boards: { level: string; count: number; promotionRate: number | null }[];
+}
+
 /** One row of the dragon tiger list. */
 export interface DragonTigerStockRow {
   code: string;
@@ -148,6 +174,8 @@ export interface MarketSnapshot {
   turnoverTop: StockRankRow[];
   /** 竞价风向标(同花顺官方) */
   auctionBenchmark: AuctionBenchmarkRow[];
+  /** 涨停结构与晋级统计(同花顺官方) */
+  limitUpStatistics: LimitUpStatistics | null;
   /** 龙虎榜(同花顺官方) */
   dragonTiger: DragonTigerStockRow[];
   /** 龙虎榜里的游资席位(同花顺官方) */
@@ -206,6 +234,17 @@ function decodeGbk(bytes: Uint8Array): string {
 function num(v: unknown): number | null {
   const n = typeof v === "number" ? v : Number(v);
   return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * A number that keeps the difference between "zero" and "not there".
+ *
+ * `num(null)` is 0, because `Number(null)` is 0 - and a missing promotion
+ * rate is not a promotion rate of zero.
+ */
+function optionalNum(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  return num(v);
 }
 
 /**
@@ -606,6 +645,86 @@ export function parseAuctionBenchmark(payload: unknown): AuctionBenchmarkRow[] {
 }
 
 /**
+ * Parse the limit up statistics of the official service.
+ *
+ * The promotion rate of a level is only there for the levels that had
+ * something to promote (the first board has no previous day), so the rate of
+ * the market is the weighted mean of the levels that have one.
+ */
+export function parseLimitUpStatistics(payload: unknown): LimitUpStatistics | null {
+  const data = (payload as {
+    trade_date?: unknown;
+    seal_rate?: unknown;
+    open_stock_count?: unknown;
+    limit_up_stock_count?: unknown;
+    touched_limit_up_stock_count?: unknown;
+    page_boards?: unknown;
+    exact_boards?: unknown;
+  } | null);
+  if (!data) return null;
+
+  const boards: LimitUpStatistics["boards"] = [];
+  for (const board of Array.isArray(data.page_boards) ? data.page_boards : []) {
+    const row = board as {
+      board_level?: unknown;
+      stock_count?: unknown;
+      promotion_rate?: unknown;
+    } | null;
+    const level = String(row?.board_level ?? "").trim();
+    if (!level) continue;
+    boards.push({
+      level,
+      count: optionalNum(row?.stock_count) ?? 0,
+      promotionRate: optionalNum(row?.promotion_rate),
+    });
+  }
+
+  let weighted = 0;
+  let weight = 0;
+  for (const board of boards) {
+    if (board.promotionRate === null) continue;
+    weighted += board.promotionRate * board.count;
+    weight += board.count;
+  }
+
+  let maxBoardHeight = 0;
+  for (const board of Array.isArray(data.exact_boards) ? data.exact_boards : []) {
+    const row = board as { board_num?: unknown; stock_count?: unknown } | null;
+    const height = optionalNum(row?.board_num) ?? 0;
+    if (height > maxBoardHeight) maxBoardHeight = height;
+  }
+
+  return {
+    tradeDate: data.trade_date ? String(data.trade_date) : null,
+    sealRate: optionalNum(data.seal_rate),
+    openStockCount: optionalNum(data.open_stock_count),
+    limitUpStockCount: optionalNum(data.limit_up_stock_count),
+    touchedLimitUpStockCount: optionalNum(data.touched_limit_up_stock_count),
+    promotionRate: weight > 0 ? weighted / weight : null,
+    maxBoardHeight: maxBoardHeight > 0 ? maxBoardHeight : null,
+    boards,
+  };
+}
+
+/**
+ * The limit up statistics of that day.
+ *
+ * One call a day: the answer is cached by day, and a call that fails is not
+ * cached as an empty answer.
+ */
+export async function fetchLimitUpStatistics(
+  tradingDay: string,
+): Promise<LimitUpStatistics | null> {
+  const payload = await hithinkGetCached<unknown>(
+    `hithink:limit-up-statistics:${tradingDay}`,
+    24 * 3600,
+    "/api/a-share/special-data/limit-up-statistics",
+    { date: tradingDay },
+  );
+  return payload ? parseLimitUpStatistics(payload) : null;
+}
+
+/**
  * Parse the dragon tiger list of the official service.
  *
  * Two lists come back: the stocks (with the net buy of the seats, the reason
@@ -729,10 +848,14 @@ export async function fetchMarketSnapshot(
   // The official service: the stocks that were strong at the call auction and
   // the seats that moved the day. Both are facts about the market that the
   // KOLs talk about every morning and every evening.
-  const [auctionBenchmark, dragonTiger] = await Promise.all([
+  const [auctionBenchmark, limitUpStatistics, dragonTiger] = await Promise.all([
     fetchAuctionBenchmark(tradingDay).catch(() => {
       degradedFlags.push("auction");
       return [] as AuctionBenchmarkRow[];
+    }),
+    fetchLimitUpStatistics(tradingDay).catch(() => {
+      degradedFlags.push("limitUpStatistics");
+      return null;
     }),
     fetchDragonTiger(tradingDay).catch(() => {
       degradedFlags.push("dragonTiger");
@@ -741,6 +864,7 @@ export async function fetchMarketSnapshot(
   ]);
 
   if (auctionBenchmark.length > 0) sources.push("hithink:auction");
+  if (limitUpStatistics) sources.push("hithink:limit_up_statistics");
   if (dragonTiger.stocks.length > 0) sources.push("hithink:dragon_tiger");
 
   const [mainInflowRows, turnoverRows] = await Promise.all([
@@ -864,6 +988,7 @@ export async function fetchMarketSnapshot(
     mainInflowTop,
     turnoverTop,
     auctionBenchmark: auctionBenchmark ?? [],
+    limitUpStatistics: limitUpStatistics ?? null,
     dragonTiger: dragonTiger?.stocks ?? [],
     hotMoneySeats: dragonTiger?.hotMoney ?? [],
     sources,

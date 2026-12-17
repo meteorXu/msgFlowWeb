@@ -410,6 +410,14 @@ export function DailyRecapReportView({
                     {data.sentiment.detail}
                   </p>
                 )}
+                {Array.isArray(data.sentiment.factors) && data.sentiment.factors.length > 0 ? (
+                  <p className="mt-1.5 text-[11px] text-ink-mute">
+                    {data.sentiment.base !== undefined ? `情绪分 ${data.sentiment.score}（基准 ${data.sentiment.base}） ` : ""}
+                    {data.sentiment.factors
+                      .map((f) => `${f.label} ${f.points >= 0 ? "+" : ""}${f.points}（${f.detail}）`)
+                      .join(" · ")}
+                  </p>
+                ) : null}
               </div>
             </div>
           </section>
@@ -619,7 +627,7 @@ export function DailyRecapReportView({
         {/* 07 情绪力度观察 */}
         <section>
           <SectionHead no="07" title="情绪力度观察" />
-          <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 sm:grid-cols-5">
             <div className="border-t border-ink/10 pt-4 text-center">
               <p className="font-mono text-2xl font-bold" style={{ color: GOLD }}>
                 {strength.advanceRatio !== null ? `${(strength.advanceRatio * 100).toFixed(1)}%` : "—"}
@@ -645,6 +653,14 @@ export function DailyRecapReportView({
                 {strength.upDownRatio !== null ? strength.upDownRatio.toFixed(2) : "—"}
               </p>
               <p className="mt-1 text-[11px] text-ink-mute">涨跌家数比</p>
+            </div>
+            <div className="border-t border-ink/10 pt-4 text-center">
+              <p className="font-mono text-2xl font-bold" style={{ color: GOLD }}>
+                {strength.promotionRate !== null && strength.promotionRate !== undefined
+                  ? `${(strength.promotionRate * 100).toFixed(0)}%`
+                  : "—"}
+              </p>
+              <p className="mt-1 text-[11px] text-ink-mute">连板晋级率</p>
             </div>
           </div>
         </section>
@@ -734,12 +750,34 @@ export function DailyRecapReportView({
           </div>
         </section>
 
-        {/* 12 群内观点 —— 唯一会随时间变化的一块，收盘后每 3 小时增量刷新 */}
+        {/* 12 竞价风向标 —— 集合竞价里最强的那些 */}
+        {(data.auctionBenchmark?.length ?? 0) > 0 && (
+          <section>
+            <SectionHead no="12" title="竞价风向标" note="集合竞价" />
+            <div className="border-t border-ink/10 pt-4">
+              <AuctionBenchmark rows={data.auctionBenchmark ?? []} />
+              <p className="mt-3 text-[11px] text-ink-mute">数据来源：同花顺金融数据</p>
+            </div>
+          </section>
+        )}
+
+        {/* 13 龙虎榜 —— 上榜个股与游资席位 */}
+        {(data.dragonTiger?.length ?? 0) > 0 || (data.hotMoneySeats?.length ?? 0) > 0 ? (
+          <section>
+            <SectionHead no="13" title="龙虎榜" note="上榜个股与游资席位" />
+            <div className="border-t border-ink/10 pt-4">
+              <DragonTigerBoard stocks={data.dragonTiger ?? []} seats={data.hotMoneySeats ?? []} />
+              <p className="mt-3 text-[11px] text-ink-mute">数据来源：同花顺金融数据</p>
+            </div>
+          </section>
+        ) : null}
+
+        {/* 14 大V观点 —— 唯一会随时间变化的一块，收盘后每 3 小时增量刷新 */}
         {data.kolInsights && data.kolInsights.length > 0 && (
           <section>
             <SectionHead
               no="12"
-              title="群内观点"
+              title="大V观点"
               note={
                 data.kolUpdatedAt
                   ? `更新于 ${new Date(data.kolUpdatedAt).toLocaleString("zh-CN", {
@@ -771,28 +809,6 @@ export function DailyRecapReportView({
             </div>
           </section>
         )}
-
-        {/* 13 竞价风向标 —— 集合竞价里最强的那些 */}
-        {(data.auctionBenchmark?.length ?? 0) > 0 && (
-          <section>
-            <SectionHead no="13" title="竞价风向标" note="集合竞价" />
-            <div className="border-t border-ink/10 pt-4">
-              <AuctionBenchmark rows={data.auctionBenchmark ?? []} />
-              <p className="mt-3 text-[11px] text-ink-mute">数据来源：同花顺金融数据</p>
-            </div>
-          </section>
-        )}
-
-        {/* 14 龙虎榜 —— 上榜个股与游资席位 */}
-        {(data.dragonTiger?.length ?? 0) > 0 || (data.hotMoneySeats?.length ?? 0) > 0 ? (
-          <section>
-            <SectionHead no="14" title="龙虎榜" note="上榜个股与游资席位" />
-            <div className="border-t border-ink/10 pt-4">
-              <DragonTigerBoard stocks={data.dragonTiger ?? []} seats={data.hotMoneySeats ?? []} />
-              <p className="mt-3 text-[11px] text-ink-mute">数据来源：同花顺金融数据</p>
-            </div>
-          </section>
-        ) : null}
 
         {/* 15 实盘龙虎榜 —— 当天有模拟盘成交的频道，按当日盈利排名 */}
         {leaderboard && leaderboard.rows.length > 0 && (

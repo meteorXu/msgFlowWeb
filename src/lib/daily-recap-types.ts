@@ -42,7 +42,7 @@ export interface RecapSentimentPoint {
 }
 
 /**
- * 一条群内观点。
+ * 一条大V观点。
  *
  * 这块是复盘里唯一会变的部分：行情事实收盘后就定了，但收评到次日开盘前
  * 各群还会持续聊复盘。所以它单独存、单独按增量刷新，
@@ -108,6 +108,10 @@ export interface DailyRecapReport {
     label: string;
     headline: string;
     detail: string;
+    /** The score the correction sits on (the temperature of the market). */
+    base?: number;
+    /** What moved the score, so the number can be read. */
+    factors?: { label: string; points: number; detail: string }[];
   };
 
   /** 02 指数仪表盘 */
@@ -154,6 +158,8 @@ export interface DailyRecapReport {
     maxHeight: number;
     maxHeightStock: string | null;
     upDownRatio: number | null;
+    /** 昨天的板推出了多少(晋级率) */
+    promotionRate?: number | null;
   };
 
   /** 08 主力净流入榜 */
@@ -180,9 +186,9 @@ export interface DailyRecapReport {
   /** 14 龙虎榜里的游资席位(同花顺官方) */
   hotMoneySeats: RecapSeatRow[];
 
-  /** 12 群内观点 · 收盘后每 3 小时增量刷新 */
+  /** 12 大V观点 · 收盘后每 3 小时增量刷新 */
   kolInsights?: RecapKolInsight[];
-  /** 群内观点的最后更新时间（初次生成或刷新都会更新，用于展示） */
+  /** 大V观点的最后更新时间（初次生成或刷新都会更新，用于展示） */
   kolUpdatedAt?: string | null;
   /** 上次「增量刷新」的时间。守卫只看这个 —— 初次生成不算刷新，
    *  否则收评后第一个刷新点会被"距上次不足 3 小时"挡掉，

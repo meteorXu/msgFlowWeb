@@ -17,6 +17,7 @@ import type {
   RecapSide,
 } from "@/lib/daily-recap-types";
 import { gatherTodayMaterial, tradingDayEndUtcFor, tradingDayStartUtc, tradingDayStartUtcFor } from "@/lib/today-material";
+import { computeSentimentScore } from "@/lib/sentiment-score";
 import { extractJsonObject } from "@/lib/json-extract";
 import { finishReportRun, startReportRun } from "@/lib/report-run";
 
@@ -145,7 +146,7 @@ function parseSide(v: unknown): RecapSide {
 
 // ------------------------------------------------------------------ 组装
 
-/** 解析群内观点清单 */
+/** 解析大V观点清单 */
 function parseKolInsights(raw: unknown): RecapKolInsight[] {
   if (!Array.isArray(raw)) return [];
   const out: RecapKolInsight[] = [];
@@ -177,12 +178,25 @@ function buildReport(
   const sentimentObj = (llm.sentiment ?? {}) as Record<string, unknown>;
   const llmScore = Number(sentimentObj.score);
   // 情绪分优先用量化口径(确定性),LLM 只负责定性描述
-  const quantScore =
+  //
+  // 基础是市场温度(一个第三方量化口径),上面叠一层结构修正:
+  // 昨天的板推出了多少(晋级率)、封板率、最高板、上涨占比。
+  // 基础不变(历史系列可比),修正有上限且每一项都可解释。
+  const temperature =
     snapshot.breadth.temperature !== null
-      ? Math.round(snapshot.breadth.temperature)
+      ? snapshot.breadth.temperature
       : Number.isFinite(llmScore)
-        ? Math.round(llmScore)
+        ? llmScore
         : 50;
+  const limitUpStats = snapshot.limitUpStatistics;
+  const sentimentScore = computeSentimentScore({
+    temperature,
+    advanceRatio: snapshot.breadth.advanceRatio,
+    sealRate: limitUpStats?.sealRate ?? snapshot.breadth.sealRate,
+    promotionRate: limitUpStats?.promotionRate ?? null,
+    maxBoardHeight: limitUpStats?.maxBoardHeight ?? null,
+  });
+  const quantScore = sentimentScore.score;
 
   const up = snapshot.breadth.up;
   const down = snapshot.breadth.down;
@@ -211,6 +225,8 @@ function buildReport(
     conclusions: parseConclusions(llm.conclusions),
     sentiment: {
       score: quantScore,
+      base: sentimentScore.base,
+      factors: sentimentScore.factors,
       label: str(sentimentObj.label, 24),
       headline: str(sentimentObj.headline, 80),
       detail: str(sentimentObj.detail, 500),
@@ -249,6 +265,7 @@ function buildReport(
       maxHeight: snapshot.maxLimitHeight,
       maxHeightStock: snapshot.limitUpGroups[0]?.stocks[0]?.name ?? null,
       upDownRatio,
+      promotionRate: limitUpStats?.promotionRate ?? null,
     },
     mainInflowTop: snapshot.mainInflowTop,
     turnoverTop: snapshot.turnoverTop,
@@ -283,6 +300,49 @@ async function persistReport(date: string, report: DailyRecapReport): Promise<vo
     update: { value, description: `盘后复盘 ${date} 生成` },
     create: { key, value, description: `盘后复盘 ${date} 生成` },
   });
+}
+
+/**
+ * The date of a stored report, read out of its key.
+ *
+ * The keys look like `daily_recap_20261216`; anything else is not a report.
+ */
+export function parseDailyRecapKey(key: string): string | null {
+  if (!key.startsWith(SETTING_PREFIX)) return null;
+  const compact = key.slice(SETTING_PREFIX.length);
+  if (!/^\d{8}$/.test(compact)) return null;
+  const year = Number(compact.slice(0, 4));
+  const month = Number(compact.slice(4, 6));
+  const day = Number(compact.slice(6, 8));
+  // A key that carries an impossible date is not a report of a day.
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`;
+}
+
+/**
+ * The days that have a report, newest first.
+ *
+ * The lookback of the recap lists exactly these days: a day without a
+ * report cannot be shown, so it is not offered.
+ */
+export async function listDailyRecapDates(limit = 90): Promise<string[]> {
+  const rows = await prisma.systemSettings.findMany({
+    where: { key: { startsWith: SETTING_PREFIX } },
+    orderBy: { key: "desc" },
+    take: Math.max(1, Math.min(limit, 365)),
+    select: { key: true },
+  });
+  const dates = rows
+    .map((row) => parseDailyRecapKey(row.key))
+    .filter((date): date is string => Boolean(date));
+  return Array.from(new Set(dates)).sort((a, b) => b.localeCompare(a));
 }
 
 export async function readDailyRecap(date: string): Promise<DailyRecapReport | null> {
@@ -535,7 +595,7 @@ export async function getDailyRecap(opts: {
 }
 
 /**
- * 群内观点的增量刷新。
+ * 大V观点的增量刷新。
  *
  * 复盘里只有这一块会变：行情事实收盘后就定了，但收评到次日开盘前
  * 各群还会持续聊复盘（用户要求：交易日 9 点之前都能看到前一天的复盘，
@@ -562,7 +622,7 @@ export async function getDailyRecap(opts: {
  */
 export const RECAP_MAX_OUTPUT_TOKENS = 20000;
 export const RECAP_RETRY_MAX_OUTPUT_TOKENS = 48000;
-/** 群内观点刷新的输出预算（同样要给思考留余量）。 */
+/** 大V观点刷新的输出预算（同样要给思考留余量）。 */
 export const KOL_REFRESH_MAX_OUTPUT_TOKENS = 8000;
 
 /**
@@ -588,7 +648,7 @@ export function isOutputTruncated(
 export function isDegenerateRecap(report: DailyRecapReport | null): boolean {
   if (!report) return false;
   // 只看结论数 —— 提示词要求 conclusions 恰好 3 条，0 条就说明叙事这一段
-  // 是坏的。之前还要求「观点数也是 0」，结果群内观点刷新先跑完、把观点填上，
+  // 是坏的。之前还要求「观点数也是 0」，结果大V观点刷新先跑完、把观点填上，
   // 叙事坏掉就被掩盖了（2026-11-06 那份就是这样：10 条观点 + 0 条结论）。
   const conclusions = Array.isArray(report.conclusions) ? report.conclusions.length : 0;
   return conclusions === 0;
