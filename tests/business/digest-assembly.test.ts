@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assembleDigestFromRecords,
+  buildChannelDigestRecords,
   type ChannelDigestRecord,
 } from "@/lib/channel-digest";
 
@@ -87,4 +88,33 @@ test("missing sourceCount is unknown, not zero", () => {
   const legacy = { ...record("A", ["one"]) };
   delete legacy.sourceCount;
   assert.equal(assembleDigestFromRecords("intraday", [legacy])?.sourceCount, null);
+});test("an archive backfill record keeps the count of its own channel", () => {
+  // 归档回填自己拼记录时漏了 sourceCount，页面就显示「汇总 0 条」。
+  const records = buildChannelDigestRecords(
+    [
+      {
+        channel: "A",
+        summary: "A 的基调",
+        points: ["a1"],
+        confirmedIds: [],
+        noiseIds: [],
+        model: "MiniMax-M3.1-Flash",
+        sourceCount: 7,
+      },
+      {
+        channel: "B",
+        summary: "B 的基调",
+        points: ["b1"],
+        confirmedIds: [],
+        noiseIds: [],
+        model: "MiniMax-M3.1-Flash",
+        sourceCount: 3,
+      },
+    ],
+    "2026-12-17T04:00:00.000Z",
+    "2026-12-17",
+  );
+  assert.deepEqual(records.map((r) => r.sourceCount), [7, 3]);
+  assert.equal(records[0].sessionDate, "2026-12-17");
+  assert.equal(assembleDigestFromRecords("intraday", records)?.sourceCount, 10);
 });

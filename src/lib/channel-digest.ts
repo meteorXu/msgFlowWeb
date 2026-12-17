@@ -245,6 +245,28 @@ interface ChannelSummary {
   sourceCount: number;
 }
 
+/**
+ * 把频道摘要落成可存的记录。生成路径和归档回填路径必须走同一个函数 ——
+ * 2026-12-17 归档回填自己拼了一份记录、漏了 sourceCount，页面就显示「汇总 0 条」。
+ */
+export function buildChannelDigestRecords(
+  summaries: ChannelSummary[],
+  updatedAt: string,
+  sessionDate?: string,
+): ChannelDigestRecord[] {
+  return summaries.map((summary) => ({
+    channel: summary.channel,
+    summary: summary.summary,
+    points: summary.points,
+    confirmedIds: summary.confirmedIds,
+    noiseIds: summary.noiseIds,
+    model: summary.model,
+    sourceCount: summary.sourceCount,
+    updatedAt,
+    sessionDate,
+  }));
+}
+
 /** 总结一个频道。返回 null 表示这个频道没总结出来。 */
 async function summarizeChannel(
   kind: DigestKind,
@@ -572,16 +594,7 @@ export async function computeIntradayDigestRecords(
 
   const merged = await mergeSummaries("intraday", summaries);
   const updatedAt = new Date().toISOString();
-  const records: ChannelDigestRecord[] = summaries.map((summary) => ({
-    channel: summary.channel,
-    summary: summary.summary,
-    points: summary.points,
-    confirmedIds: summary.confirmedIds,
-    noiseIds: summary.noiseIds,
-    model: summary.model,
-    updatedAt,
-    sessionDate: tradingDate,
-  }));
+  const records = buildChannelDigestRecords(summaries, updatedAt, tradingDate);
   return { sessionDate: tradingDate, records, headline: merged.headline || null };
 }
 
