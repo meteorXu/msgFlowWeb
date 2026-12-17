@@ -5,13 +5,15 @@
  * EastMoney remains an independent final fallback.
  */
 
+import { hithinkEnabled, hithinkGet } from '@/lib/hithink-finance';
+
 const EM_KLINE_URL = 'https://push2his.eastmoney.com/api/qt/stock/kline/get';
 const TENCENT_KLINE_URL = 'https://ifzq.gtimg.cn/appstock/app';
 const SINA_KLINE_URL = 'https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketData.getKLineData';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 const PROVIDER_BLOCK_MS = 60_000;
 
-export type QuoteSource = 'eastmoney' | 'tencent' | 'sina';
+export type QuoteSource = 'hithink' | 'eastmoney' | 'tencent' | 'sina';
 
 export const BAR_MINUTES = 1;
 
@@ -414,16 +416,82 @@ async function loadSinaDaily(
     .map((row) => ({ ...row, time: normalizeDate(row.time) }));
 }
 
+function buildThsCode(code: string): string {
+  const normalized = code.trim();
+  if (/^(5|6)/.test(normalized)) return normalized + '.SH';
+  if (/^(4|8|920)/.test(normalized)) return normalized + '.BJ';
+  return normalized + '.SZ';
+}
+
+/**
+ * The official Tonghuashun daily K line. The K-line date is the Shanghai
+ * calendar day, encoded as a UTC midnight in `date_ms`, so the day label is
+ * read at +8h. The prices are unadjusted (`adjust=none`) so the daily series
+ * and the one-minute fills are the same money.
+ */
+export function parseHithinkDailyRows(payload: unknown): DailyBar[] {
+  const root = asRecord(payload);
+  const items = root?.item;
+  if (!Array.isArray(items)) throw new Error('missing data.item');
+  const rows: DailyBar[] = [];
+  for (const entry of items) {
+    const row = asRecord(entry);
+    if (!row) continue;
+    const dateMs = num(row.date_ms);
+    if (dateMs == null) continue;
+    const time = new Date(dateMs + 8 * 3_600_000).toISOString().slice(0, 10);
+    const open = num(row.open_price);
+    const close = num(row.close_price);
+    const high = num(row.high_price);
+    const low = num(row.low_price);
+    const volume = num(row.volume) ?? 0;
+    if (open == null || close == null || high == null || low == null) continue;
+    if (open <= 0 || close <= 0 || high <= 0 || low <= 0) continue;
+    rows.push({ time, open, close, high, low, volume });
+  }
+  return rows;
+}
+
+async function loadHithinkDaily(
+  code: string,
+  startDate: string,
+  endDate: string,
+): Promise<DailyBar[]> {
+  const startMs = Date.parse(normalizeDate(startDate) + 'T00:00:00.000Z');
+  const endMs = Date.parse(normalizeDate(endDate) + 'T00:00:00.000Z') + 86_400_000;
+  const data = await hithinkGet<{ item?: unknown }>('/api/a-share/prices/historical', {
+    thscode: buildThsCode(code),
+    interval: '1d',
+    start: startMs,
+    end: endMs,
+    adjust: 'none',
+  });
+  if (data == null) throw new Error('hithink empty');
+  return parseHithinkDailyRows(data).filter((row) =>
+    inDateRange(row.time, startDate, endDate),
+  );
+}
+
 export async function fetchDailyBars(
   code: string,
   startDate: string,
   endDate: string,
 ): Promise<DailyBar[]> {
-  return loadFirstAvailable('daily bars', [
+  const scraped: QuoteLoader<DailyBar>[] = [
     { source: 'eastmoney', load: () => loadEastmoneyDaily(code, startDate, endDate) },
     { source: 'tencent', load: () => loadTencentDaily(code, startDate, endDate) },
     { source: 'sina', load: () => loadSinaDaily(code, startDate, endDate) },
-  ]);
+  ];
+  if (hithinkEnabled()) {
+    // The official service is the primary daily source when its key is set;
+    // the scraped providers stay as the fallback so a service outage or a
+    // missing key never blanks the desk.
+    return loadFirstAvailable('daily bars', [
+      { source: 'hithink', load: () => loadHithinkDaily(code, startDate, endDate) },
+      ...scraped,
+    ]);
+  }
+  return loadFirstAvailable('daily bars', scraped);
 }
 
 export async function fetchOneMinuteBars(

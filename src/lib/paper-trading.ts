@@ -78,7 +78,7 @@ export interface MinuteBar {
    */
   ohlcComplete: boolean;
   /** Provider provenance copied from the quote fetcher. */
-  quoteSource?: "eastmoney" | "tencent" | "sina";
+  quoteSource?: "hithink" | "eastmoney" | "tencent" | "sina";
   /** Actual interval supplied by the provider. Paper execution requires 1. */
   barIntervalMinutes?: number;
 }

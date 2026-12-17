@@ -3,8 +3,10 @@ import test from 'node:test';
 import {
   QuoteSourceUnavailableError,
   __resetQuoteSourceCircuitForTests,
+  fetchDailyBars,
   fetchOneMinuteBars,
   parseEastmoneyRows,
+  parseHithinkDailyRows,
   parseSinaKlineRows,
   parseTencentDailyRows,
   parseTencentMinuteRows,
@@ -211,4 +213,104 @@ test('provider failure opens a circuit for subsequent calls', async () => {
     await assert.rejects(fetchOneMinuteBars('600519', '2026-12-02', '2026-12-02'));
     assert.equal(calls, 3);
   });
+});
+test('official Tonghuashun daily rows parse the Shanghai calendar day and unadjusted OHLC', () => {
+  // date_ms is a UTC midnight of the Shanghai calendar day (2026-12-02).
+  const rows = parseHithinkDailyRows({
+    item: [
+      {
+        date_ms: Date.UTC(2026, 11, 2),
+        open_price: 10,
+        high_price: 10.3,
+        low_price: 9.9,
+        close_price: 10.2,
+        volume: 1200,
+        turnover: 12000,
+      },
+    ],
+  });
+  assert.deepEqual(rows, [{
+    time: '2026-12-02',
+    open: 10,
+    close: 10.2,
+    high: 10.3,
+    low: 9.9,
+    volume: 1200,
+  }]);
+});
+
+function fakeHithinkEnvelope(item: unknown[]): Response {
+  return {
+    ok: true,
+    status: 200,
+    headers: new Headers(),
+    json: async () => ({ code: 0, message: 'success', data: { item } }),
+  } as Response;
+}
+
+test('the official daily K is used ahead of the scraped providers when the key is set', async () => {
+  const previous = process.env.HITHINK_FINANCE_API_KEY;
+  process.env.HITHINK_FINANCE_API_KEY = 'test-key';
+  let hitHithink = false;
+  try {
+    await withMockFetch(async (url) => {
+      if (url.includes('fuyao.aicubes.cn/api/a-share/prices/historical')) {
+        hitHithink = true;
+        return fakeHithinkEnvelope([
+          {
+            date_ms: Date.UTC(2026, 11, 2),
+            open_price: 10,
+            high_price: 10.3,
+            low_price: 9.9,
+            close_price: 10.2,
+            volume: 1200,
+          },
+        ]);
+      }
+      throw new Error('scraped provider must not be used: ' + url);
+    }, async () => {
+      const bars = await fetchDailyBars('600519', '2026-12-01', '2026-12-03');
+      assert.equal(bars.length, 1);
+      assert.equal(bars[0]?.close, 10.2);
+      assert.equal(bars[0]?.time, '2026-12-02');
+    });
+    assert.equal(hitHithink, true);
+  } finally {
+    if (previous === undefined) delete process.env.HITHINK_FINANCE_API_KEY;
+    else process.env.HITHINK_FINANCE_API_KEY = previous;
+  }
+});
+
+test('the scraped daily source is the fallback when the official call returns nothing', async () => {
+  const previous = process.env.HITHINK_FINANCE_API_KEY;
+  process.env.HITHINK_FINANCE_API_KEY = 'test-key';
+  let sawTencent = false;
+  try {
+    await withMockFetch(async (url) => {
+      if (url.includes('fuyao.aicubes.cn/api/a-share/prices/historical')) {
+        // business failure -> hithinkGet returns null -> loader throws
+        return { ok: true, status: 200, headers: new Headers(), json: async () => ({ code: 5001, message: 'boom', data: null }) } as Response;
+      }
+      if (url.includes('push2his.eastmoney.com')) throw new Error('eastmoney offline');
+      if (url.includes('ifzq.gtimg.cn')) {
+        sawTencent = true;
+        return response({
+          data: {
+            sh600519: {
+              day: [['2026-12-02', '10', '10.2', '10.3', '9.9', '1000']],
+            },
+          },
+        });
+      }
+      throw new Error('unexpected URL ' + url);
+    }, async () => {
+      const bars = await fetchDailyBars('600519', '2026-12-01', '2026-12-03');
+      assert.equal(bars.length, 1);
+      assert.equal(bars[0]?.close, 10.2);
+    });
+    assert.equal(sawTencent, true);
+  } finally {
+    if (previous === undefined) delete process.env.HITHINK_FINANCE_API_KEY;
+    else process.env.HITHINK_FINANCE_API_KEY = previous;
+  }
 });
