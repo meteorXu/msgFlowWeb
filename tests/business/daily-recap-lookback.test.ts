@@ -106,5 +106,9 @@ test("the views of the KOL sit next to the board of the simulation", () => {
   assert.ok(dragon > auction, "the dragon tiger list comes after the auction");
   assert.ok(kol > dragon, "the views of the KOL come after the market facts");
   assert.ok(paper > kol, "the board of the simulation comes right after the views of the KOL");
+  // 编号必须与顺序一致：只查先后会漏掉重复的 12
+  assert.match(html, /14<\/span>大V观点/);
+  assert.match(html, /15<\/span>实盘龙虎榜/);
+  assert.match(html, /13<\/span>龙虎榜/);
   assert.doesNotMatch(html, /群内观点/);
 });

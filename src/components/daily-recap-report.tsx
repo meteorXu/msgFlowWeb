@@ -776,7 +776,7 @@ export function DailyRecapReportView({
         {data.kolInsights && data.kolInsights.length > 0 && (
           <section>
             <SectionHead
-              no="12"
+              no="14"
               title="大V观点"
               note={
                 data.kolUpdatedAt

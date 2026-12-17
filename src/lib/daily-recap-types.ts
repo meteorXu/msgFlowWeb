@@ -179,14 +179,14 @@ export interface DailyRecapReport {
     position: string[];
   };
 
-  /** 13 竞价风向标 · 集合竞价里最强的那些(同花顺官方) */
+  /** 12 竞价风向标 · 集合竞价里最强的那些(同花顺官方) */
   auctionBenchmark: RecapAuctionRow[];
-  /** 14 龙虎榜 · 当日上榜的股票(同花顺官方) */
+  /** 13 龙虎榜 · 当日上榜的股票(同花顺官方) */
   dragonTiger: RecapDragonTigerRow[];
-  /** 14 龙虎榜里的游资席位(同花顺官方) */
+  /** 13 龙虎榜里的游资席位(同花顺官方) */
   hotMoneySeats: RecapSeatRow[];
 
-  /** 12 大V观点 · 收盘后每 3 小时增量刷新 */
+  /** 14 大V观点 · 收盘后每 3 小时增量刷新 */
   kolInsights?: RecapKolInsight[];
   /** 大V观点的最后更新时间（初次生成或刷新都会更新，用于展示） */
   kolUpdatedAt?: string | null;
