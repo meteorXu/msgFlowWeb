@@ -15,6 +15,7 @@ const expectedColumns = {
   ],
   Channel: [
     "signalContextVersion",
+    "signalsEnabled",
     "descriptionSource",
     "descriptionRuleVersion",
     "descriptionSignalContextVersion",
@@ -74,6 +75,7 @@ const expectedColumns = {
   ],
 };
 const expectedIndexes = [
+  "Channel_signalsEnabled_isActive_isListed_category_idx",
   'PaperRebuildJob_channelId_key',
   "PaperRebuildJob_status_availableAt_idx",
   "PaperRebuildJob_channelId_status_idx",
