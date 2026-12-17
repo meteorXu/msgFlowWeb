@@ -582,8 +582,27 @@ test("the trading webhook cannot deploy by request anymore", () => {
   // ran trading-deploy.sh for anyone holding the token. GitHub Actions owns
   // that release path too, so the route must answer 410 and the deploy
   // helper must refuse to run.
+  //
+  // CI checks out only this repository, so the sibling checkout is absent
+  // there. When it is present (the local two-repo workspace) the test reads
+  // the real files; in CI the committed copy in tests/fixtures/
+  // trading-release-guard/ is read instead. That copy is what the Web gate
+  // can prove: the guard must stay a guard, and a fixture that drifts from
+  // the sibling checkout is itself a failure once the local checkout exists.
   const root = path.join(process.cwd(), "..", "msgflowtrading");
-  const webhook = readFileSync(path.join(root, "webhook_server.py"), "utf8");
+  const fixtureRoot = path.join(process.cwd(), "tests", "fixtures", "trading-release-guard");
+  const sibling = existsSync(path.join(root, "webhook_server.py"));
+  const base = sibling ? root : fixtureRoot;
+  const webhook = readFileSync(path.join(base, "webhook_server.py"), "utf8");
+  if (sibling) {
+    for (const rel of ["webhook_server.py", "deploy/trading-deploy.sh", ".github/workflows/deploy.yml"]) {
+      assert.equal(
+        readFileSync(path.join(fixtureRoot, rel), "utf8"),
+        readFileSync(path.join(root, rel), "utf8"),
+        `tests/fixtures/trading-release-guard/${rel} drifted from the sibling checkout`,
+      );
+    }
+  }
   assert.match(
     webhook,
     /"error": "manual deployment is disabled"/,
@@ -617,7 +636,7 @@ test("the trading webhook cannot deploy by request anymore", () => {
   // trading-deploy.sh must refuse a hand-run invocation. CI identifies itself
   // with MSGFLOW_CI_RELEASE=1; the workflow is the only place that sets it.
   const deploySh = readFileSync(
-    path.join(root, "deploy", "trading-deploy.sh"),
+    path.join(base, "deploy", "trading-deploy.sh"),
     "utf8",
   );
   assert.match(deploySh, /MSGFLOW_CI_RELEASE/);
@@ -626,7 +645,7 @@ test("the trading webhook cannot deploy by request anymore", () => {
     "trading-deploy.sh no longer refuses a hand run",
   );
   const tradingWorkflow = readFileSync(
-    path.join(root, ".github", "workflows", "deploy.yml"),
+    path.join(base, ".github", "workflows", "deploy.yml"),
     "utf8",
   );
   assert.match(

@@ -1,0 +1,72 @@
+name: Deploy Trading
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - sync_config.json
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Install transfer tools
+        run: sudo apt-get update && sudo apt-get install -y sshpass rsync
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Verify TODO ledger
+        run: python scripts/verify_project_todo.py PROJECT_TODO.md --max-age-days 7
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Stage checked-out source on server
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" "rm -rf /app/.deploy-staging/${GITHUB_SHA} && mkdir -p /app/.deploy-staging/${GITHUB_SHA}"
+          sshpass -e rsync -az --delete --exclude='.git' --exclude='tmp_state' --exclude='logs' --exclude='.env' -e "ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts" ./ "$SSH_USER@$SSH_HOST:/app/.deploy-staging/${GITHUB_SHA}/"
+      # 不用 appleboy/ssh-action：它的 fingerprint 参数只吃一把密钥的指纹，
+      # 而客户端协商到哪一把取决于各自的算法偏好 —— 服务器同时提供
+      # ed25519/ecdsa/rsa 时，它拿到的那把和我们固定的那把不是同一把，
+      # 结果就是 "host key fingerprint mismatch"。
+      # 改用 OpenSSH + known_hosts：按主机名固定密钥，协商到哪一把都必须在
+      # 文件里有对应条目，否则拒绝连接。
+      - name: Deploy latest master on server
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          # 密码走环境变量，不进 argv（sshpass -e 从 SSHPASS 读）
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          cat > "$RUNNER_TEMP/deploy-trading.sh" <<'DEPLOY_SCRIPT'
+            set -e
+            test -x /app/.deploy-staging/${{ github.sha }}/deploy/trading-deploy.sh
+            MSGFLOW_CI_RELEASE=1 SOURCE_DIR=/app/.deploy-staging/${{ github.sha }} DEPLOY_COMMIT=${{ github.sha }} /app/.deploy-staging/${{ github.sha }}/deploy/trading-deploy.sh
+          DEPLOY_SCRIPT
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" 'bash -s' < "$RUNNER_TEMP/deploy-trading.sh"
+      - name: Verify runtime
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          cat > "$RUNNER_TEMP/verify-trading.sh" <<'VERIFY_SCRIPT'
+            set -e
+            systemctl is-active --quiet msgflow-dynamic-worker.service
+            systemctl is-active --quiet msgflow-webhook.service
+            test "$(cat /app/msgflowtrading/.deployed_commit)" = "${{ github.sha }}"
+            for file in channel_config_sync.py content_filter.py message_parser.py msgflowtrading.py msgflow_worker.py ocr_retry_pipeline.py; do
+              cmp -s "/app/.deploy-staging/${{ github.sha }}/$file" "/app/msgflowtrading/$file"
+            done
+            worker_pid="$(systemctl show msgflow-dynamic-worker.service -p MainPID --value)"
+            test -n "$worker_pid" && test -d "/proc/$worker_pid"
+            test "$(readlink -f "/proc/$worker_pid/cwd")" = "/app/msgflowtrading"
+            journalctl -u msgflow-dynamic-worker --since "2 minutes ago" --no-pager | grep -E "Starting tiered dynamic interval worker|Working dir: /app/msgflowtrading" | tail -2
+          VERIFY_SCRIPT
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts "$SSH_USER@$SSH_HOST" 'bash -s' < "$RUNNER_TEMP/verify-trading.sh"
