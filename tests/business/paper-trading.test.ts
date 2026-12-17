@@ -17,7 +17,7 @@ import {
   paperLedgerLookbackStart,
   paperRejectionKey,
   paperSourceAnchor,
-  pickNextBar,
+  pickLatestBarAtOrBefore,
   planFill,
   priceLimitRatio,
   roundLotShares,
@@ -286,15 +286,20 @@ test('buy orders round to lots and sell orders allow an exact residual quantity'
   assert.equal(roundLotShares('sell', -1), 0);
 });
 
-test('price limits follow board and ST rules and pick the next bar strictly after the signal', () => {
+test('price limits follow board and ST rules and choose the latest observable bar at or before the signal', () => {
   assert.equal(priceLimitRatio('600519', '贵州茅台'), 0.1);
   assert.equal(priceLimitRatio('300308', '中际旭创'), 0.2);
   assert.equal(priceLimitRatio('688981', '中芯国际'), 0.2);
   assert.equal(priceLimitRatio('830799', '艾融软件'), 0.3);
   assert.equal(priceLimitRatio('600001', 'ST测试'), 0.05);
   const bars = [bar({ time: '2026-11-20 09:30' }), bar({ time: '2026-11-20 09:31' })];
-  assert.equal(pickNextBar(bars, '2026-11-20 09:30')?.time, '2026-11-20 09:31');
-  assert.equal(pickNextBar(bars, '2026-11-20 09:31'), null);
+  assert.equal(pickLatestBarAtOrBefore(bars, '2026-11-20 09:30')?.time, '2026-11-20 09:30');
+  assert.equal(pickLatestBarAtOrBefore(bars, '2026-11-20 09:31')?.time, '2026-11-20 09:31');
+  assert.equal(
+    pickLatestBarAtOrBefore([bars[1]!, bars[0]!], '2026-11-20 09:30')?.time,
+    '2026-11-20 09:30',
+  );
+  assert.equal(pickLatestBarAtOrBefore(bars, '2026-11-20 09:29'), null);
 });
 
 function entry(overrides: Partial<LedgerEntry> = {}): LedgerEntry {
@@ -311,7 +316,7 @@ function entry(overrides: Partial<LedgerEntry> = {}): LedgerEntry {
   };
 }
 
-test('planFill uses the next bar open, applies the 30 percent cap, and rejects non-tradable bars', () => {
+test('planFill uses the observable execution price, applies the 30 percent cap, and rejects non-tradable bars', () => {
   const buy = planFill({
     side: 'buy',
     bar: bar({ open: 20, high: 20.5, low: 19.5 }),
@@ -1056,13 +1061,13 @@ test('paper execution rejects five-minute or untagged bars instead of falling ba
   assert.equal(simulation.orders[0]?.quoteSource, null);
 });
 
-test('paper execution never invents a fill when no later minute bar exists', async () => {
-  const leg = paperLeg({ sourceId: 'missing-next-bar-signal' });
+test('paper execution never invents a fill when no bar exists at or before the signal', async () => {
+  const leg = paperLeg({ sourceId: 'missing-signal-minute-bar' });
   const simulation = await simulateChannelLegs(
     leg.channelId,
     [leg],
     {
-      bars: async () => [strictOneMinuteBar('2026-12-02 09:30')],
+      bars: async () => [strictOneMinuteBar('2026-12-02 09:31')],
       prevClose: async () => 100,
       dailyClose: async () => 100,
       latestPrice: async () => 100,
@@ -1075,11 +1080,46 @@ test('paper execution never invents a fill when no later minute bar exists', asy
 
   assert.equal(simulation.orders.length, 1);
   assert.equal(simulation.orders[0]?.status, 'rejected_unverifiable_market');
-  assert.equal(simulation.orders[0]?.rejectReason, 'no_bar_after_signal');
+  assert.equal(simulation.orders[0]?.rejectReason, 'no_bar_at_signal');
   assert.equal(simulation.orders[0]?.fillPrice, null);
 });
 
-test('a limit-down sell fills at the next bar, sealed or not', async () => {
+test('paper execution uses the signal-minute bar open and records the signal and bar times separately', async () => {
+  const channelId = 'paper-signal-minute';
+  const leg = paperLeg({
+    channelId,
+    sourceId: 'signal-minute-buy',
+    signalAt: new Date('2026-12-02T01:30:30.000Z'),
+  });
+  const simulation = await simulateChannelLegs(
+    channelId,
+    [leg],
+    {
+      bars: async () => [
+        strictOneMinuteBar('2026-12-02 09:30', { open: 12, high: 12.5, low: 11.9 }),
+        strictOneMinuteBar('2026-12-02 09:31', { open: 13, high: 13.5, low: 12.9 }),
+      ],
+      prevClose: async () => 12,
+      dailyClose: async () => 12,
+      latestPrice: async () => 12,
+    },
+    {
+      asOf: new Date('2026-12-02T07:00:00.000Z'),
+      windowStart: new Date('2026-12-02T00:00:00.000Z'),
+    },
+  );
+
+  const buy = simulation.orders[0]!;
+  assert.equal(buy.status, 'filled');
+  assert.equal(buy.fillPrice, 12);
+  assert.equal(buy.fillAt?.toISOString(), '2026-12-02T01:30:30.000Z');
+  assert.equal(buy.fillBarAt?.toISOString(), '2026-12-02T01:30:00.000Z');
+  assert.equal(buy.marketSemantics, PAPER_MARKET_SEMANTICS);
+  assert.equal(buy.quoteSource, 'tencent');
+  assert.equal(buy.barIntervalMinutes, 1);
+});
+
+test('a limit-down sell fills at the observable signal-minute bar, sealed or not', async () => {
   const channelId = 'paper-limit-down-reopen';
   const legs = [
     paperLeg({
@@ -1100,13 +1140,13 @@ test('a limit-down sell fills at the next bar, sealed or not', async () => {
     }),
   ];
   const bars = [
-    strictOneMinuteBar('2026-12-02 09:31', {
+    strictOneMinuteBar('2026-12-02 09:30', {
       open: 39.1,
       high: 39.5,
       low: 39,
       close: 39.1,
     }),
-    strictOneMinuteBar('2026-12-03 09:49', {
+    strictOneMinuteBar('2026-12-03 09:48', {
       open: 35.19,
       high: 35.19,
       low: 35.19,
@@ -1135,12 +1175,12 @@ test('a limit-down sell fills at the next bar, sealed or not', async () => {
   );
 
   const sell = simulation.orders[1]!;
-  // The first bar after the signal is sealed at the limit. The limit is a
-  // price, so the order fills right there instead of waiting for a reopen.
+  // The signal minute is observable at its open, so the sell fills immediately
+  // at the selected bar instead of waiting for a later bar to close.
   assert.equal(sell.status, 'filled');
   assert.equal(sell.fillPrice, 35.19);
-  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T01:49:00.000Z');
-  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T01:49:00.000Z');
+  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T01:48:00.000Z');
+  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T01:48:00.000Z');
   assert.equal(simulation.positions.some((position) => position.code === '603324'), false);
 });
 
@@ -1165,13 +1205,13 @@ test('a sealed limit-down sell fills at the limit price', async () => {
     }),
   ];
   const bars = [
-    strictOneMinuteBar('2026-12-02 09:31', {
+    strictOneMinuteBar('2026-12-02 09:30', {
       open: 39.1,
       high: 39.5,
       low: 39,
       close: 39.1,
     }),
-    strictOneMinuteBar('2026-12-03 09:49', {
+    strictOneMinuteBar('2026-12-03 09:48', {
       open: 35.19,
       high: 35.19,
       low: 35.19,
@@ -1200,11 +1240,12 @@ test('a sealed limit-down sell fills at the limit price', async () => {
   );
 
   const sell = simulation.orders[1]!;
-  // The board never reopens and the sell still fills: the limit is a price.
+  // A locked board no longer defers the fill: the observable signal-minute
+  // open is the execution price.
   assert.equal(sell.status, 'filled');
   assert.equal(sell.fillPrice, 35.19);
-  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T01:49:00.000Z');
-  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T01:49:00.000Z');
+  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T01:48:00.000Z');
+  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T01:48:00.000Z');
   assert.equal(sell.nextBarOpen, 35.19);
   assert.equal(simulation.positions.some((position) => position.code === '603324'), false);
 });
@@ -1232,9 +1273,9 @@ test('same-day sells respect T+1 and a next-day sell consumes settled shares', a
     }),
   ];
   const bars = [
+    strictOneMinuteBar('2026-12-02 09:30'),
     strictOneMinuteBar('2026-12-02 09:31'),
-    strictOneMinuteBar('2026-12-02 09:32'),
-    strictOneMinuteBar('2026-12-03 09:32'),
+    strictOneMinuteBar('2026-12-03 09:31'),
   ];
   const simulation = await simulateChannelLegs(
     channelId,
@@ -1263,6 +1304,7 @@ test('same-day sells respect T+1 and a next-day sell consumes settled shares', a
   const buy = simulation.orders[0]!;
   assert.equal(buy.quoteSource, 'tencent');
   assert.equal(buy.barIntervalMinutes, 1);
-  assert.equal(buy.fillBarAt?.toISOString(), '2026-12-02T01:31:00.000Z');
+  assert.equal(buy.fillAt?.toISOString(), '2026-12-02T01:30:00.000Z');
+  assert.equal(buy.fillBarAt?.toISOString(), '2026-12-02T01:30:00.000Z');
   assert.equal(buy.marketSemantics, PAPER_MARKET_SEMANTICS);
 });

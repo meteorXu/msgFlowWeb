@@ -8,6 +8,7 @@ import {
   collectTradeLegs,
   loadEligibleChannelIds,
   paperRejectionKey,
+  pickLatestBarAtOrBefore,
   planFill,
   scoreClosedTrades,
   type ClosedTrade,
@@ -38,13 +39,13 @@ import {
  * positions, a daily NAV series and a public scorecard.
  *
  * Invariants:
- *   1. A fill uses the first trustworthy 1-minute bar strictly after the signal
- *      that is executable. A sell blocked at limit-down waits within its first
- *      execution day for a minute where the board has reopened; it never looks
- *      at a later trading day to invent a fill. The bar containing the signal
- *      is never used, so the replay cannot look ahead.
- *   2. There is no coarser-bar or daily-close fallback. When a strict 1-minute
- *      bar cannot be proved, the order is rejected as unverifiable.
+ *   1. A fill uses the opening of the latest trustworthy 1-minute bar at or
+ *      before the signal minute. The bar open is observable when that minute
+ *      starts, so the signal minute may be used without looking ahead. We
+ *      record the signal arrival time separately from the bar timestamp.
+ *   2. There is no coarser-bar or daily-close fallback. When no trustworthy
+ *      one-minute bar is observable at or before the signal, the order is
+ *      rejected as unverifiable.
  *   3. The configured replay window (90 days by default) is rebuilt from the
  *      initial capital. Re-running is idempotent and does not depend on
  *      previous incremental state.
@@ -85,20 +86,12 @@ export const PAPER_PERSIST_TRANSACTION_MAX_WAIT_MS = 30_000;
  * staying well below PostgreSQL's bind-parameter ceiling.
  */
 export const PAPER_REBUILD_INSERT_BATCH_SIZE = 500;
-export const PAPER_MARKET_SEMANTICS = "next_one_minute_bar_open";
+export const PAPER_MARKET_SEMANTICS = "signal_minute_bar_open";
 
 function isTrustworthyOneMinuteBar(bar: MinuteBar): boolean {
   return (
     bar.barIntervalMinutes === 1 &&
     (bar.quoteSource === "tencent" || bar.quoteSource === "sina" || bar.quoteSource === "eastmoney")
-  );
-}
-
-function isDeferredLimitRejection(status: OrderStatus): boolean {
-  return (
-    status === 'rejected_limit_up' ||
-    status === 'rejected_limit_down' ||
-    status === 'rejected_unverifiable_limit'
   );
 }
 
@@ -510,18 +503,13 @@ async function planLegOrder(
     };
   }
   const oneMinuteBars = bars.filter(isTrustworthyOneMinuteBar);
-  const barsAfterSignal = oneMinuteBars.filter(
-    (bar) => bar.time > beijingMinuteLabel(leg.signalAt!),
-  );
+  const signalLabel = beijingMinuteLabel(leg.signalAt);
+  const selectedBar = pickLatestBarAtOrBefore(oneMinuteBars, signalLabel);
 
-  if (barsAfterSignal.length > 0) {
-    const tradingDay = barsAfterSignal[0].time.slice(0, 10);
-    const executionBars = barsAfterSignal.filter(
-      (bar) => bar.time.slice(0, 10) === tradingDay,
-    );
-    let selectedBar = executionBars[0]!;
-    const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradeDate))) ?? 0;
-    let plan = planFill({
+  if (selectedBar) {
+    const tradingDate = selectedBar.time.slice(0, 10);
+    const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradingDate))) ?? 0;
+    const plan = planFill({
       side,
       bar: selectedBar,
       prevClose,
@@ -532,33 +520,11 @@ async function planLegOrder(
       totalValue,
       existingPositionValue,
       availableCash: state.cash,
+      executionPrice: selectedBar.open,
     });
-    const firstBlocked: { bar: MinuteBar; plan: ReturnType<typeof planFill> } | null =
-      isDeferredLimitRejection(plan.status) ? { bar: selectedBar, plan } : null;
-    for (let index = 1; index < executionBars.length && firstBlocked; index += 1) {
-      selectedBar = executionBars[index]!;
-      plan = planFill({
-        side,
-        bar: selectedBar,
-        prevClose,
-        code: leg.code,
-        name: leg.name,
-        availableShares,
-        existingPositionShares,
-        totalValue,
-        existingPositionValue,
-        availableCash: state.cash,
-      });
-      if (!isDeferredLimitRejection(plan.status)) break;
-    }
-    if (firstBlocked && isDeferredLimitRejection(plan.status)) {
-      selectedBar = firstBlocked.bar;
-      plan = firstBlocked.plan;
-    }
 
-    const nextBar = selectedBar;
     const fillBarAt =
-      plan.status === 'filled' ? beijingLabelToDate(selectedBar.time) : null;
+      plan.status === "filled" ? beijingLabelToDate(selectedBar.time) : null;
     return {
       leg,
       side,
@@ -570,10 +536,10 @@ async function planLegOrder(
       rejectReason: plan.status === "filled" ? null : plan.status,
       anchorPrice,
       nextBarOpen: selectedBar.open,
-      tradingDate: selectedBar.time.slice(0, 10),
-      fillAt: plan.status === "filled" ? beijingLabelToDate(nextBar.time) : null,
-      quoteSource: nextBar.quoteSource,
-      barIntervalMinutes: nextBar.barIntervalMinutes,
+      tradingDate,
+      fillAt: plan.status === "filled" ? leg.signalAt : null,
+      quoteSource: selectedBar.quoteSource,
+      barIntervalMinutes: selectedBar.barIntervalMinutes,
       fillBarAt,
       marketSemantics: PAPER_MARKET_SEMANTICS,
     };
@@ -592,7 +558,7 @@ async function planLegOrder(
         ? "empty_one_minute_bars"
         : oneMinuteBars.length === 0
           ? "no_strict_one_minute_bar"
-          : "no_bar_after_signal",
+          : "no_bar_at_signal",
     anchorPrice,
     nextBarOpen: null,
     tradingDate: tradeDate,

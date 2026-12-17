@@ -53,7 +53,7 @@ export type OrderStatus =
   | "rejected_no_position"
   /** The code is held, but shares bought today are not T+1 sellable yet. */
   | "rejected_t_plus_one"
-  /** No trustworthy strict one-minute bar exists after the signal. */
+  /** No observable trustworthy one-minute bar exists at or before the signal. */
   | "rejected_unverifiable_market"
   | "rejected_risk_cap"
   | "rejected_insufficient_cash"
@@ -142,12 +142,31 @@ export function isLimitLocked(
   return bar.high <= limitDown + 0.001;
 }
 
-/** 在给定分钟线里找信号之后的第一根 K 线。 */
+/** Legacy diagnostic helper. Paper execution uses pickLatestBarAtOrBefore. */
 export function pickNextBar(bars: MinuteBar[], afterLabel: string): MinuteBar | null {
   for (const bar of bars) {
     if (bar.time > afterLabel) return bar;
   }
   return null;
+}
+
+/**
+ * The latest minute bar whose starting minute is not later than the signal.
+ *
+ * Minute-bar opening prices are observable at the start of the bar, so a bar
+ * labelled with the signal's own minute can be used without looking ahead.
+ * This is the replacement for the old "next bar after the signal" rule.
+ */
+export function pickLatestBarAtOrBefore(
+  bars: MinuteBar[],
+  atLabel: string,
+): MinuteBar | null {
+  let selected: MinuteBar | null = null;
+  for (const bar of bars) {
+    if (bar.time > atLabel) continue;
+    if (selected == null || bar.time > selected.time) selected = bar;
+  }
+  return selected;
 }
 
 /**
@@ -170,6 +189,8 @@ export function planFill(params: {
   /** Uncommitted cash; a buy may never drive the account negative. */
   availableCash?: number;
   openPriceFallback?: number | null;
+  /** Observable execution price. Defaults to bar.open for legacy callers. */
+  executionPrice?: number | null;
 }): FillPlan {
   const {
     side,
@@ -179,8 +200,9 @@ export function planFill(params: {
     existingPositionValue = 0,
     availableCash = Number.POSITIVE_INFINITY,
   } = params;
+  const executionPrice = params.executionPrice ?? bar?.open;
 
-  if (!bar || !Number.isFinite(bar.open) || bar.open <= 0) {
+  if (!bar || executionPrice == null || !Number.isFinite(executionPrice) || executionPrice <= 0) {
     return { side, qty: 0, fillPrice: 0, fee: 0, status: "rejected_no_quote" };
   }
   if (bar.volume <= 0) {
@@ -190,44 +212,44 @@ export function planFill(params: {
   if (side === "sell") {
     const existingPositionShares = params.existingPositionShares ?? availableShares;
     if (existingPositionShares <= 0) {
-      return { side, qty: 0, fillPrice: bar.open, fee: 0, status: "rejected_no_position" };
+      return { side, qty: 0, fillPrice: executionPrice, fee: 0, status: "rejected_no_position" };
     }
     if (availableShares <= 0) {
-      return { side, qty: 0, fillPrice: bar.open, fee: 0, status: "rejected_t_plus_one" };
+      return { side, qty: 0, fillPrice: executionPrice, fee: 0, status: "rejected_t_plus_one" };
     }
     const qty = roundLotShares("sell", availableShares);
     if (qty <= 0) {
-      return { side, qty: 0, fillPrice: bar.open, fee: 0, status: "rejected_lot" };
+      return { side, qty: 0, fillPrice: executionPrice, fee: 0, status: "rejected_lot" };
     }
-    const notional = qty * bar.open;
-    return { side, qty, fillPrice: bar.open, fee: computeFee("sell", notional), status: "filled" };
+    const notional = qty * executionPrice;
+    return { side, qty, fillPrice: executionPrice, fee: computeFee("sell", notional), status: "filled" };
   }
 
-  const targetShares = roundLotShares("buy", ORDER_NOTIONAL / bar.open);
+  const targetShares = roundLotShares("buy", ORDER_NOTIONAL / executionPrice);
   // The cap applies to the total holding in one code, not just this order.
   const capNotional = Math.max(
     0,
     totalValue * MAX_POSITION_RATIO - Math.max(0, existingPositionValue),
   );
-  const capShares = roundLotShares("buy", capNotional / bar.open);
+  const capShares = roundLotShares("buy", capNotional / executionPrice);
   let qty = Math.min(targetShares, capShares);
 
   if (qty <= 0) {
-    return { side, qty: 0, fillPrice: bar.open, fee: 0, status: "rejected_risk_cap" };
+    return { side, qty: 0, fillPrice: executionPrice, fee: 0, status: "rejected_risk_cap" };
   }
 
   // Commission is charged on top of notional. Reduce by board lots until the
   // whole debit fits, otherwise a nominal 100k order can overdraw a nearly
   // exhausted account by a few yuan.
   while (qty > 0) {
-    const notional = qty * bar.open;
+    const notional = qty * executionPrice;
     const fee = computeFee("buy", notional);
     if (notional + fee <= availableCash + 0.005) {
-      return { side, qty, fillPrice: bar.open, fee, status: "filled" };
+      return { side, qty, fillPrice: executionPrice, fee, status: "filled" };
     }
     qty -= 100;
   }
-  return { side, qty: 0, fillPrice: bar.open, fee: 0, status: "rejected_insufficient_cash" };
+  return { side, qty: 0, fillPrice: executionPrice, fee: 0, status: "rejected_insufficient_cash" };
 }
 
 export interface PaperStockIntent {
