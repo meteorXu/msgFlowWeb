@@ -1,3 +1,4 @@
+import { PaperLeaderboard } from "@/components/paper-leaderboard";
 import { beijingStamp } from "@/components/report-kit";
 import type {
   DailyRecapReport,
@@ -56,65 +57,6 @@ function tone(v: number | null | undefined): string {
   if (v > 0) return "text-red-600";
   if (v < 0) return "text-emerald-600";
   return "text-ink-mute";
-}
-
-function money(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  const sign = value > 0 ? "+" : "";
-  return `${sign}${value.toLocaleString("zh-CN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
-/**
- * The leaderboard of the simulation for the day: the channels that traded,
- * ranked by the profit of that day.
- */
-function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
-  if (board.rows.length === 0) {
-    return <p className="py-4 text-center text-xs text-ink-mute">当日模拟盘无成交</p>;
-  }
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[520px] text-sm">
-        <thead>
-          <tr className="border-b border-ink/10 text-left text-[11px] uppercase tracking-wider text-ink-mute">
-            <th className="px-4 py-2 font-normal">#</th>
-            <th className="px-2 py-2 font-normal">频道</th>
-            <th className="px-2 py-2 text-right font-normal">当日盈亏</th>
-            <th className="px-2 py-2 text-right font-normal">当月盈亏</th>
-            <th className="px-2 py-2 text-right font-normal">累计盈亏</th>
-            <th className="px-4 py-2 text-right font-normal">持仓</th>
-          </tr>
-        </thead>
-        <tbody>
-          {board.rows.map((row) => (
-            <tr key={row.channelId} className="border-b border-ink/5 last:border-0">
-              <td className="px-4 py-2 font-mono text-xs text-ink-mute">
-                {String(row.rank).padStart(2, "0")}
-              </td>
-              <td className="px-2 py-2">
-                <span className="font-medium text-ink">{row.name}</span>
-              </td>
-              <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.dayPnl))}>
-                {money(row.dayPnl)}
-              </td>
-              <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.monthPnl))}>
-                {money(row.monthPnl)}
-              </td>
-              <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.cumPnl))}>
-                {money(row.cumPnl)}
-              </td>
-              <td className="px-4 py-2 text-right font-mono text-xs text-ink-soft">
-                {row.positionCount}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
 }
 
 /**

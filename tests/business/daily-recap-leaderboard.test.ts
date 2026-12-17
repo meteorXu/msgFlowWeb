@@ -6,6 +6,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DailyRecapReportView } from "@/components/daily-recap-report";
 import type { DailyRecapReport } from "@/lib/daily-recap-types";
 import type { PaperDailyLeaderboard } from "@/lib/paper-daily-leaderboard";
+import {
+  DEFAULT_PAPER_LEADERBOARD_SORT,
+  nextPaperLeaderboardSort,
+  sortPaperLeaderboardRows,
+} from "@/lib/paper-leaderboard-sort";
 
 /**
  * The recap ends with the leaderboard of the simulation: the channels that
@@ -99,8 +104,41 @@ test("the recap ends with the leaderboard of the simulation", () => {
   assert.match(html, /3,200\.55/);
   assert.match(html, /-1,200\.00/);
   assert.match(html, /当月盈亏/);
+  assert.match(html, /href="\/content\/ch-a\?tab=performance"/);
+  assert.match(html, /aria-sort="descending"/);
   assert.doesNotMatch(html, /8买\/0卖/);
   assert.doesNotMatch(html, /成交<\/th>/);
+});
+
+test("the three profit columns can order the board without mutating it", () => {
+  const original = board.rows.map((row) => row.channelId);
+
+  assert.deepEqual(
+    sortPaperLeaderboardRows(board.rows, "dayPnl", "desc").map((row) => row.channelId),
+    ["ch-a", "ch-b"],
+  );
+  assert.deepEqual(
+    sortPaperLeaderboardRows(board.rows, "monthPnl", "asc").map((row) => row.channelId),
+    ["ch-b", "ch-a"],
+  );
+  assert.deepEqual(
+    sortPaperLeaderboardRows(board.rows, "cumPnl", "desc").map((row) => row.channelId),
+    ["ch-a", "ch-b"],
+  );
+  assert.deepEqual(board.rows.map((row) => row.channelId), original);
+});
+
+test("the first click on a column is descending, and a second click reverses it", () => {
+  assert.equal(DEFAULT_PAPER_LEADERBOARD_SORT.key, "dayPnl");
+  assert.equal(DEFAULT_PAPER_LEADERBOARD_SORT.direction, "desc");
+  assert.deepEqual(nextPaperLeaderboardSort(DEFAULT_PAPER_LEADERBOARD_SORT, "monthPnl"), {
+    key: "monthPnl",
+    direction: "desc",
+  });
+  assert.deepEqual(nextPaperLeaderboardSort(DEFAULT_PAPER_LEADERBOARD_SORT, "dayPnl"), {
+    key: "dayPnl",
+    direction: "asc",
+  });
 });
 
 test("without a board the section is not rendered at all", () => {
