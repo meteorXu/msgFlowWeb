@@ -149,6 +149,23 @@ Rules that prevent a repeat:
   are file syntax, not part of the connection URL.
 - Treat "container Up" as meaningless; the healthcheck probes the database.
 
+Reproduce the failure and prove which path is safe, before touching a
+compose file:
+
+```
+POSTGRES_PASSWORD=x env -u DATABASE_URL \
+  docker compose -f deploy/debian/docker-compose.yml config --format json   # 0 bytes
+POSTGRES_PASSWORD=x \
+  docker compose --env-file /app/msgflowweb.env \
+  -f deploy/debian/docker-compose.yml config --format json                 # 145 bytes
+```
+
+The unsafe form also prints `level=warning msg="The \"DATABASE_URL\"
+variable is not set. Defaulting to a blank string."` - that warning is the
+alarm, not noise. The CI workflow is safe because every compose call passes
+`--env-file`; `scripts/deploy.py` was not, and that is the path that broke
+production on 2026-12-17.
+
 
 ## Diagnosing production
 
