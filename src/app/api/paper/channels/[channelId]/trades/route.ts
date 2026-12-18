@@ -16,6 +16,7 @@ import {
   summarizeUnfilledSellIntents,
   type PaperPerformanceResponse,
 } from "@/lib/paper-performance";
+import type { PaperHoldingsSnapshotView } from "@/lib/paper-performance";
 import {
   paperNumber,
   paperNumberOrZero,
@@ -208,6 +209,39 @@ export async function GET(
       unfilledSellOrderRows,
       openPositionOpenedAt,
     );
+    // Declared holding snapshots and their divergence reports (#55). The desk
+    // never rewrites the book silently; the report is shown so an operator can
+    // see where the KOL's statement and the desk disagree.
+    const snapshotRows = await prisma.paperHoldingsSnapshot.findMany({
+      where: { channelId },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+    });
+    const holdingsSnapshots: PaperHoldingsSnapshotView[] = snapshotRows.map((row) => {
+      const report = JSON.parse(row.reportJson) as {
+        toClose?: PaperHoldingsSnapshotView["report"]["toClose"];
+        divergeMissing?: PaperHoldingsSnapshotView["report"]["divergeMissing"];
+        divergeExtra?: PaperHoldingsSnapshotView["report"]["divergeExtra"];
+        matches?: number;
+      };
+      return {
+        id: row.id,
+        sessionDate: row.sessionDate,
+        policy: row.policy,
+        signalAt: row.signalAt ? row.signalAt.toISOString() : null,
+        holdings: JSON.parse(row.holdingsJson) as PaperHoldingsSnapshotView["holdings"],
+        closed: JSON.parse(row.closedJson) as PaperHoldingsSnapshotView["closed"],
+        unresolvedNames: JSON.parse(row.unresolvedJson) as string[],
+        appliedCloses: JSON.parse(row.appliedClosesJson) as string[],
+        report: {
+          toClose: report.toClose ?? [],
+          divergeMissing: report.divergeMissing ?? [],
+          divergeExtra: report.divergeExtra ?? [],
+          matches: report.matches ?? 0,
+        },
+      };
+    });
+
     const response: PaperPerformanceResponse = {
       channelId,
       channelName: channel.name,
@@ -273,6 +307,7 @@ export async function GET(
         };
       }),
       unfilledSellIntents,
+      holdingsSnapshots,
       nextCursor:
         hasMore && pageRows.length > 0
           ? encodePaperPerformanceCursor({

@@ -6,6 +6,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type {
+  PaperHoldingsReportEntry,
+  PaperHoldingsSnapshotView,
   PaperPerformancePosition,
   PaperPerformanceResponse,
   PaperPerformanceTrade,
@@ -184,6 +186,94 @@ function PositionRow({
   );
 }
 
+function HoldingsEntryRow({ entry, tone }: { entry: PaperHoldingsReportEntry; tone: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
+      <div className="min-w-0">
+        <span className="font-medium text-gray-900">{entry.name}</span>
+        <span className="ml-2 text-xs tabular-nums text-gray-500">{entry.code}</span>
+        <p className="mt-0.5 text-[11px] leading-4 text-gray-400">{entry.note}</p>
+      </div>
+      <span className={`shrink-0 text-xs font-medium ${tone}`}>{entry.deskQty.toLocaleString("zh-CN")} 股</span>
+    </div>
+  );
+}
+
+function HoldingsSnapshotSection({ snapshot }: { snapshot: PaperHoldingsSnapshotView }) {
+  const divergent =
+    snapshot.report.toClose.length +
+    snapshot.report.divergeMissing.length +
+    snapshot.report.divergeExtra.length;
+  return (
+    <div className="border-t border-gray-100 first:border-t-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+        <div className="text-xs text-gray-500">
+          <span className="font-medium text-gray-700">{snapshot.sessionDate || "未标日期"}</span>
+          {snapshot.signalAt && <span className="ml-2">{formatDate(snapshot.signalAt)}</span>}
+          <span className="ml-2">
+            {snapshot.policy === "auto_close" ? "自动对账" : "仅报告（dry-run）"}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {snapshot.report.matches > 0 && (
+            <Badge variant="secondary">{snapshot.report.matches} 只一致</Badge>
+          )}
+          {divergent > 0 ? (
+            <Badge className="border-amber-300 bg-amber-50 text-amber-700" variant="outline">
+              {divergent} 处分歧
+            </Badge>
+          ) : (
+            <Badge className="border-emerald-300 bg-emerald-50 text-emerald-700" variant="outline">
+              账本与声明一致
+            </Badge>
+          )}
+        </div>
+      </div>
+      {(snapshot.report.toClose.length > 0 ||
+        snapshot.report.divergeMissing.length > 0 ||
+        snapshot.report.divergeExtra.length > 0) && (
+        <div className="divide-y divide-gray-50 border-t border-gray-50">
+          {snapshot.report.toClose.length > 0 && (
+            <div>
+              <p className="bg-rose-50/60 px-4 py-1.5 text-[11px] font-medium text-rose-700">
+                KOL 声明已卖出（账本可对上{snapshot.appliedCloses.length > 0 ? "，已平仓" : "，dry-run 未动账本"}）
+              </p>
+              {snapshot.report.toClose.map((entry) => (
+                <HoldingsEntryRow key={entry.code} entry={entry} tone="text-rose-600" />
+              ))}
+            </div>
+          )}
+          {snapshot.report.divergeMissing.length > 0 && (
+            <div>
+              <p className="bg-amber-50/60 px-4 py-1.5 text-[11px] font-medium text-amber-700">
+                账本持有但声明未提（保留，可能是别的账户）
+              </p>
+              {snapshot.report.divergeMissing.map((entry) => (
+                <HoldingsEntryRow key={entry.code} entry={entry} tone="text-amber-700" />
+              ))}
+            </div>
+          )}
+          {snapshot.report.divergeExtra.length > 0 && (
+            <div>
+              <p className="bg-sky-50/60 px-4 py-1.5 text-[11px] font-medium text-sky-700">
+                声明持有但账本没有（不会据此买入）
+              </p>
+              {snapshot.report.divergeExtra.map((entry) => (
+                <HoldingsEntryRow key={entry.code} entry={entry} tone="text-sky-700" />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {snapshot.unresolvedNames.length > 0 && (
+        <p className="px-4 py-2 text-[11px] text-gray-400">
+          未能唯一识别的名称（不处理）：{snapshot.unresolvedNames.join("、")}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function PaperPerformancePanel({ channelId }: { channelId: string }) {
   const [days, setDays] = useState<PaperPerformanceWindow>(30);
   const [data, setData] = useState<PaperPerformanceResponse | null>(null);
@@ -238,6 +328,7 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
               trades: [...current.trades, ...next.trades],
               openPositions: current.openPositions,
               unfilledSellIntents: current.unfilledSellIntents,
+              holdingsSnapshots: current.holdingsSnapshots,
             }
           : next,
       );
@@ -385,6 +476,28 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
               </div>
             )}
           </section>
+
+          {currentData.holdingsSnapshots.length > 0 && (
+            <section className="overflow-hidden rounded-lg border border-ink/10 bg-paper">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3">
+                <div>
+                  <h3 className="inline-flex items-center gap-2 text-base font-semibold text-gray-900">
+                    <AlertCircle className="h-4 w-4 text-amber-600" />
+                    持仓声明对账
+                  </h3>
+                  <p className="mt-1 text-xs text-gray-500">
+                    KOL 的持仓总结与模拟盘账本的对照；dry-run 只出报告，不动账本。
+                  </p>
+                </div>
+                <Badge variant="secondary">{currentData.holdingsSnapshots.length} 条声明</Badge>
+              </div>
+              <div>
+                {currentData.holdingsSnapshots.map((snapshot) => (
+                  <HoldingsSnapshotSection key={snapshot.id} snapshot={snapshot} />
+                ))}
+              </div>
+            </section>
+          )}
 
           <section className="overflow-hidden rounded-lg border border-ink/10 bg-paper">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3">

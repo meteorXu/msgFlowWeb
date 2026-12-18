@@ -92,6 +92,36 @@ export interface PaperPerformanceSummary {
   updatedAt: string | null;
 }
 
+export interface PaperHoldingsReportEntry {
+  code: string;
+  name: string;
+  action: "close" | "diverge_missing" | "diverge_extra" | "match";
+  deskQty: number;
+  note: string;
+}
+
+export interface PaperHoldingsSnapshotView {
+  id: string;
+  sessionDate: string;
+  policy: string;
+  signalAt: string | null;
+  /** Names the KOL declared they still hold. */
+  holdings: Array<{ code: string; name: string }>;
+  /** Names the KOL declared closed. */
+  closed: Array<{ code: string; name: string }>;
+  /** Names that could not be resolved to a unique code. */
+  unresolvedNames: string[];
+  /** Codes actually closed by this snapshot (empty under dry_run). */
+  appliedCloses: string[];
+  /** Divergence report produced against the desk book. */
+  report: {
+    toClose: PaperHoldingsReportEntry[];
+    divergeMissing: PaperHoldingsReportEntry[];
+    divergeExtra: PaperHoldingsReportEntry[];
+    matches: number;
+  };
+}
+
 export interface PaperPerformanceResponse {
   channelId: string;
   channelName: string;
@@ -99,6 +129,7 @@ export interface PaperPerformanceResponse {
   trades: PaperPerformanceTrade[];
   openPositions: PaperPerformancePosition[];
   unfilledSellIntents: PaperPerformanceUnfilledSellIntent[];
+  holdingsSnapshots: PaperHoldingsSnapshotView[];
   nextCursor: string | null;
   hasMore: boolean;
 }
