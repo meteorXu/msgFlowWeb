@@ -21,6 +21,7 @@ import {
   type PaperLoadStats,
   type PaperRejectedIntent,
 } from "@/lib/paper-trading";
+import { persistHoldingsSnapshots } from "@/lib/paper-holdings-persist";
 import {
   beijingDateLabel,
   beijingMinuteLabel,
@@ -1360,6 +1361,30 @@ async function persistChannel(
           },
         });
       }
+    }
+
+    // Declared-holding snapshots (#55): reconcile 持仓总结 against the book
+    // this replay just wrote. Default dry_run - the report is persisted and
+    // the book is untouched; auto_close is an explicit per-channel opt-in.
+    const channelContext = await tx.channel.findUnique({
+      where: { id: channelId },
+      select: { signalContextVersion: true, holdingsReconcilePolicy: true },
+    });
+    if (channelContext) {
+      await persistHoldingsSnapshots({
+        tx,
+        channelId,
+        signalContextVersion: channelContext.signalContextVersion,
+        parserVersion: PARSER_VERSION,
+        policyValue: channelContext.holdingsReconcilePolicy,
+        start: windowStart,
+        end: asOf,
+        deskPositions: simulation.positions.map((position) => ({
+          code: position.code,
+          name: position.name,
+          qty: position.qty,
+        })),
+      });
     }
   }, {
     timeout: PAPER_PERSIST_TRANSACTION_TIMEOUT_MS,

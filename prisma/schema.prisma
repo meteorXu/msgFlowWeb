@@ -69,6 +69,8 @@ model Channel {
   weight                          Int                      @default(5) // 推荐权重，值越大展示越靠前
   initTime                        String? // 同步起始时间，格式：YYYY-MM-DD HH:MM:SS
   signalsEnabled                  Boolean                  @default(true) // 是否产出盘中买卖信号；false 仍照常分类并打盘前计划/研报等标签，只是不进模拟盘与盘中买卖
+  /// 持仓总结对账策略：dry_run（默认，只出报告不动账本）| auto_close（自动平掉KOL声明已止盈且账本可对上的持仓）
+  holdingsReconcilePolicy         String                   @default("dry_run")
   category                        String? // "research" | "kol" | "macro" | null; header 智库专栏筛选用
   investmentStyle                 String? // AI提炼的投资风格标签，如"短线游资"、"中长线价值"、"题材追踪"、"宏观策略"
   pollTier                        String                   @default("normal") // 拉取档位 fast|normal|slow；决定 worker 多久拉一次这个频道
@@ -656,6 +658,38 @@ model PaperScore {
   updatedAt    DateTime
 
   @@unique([channelId, windowDays])
+}
+
+/// A KOL's declared holding snapshot and the divergence report the desk
+/// produced against its own book. The desk never silently rewrites positions:
+/// the report is persisted for review, and auto-close is opt-in per channel.
+model PaperHoldingsSnapshot {
+  id              String   @id @default(cuid())
+  channelId       String
+  sourceTable     String // Message or MessageHistory
+  sourceId        String
+  messageId       String?
+  originalMessageId String?
+  signalContextVersion Int
+  /// Beijing trading date the statement belongs to.
+  sessionDate     String
+  /// JSON: resolved holding codes/names the KOL declared.
+  holdingsJson    String
+  /// JSON: resolved codes/names the KOL declared closed.
+  closedJson      String
+  /// JSON: names the statement could not resolve to a unique code.
+  unresolvedJson  String
+  /// dry_run (report only) | auto_close.
+  policy          String
+  /// JSON: the full divergence report produced at persist time.
+  reportJson      String
+  /// Codes actually closed by this snapshot (empty under dry_run).
+  appliedClosesJson String
+  signalAt        DateTime?
+  createdAt       DateTime @default(now())
+
+  @@unique([channelId, sourceTable, sourceId, signalContextVersion], map: "PaperHoldingsSnapshot_source_key")
+  @@index([channelId, sessionDate])
 }
 
 /// Durable, per-channel request to rebuild derived signal/paper state.

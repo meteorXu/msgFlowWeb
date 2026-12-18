@@ -1,0 +1,120 @@
+import { findStocksInText, type StockHit } from "@/lib/stock-names";
+
+/**
+ * A KOL's declared holding statement, e.g.
+ *   【持仓总结】二六三、常山北明、西安饮食 / 【今日止盈】精锻科技、康力源
+ *
+ * This is a snapshot of what the KOL says they hold, not a trade instruction.
+ * The desk reconciles its book against it instead of only spawning sell
+ * orders. The parser is deliberately conservative: it only reads names the
+ * stock table can resolve to a unique code, and never invents a position.
+ */
+
+/** Marker that introduces a declared-holdings block. */
+const HOLDINGS_MARKERS = [
+  "持仓总结",
+  "目前持仓",
+  "当前持仓",
+  "今日持仓",
+  "持仓情况",
+  "持仓：",
+  "持仓:",
+] as const;
+
+/** Marker that introduces a "sold today / taken profit" block. */
+const CLOSED_MARKERS = [
+  "今日止盈",
+  "今日卖出",
+  "今日清仓",
+  "止盈：",
+  "止盈:",
+  "已止盈",
+  "已卖出",
+] as const;
+
+export interface PaperHoldingsStatement {
+  /** True when the text carries a recognizable holdings-statement marker. */
+  isStatement: boolean;
+  /** Resolved names the KOL says they currently hold. */
+  holdings: StockHit[];
+  /** Resolved names the KOL says they closed today. */
+  closed: StockHit[];
+  /** Names that could not be resolved to a unique code (kept for the report). */
+  unresolvedNames: string[];
+}
+
+/** Split a holdings/closed list body into candidate names. */
+function splitNames(body: string): string[] {
+  return body
+    .split(/[，,、；;／\/\s]+/)
+    .map((name) => name.replace(/[【】\[\]()（）]/g, "").trim())
+    .filter((name) => name.length >= 2 && name.length <= 6);
+}
+
+/** Resolve each name, collecting unique hits and the names that stay unknown. */
+function resolveNames(names: readonly string[]): {
+  hits: StockHit[];
+  unresolved: string[];
+} {
+  const hits: StockHit[] = [];
+  const unresolved: string[] = [];
+  const seen = new Set<string>();
+  for (const name of names) {
+    // The stock table's resolver never guesses an ambiguous 2-char alias; it
+    // returns null, which is exactly the safe outcome for reconciliation.
+    const hit = findStocksInText(name)[0] ?? null;
+    if (hit && !seen.has(hit.code)) {
+      seen.add(hit.code);
+      hits.push(hit);
+    } else if (!hit) {
+      unresolved.push(name);
+    }
+  }
+  return { hits, unresolved };
+}
+
+/** Extract the body that follows a marker, up to the next block or the end. */
+function bodyAfter(text: string, marker: string, stopMarkers: readonly string[]): string {
+  const at = text.indexOf(marker);
+  if (at < 0) return "";
+  const body = text.slice(at + marker.length);
+  let end = body.length;
+  for (const stop of stopMarkers) {
+    const stopAt = body.indexOf(stop);
+    if (stopAt >= 0 && stopAt < end) end = stopAt;
+  }
+  return body.slice(0, end);
+}
+
+/**
+ * Parse a holdings statement. Returns isStatement=false for anything that is
+ * not a declared snapshot, so the desk never reconciles an ordinary message.
+ */
+export function parsePaperHoldingsStatement(text: string): PaperHoldingsStatement {
+  const empty: PaperHoldingsStatement = {
+    isStatement: false,
+    holdings: [],
+    closed: [],
+    unresolvedNames: [],
+  };
+  if (!text || !text.trim()) return empty;
+
+  const holdingsMarker = HOLDINGS_MARKERS.find((marker) => text.includes(marker));
+  const closedMarker = CLOSED_MARKERS.find((marker) => text.includes(marker));
+  if (!holdingsMarker && !closedMarker) return empty;
+
+  const allStops = [...HOLDINGS_MARKERS, ...CLOSED_MARKERS];
+  const holdings = holdingsMarker
+    ? resolveNames(splitNames(bodyAfter(text, holdingsMarker, allStops)))
+    : { hits: [], unresolved: [] };
+  const closed = closedMarker
+    ? resolveNames(splitNames(bodyAfter(text, closedMarker, allStops)))
+    : { hits: [], unresolved: [] };
+
+  return {
+    isStatement: true,
+    holdings: holdings.hits,
+    closed: closed.hits,
+    unresolvedNames: [...holdings.unresolved, ...closed.unresolved],
+  };
+}

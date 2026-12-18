@@ -29,6 +29,7 @@ type ChannelInput = {
   isListed?: unknown;
   ocrEnabled?: unknown;
   signalsEnabled?: unknown;
+  holdingsReconcilePolicy?: unknown;
   initTime?: unknown;
   category?: unknown;
   pollTier?: unknown;
@@ -65,6 +66,7 @@ type AdminChannelRow = {
   isListed: boolean;
   ocrEnabled: boolean;
   signalsEnabled: boolean;
+  holdingsReconcilePolicy: string;
   feishuChatIds: string;
   monthlyCost: number;
   weight: number;
@@ -131,6 +133,9 @@ export function normalizeAdminChannelInput(input: ChannelInput, mode: "create" |
       : typeof input.signalsEnabled === "boolean"
         ? input.signalsEnabled
         : true,
+    // 持仓总结对账策略：默认 dry_run（只出报告），只允许显式 auto_close。
+    holdingsReconcilePolicy:
+      input.holdingsReconcilePolicy === "auto_close" ? "auto_close" : "dry_run",
     initTime: typeof input.initTime === "string" && input.initTime ? input.initTime : null,
     category,
     // 档位只接受 fast/normal/slow；缺失或非法一律落到 normal，
@@ -156,6 +161,7 @@ export async function listAdminChannels() {
       c."isListed",
       c."ocrEnabled",
       c."signalsEnabled",
+      c."holdingsReconcilePolicy",
       c."feishuChatIds",
       c."monthlyCost",
       c.weight,
