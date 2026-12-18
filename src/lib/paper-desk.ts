@@ -467,8 +467,7 @@ async function planLegOrder(
     side === "sell" ? settledSharesFor(state, leg.code, tradeDate) : 0;
   const sameDay = tradeDate === todayLabel;
   // Size the order against the account as it was valued when the signal was
-  // visible. Using average cost would understate winners and overstate losers,
-  // which makes the 30% single-stock cap drift away from the intended rule.
+  // visible (the market value feeds totalValue, which callers still receive).
   const valuations = await Promise.all(
     [...state.positions.entries()].map(async ([code, held]) => {
       const live = sameDay ? await quoteOrNull(() => memo.latestPrice(code)) : null;
@@ -479,8 +478,6 @@ async function planLegOrder(
   const valuationByCode = new Map(valuations);
   const marketValue = valuesMarketValue(state.positions, valuationByCode);
   const totalValue = state.cash + marketValue;
-  const positionPrice = valuationByCode.get(leg.code) ?? position?.avgCost ?? 0;
-  const existingPositionValue = (position?.qty ?? 0) * positionPrice;
 
   const anchorPrice = sameDay ? await quoteOrNull(() => memo.latestPrice(leg.code)) : null;
   let bars: MinuteBar[];
@@ -519,7 +516,6 @@ async function planLegOrder(
       availableShares,
       existingPositionShares,
       totalValue,
-      existingPositionValue,
       availableCash: state.cash,
       executionPrice: selectedBar.open,
     });

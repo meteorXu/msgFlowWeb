@@ -41,8 +41,6 @@ import { beijingDateLabel } from "@/lib/session-window";
 export const INITIAL_CAPITAL = 2_000_000;
 /** 单笔固定名义金额。 */
 export const ORDER_NOTIONAL = 100_000;
-/** 单笔上限：不超过当前总资产的 30%。 */
-export const MAX_POSITION_RATIO = 0.3;
 /** A 股双边佣金（万三，最低 5 元）+ 卖出印花税千一。 */
 const COMMISSION_RATE = 0.0003;
 const MIN_COMMISSION = 5;
@@ -182,7 +180,8 @@ export function pickLatestBarAtOrBefore(
 /**
  * 生成一笔成交计划。纯函数，不碰数据库，方便单测。
  *
- * 注意 qty 的推导顺序：先按名义金额算股数并取整手 → 再叠加 30% 仓位上限。
+ * 注意 qty 的推导顺序：先按名义金额算股数并取整手，再用可用现金约束
+ * （名义金额固定 10 万，超出可用现金时按整手递减直到付得起佣金）。
  */
 export function planFill(params: {
   side: OrderSide;
@@ -194,8 +193,6 @@ export function planFill(params: {
   /** Total position size, including shares bought on the sell's trading day. */
   existingPositionShares?: number;
   totalValue: number;
-  /** Cost value already held in this code; counts against the 30% cap. */
-  existingPositionValue?: number;
   /** Uncommitted cash; a buy may never drive the account negative. */
   availableCash?: number;
   openPriceFallback?: number | null;
@@ -207,7 +204,6 @@ export function planFill(params: {
     bar,
     availableShares,
     totalValue,
-    existingPositionValue = 0,
     availableCash = Number.POSITIVE_INFINITY,
   } = params;
   const executionPrice = params.executionPrice ?? bar?.open;
@@ -235,17 +231,12 @@ export function planFill(params: {
     return { side, qty, fillPrice: executionPrice, fee: computeFee("sell", notional), status: "filled" };
   }
 
+  // 风险上限已移除（#75）：单笔名义金额即上限，不再按总资产比例封顶。
   const targetShares = roundLotShares("buy", ORDER_NOTIONAL / executionPrice);
-  // The cap applies to the total holding in one code, not just this order.
-  const capNotional = Math.max(
-    0,
-    totalValue * MAX_POSITION_RATIO - Math.max(0, existingPositionValue),
-  );
-  const capShares = roundLotShares("buy", capNotional / executionPrice);
-  let qty = Math.min(targetShares, capShares);
+  let qty = targetShares;
 
   if (qty <= 0) {
-    return { side, qty: 0, fillPrice: executionPrice, fee: 0, status: "rejected_risk_cap" };
+    return { side, qty: 0, fillPrice: executionPrice, fee: 0, status: "rejected_lot" };
   }
 
   // Commission is charged on top of notional. Reduce by board lots until the

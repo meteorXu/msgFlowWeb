@@ -3,7 +3,6 @@ import test from 'node:test';
 import {
   ORDER_NOTIONAL,
   INITIAL_CAPITAL,
-  MAX_POSITION_RATIO,
   MIN_TRADES_FOR_RANKING,
   PAPER_ANCHOR_LOOKBACK_MS,
   PARSER_VERSION,
@@ -64,7 +63,6 @@ function bar(overrides: Partial<MinuteBar> = {}): MinuteBar {
 test('configuration keeps the agreed fixed-capital rules', () => {
   assert.equal(INITIAL_CAPITAL, 2_000_000);
   assert.equal(ORDER_NOTIONAL, 100_000);
-  assert.equal(MAX_POSITION_RATIO, 0.3);
   assert.equal(MIN_TRADES_FOR_RANKING, 10);
 });
 
@@ -340,7 +338,7 @@ test('planFill uses the observable execution price, applies the 30 percent cap, 
   assert.equal(capped.qty, 5000);
   assert.equal(capped.fillPrice, 20);
 
-  const capBound = planFill({
+  const smallAccount = planFill({
     side: 'buy',
     bar: bar({ open: 20, high: 20.5, low: 19.5 }),
     prevClose: 20,
@@ -348,9 +346,10 @@ test('planFill uses the observable execution price, applies the 30 percent cap, 
     name: '贵州茅台',
     availableShares: 0,
     totalValue: 333_333,
+    availableCash: 50_000,
   });
-  assert.equal(capBound.qty, 4900);
-  assert.equal(capBound.status, 'filled');
+  assert.equal(smallAccount.qty, 2400);
+  assert.equal(smallAccount.status, 'filled');
 
   const suspended = planFill({
     side: 'buy',
