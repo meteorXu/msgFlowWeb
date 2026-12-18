@@ -59,7 +59,6 @@ for (const row of STOCKS) {
   if (row.code.startsWith("11") || row.code.startsWith("12")) continue;
   BY_CODE.set(row.code, row);
   BY_NAME.set(row.name, row);
-  const pinyin = (row.pinyin ?? "").toUpperCase();
   for (let len = 2; len <= Math.min(4, row.name.length); len += 1) {
     const prefix = row.name.slice(0, len);
     const bucket = BY_PREFIX.get(prefix);
@@ -72,9 +71,6 @@ for (const row of STOCKS) {
 const CODE_RE = /\d{6}/;
 /** 「中文前缀 + 拼音首字母」 */
 const SEGMENT_RE = /([一-龥]{1,6})([A-Za-z]{1,8})/g;
-/** 段内可能出现的股票名（2~4 个汉字） */
-const NAME_TOKEN_RE = /[一-龥]{2,4}/g;
-
 /** 全量股票名（词云、其它模块用）。 */
 export function allStockNames(): string[] {
   return STOCKS.map((row) => row.name);
@@ -149,6 +145,25 @@ export function hasStockReference(text: string, context?: string): boolean {
   return false;
 }
 
+/**
+ * 歧义两字简称的上下文消解。
+ *
+ * 「常山」既指 常山北明（000158）又指 常山药业（300255），硬认成某一只
+ * 比不填更糟，所以默认不认。但如果同一段文字里出现了其中一只的
+ * 全名或代码，歧义就被上下文锁定成唯一 —— 这时才返回那只。
+ */
+function disambiguateByFullName(
+  text: string,
+  token: string,
+  candidates: StockRow[],
+): StockHit | null {
+  if (candidates.length <= 1) return null;
+  const mentioned = candidates.filter(
+    (row) => row.name !== token && (text.includes(row.name) || text.includes(row.code)),
+  );
+  return mentioned.length === 1 ? mentioned[0] : null;
+}
+
 /** 文字里出现过的股票（取第一个命中的）。 */
 export function findStockInText(text: string): StockHit | null {
   if (!text) return null;
@@ -179,6 +194,11 @@ export function findStockInText(text: string): StockHit | null {
         if (COMMON_TOKENS.has(token)) continue;
         const candidates = BY_PREFIX.get(token) ?? [];
         if (candidates.length === 1) return candidates[0];
+        // 歧义两字简称：上下文里出现某只候选的全名/代码时，那只才算数。
+        // 「平均-5%左右买入常山」撞上 常山北明/常山药业，绝不硬猜；
+        // 但「买入常山，常山北明今天能拿吗」里全名把歧义消解成唯一。
+        const resolved = disambiguateByFullName(text, token, candidates);
+        if (resolved) return resolved;
       }
     }
   }
@@ -248,7 +268,9 @@ export function findStockMentionsInText(text: string): StockMention[] {
   }
 
   // Full names and unique abbreviations. Long candidates are emitted first and
-  // overlapping shorter prefixes are discarded below.
+  // overlapping shorter prefixes are discarded below. An ambiguous 2-char
+  // prefix is only kept when the surrounding text names one candidate in full
+  // or by code, locking the alias to the unique stock (never a guess).
   for (const run of text.matchAll(/[一-龥]{2,}/g)) {
     const value = run[0];
     const base = run.index ?? 0;
@@ -257,8 +279,12 @@ export function findStockMentionsInText(text: string): StockMention[] {
         const token = value.slice(i, i + len);
         if (len === 2 && COMMON_TOKENS.has(token)) continue;
         const matched = BY_PREFIX.get(token) ?? [];
-        if (matched.length !== 1) continue;
-        add(matched[0], base + i, base + i + len);
+        if (matched.length === 1) {
+          add(matched[0], base + i, base + i + len);
+          continue;
+        }
+        const resolved = disambiguateByFullName(text, token, matched);
+        if (resolved) add(resolved, base + i, base + i + len);
       }
     }
   }

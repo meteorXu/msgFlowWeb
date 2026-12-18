@@ -698,3 +698,23 @@ test("v7: 两字简称回退不把常用词和闲聊当成股票", () => {
   assert.equal(detectTradingSignals("今天就 3.65 s 了"), null);
   assert.equal(detectTradingSignals("加个好友 3.65 聊聊"), null);
 });
+
+test("量词买入 买一笔/买一点 召回（2026-12-16 买一笔：康力源 漏判）", () => {
+  const buy = detectTradingSignals("买一笔：康力源");
+  assert.equal(buy?.action, "buy");
+  assert.ok(buy?.matched.includes("买一笔"));
+  const sell = detectTradingSignals("卖一笔：先进数通");
+  assert.equal(sell?.action, "sell");
+  assert.ok(sell?.matched.includes("卖一笔"));
+  const dot = detectTradingSignals("买一点贵州茅台");
+  assert.equal(dot?.action, "buy");
+});
+
+test("「去了X」= 仓位流向这只票，仅紧邻标的时判买入", () => {
+  const trade = detectTradingSignals("我去了蘅东光");
+  assert.equal(trade?.action, "buy");
+  assert.ok(trade?.matched.some((m) => m.startsWith("去了")));
+  // 出行/去向不是买入
+  assert.equal(detectTradingSignals("他去了北京")?.action ?? null, null);
+  assert.equal(detectTradingSignals("我去了趟医院")?.action ?? null, null);
+});

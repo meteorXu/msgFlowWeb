@@ -98,6 +98,8 @@ export interface TradeActionHit {
 export const TERM_WEIGHTS: Record<string, number> = {
   // 买入侧
   买入: 1, 买进: 1, 买回: 1, 买了: 1, 再买: 1, 又买: 1,
+  // 「买一笔/买一点/买一些」：带量词的买入，群里常这么说（2026-12-16「买一笔：康力源」漏判）
+  买一笔: 1, 买一点: 1, 买一些: 1, 买一回: 1,
   加仓: 1, 上车: 1, 入场: 1, 建仓: 1, 抄底: 1, 低吸: 1,
   埋伏: 1, 潜伏: 1, 抢筹: 1, 吸筹: 1, 拿住: 1, 捂住: 1, 接回: 1,
   // 半路 = 半路买入（涨了一段才上车）
@@ -105,6 +107,8 @@ export const TERM_WEIGHTS: Record<string, number> = {
   // 卖出侧
   卖出: 1, 卖掉: 1, 卖了: 1, 再卖: 1, 减仓: 1, 清仓: 1, 出手: 1, 离场: 1,
   下车: 1, 兑现: 1, 落袋: 1, 止盈: 1, 减掉: 1, 减一点: 1, 卖掉一半: 1,
+  // 「卖一笔/卖一点/卖一些」：带量词的卖出
+  卖一笔: 1, 卖一点: 1, 卖一些: 1,
   // 减一半 —— "乐鑫科技减一半"（2026-11-10 09:33）
   减一半: 1, 减了一半: 1,
   // 卖出口语（2026-11-19 审计：这些说法在盘前计划里大量出现）
@@ -146,6 +150,7 @@ export const TERM_WEIGHTS: Record<string, number> = {
 /** 每个词属于哪一类信号。 */
 export const TERM_ACTIONS: Record<string, TradingAction> = {
   买入: "buy", 买进: "buy", 买回: "buy", 买了: "buy", 再买: "buy", 又买: "buy",
+  买一笔: "buy", 买一点: "buy", 买一些: "buy", 买一回: "buy",
   加仓: "buy", 上车: "buy", 入场: "buy", 建仓: "buy", 抄底: "buy", 低吸: "buy",
   埋伏: "buy", 潜伏: "buy", 抢筹: "buy", 吸筹: "buy", 拿住: "buy", 捂住: "buy",
   接回: "buy",
@@ -154,6 +159,7 @@ export const TERM_ACTIONS: Record<string, TradingAction> = {
   卖出: "sell", 卖掉: "sell", 卖了: "sell", 再卖: "sell", 减仓: "sell", 清仓: "sell",
   出手: "sell", 离场: "sell", 下车: "sell", 兑现: "sell", 落袋: "sell", 止盈: "sell",
   减掉: "sell", 减一点: "sell", 卖掉一半: "sell",
+  卖一笔: "sell", 卖一点: "sell", 卖一些: "sell",
   减一半: "sell", 减了一半: "sell",
   // 卖出口语
   割肉: "sell", 割了: "sell", 出掉: "sell", 清了: "sell", 清掉: "sell", 走了: "sell",
@@ -405,6 +411,12 @@ function isJiaguanzhuInsideCompound(text: string, at: number): boolean {
 const WEAK_TERMS: Array<[TradingAction, string]> = [
   ["buy", "加"],
   ["sell", "减"],
+  // 「去了蘅东光」= 仓位/钱流向了这只票（买入），群里「我去了X」的说法。
+  // 弱信号：必须紧邻股票指代，避免「他去了北京」「我去了趟医院」误判。
+  ["buy", "去了"],
+  ["buy", "去了点"],
+  ["buy", "去了些"],
+  ["buy", "去了笔"],
 ];
 
 const WEAK_WEIGHT = 0.75;
@@ -2464,6 +2476,12 @@ function findTermHits(
         if (context) {
           // 上下文词：附近必须有计划/复盘类的词
           if (!hasContextNear(text, at, term, context)) continue;
+        } else if (
+          term.startsWith("去了") &&
+          !(hasStockInClause(text, at) || stockAtStart(text.slice(at + term.length, at + term.length + 6)))
+        ) {
+          // 「去了」只有紧跟标的才是「仓位去了这只票」；否则是出行/去向。
+          continue;
         } else if (term.length === 1 && !hasWeakActionEvidence(text, at, term)) {
           // 单字「加 / 减」还要有紧邻证据（数量 / 标的 / 价位 / 收尾）——
           // 只看「同句有股票」挡不住 `MLCC 加电感`、`加起来还大` 这类噪音。
@@ -2738,7 +2756,7 @@ export function findTradeActionHits(
  *   动作后紧跟的「没/不出手」是通用否定 —— 「买点也没出手」「这里没出手」表示
  *   根本没动手，即使前面命中「买点/买入」也要抵消，不再当成买入信号。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-18.v20";
+export const SIGNAL_RULE_VERSION = "2026-12-18.v21";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {

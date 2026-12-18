@@ -1461,3 +1461,19 @@ test('an ineligible row does not lend its subject to the next message', async ()
   assert.equal(legs.length, 0);
   assert.ok(rejections.some((rejection) => rejection.reason === 'rejected_no_target'));
 });
+
+test('ambiguous 2-char alias never resolves by guess, but context full-name disambiguates', () => {
+  // 常山 alone is shared by 常山北明(000158) and 常山药业(300255): no guess.
+  const ambiguous = analyzePaperActionIntents('买入常山', null, null, 'buy');
+  assert.deepEqual(ambiguous.executable, []);
+  // The full name in the same message locks the alias to the unique candidate.
+  const disambiguated = analyzePaperActionIntents(
+    '买入常山，常山北明今天能拿吗',
+    null,
+    null,
+    'buy',
+  );
+  assert.deepEqual(disambiguated.executable, [
+    { code: '000158', name: '常山北明', action: 'buy' },
+  ]);
+});
