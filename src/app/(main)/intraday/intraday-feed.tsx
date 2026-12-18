@@ -17,6 +17,7 @@ import { classificationBacklog } from "@/lib/pipeline-freshness";
 import type { IntradayAuctionSnapshot } from "@/lib/intraday-auction-types";
 import type { IntradayChannel, IntradayResult } from "@/lib/intraday-signals";
 import { isSameIntradaySession } from "@/lib/intraday-session-view";
+import { filterMovedIntradayMessages } from "@/lib/intraday-message-filter";
 import { IntradayReportCard } from "./intraday-report-card";
 
 /**
@@ -205,6 +206,16 @@ export function IntradayFeed({
     return rows;
   }, [filtered, noiseIds, confirmedIds]);
 
+  const visibleMovedMessages = useMemo(
+    () =>
+      filterMovedIntradayMessages(data.movedMessages ?? [], {
+        keyword,
+        side,
+        onlyConfirmed,
+      }),
+    [data.movedMessages, keyword, side, onlyConfirmed],
+  );
+
   const toggle = (channelId: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -390,7 +401,7 @@ export function IntradayFeed({
             noiseIds={noiseIds}
             confirmedIds={confirmedIds}
             evidenceRows={evidenceRows}
-            movedMessages={data.movedMessages ?? []}
+            movedMessages={visibleMovedMessages}
             windowLabel={windowLabel}
             isToday={data.isToday}
             buyCount={data.buyCount}
