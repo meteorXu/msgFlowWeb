@@ -21,15 +21,15 @@ export function AuctionBenchmarkList({
   return (
     <ol className={cn("divide-y divide-ink/5", className)}>
       {rows.map((row, index) => (
-        <li key={row.code} className="flex items-baseline gap-3 py-2 first:pt-0 last:pb-0">
-          <span className="w-6 shrink-0 font-mono text-xs text-ink-mute">
+        <li key={row.code} className="flex items-baseline gap-3 py-2.5 first:pt-0 last:pb-0">
+          <span className="w-6 shrink-0 font-mono text-xs leading-6 text-ink-mute">
             {String(index + 1).padStart(2, "0")}
           </span>
-          <span className="min-w-0 flex-1">
-            <span className="font-medium text-ink">{row.name}</span>
+          <span className="min-w-0 flex-1 leading-6">
+            <span className="font-serif-cn text-[14px] text-ink">{row.name}</span>
             <span className="ml-1.5 font-mono text-[11px] text-ink-mute">{row.code}</span>
             {row.tags.length ? (
-              <span className="ml-2 text-[11px] text-ink-mute">{row.tags.join(" / ")}</span>
+              <span className="ml-1.5 text-[11px] text-ink-mute">? {row.tags.join(" / ")}</span>
             ) : null}
           </span>
           <span
