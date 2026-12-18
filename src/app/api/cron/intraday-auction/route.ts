@@ -8,12 +8,12 @@ export const maxDuration = 60;
 
 /**
  * The upstream publishes the opening auction after the call auction closes,
- * and the exact minute drifts. A single 09:30 shot can land before the data
+ * and the exact minute drifts, sometimes by many minutes. A single 09:30 shot can land before the data
  * exists and leave the day empty until the next fixed slot. Retry within the
  * run: cheap, idempotent (the refresh only writes when it has rows), and the
  * reason of every attempt is logged so a silent no_data stops being invisible.
  */
-const RETRY_DELAYS_MS = [0, 5_000, 10_000, 15_000];
+const RETRY_DELAYS_MS = [0, 60_000, 300_000, 600_000];
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

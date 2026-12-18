@@ -154,7 +154,10 @@ export interface DigestCandidate {
   /** Stable channel identity; survives renames. */
   channelId: string;
   channel: string;
+  /** Human label for the prompt (HH:mm Beijing). */
   time: string;
+  /** ISO timestamp of the message; the bounded replay boundary comes from it. */
+  createdAt?: string;
   content: string;
 }
 
@@ -551,9 +554,9 @@ interface DigestReplayInput {
  */
 async function enqueuePaperReplayForDigestChanges(input: DigestReplayInput): Promise<void> {
   if (input.summaries.length === 0) return;
-  const timeById = new Map<string, { channelId: string; time: string }>();
+  const anchorById = new Map<string, string>();
   for (const candidate of input.candidates) {
-    timeById.set(candidate.id, { channelId: candidate.channelId, time: candidate.time });
+    if (candidate.createdAt) anchorById.set(candidate.id, candidate.createdAt);
   }
 
   const channels = await prisma.channel.findMany({
@@ -582,11 +585,13 @@ async function enqueuePaperReplayForDigestChanges(input: DigestReplayInput): Pro
     if (!channel || !channel.signalsEnabled) continue;
 
     const anchors = moved
-      .map((id) => timeById.get(id))
-      .filter((entry): entry is { channelId: string; time: string } => Boolean(entry?.time))
-      .map((entry) => new Date(entry.time))
+      .map((id) => anchorById.get(id))
+      .filter((iso): iso is string => Boolean(iso))
+      .map((iso) => new Date(iso))
       .filter((date) => !Number.isNaN(date.getTime()))
       .sort((a, b) => a.getTime() - b.getTime());
+    // A moved confirmation with no trustworthy anchor must not invent one:
+    // it falls back to a full rebuild, so the change can never be skipped.
     const affectedFrom = anchors[0] ?? null;
     await enqueuePaperRebuild(prisma, {
       channelId: channel.id,
@@ -666,6 +671,7 @@ export async function refreshIntradayDigest(
       channelId: channel.channelId,
       channel: channel.name,
       time: signal.timeLabel,
+      createdAt: signal.createdAt,
       content: signal.content,
     })),
   );
@@ -704,6 +710,7 @@ export async function computeIntradayDigestRecords(
       channelId: channel.channelId,
       channel: channel.name,
       time: signal.timeLabel,
+      createdAt: signal.createdAt,
       content: signal.content,
     })),
   );
