@@ -12,7 +12,7 @@ import {
   renewPaperRebuildLease,
   type PaperRebuildJobRecord,
 } from "@/lib/paper-rebuild-jobs";
-import { SIGNAL_TRADING_CHANNEL_WHERE } from "@/lib/signal-classification-scope";
+import { SIGNAL_CLASSIFICATION_CHANNEL_WHERE } from "@/lib/signal-classification-scope";
 
 type QueryResolver = (query: Prisma.Sql) => unknown | Promise<unknown>;
 
@@ -144,7 +144,7 @@ test("enqueueAll covers every subscribable KOL channel with current context and 
     ],
   );
   assert.deepEqual(channelQuery, {
-    where: SIGNAL_TRADING_CHANNEL_WHERE,
+    where: SIGNAL_CLASSIFICATION_CHANNEL_WHERE,
     select: { id: true, signalContextVersion: true },
     orderBy: { id: "asc" },
   });
@@ -152,6 +152,85 @@ test("enqueueAll covers every subscribable KOL channel with current context and 
     assert.match(query.sql, /ON CONFLICT \("channelId"\) DO UPDATE SET/);
     assert.match(query.sql, /"requestVersion" = "PaperRebuildJob"\."requestVersion" \+ 1/);
   }
+});
+
+test("enqueueAll with onlyMissing skips channels already classified in the current context", async () => {
+  const channels = [
+    { id: "ch-a", signalContextVersion: 3 },
+    { id: "ch-b", signalContextVersion: 7 },
+    { id: "ch-c", signalContextVersion: 4 },
+  ];
+  const rawQueries: Prisma.Sql[] = [];
+  const db = {
+    channel: {
+      findMany: async () => channels,
+    },
+    $queryRaw: async (query: Prisma.Sql) => {
+      rawQueries.push(query);
+      if (query.sql.includes('FROM "SignalClassificationRun"')) {
+        return [
+          { channelId: "ch-a", signalContextVersion: 3 },
+          // Same channel id but an older context must not suppress the run.
+          { channelId: "ch-c", signalContextVersion: 2 },
+        ];
+      }
+      return [
+        job({
+          channelId: String(query.values[1]),
+          signalContextVersion: Number(query.values[2]),
+          needsClassification: Boolean(query.values[3]),
+          lastReason: String(query.values[5]),
+        }),
+      ];
+    },
+  };
+
+  const result = await enqueueAllPaperRebuilds(db as never, {
+    reason: "fill-missing-classification",
+    needsClassification: true,
+    onlyMissingClassification: true,
+  });
+
+  assert.equal(result.eligibleChannels, 3);
+  assert.equal(result.enqueuedJobs, 2);
+  assert.equal(result.skippedCompletedChannels, 1);
+  assert.deepEqual(
+    result.jobs.map((row) => row.channelId),
+    ["ch-b", "ch-c"],
+  );
+  assert.match(rawQueries[0]?.sql ?? "", /FROM "SignalClassificationRun"/);
+  assert.match(rawQueries[0]?.sql ?? "", /status = 'completed'/);
+  assert.match(rawQueries[0]?.sql ?? "", /"ruleVersion" = \?/);
+  assert.equal(rawQueries.length, 3);
+});
+
+test("enqueueAll with onlyMissing treats a completed full-corpus run as covering every channel", async () => {
+  const channels = [
+    { id: "ch-a", signalContextVersion: 3 },
+    { id: "ch-b", signalContextVersion: 7 },
+  ];
+  const rawQueries: Prisma.Sql[] = [];
+  const db = {
+    channel: {
+      findMany: async () => channels,
+    },
+    $queryRaw: async (query: Prisma.Sql) => {
+      rawQueries.push(query);
+      return [{ channelId: null, signalContextVersion: null }];
+    },
+  };
+
+  const result = await enqueueAllPaperRebuilds(db as never, {
+    reason: "fill-missing-classification",
+    needsClassification: true,
+    onlyMissingClassification: true,
+  });
+
+  assert.equal(result.eligibleChannels, 2);
+  assert.equal(result.enqueuedJobs, 0);
+  assert.equal(result.skippedCompletedChannels, 2);
+  assert.deepEqual(result.jobs, []);
+  assert.equal(rawQueries.length, 1);
 });
 
 test("expired leases recover while stale tokens cannot renew or persist", async () => {
@@ -245,6 +324,12 @@ test("drain classifies only requested jobs and always performs a full rebuild", 
     limit: 2,
     heartbeatMs: 5,
     now: rebuildAsOf,
+    loadChannel: async () => ({
+      isActive: true,
+      isListed: true,
+      category: null,
+      signalsEnabled: true,
+    }),
     classify: (async (input: Record<string, unknown>) => {
       classifiedRuns.push(input);
       return { completed: true };
@@ -282,6 +367,54 @@ test("drain classifies only requested jobs and always performs a full rebuild", 
   const renewalsAfterDrain = renewals;
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(renewals, renewalsAfterDrain, "heartbeat timers must be cleared after each job");
+});
+
+test("drain classifies a disabled channel but does not replay paper trades", async () => {
+  const claimRow = job({
+    channelId: "ch-disabled",
+    needsClassification: true,
+    requestVersion: 1,
+  });
+  const { db } = fakeDb((query) => {
+    const sql = query.sql;
+    if (sql.includes("WITH candidate AS")) return [claimRow];
+    if (sql.includes('SET "status" = \'pending\'') && sql.includes('"claimedAt" IS NOT NULL')) {
+      return [];
+    }
+    if (sql.includes('SET "status" = \'completed\'')) {
+      return [job({ ...claimRow, status: "completed" })];
+    }
+    throw new Error(`unexpected query in disabled-channel drain test: ${sql.slice(0, 120)}`);
+  });
+  const classifications: string[] = [];
+  const rebuilds: string[] = [];
+
+  const result = await drainPaperRebuildJobs({
+    db,
+    limit: 1,
+    heartbeatMs: 5,
+    now: new Date("2026-12-02T02:00:00.000Z"),
+    loadChannel: async () => ({
+      isActive: true,
+      isListed: true,
+      category: null,
+      signalsEnabled: false,
+    }),
+    classify: (async (input: { channelId: string }) => {
+      classifications.push(input.channelId);
+      return { completed: true };
+    }) as never,
+    rebuild: (async () => {
+      rebuilds.push("unexpected");
+      return { channels: [], errors: [] };
+    }) as never,
+  });
+
+  assert.deepEqual(classifications, ["ch-disabled"]);
+  assert.deepEqual(rebuilds, []);
+  assert.equal(result.completed, 1);
+  assert.equal(result.jobs[0]?.classified, true);
+  assert.equal(result.jobs[0]?.status, "completed");
 });
 
 const databaseAvailable = Boolean(process.env.DATABASE_URL);
@@ -415,6 +548,12 @@ test(
         limit: 1,
         heartbeatMs: 5,
         now: rebuildAsOf,
+        loadChannel: async () => ({
+          isActive: true,
+          isListed: true,
+          category: null,
+          signalsEnabled: true,
+        }),
         classify: (async (input: Record<string, unknown>) => {
           classifications.push(input);
           return { completed: true };

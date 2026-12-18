@@ -7,7 +7,10 @@ import {
   runSignalClassification,
 } from "@/lib/signal-classification";
 import { SIGNAL_RULE_VERSION } from "@/lib/trading-signal";
-import { SIGNAL_TRADING_CHANNEL_WHERE } from "@/lib/signal-classification-scope";
+import {
+  SIGNAL_CLASSIFICATION_CHANNEL_WHERE,
+  isSignalTradingChannel,
+} from "@/lib/signal-classification-scope";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -44,11 +47,14 @@ export interface EnqueuePaperRebuildInput {
 export interface EnqueueAllPaperRebuildsOptions {
   reason?: string;
   needsClassification?: boolean;
+  /** Queue only channels that lack a completed classification for the current rule. */
+  onlyMissingClassification?: boolean;
 }
 
 export interface EnqueueAllPaperRebuildsResult {
   eligibleChannels: number;
   enqueuedJobs: number;
+  skippedCompletedChannels: number;
   jobs: PaperRebuildJobRecord[];
 }
 
@@ -72,6 +78,14 @@ export interface DrainPaperRebuildJobsOptions {
   heartbeatMs?: number;
   classify?: typeof runSignalClassification;
   rebuild?: typeof runPaperDesk;
+  loadChannel?: (channelId: string) => Promise<PaperRebuildChannelEligibility | null>;
+}
+
+export interface PaperRebuildChannelEligibility {
+  isActive: boolean;
+  isListed: boolean;
+  category: string | null;
+  signalsEnabled: boolean;
 }
 
 export interface DrainedPaperRebuildJob {
@@ -159,20 +173,19 @@ export async function enqueuePaperRebuild(
 }
 
 /**
- * Queue every subscribable KOL channel for a context-safe full replay.
+ * Queue every classified KOL channel for a context-safe full replay.
  *
- * This intentionally includes channels with no recent messages: a full rebuild
- * is also the operation that clears stale scores, NAV rows, and orders that no
- * longer belong to the current rule/context. The caller only enqueues; the
- * durable cron drain classifies against the current rule version and rebuilds
- * one channel per leased job.
+ * Classification covers the complete classification scope because disabled
+ * channels still need plan/review/research labels. The durable drain decides
+ * per channel whether its buy/sell verdicts may be replayed into the paper
+ * desk; `signalsEnabled` gates that replay, not classification.
  */
 export async function enqueueAllPaperRebuilds(
   db: DbClient = prisma,
   options: EnqueueAllPaperRebuildsOptions = {},
 ): Promise<EnqueueAllPaperRebuildsResult> {
   const channels = await db.channel.findMany({
-    where: SIGNAL_TRADING_CHANNEL_WHERE,
+    where: SIGNAL_CLASSIFICATION_CHANNEL_WHERE,
     select: { id: true, signalContextVersion: true },
     orderBy: { id: "asc" },
   });
@@ -180,8 +193,33 @@ export async function enqueueAllPaperRebuilds(
     options.reason ?? `all-channel-backfill:${SIGNAL_RULE_VERSION}:90d`
   ).slice(0, 500);
   const needsClassification = options.needsClassification ?? true;
+  let targetChannels = channels;
+  let skippedCompletedChannels = 0;
+  if (options.onlyMissingClassification) {
+    const completedRuns = await db.$queryRaw<Array<{
+      channelId: string | null;
+      signalContextVersion: number | null;
+    }>>(Prisma.sql`
+      SELECT DISTINCT "channelId", "signalContextVersion"
+      FROM "SignalClassificationRun"
+      WHERE "ruleVersion" = ${SIGNAL_RULE_VERSION}
+        AND status = 'completed'
+    `);
+    const fullCorpusCompleted = completedRuns.some((row) => row.channelId == null);
+    const completedKeys = new Set(
+      completedRuns
+        .filter((row) => row.channelId != null && row.signalContextVersion != null)
+        .map((row) => `${row.channelId}:${row.signalContextVersion}`),
+    );
+    targetChannels = fullCorpusCompleted
+      ? []
+      : channels.filter(
+          (channel) => !completedKeys.has(`${channel.id}:${channel.signalContextVersion}`),
+        );
+    skippedCompletedChannels = channels.length - targetChannels.length;
+  }
   const jobs: PaperRebuildJobRecord[] = [];
-  for (const channel of channels) {
+  for (const channel of targetChannels) {
     jobs.push(
       await enqueuePaperRebuild(db, {
         channelId: channel.id,
@@ -194,6 +232,7 @@ export async function enqueueAllPaperRebuilds(
   return {
     eligibleChannels: channels.length,
     enqueuedJobs: jobs.length,
+    skippedCompletedChannels,
     jobs,
   };
 }
@@ -405,6 +444,16 @@ export async function drainPaperRebuildJobs(
   );
   const classify = options.classify ?? runSignalClassification;
   const rebuild = options.rebuild ?? runPaperDesk;
+  const loadChannel = options.loadChannel ?? (async (channelId: string) =>
+    db.channel.findUnique({
+      where: { id: channelId },
+      select: {
+        isActive: true,
+        isListed: true,
+        category: true,
+        signalsEnabled: true,
+      },
+    }));
   const rebuildAsOf = currentNow();
   const result: DrainPaperRebuildJobsResult = {
     recoveredLeases: await recoverExpiredPaperRebuildLeases(db, { now: rebuildAsOf }),
@@ -469,22 +518,25 @@ export async function drainPaperRebuildJobs(
         }
         classified = true;
       }
-      await rebuild({
-        channelIds: [claim.channelId],
-        asOf: rebuildAsOf,
-        paperStart: new Date(
-          rebuildAsOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000,
-        ),
-        fullRebuild: true,
-        deps: { loadActiveChannelIds: async () => [claim.channelId] },
-        assertPersistAllowed: async (channelId, tx) => {
-          await assertPaperRebuildPersistAllowed(tx, {
-            ...claim,
-            channelId,
-            now: currentNow(),
-          });
-        },
-      });
+      const channel = await loadChannel(claim.channelId);
+      if (channel && isSignalTradingChannel(channel)) {
+        await rebuild({
+          channelIds: [claim.channelId],
+          asOf: rebuildAsOf,
+          paperStart: new Date(
+            rebuildAsOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000,
+          ),
+          fullRebuild: true,
+          deps: { loadActiveChannelIds: async () => [claim.channelId] },
+          assertPersistAllowed: async (channelId, tx) => {
+            await assertPaperRebuildPersistAllowed(tx, {
+              ...claim,
+              channelId,
+              now: currentNow(),
+            });
+          },
+        });
+      }
       if (heartbeatError) throw heartbeatError;
       const completion = await completePaperRebuild(db, {
         id: claim.id,

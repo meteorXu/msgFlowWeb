@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import {
+  isSignalLedgerVersionComplete,
   readSignalLedger,
   selectReadySignalLedgerVersion,
   type ReadySignalLedgerVersion,
@@ -75,6 +76,26 @@ test("ledger selection stays not ready if every listed version is incomplete", (
       completedChannelCount: 2,
     },
   );
+});
+
+test("ledger completeness measures coverage, not whether this is the newest version", () => {
+  const fallback: ReadySignalLedgerVersion = {
+    ruleVersion: "older",
+    current: false,
+    ready: true,
+    activeChannelCount: 3,
+    completedChannelCount: 3,
+  };
+  assert.equal(isSignalLedgerVersionComplete(fallback), true);
+  assert.equal(
+    isSignalLedgerVersionComplete({
+      ...fallback,
+      current: true,
+      completedChannelCount: 2,
+    }),
+    false,
+  );
+  assert.equal(isSignalLedgerVersionComplete({ ...fallback, ready: false }), false);
 });
 
 test("ledger selection ignores a prior context because callers only pass compatible rows", () => {

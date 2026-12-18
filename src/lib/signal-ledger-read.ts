@@ -41,7 +41,7 @@ export interface SignalLedgerRow {
 export interface SignalLedgerReadResult {
   version: ReadySignalLedgerVersion;
   rows: SignalLedgerRow[];
-  /** True only when every active channel has a completed run for this rule version. */
+  /** True only when every classification channel has a completed run for this rule version. */
   complete: boolean;
   activeChannelCount: number;
   completedChannelCount: number;
@@ -162,6 +162,15 @@ export function selectReadySignalLedgerVersion(
     ready: false,
     completedChannelCount: current ? current.completedChannels : 0,
   };
+}
+
+/** A ready version is complete when it covers the full classification scope. */
+export function isSignalLedgerVersionComplete(version: ReadySignalLedgerVersion): boolean {
+  return (
+    version.ready &&
+    version.activeChannelCount > 0 &&
+    version.completedChannelCount >= version.activeChannelCount
+  );
 }
 
 /**
@@ -434,6 +443,7 @@ export async function readSignalLedger(
   const readStartedAt = Date.now();
   const db = options.db ?? prisma;
   const version = options.readyVersion ?? await resolveReadySignalLedgerVersion(db);
+  const complete = isSignalLedgerVersionComplete(version);
   if (!version.ready || options.channelIds?.length === 0) {
     return {
       version,
@@ -683,7 +693,7 @@ export async function readSignalLedger(
       readMs,
       rows: rows.length,
       ruleVersion: version.ruleVersion,
-      complete: version.current,
+      complete,
       sourceCount: windowCoverage ? Number(windowCoverage.sourceCount) : null,
       classifiedCount: windowCoverage ? Number(windowCoverage.classifiedCount) : null,
       pendingTaskCount: windowCoverage ? Number(windowCoverage.pendingTaskCount) : null,
@@ -741,7 +751,7 @@ export async function readSignalLedger(
   return {
     version,
     rows: dedupedRows,
-    complete: version.current,
+    complete,
     activeChannelCount: version.activeChannelCount,
     completedChannelCount: version.completedChannelCount,
     coverageChecked: windowCoverage !== null,

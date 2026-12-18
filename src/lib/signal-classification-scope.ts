@@ -11,7 +11,8 @@ import type { Prisma } from "@prisma/client";
  *
  * `SIGNAL_TRADING_CHANNEL_WHERE` answers "may this channel's buy/sell verdicts
  * become trades". It is the classification scope plus the operator switch, and
- * it gates the paper desk, the intraday read path and the rebuild fan-out.
+ * it gates the paper desk and the trading read path. Classification fan-out
+ * stays on the wider scope so disabled channels still receive plan/review tags.
  *
  * Keeping one predicate for both purposes was wrong: it either dropped the
  * non-trade labels of a disabled channel or let its buy/sell verdicts through.

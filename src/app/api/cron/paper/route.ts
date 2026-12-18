@@ -25,8 +25,11 @@ function clampDays(raw: string | null): number {
  * `drain=1` first consumes incremental classification tasks, then derived paper
  * rebuild jobs. Keeping that order in one cron prevents the paper ledger from
  * replaying before the new classification decisions are durable.
- * `enqueueAll=1` queues every subscribable KOL channel for a full
+ * `enqueueAll=1` queues every classified KOL channel for a full
  * classification plus replay without draining in the same request.
+ * `enqueueAll=1&onlyMissing=1` skips channels that already have a completed
+ * current-rule classification run, which fills a partial backfill without
+ * replaying every completed trading channel.
  * `enqueueAll=1&classify=0` replays the ledger as it is, without
  * classifying the messages again. The legacy rolling-window replay remains
  * available for explicit diagnostics.
@@ -46,13 +49,16 @@ async function handle(req: NextRequest) {
       // in the fill rules (a limit is a price now) needs the paper state to
       // be derived again, but the messages did not change - classifying them
       // again would cost half an hour of CPU for the same answer.
+      const onlyMissing = params.get("onlyMissing") === "1";
       const result = await enqueueAllPaperRebuilds(undefined, {
         reason: `all-channel-backfill:${SIGNAL_RULE_VERSION}:90d`,
         needsClassification: params.get("classify") !== "0",
+        onlyMissingClassification: onlyMissing,
       });
       return NextResponse.json({
         ok: true,
         enqueueAll: true,
+        onlyMissing,
         ruleVersion: SIGNAL_RULE_VERSION,
         ...result,
       });
