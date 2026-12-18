@@ -29,7 +29,7 @@ export function AuctionBenchmarkList({
             <span className="font-serif-cn text-[14px] text-ink">{row.name}</span>
             <span className="ml-1.5 font-mono text-[11px] text-ink-mute">{row.code}</span>
             {row.tags.length ? (
-              <span className="ml-1.5 text-[11px] text-ink-mute">? {row.tags.join(" / ")}</span>
+              <span className="ml-1.5 text-[11px] text-ink-mute">{row.tags.join(" / ")}</span>
             ) : null}
           </span>
           <span
