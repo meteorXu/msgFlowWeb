@@ -93,6 +93,7 @@ test("missing sourceCount is unknown, not zero", () => {
   const records = buildChannelDigestRecords(
     [
       {
+        channelId: "ch_a",
         channel: "A",
         summary: "A 的基调",
         points: ["a1"],
@@ -102,6 +103,7 @@ test("missing sourceCount is unknown, not zero", () => {
         sourceCount: 7,
       },
       {
+        channelId: "ch_b",
         channel: "B",
         summary: "B 的基调",
         points: ["b1"],

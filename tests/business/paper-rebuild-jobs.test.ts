@@ -4,6 +4,7 @@ import test from "node:test";
 import { Prisma, PrismaClient } from "@prisma/client";
 import {
   assertPaperRebuildPersistAllowed,
+  claimNextPaperRebuildJob,
   completePaperRebuild,
   drainPaperRebuildJobs,
   enqueueAllPaperRebuilds,
@@ -43,6 +44,7 @@ function job(overrides: Partial<PaperRebuildJobRecord> = {}): PaperRebuildJobRec
     lastError: null,
     lastReason: "test",
     completedVersion: null,
+    affectedFrom: null,
     createdAt: now,
     updatedAt: now,
     completedAt: null,
@@ -64,6 +66,7 @@ function claim(overrides: Partial<PaperRebuildJobRecord> = {}) {
     needsClassification: row.needsClassification,
     requestVersion: row.requestVersion,
     claimToken: row.claimToken ?? "claim-1",
+    affectedFrom: row.affectedFrom ?? null,
   };
 }
 
@@ -284,6 +287,64 @@ test("completion reports a newer request as requeued instead of overwriting it",
       requestVersion: 1,
     }),
     "requeued",
+  );
+});
+
+test("drain replays a bounded suffix when affectedFrom is set, full window when null", async () => {
+  const rebuildAsOf = new Date("2026-12-18T07:00:00.000Z");
+  const boundedFrom = new Date("2026-12-17T07:00:33.000Z");
+  const claims = [
+    // A concrete boundary replays from that point instead of the full window.
+    job({ needsClassification: false, requestVersion: 1, affectedFrom: boundedFrom }),
+    // A null boundary is the explicit full-rebuild marker.
+    job({ needsClassification: false, requestVersion: 2, affectedFrom: null }),
+  ];
+  const rebuilds: Array<Record<string, unknown>> = [];
+
+  const { db } = fakeDb((query) => {
+    const sql = query.sql;
+    if (sql.includes("WITH candidate AS")) {
+      const row = claims.shift();
+      return row ? [row] : [];
+    }
+    if (sql.includes("SET \"status\" = 'pending'") && sql.includes('"claimedAt" IS NOT NULL')) {
+      return [];
+    }
+    if (sql.includes('SET "claimedAt" =') && sql.includes('AND "claimToken" =')) {
+      return [{ id: "job-1" }];
+    }
+    if (sql.includes('SELECT "id"') && sql.includes("FOR UPDATE")) {
+      return [{ id: "job-1" }];
+    }
+    if (sql.includes("SET \"status\" = 'completed'")) {
+      return [job({ status: "completed", requestVersion: 2 })];
+    }
+    throw new Error(`unexpected query in bounded drain test: ${sql.slice(0, 120)}`);
+  });
+
+  const result = await drainPaperRebuildJobs({
+    db,
+    limit: 2,
+    heartbeatMs: 5,
+    now: rebuildAsOf,
+    loadChannel: async () => ({
+      isActive: true,
+      isListed: true,
+      category: null,
+      signalsEnabled: true,
+    }),
+    rebuild: (async (options: Record<string, unknown>) => {
+      rebuilds.push(options);
+      return { channels: [], errors: [] };
+    }) as never,
+  });
+
+  assert.equal(result.completed, 2);
+  assert.equal(rebuilds.length, 2);
+  assert.equal((rebuilds[0]?.paperStart as Date).getTime(), boundedFrom.getTime());
+  assert.equal(
+    (rebuilds[1]?.paperStart as Date).getTime(),
+    rebuildAsOf.getTime() - 90 * 86_400_000,
   );
 });
 
@@ -586,3 +647,38 @@ test(
     }
   },
 );
+
+test("enqueue writes and merges affectedFrom to the earliest boundary", async () => {
+  const affected = new Date("2026-12-18T02:00:00.000Z");
+  const { db, calls } = fakeDb(() => [job({ affectedFrom: affected })]);
+
+  await enqueuePaperRebuild(db, {
+    channelId: "ch-1",
+    signalContextVersion: 1,
+    needsClassification: false,
+    reason: "manual-override:buy:msg-1",
+    affectedFrom: affected,
+  });
+
+  assert.equal(calls.length, 1);
+  const sql = calls[0] ?? "";
+  // Insert writes the boundary...
+  assert.match(sql, /"affectedFrom"/);
+  // ...and the conflict merge keeps the earliest non-null boundary while any
+  // null side forces the full rebuild.
+  assert.match(sql, /WHEN "PaperRebuildJob"\."status" = 'completed'[\s\S]*THEN EXCLUDED\."affectedFrom"/);
+  assert.match(sql, /WHEN "PaperRebuildJob"\."affectedFrom" IS NULL[\s\S]*OR EXCLUDED\."affectedFrom" IS NULL[\s\S]*THEN NULL/);
+  assert.match(sql, /ELSE LEAST\("PaperRebuildJob"\."affectedFrom", EXCLUDED\."affectedFrom"\)/);
+});
+
+test("claim returns the merged affectedFrom boundary", async () => {
+  const affected = new Date("2026-12-18T02:00:00.000Z");
+  const { db } = fakeDb(() => [job({ status: "processing", affectedFrom: affected })]);
+
+  const claimRow = await claimNextPaperRebuildJob(db as never, {
+    now: new Date("2026-12-18T03:00:00.000Z"),
+    claimToken: "claim-x",
+  });
+
+  assert.equal(claimRow?.affectedFrom?.getTime(), affected.getTime());
+});

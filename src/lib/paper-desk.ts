@@ -1117,6 +1117,8 @@ async function persistChannel(
           anchorSource: leg.anchorSource,
           anchorAt: signalAt,
           matched: null,
+          eligibilitySource: leg.eligibilitySource ?? null,
+          eligibilityReason: leg.eligibilityReason ?? null,
         },
         create: {
           sourceTable: leg.sourceTable,
@@ -1130,6 +1132,8 @@ async function persistChannel(
           signalAt,
           anchorSource: leg.anchorSource,
           anchorAt: signalAt,
+          eligibilitySource: leg.eligibilitySource ?? null,
+          eligibilityReason: leg.eligibilityReason ?? null,
         },
         select: { id: true },
       });

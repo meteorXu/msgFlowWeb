@@ -5,8 +5,8 @@ import {
   resolveSignalOverrideTarget,
 } from "@/lib/signal-override-target";
 
-type LiveRow = { id: string; channelId: string };
-type HistoryRow = { id: string; originalMessageId: string; channelId: string };
+type LiveRow = { id: string; channelId: string; ingestedAt?: Date | null };
+type HistoryRow = { id: string; originalMessageId: string; channelId: string; ingestedAt?: Date | null };
 
 function fakeDb(options: {
   live?: LiveRow[];
@@ -38,12 +38,14 @@ function fakeDb(options: {
   };
 }
 
-test("a live message id is already canonical", async () => {
-  const db = fakeDb({ live: [{ id: "msg_live", channelId: "ch_1" }] });
+test("a live message id is already canonical and carries its ingest anchor", async () => {
+  const ingestedAt = new Date("2026-12-18T02:00:00.000Z");
+  const db = fakeDb({ live: [{ id: "msg_live", channelId: "ch_1", ingestedAt }] });
   const target = await resolveSignalOverrideTarget(" msg_live ", db as never);
   assert.deepEqual(target, {
     messageId: "msg_live",
     channelId: "ch_1",
+    ingestedAt,
     inputWasHistoryRow: false,
     removedStaleOverride: false,
   });
@@ -57,6 +59,7 @@ test("a MessageHistory primary key maps to its logical Message id", async () => 
   assert.deepEqual(target, {
     messageId: "msg_original",
     channelId: "ch_2",
+    ingestedAt: null,
     inputWasHistoryRow: true,
     removedStaleOverride: false,
   });
@@ -70,6 +73,7 @@ test("an archived original Message id remains addressable", async () => {
   assert.deepEqual(target, {
     messageId: "msg_archived",
     channelId: "ch_3",
+    ingestedAt: null,
     inputWasHistoryRow: false,
     removedStaleOverride: false,
   });
@@ -91,4 +95,13 @@ test("a missing logical message is rejected with a typed not-found error", async
     resolveSignalOverrideTarget("missing", db as never),
     (error: unknown) => error instanceof SignalOverrideTargetError && error.code === "NOT_FOUND",
   );
+});
+
+test("an archived row with an ingest anchor exposes it as the replay boundary", async () => {
+  const ingestedAt = new Date("2026-12-17T07:00:33.000Z");
+  const db = fakeDb({
+    history: [{ id: "history_9", originalMessageId: "msg_anchor", channelId: "ch_5", ingestedAt }],
+  });
+  const target = await resolveSignalOverrideTarget("msg_anchor", db as never);
+  assert.equal(target.ingestedAt?.getTime(), ingestedAt.getTime());
 });

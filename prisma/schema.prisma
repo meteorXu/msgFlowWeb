@@ -491,6 +491,11 @@ model PaperSignal {
   /// ingested_at; nullable preserves legacy rows written before provenance.
   anchorSource         String?
   anchorAt             DateTime?
+  /// Which final-eligibility layer confirmed this fill:
+  /// manual_override | digest_confirmed | legacy_unconfirmed.
+  eligibilitySource    String?
+  /// Machine-readable eligibility reason for audit (e.g. digest_confirmed).
+  eligibilityReason    String?
   createdAt            DateTime  @default(now())
 
   @@unique([channelId, sourceTable, sourceId, parserVersion, signalContextVersion], map: "PaperSignal_channel_source_parser_context_key")
@@ -670,6 +675,9 @@ model PaperRebuildJob {
   lastError            String?
   lastReason           String?
   completedVersion     Int?
+  /// Earliest signal the replay must cover; null means a full rebuild is
+  /// required. Racing requests merge to the earliest boundary.
+  affectedFrom         DateTime?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
   completedAt          DateTime?

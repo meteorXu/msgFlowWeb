@@ -1372,3 +1372,92 @@ test('same-day sells respect T+1 and a next-day sell consumes settled shares', a
   assert.equal(buy.fillBarAt?.toISOString(), '2026-12-02T01:30:00.000Z');
   assert.equal(buy.marketSemantics, PAPER_MARKET_SEMANTICS);
 });
+
+test('collectTradeLegs honors the unified eligibility layer and stamps provenance', async () => {
+  const rows = [
+    // A digest-noise row must never produce a leg.
+    source({
+      sourceId: 'n1',
+      messageId: 'n1',
+      eligibility: { executable: false, action: null, source: 'digest_rejected', reason: 'digest_noise' },
+    }),
+    // A human buy override on an unclassified row executes and proves itself.
+    source({
+      sourceId: 'o1',
+      messageId: 'o1',
+      content: '买入宁德时代',
+      eligibility: { executable: true, action: 'buy', source: 'manual_override', reason: 'manual_override' },
+    }),
+  ];
+  const { deps } = depsFor(rows, ['ch_1'], async () => new Map());
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 1);
+  assert.equal(legs[0]!.sourceId, 'o1');
+  assert.equal(legs[0]!.eligibilitySource, 'manual_override');
+  assert.equal(legs[0]!.eligibilityReason, 'manual_override');
+});
+
+test('an ineligible row does not poison the logical dedupe for a later eligible copy', async () => {
+  const logicalId = 'shared-1';
+  const rows = [
+    // The archived copy is digest-noise...
+    source({
+      sourceTable: 'MessageHistory',
+      sourceId: 'h1',
+      messageId: null,
+      originalMessageId: logicalId,
+      signalAt: new Date('2026-11-20T01:31:00.000Z'),
+      eligibility: { executable: false, action: null, source: 'digest_rejected', reason: 'digest_noise' },
+    }),
+    // ...the live copy of the same logical message is digest-confirmed and must still trade.
+    source({
+      sourceTable: 'Message',
+      sourceId: logicalId,
+      messageId: logicalId,
+      signalAt: new Date('2026-11-20T01:31:30.000Z'),
+      eligibility: { executable: true, action: 'buy', source: 'digest_confirmed', reason: 'digest_confirmed' },
+    }),
+  ];
+  const { deps } = depsFor(rows, ['ch_1'], async () => new Map());
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 1);
+  assert.equal(legs[0]!.sourceTable, 'Message');
+  assert.equal(legs[0]!.sourceId, logicalId);
+});
+
+test('an ineligible row does not lend its subject to the next message', async () => {
+  const rows = [
+    // Names the stock but is rejected: it must not enter recentTargets.
+    source({
+      sourceId: 'p1',
+      messageId: 'p1',
+      content: '买入贵州茅台',
+      signalAt: new Date('2026-11-20T01:31:00.000Z'),
+      eligibility: { executable: false, action: null, source: 'digest_rejected', reason: 'digest_unreviewed' },
+    }),
+    // A subject-less follow-up that would only trade via inheritance.
+    source({
+      sourceId: 'p2',
+      messageId: 'p2',
+      content: '再加点',
+      signalAt: new Date('2026-11-20T01:33:00.000Z'),
+      eligibility: { executable: true, action: 'buy', source: 'digest_confirmed', reason: 'digest_confirmed' },
+    }),
+  ];
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(rows, ['ch_1'], async () => new Map(), (rejection) => rejections.push(rejection));
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  // No eligible predecessor means no inherited target: the follow-up is
+  // reported as target-less instead of trading the rejected row's stock.
+  assert.equal(legs.length, 0);
+  assert.ok(rejections.some((rejection) => rejection.reason === 'rejected_no_target'));
+});

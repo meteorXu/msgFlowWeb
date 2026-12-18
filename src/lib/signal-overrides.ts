@@ -111,6 +111,12 @@ export async function setOverrideAndEnqueue(
   kind: OverrideKind,
   adminUserId: string,
   channelId: string,
+  /**
+   * Trusted ingest anchor of the overridden source row. The replay replays
+   * from this point instead of the full 90-day window; null means the anchor
+   * could not be trusted, so the job falls back to a full rebuild.
+   */
+  affectedFrom: Date | null = null,
 ): Promise<PaperRebuildJobRecord> {
   return prisma.$transaction(async (tx) => {
     const channel = await lockOverrideChannel(tx, channelId);
@@ -124,14 +130,16 @@ export async function setOverrideAndEnqueue(
       signalContextVersion: channel.signalContextVersion,
       needsClassification: false,
       reason: `manual-override:${kind}:${messageId}`,
+      affectedFrom,
     });
   });
 }
 
-/** Clear a human decision and queue the same full paper replay atomically. */
+/** Clear a human decision and queue the same bounded replay atomically. */
 export async function clearOverrideAndEnqueue(
   messageId: string,
   channelId: string,
+  affectedFrom: Date | null = null,
 ): Promise<PaperRebuildJobRecord> {
   return prisma.$transaction(async (tx) => {
     const channel = await lockOverrideChannel(tx, channelId);
@@ -141,6 +149,7 @@ export async function clearOverrideAndEnqueue(
       signalContextVersion: channel.signalContextVersion,
       needsClassification: false,
       reason: `manual-override-cleared:${messageId}`,
+      affectedFrom,
     });
   });
 }

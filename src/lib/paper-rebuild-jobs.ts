@@ -32,6 +32,13 @@ export interface PaperRebuildJobRecord {
   lastError: string | null;
   lastReason: string | null;
   completedVersion: number | null;
+  /**
+   * Earliest signal the replay must cover; null means a full rebuild is
+   * required (no trustworthy checkpoint, or a rule/context change). Racing
+   * requests merge to the earliest boundary; either side being null forces a
+   * full rebuild.
+   */
+  affectedFrom: Date | null;
   createdAt: Date;
   updatedAt: Date;
   completedAt: Date | null;
@@ -42,6 +49,12 @@ export interface EnqueuePaperRebuildInput {
   signalContextVersion: number;
   needsClassification: boolean;
   reason: string;
+  /**
+   * Bounded replay boundary. Omit (or pass null) for a full rebuild; the
+   * merge rule keeps the earliest requested boundary, and any null side wins
+   * the full rebuild.
+   */
+  affectedFrom?: Date | null;
 }
 
 export interface EnqueueAllPaperRebuildsOptions {
@@ -65,6 +78,7 @@ export interface PaperRebuildClaim {
   needsClassification: boolean;
   requestVersion: number;
   claimToken: string;
+  affectedFrom: Date | null;
 }
 
 export type PaperRebuildCompleteResult = "completed" | "requeued" | "stale_claim";
@@ -130,16 +144,17 @@ export async function enqueuePaperRebuild(
 ): Promise<PaperRebuildJobRecord> {
   assertPositiveContext(input);
   const now = options.now ?? new Date();
+  const affectedFrom = input.affectedFrom ?? null;
   const rows = await db.$queryRaw<PaperRebuildJobRecord[]>(Prisma.sql`
     INSERT INTO "PaperRebuildJob" (
       "id", "channelId", "signalContextVersion", "needsClassification",
       "requestVersion", "status", "attempts", "availableAt", "lastReason",
-      "createdAt", "updatedAt"
+      "affectedFrom", "createdAt", "updatedAt"
     )
     VALUES (
       ${randomUUID()}, ${input.channelId.trim()}, ${input.signalContextVersion},
       ${input.needsClassification}, 1, 'pending', 0, ${now}, ${input.reason.slice(0, 500)},
-      ${now}, ${now}
+      ${affectedFrom}, ${now}, ${now}
     )
     ON CONFLICT ("channelId") DO UPDATE SET
       "signalContextVersion" = GREATEST(
@@ -150,6 +165,14 @@ export async function enqueuePaperRebuild(
         WHEN "PaperRebuildJob"."status" = 'completed'
           THEN EXCLUDED."needsClassification"
         ELSE "PaperRebuildJob"."needsClassification" OR EXCLUDED."needsClassification"
+      END,
+      "affectedFrom" = CASE
+        WHEN "PaperRebuildJob"."status" = 'completed'
+          THEN EXCLUDED."affectedFrom"
+        WHEN "PaperRebuildJob"."affectedFrom" IS NULL
+          OR EXCLUDED."affectedFrom" IS NULL
+          THEN NULL
+        ELSE LEAST("PaperRebuildJob"."affectedFrom", EXCLUDED."affectedFrom")
       END,
       "requestVersion" = "PaperRebuildJob"."requestVersion" + 1,
       "status" = 'pending',
@@ -164,8 +187,8 @@ export async function enqueuePaperRebuild(
     RETURNING
       "id", "channelId", "signalContextVersion", "needsClassification",
       "requestVersion", "status", "attempts", "availableAt", "claimedAt",
-      "claimToken", "lastError", "lastReason", "completedVersion", "createdAt",
-      "updatedAt", "completedAt"
+      "claimToken", "lastError", "lastReason", "completedVersion", "affectedFrom",
+      "createdAt", "updatedAt", "completedAt"
   `);
   const job = rows[0];
   if (!job) throw new Error("paper rebuild enqueue returned no row");
@@ -279,7 +302,7 @@ export async function claimNextPaperRebuildJob(
       job."id", job."channelId", job."signalContextVersion",
       job."needsClassification", job."requestVersion", job."status",
       job."attempts", job."availableAt", job."claimedAt", job."claimToken",
-      job."lastError", job."lastReason", job."completedVersion",
+      job."lastError", job."lastReason", job."completedVersion", job."affectedFrom",
       job."createdAt", job."updatedAt", job."completedAt"
   `);
   const row = rows[0];
@@ -291,6 +314,7 @@ export async function claimNextPaperRebuildJob(
     needsClassification: row.needsClassification,
     requestVersion: row.requestVersion,
     claimToken,
+    affectedFrom: row.affectedFrom ?? null,
   };
 }
 
@@ -358,8 +382,8 @@ async function readJobById(db: DbClient, id: string): Promise<PaperRebuildJobRec
     SELECT
       "id", "channelId", "signalContextVersion", "needsClassification",
       "requestVersion", "status", "attempts", "availableAt", "claimedAt",
-      "claimToken", "lastError", "lastReason", "completedVersion", "createdAt",
-      "updatedAt", "completedAt"
+      "claimToken", "lastError", "lastReason", "completedVersion", "affectedFrom",
+      "createdAt", "updatedAt", "completedAt"
     FROM "PaperRebuildJob" WHERE "id" = ${id} LIMIT 1
   `);
   return rows[0] ?? null;
@@ -381,8 +405,8 @@ export async function completePaperRebuild(
     RETURNING
       "id", "channelId", "signalContextVersion", "needsClassification",
       "requestVersion", "status", "attempts", "availableAt", "claimedAt",
-      "claimToken", "lastError", "lastReason", "completedVersion", "createdAt",
-      "updatedAt", "completedAt"
+      "claimToken", "lastError", "lastReason", "completedVersion", "affectedFrom",
+      "createdAt", "updatedAt", "completedAt"
   `);
   if (rows.length > 0) return "completed";
   const current = await readJobById(db, input.id);
@@ -418,8 +442,8 @@ export async function failPaperRebuild(
     RETURNING
       "id", "channelId", "signalContextVersion", "needsClassification",
       "requestVersion", "status", "attempts", "availableAt", "claimedAt",
-      "claimToken", "lastError", "lastReason", "completedVersion", "createdAt",
-      "updatedAt", "completedAt"
+      "claimToken", "lastError", "lastReason", "completedVersion", "affectedFrom",
+      "createdAt", "updatedAt", "completedAt"
   `);
   if (rows.length > 0) return "failed";
   const current = await readJobById(db, input.id);
@@ -520,12 +544,18 @@ export async function drainPaperRebuildJobs(
       }
       const channel = await loadChannel(claim.channelId);
       if (channel && isSignalTradingChannel(channel)) {
+        // A null affectedFrom is the explicit full-rebuild marker: rule or
+        // context changes, and any override whose source timestamp could not
+        // be resolved, must replay the whole window because there is no
+        // trustworthy checkpoint. A concrete timestamp allows the bounded
+        // suffix replay instead.
+        const boundedStart = claim.affectedFrom;
         await rebuild({
           channelIds: [claim.channelId],
           asOf: rebuildAsOf,
-          paperStart: new Date(
-            rebuildAsOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000,
-          ),
+          paperStart:
+            boundedStart ??
+            new Date(rebuildAsOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000),
           fullRebuild: true,
           deps: { loadActiveChannelIds: async () => [claim.channelId] },
           assertPersistAllowed: async (channelId, tx) => {

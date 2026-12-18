@@ -13,7 +13,13 @@ import {
   getPlanMessages,
 } from "@/lib/plan-messages";
 import { getVisibleChannelNames } from "@/lib/subscription-scope";
-import { staleChannelDigestKeys, filterDigestRecordsForSession } from "@/lib/channel-digest-keys";
+import {
+  CHANNEL_KEY_PREFIX,
+  channelDigestKey,
+  staleChannelDigestKeys,
+  filterDigestRecordsForSession,
+} from "@/lib/channel-digest-keys";
+import { enqueuePaperRebuild } from "@/lib/paper-rebuild-jobs";
 import { logInfo } from "@/lib/server-log";
 import { beijingDateLabel, beijingTimeLabel, inIntradayWindow, inPlanWindow } from "@/lib/session-window";
 
@@ -63,11 +69,8 @@ const SETTING_KEYS: Record<DigestKind, string> = {
  * 把每个频道的摘要单独存下来，页面按订阅组装即可 ——
  * 同一份摘要多个用户共用，不用重复调模型。
  */
-const CHANNEL_KEY_PREFIX = "channel_digest_channel";
-
-function channelDigestKey(kind: DigestKind, channel: string): string {
-  return `${CHANNEL_KEY_PREFIX}:${kind}:${channel}`;
-}
+// The key rule lives in channel-digest-keys.ts so every reader/writer shares
+// exactly one definition (and its cleanup helpers) instead of drifting copies.
 
 /**
  * 删掉这一轮没有信号的频道留下的旧记录。
@@ -148,6 +151,8 @@ const MERGE_MAX_OUTPUT_TOKENS = 4000;
 
 export interface DigestCandidate {
   id: string;
+  /** Stable channel identity; survives renames. */
+  channelId: string;
   channel: string;
   time: string;
   content: string;
@@ -234,6 +239,7 @@ function asStringArray(value: unknown): string[] {
 }
 
 interface ChannelSummary {
+  channelId: string;
   channel: string;
   summary: string;
   points: string[];
@@ -255,6 +261,7 @@ export function buildChannelDigestRecords(
   sessionDate?: string,
 ): ChannelDigestRecord[] {
   return summaries.map((summary) => ({
+    channelId: summary.channelId,
     channel: summary.channel,
     summary: summary.summary,
     points: summary.points,
@@ -270,6 +277,7 @@ export function buildChannelDigestRecords(
 /** 总结一个频道。返回 null 表示这个频道没总结出来。 */
 async function summarizeChannel(
   kind: DigestKind,
+  channelId: string,
   channel: string,
   items: DigestCandidate[],
 ): Promise<ChannelSummary | null> {
@@ -302,6 +310,7 @@ async function summarizeChannel(
   );
 
   return {
+    channelId,
     channel,
     summary: typeof obj.summary === "string" ? obj.summary.trim() : "",
     points: asStringArray(obj.points).slice(0, 5),
@@ -387,20 +396,26 @@ async function refreshDigest(
 ): Promise<DigestResult> {
   if (candidates.length === 0) return { digest: null, reason: "no_source" };
 
-  // 按频道分组
+  // 按频道分组 —— 键用稳定 channelId，名字只是展示；两个频道重名不会串。
   const byChannel = new Map<string, DigestCandidate[]>();
   for (const item of candidates) {
-    const list = byChannel.get(item.channel) ?? [];
+    const list = byChannel.get(item.channelId) ?? [];
     list.push(item);
-    byChannel.set(item.channel, list);
+    byChannel.set(item.channelId, list);
   }
   const groups = Array.from(byChannel.entries())
     .slice(0, MAX_CHANNELS)
-    .map(([channel, items]) => [channel, selectDigestItemsByBudget(items)] as const);
+    .map(
+      ([channelId, items]) =>
+        [channelId, items[0]?.channel ?? "", selectDigestItemsByBudget(items)] as const,
+    );
 
   const summaries = (
-    await mapWithConcurrency(groups, CHANNEL_CONCURRENCY, async ([channel, items]) =>
-      summarizeChannel(kind, channel, items),
+    await mapWithConcurrency(
+      groups,
+      CHANNEL_CONCURRENCY,
+      async ([channelId, channel, items]) =>
+        summarizeChannel(kind, channelId, channel, items),
     )
   ).filter((s): s is ChannelSummary => s !== null);
 
@@ -408,10 +423,52 @@ async function refreshDigest(
     return { digest: null, reason: "llm_failed", detail: "所有频道的摘要都失败了" };
   }
 
-  // 每个频道单独存一份 —— 页面按用户的订阅组装
+  // 每个频道单独存一份 —— 页面按用户的订阅组装。
+  // 先读旧确认：盘中汇总的变化决定模拟盘从哪儿开始重放（#53），
+  // 只有在写入之前读，比较才有意义。
+  const previousByChannel = new Map<
+    string,
+    { confirmedIds: readonly string[]; noiseIds: readonly string[] }
+  >();
+  if (kind === "intraday") {
+    const previousRows = await prisma.systemSettings.findMany({
+      where: {
+        key: { in: summaries.map((summary) => channelDigestKey(kind, summary.channel)) },
+      },
+      select: { value: true },
+    });
+    for (const row of previousRows) {
+      try {
+        const record = JSON.parse(row.value) as {
+          channelId?: unknown;
+          channel?: unknown;
+          confirmedIds?: unknown;
+          noiseIds?: unknown;
+        };
+        const id =
+          typeof record.channelId === "string" && record.channelId
+            ? record.channelId
+            : typeof record.channel === "string"
+              ? (summaries.find((summary) => summary.channel === record.channel)?.channelId ?? null)
+              : null;
+        if (!id) continue;
+        previousByChannel.set(id, {
+          confirmedIds: Array.isArray(record.confirmedIds)
+            ? record.confirmedIds.filter((value): value is string => typeof value === "string")
+            : [],
+          noiseIds: Array.isArray(record.noiseIds)
+            ? record.noiseIds.filter((value): value is string => typeof value === "string")
+            : [],
+        });
+      } catch {
+        // 坏行当作没有旧记录：该频道的全部确认都算变化。
+      }
+    }
+  }
   for (const summary of summaries) {
     const key = channelDigestKey(kind, summary.channel);
     const payload = {
+      channelId: summary.channelId,
       channel: summary.channel,
       summary: summary.summary,
       points: summary.points,
@@ -436,9 +493,11 @@ async function refreshDigest(
   // 某个频道这一轮的摘要调用失败了（超时/限流），它的旧记录要留着 ——
   // 2026-11-19 就因为按成功集合删，导致大成路在 10:30 的汇总里还有，
   // 11:30 那轮摘要失败就被抹掉了，用户眼睁睁看着频道从汇总里消失。
+  // byChannel is keyed by stable channelId; the storage key still uses the
+  // display name, so translate before pruning.
   await pruneStaleChannelDigests(
     kind,
-    Array.from(byChannel.keys()),
+    Array.from(byChannel.values()).map((items) => items[0]?.channel ?? "").filter(Boolean),
   );
 
   const merged = await mergeSummaries(kind, summaries);
@@ -464,7 +523,79 @@ async function refreshDigest(
     update: { value: JSON.stringify(digest), description: `${kind} 汇总` },
     create: { key, value: JSON.stringify(digest), description: `${kind} 汇总` },
   });
+
+  // Only the intraday digest gates paper fills (#53). When confirmations
+  // change, replay the channel from the earliest candidate whose verdict
+  // moved, instead of the full window. Plan digests never reach the desk.
+  if (kind === "intraday") {
+    await enqueuePaperReplayForDigestChanges({
+      summaries,
+      previousByChannel,
+      candidates,
+    });
+  }
   return { digest };
+}
+
+interface DigestReplayInput {
+  summaries: ChannelSummary[];
+  previousByChannel: Map<string, { confirmedIds: readonly string[]; noiseIds: readonly string[] }>;
+  candidates: DigestCandidate[];
+}
+
+/**
+ * Queue one bounded suffix replay per channel whose digest verdict moved.
+ * `affectedFrom` is the ingest anchor of the oldest changed candidate; when a
+ * channel has no trustworthy anchor the job falls back to a full rebuild, so
+ * a changed confirmation can never be left un-applied.
+ */
+async function enqueuePaperReplayForDigestChanges(input: DigestReplayInput): Promise<void> {
+  if (input.summaries.length === 0) return;
+  const timeById = new Map<string, { channelId: string; time: string }>();
+  for (const candidate of input.candidates) {
+    timeById.set(candidate.id, { channelId: candidate.channelId, time: candidate.time });
+  }
+
+  const channels = await prisma.channel.findMany({
+    where: { id: { in: input.summaries.map((summary) => summary.channelId) } },
+    select: { id: true, signalContextVersion: true, signalsEnabled: true },
+  });
+  const channelById = new Map(channels.map((channel) => [channel.id, channel]));
+
+  for (const summary of input.summaries) {
+    const previous = input.previousByChannel.get(summary.channelId);
+    const prevConfirmed = new Set(previous?.confirmedIds ?? []);
+    const prevNoise = new Set(previous?.noiseIds ?? []);
+    const nextConfirmed = new Set(summary.confirmedIds);
+    const nextNoise = new Set(summary.noiseIds);
+    const changed = [...nextConfirmed, ...nextNoise].filter(
+      (id) => !prevConfirmed.has(id) && !prevNoise.has(id),
+    );
+    // Confirmations that disappeared are equally affected: they remove fills.
+    const removed = [...prevConfirmed, ...prevNoise].filter(
+      (id) => !nextConfirmed.has(id) && !nextNoise.has(id),
+    );
+    const moved = [...changed, ...removed];
+    if (moved.length === 0) continue;
+
+    const channel = channelById.get(summary.channelId);
+    if (!channel || !channel.signalsEnabled) continue;
+
+    const anchors = moved
+      .map((id) => timeById.get(id))
+      .filter((entry): entry is { channelId: string; time: string } => Boolean(entry?.time))
+      .map((entry) => new Date(entry.time))
+      .filter((date) => !Number.isNaN(date.getTime()))
+      .sort((a, b) => a.getTime() - b.getTime());
+    const affectedFrom = anchors[0] ?? null;
+    await enqueuePaperRebuild(prisma, {
+      channelId: channel.id,
+      signalContextVersion: channel.signalContextVersion,
+      needsClassification: false,
+      reason: `digest-confirmation:${summary.channelId}`,
+      affectedFrom,
+    });
+  }
 }
 
 /**
@@ -492,6 +623,7 @@ export async function refreshPlanDigest(now = new Date()): Promise<DigestResult>
   const candidates: DigestCandidate[] = result.groups.flatMap((group) =>
     group.messages.map((message) => ({
       id: message.id,
+      channelId: group.channelId,
       channel: message.channelName,
       // 消息时间是 UTC ISO；直接 slice(11, 16) 会早 8 小时，模型看到的时刻全错。
       time: beijingTimeLabel(new Date(message.createdAt)),
@@ -531,6 +663,7 @@ export async function refreshIntradayDigest(
   const candidates: DigestCandidate[] = result.channels.flatMap((channel) =>
     [...channel.buys, ...channel.sells].map((signal) => ({
       id: signal.id,
+      channelId: channel.channelId,
       channel: channel.name,
       time: signal.timeLabel,
       content: signal.content,
@@ -568,6 +701,7 @@ export async function computeIntradayDigestRecords(
   const candidates: DigestCandidate[] = result.channels.flatMap((channel) =>
     [...channel.buys, ...channel.sells].map((signal) => ({
       id: signal.id,
+      channelId: channel.channelId,
       channel: channel.name,
       time: signal.timeLabel,
       content: signal.content,
@@ -577,17 +711,23 @@ export async function computeIntradayDigestRecords(
 
   const byChannel = new Map<string, DigestCandidate[]>();
   for (const item of candidates) {
-    const list = byChannel.get(item.channel) ?? [];
+    const list = byChannel.get(item.channelId) ?? [];
     list.push(item);
-    byChannel.set(item.channel, list);
+    byChannel.set(item.channelId, list);
   }
   const groups = Array.from(byChannel.entries())
     .slice(0, MAX_CHANNELS)
-    .map(([channel, items]) => [channel, selectDigestItemsByBudget(items)] as const);
+    .map(
+      ([channelId, items]) =>
+        [channelId, items[0]?.channel ?? "", selectDigestItemsByBudget(items)] as const,
+    );
 
   const summaries = (
-    await mapWithConcurrency(groups, CHANNEL_CONCURRENCY, async ([channel, items]) =>
-      summarizeChannel("intraday", channel, items),
+    await mapWithConcurrency(
+      groups,
+      CHANNEL_CONCURRENCY,
+      async ([channelId, channel, items]) =>
+        summarizeChannel("intraday", channelId, channel, items),
     )
   ).filter((summary): summary is ChannelSummary => summary !== null);
   if (summaries.length === 0) return null;

@@ -17,6 +17,15 @@ import {
   resolveFinalSignalAction,
   type OverrideKind,
 } from "@/lib/signal-overrides";
+import {
+  decidePaperEligibility,
+  type PaperEligibility,
+} from "@/lib/paper-eligibility";
+import {
+  loadPaperDigestLayers,
+  resolvePaperDigestCoverage,
+} from "@/lib/paper-digest-eligibility";
+import { beijingDateLabel } from "@/lib/session-window";
 
 /**
  * 模拟盘成交引擎。
@@ -605,6 +614,10 @@ export interface PaperTradeLeg {
   parserVersion: string;
   /** True when signalAt is missing; the order must surface as rejected_no_anchor. */
   anchorMissing: boolean;
+  /** Which eligibility layer confirmed this leg (#53 provenance). */
+  eligibilitySource?: string | null;
+  /** Machine-readable eligibility reason for audit. */
+  eligibilityReason?: string | null;
 }
 
 /**
@@ -805,6 +818,20 @@ export interface PaperSourceMessage {
    * the durable resolver.
    */
   ledgerAction?: LedgerAction;
+  /** Raw rule-ledger candidate before the override/digest layers. */
+  ruleAction?: LedgerAction;
+  /** Human override layer decision for this logical message, when present. */
+  overrideKind?: OverrideKind | null;
+  /** Publication date in Beijing time (YYYY-MM-DD); null when unknown. */
+  publishedDate?: string | null;
+  /** Whether the channel is allowed to trade at all (#58 gate). */
+  signalsEnabled?: boolean;
+  /**
+   * Final eligibility as decided by the unified #53 layer. When present,
+   * collectTradeLegs trusts it and never re-decides; when absent (test rows
+   * injected without the loader) the legacy rule/override combination is used.
+   */
+  eligibility?: PaperEligibility;
 }
 
 /** Ledger action as it appears in SignalClassification.action (null = none). */
@@ -915,10 +942,19 @@ async function defaultLoadMessages(params: {
   const channelFilter = [...params.channelIds];
   const channels = await prisma.channel.findMany({
     where: { id: { in: channelFilter } },
-    select: { id: true, signalContextVersion: true },
+    select: {
+      id: true,
+      name: true,
+      kolNickname: true,
+      signalContextVersion: true,
+      signalsEnabled: true,
+    },
   });
   const contextByChannel = new Map(
     channels.map((channel) => [channel.id, channel.signalContextVersion]),
+  );
+  const channelSignalsEnabled = new Map(
+    channels.map((channel) => [channel.id, channel.signalsEnabled]),
   );
   const ledgerStart = paperLedgerLookbackStart(params.start);
   // The desk loads exactly what the durable classification ledger decided was
@@ -1082,10 +1118,10 @@ async function defaultLoadMessages(params: {
         ocrTexts: row.imagesList
           .map((image) => image.ocrText?.trim())
           .filter((text): text is string => Boolean(text)),
-        ledgerAction: resolveFinalSignalAction(
-          liveRuleActions.get(sourceContextKey(row.channelId, row.id)) ?? null,
-          overrideByMessageId.get(row.id),
-        ),
+        ruleAction: liveRuleActions.get(sourceContextKey(row.channelId, row.id)) ?? null,
+        overrideKind: overrideByMessageId.get(row.id) ?? null,
+        publishedDate: beijingDateLabel(row.createdAt),
+        signalsEnabled: channelSignalsEnabled.get(row.channelId) ?? true,
         ...anchor,
       } satisfies PaperSourceMessage;
       rows.push(source);
@@ -1137,10 +1173,10 @@ async function defaultLoadMessages(params: {
         kolNickname: null,
         content: row.content,
         ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
-        ledgerAction: resolveFinalSignalAction(
-          historyRuleActions.get(sourceContextKey(row.channelId, row.id)) ?? null,
-          overrideByMessageId.get(row.originalMessageId),
-        ),
+        ruleAction: historyRuleActions.get(sourceContextKey(row.channelId, row.id)) ?? null,
+        overrideKind: overrideByMessageId.get(row.originalMessageId) ?? null,
+        publishedDate: beijingDateLabel(row.messageCreatedAt),
+        signalsEnabled: channelSignalsEnabled.get(row.channelId) ?? true,
         ...anchor,
       } satisfies PaperSourceMessage;
       rows.push(source);
@@ -1158,10 +1194,41 @@ async function defaultLoadMessages(params: {
   // are intentionally allowed to resurrect an archived message, but their
   // execution context is the current channel identity. Drop stale ledger rows
   // that were requested before a concurrent context bump.
-  return rows.filter((row) => {
+  const inContext = rows.filter((row) => {
     const context = contextByChannel.get(row.channelId);
     if (context == null || row.signalContextVersion === context) return true;
     return false;
+  });
+
+  // One pass over the unified #53 eligibility layer: channel gate, then the
+  // human override, then the intraday digest, then the rule candidate. The
+  // digest covers the whole replay window in one load instead of one query
+  // per session per channel.
+  const sessionDates = [
+    ...new Set(
+      inContext
+        .map((row) => row.publishedDate)
+        .filter((date): date is string => Boolean(date)),
+    ),
+  ];
+  const digestLayers = await loadPaperDigestLayers({ sessionDates });
+  return inContext.map((row) => {
+    const logicalId = row.originalMessageId ?? row.sourceId;
+    const coverage = resolvePaperDigestCoverage({
+      layers: digestLayers,
+      channelId: row.channelId,
+      channelName: row.channelName,
+      publishedAt: row.signalAt,
+      logicalId,
+    });
+    const eligibility = decidePaperEligibility({
+      signalsEnabled: row.signalsEnabled ?? true,
+      ruleAction: row.ruleAction ?? null,
+      override: row.overrideKind ?? null,
+      digest: coverage.verdict,
+      publishedDate: row.publishedDate ?? null,
+    });
+    return { ...row, ledgerAction: eligibility.action, eligibility };
   });
 }
 
@@ -1436,14 +1503,25 @@ export async function collectTradeLegs(
         name: intent.name,
         parserVersion: PARSER_VERSION,
         anchorMissing: false,
+        eligibilitySource: row.eligibility?.source ?? null,
+        eligibilityReason: row.eligibility?.reason ?? null,
       });
     }
   };
 
   for (const row of ordered) {
-    const action = row.ledgerAction !== undefined
-      ? row.ledgerAction
-      : decisions.get(sourceDecisionKey(row)) ?? null;
+    // Rows resolved by the loader already carry the unified eligibility
+    // decision (#53); rows injected without it (tests, older callers) fall
+    // back to the durable rule+override combination.
+    const eligibility = row.eligibility;
+    const action = eligibility
+      ? eligibility.action
+      : row.ledgerAction !== undefined
+        ? row.ledgerAction
+        : decisions.get(sourceDecisionKey(row)) ?? null;
+    // An ineligible row is invisible to the replay: it must neither dedupe a
+    // later eligible copy (seenLogical) nor lend its subject to the next
+    // message (recentTargets).
     if (action !== "buy" && action !== "sell") continue;
 
     const logicalId = [

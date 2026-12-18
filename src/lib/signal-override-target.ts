@@ -14,6 +14,13 @@ export interface SignalOverrideTarget {
   /** Canonical logical message id used by SignalClassification/PaperSignal. */
   messageId: string;
   channelId: string;
+  /**
+   * Trusted ingest anchor of the resolved source row. The paper replay uses
+   * it as the bounded suffix boundary (`affectedFrom`); null means the row
+   * never recorded a crawl instant, so the caller must request a full
+   * rebuild instead of inventing a timestamp.
+   */
+  ingestedAt: Date | null;
   /** The input happened to be a MessageHistory primary key. */
   inputWasHistoryRow: boolean;
   /** A stale bare history-id override was removed while canonicalizing. */
@@ -24,14 +31,19 @@ type ResolverDb = {
   message: {
     findUnique(args: {
       where: { id: string };
-      select: { id: true; channelId: true };
-    }): Promise<{ id: string; channelId: string } | null>;
+      select: { id: true; channelId: true; ingestedAt: true };
+    }): Promise<{ id: string; channelId: string; ingestedAt: Date | null } | null>;
   };
   messageHistory: {
     findUnique(args: {
       where: { id: string } | { originalMessageId: string };
-      select: { id: true; originalMessageId: true; channelId: true };
-    }): Promise<{ id: string; originalMessageId: string; channelId: string } | null>;
+      select: { id: true; originalMessageId: true; channelId: true; ingestedAt: true };
+    }): Promise<{
+      id: string;
+      originalMessageId: string;
+      channelId: string;
+      ingestedAt: Date | null;
+    } | null>;
   };
   signalOverride: {
     deleteMany(args: { where: { messageId: string } }): Promise<{ count: number }>;
@@ -61,12 +73,13 @@ export async function resolveSignalOverrideTarget(
 
   const live = await db.message.findUnique({
     where: { id: messageId },
-    select: { id: true, channelId: true },
+    select: { id: true, channelId: true, ingestedAt: true },
   });
   if (live) {
     return {
       messageId: live.id,
       channelId: live.channelId,
+      ingestedAt: live.ingestedAt ?? null,
       inputWasHistoryRow: false,
       removedStaleOverride: false,
     };
@@ -74,13 +87,14 @@ export async function resolveSignalOverrideTarget(
 
   const historyById = await db.messageHistory.findUnique({
     where: { id: messageId },
-    select: { id: true, originalMessageId: true, channelId: true },
+    select: { id: true, originalMessageId: true, channelId: true, ingestedAt: true },
   });
   if (historyById) {
     const removedStaleOverride = await removeBareHistoryOverride(db, messageId);
     return {
       messageId: historyById.originalMessageId,
       channelId: historyById.channelId,
+      ingestedAt: historyById.ingestedAt ?? null,
       inputWasHistoryRow: true,
       removedStaleOverride,
     };
@@ -88,12 +102,13 @@ export async function resolveSignalOverrideTarget(
 
   const historyByOriginalId = await db.messageHistory.findUnique({
     where: { originalMessageId: messageId },
-    select: { id: true, originalMessageId: true, channelId: true },
+    select: { id: true, originalMessageId: true, channelId: true, ingestedAt: true },
   });
   if (historyByOriginalId) {
     return {
       messageId: historyByOriginalId.originalMessageId,
       channelId: historyByOriginalId.channelId,
+      ingestedAt: historyByOriginalId.ingestedAt ?? null,
       inputWasHistoryRow: false,
       removedStaleOverride: false,
     };

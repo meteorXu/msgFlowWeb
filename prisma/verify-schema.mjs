@@ -12,6 +12,7 @@ const expectedColumns = {
     "claimedAt",
     "claimToken",
     "completedVersion",
+    "affectedFrom",
   ],
   Channel: [
     "signalContextVersion",
@@ -39,7 +40,11 @@ const expectedColumns = {
     "signalContextVersion",
     "createdAt",
   ],
-  PaperSignal: ["signalContextVersion"],
+  PaperSignal: [
+    "signalContextVersion",
+    "eligibilitySource",
+    "eligibilityReason",
+  ],
   PaperRejectedSignal: ["signalContextVersion"],
   SignalClassification: ["signalContextVersion"],
   SignalClassificationTask: [

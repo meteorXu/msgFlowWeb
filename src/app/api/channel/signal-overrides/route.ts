@@ -55,6 +55,7 @@ export async function POST(req: NextRequest) {
       kind,
       userId,
       target.channelId,
+      target.ingestedAt,
     );
     return NextResponse.json({
       ok: true,
@@ -95,7 +96,11 @@ export async function DELETE(req: NextRequest) {
 
   try {
     const target = await resolveSignalOverrideTarget(messageId);
-    const rebuildJob = await clearOverrideAndEnqueue(target.messageId, target.channelId);
+    const rebuildJob = await clearOverrideAndEnqueue(
+      target.messageId,
+      target.channelId,
+      target.ingestedAt,
+    );
     return NextResponse.json({
       ok: true,
       messageId: target.messageId,

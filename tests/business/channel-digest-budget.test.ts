@@ -8,6 +8,7 @@ import {
 function item(index: number, content = `plan-${index}`): DigestCandidate {
   return {
     id: `m${index}`,
+    channelId: "ch_test",
     channel: "测试频道",
     time: `09:${String(index).padStart(2, "0")}`,
     content,
