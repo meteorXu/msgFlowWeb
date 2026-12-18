@@ -43,14 +43,16 @@ async function loadStatementRows(params: {
   signalContextVersion: number;
   start: Date;
   end: Date;
-  parserVersion: string;
 }): Promise<StatementSourceRow[]> {
-  const { channelId, signalContextVersion, start, end, parserVersion } = params;
+  const { channelId, signalContextVersion, start, end } = params;
   const ledger = await prisma.signalClassification.findMany({
     where: {
       channelId,
       signalContextVersion,
-      ruleVersion: parserVersion,
+      // A 持仓总结 is a statement regardless of which rule version classified
+      // it. Filtering by the current parser version returns zero rows during a
+      // version transition (production data lags the deployed version), which
+      // is exactly when a statement must still reconcile.
       // A 持仓总结 classifies as position, but a combined
       // 持仓总结+今日止盈 classifies as sell (止盈 dominates). Both can be
       // statements, so load both; the parser filters to actual statements.
@@ -149,7 +151,6 @@ export async function persistHoldingsSnapshots(params: {
     signalContextVersion,
     start,
     end,
-    parserVersion,
   });
   console.info("[holdings-reconcile] scan", {
     channelId,
