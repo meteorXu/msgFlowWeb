@@ -155,15 +155,30 @@ function Sparkline({ points }: { points: number[] }) {
   const xy = points.map((p, i) => {
     const x = (i / (points.length - 1)) * w;
     const y = h - ((p - min) / span) * h;
-    return `${x.toFixed(2)},${y.toFixed(2)}`;
+    return [x, y] as const;
   });
+  // 折线改平滑曲线：Catmull-Rom 转 cubic bezier，曲线穿过每个真实数据点，
+  // 不引入库、不改变坐标系。点数恒为 7 个（近 7 个交易日），每段三个控制点是常数级开销。
+  const d = xy
+    .map(([x, y], i) => {
+      if (i === 0) return `M ${x.toFixed(2)} ${y.toFixed(2)}`;
+      const [x0, y0] = xy[i - 1];
+      const [x1, y1] = xy[i];
+      const [xm1, ym1] = xy[i - 2] ?? xy[i - 1];
+      const [x2, y2] = xy[i + 1] ?? xy[i];
+      const c1x = x0 + (x1 - xm1) / 6;
+      const c1y = y0 + (y1 - ym1) / 6;
+      const c2x = x1 - (x2 - x0) / 6;
+      const c2y = y1 - (y2 - y0) / 6;
+      return `C ${c1x.toFixed(2)} ${c1y.toFixed(2)}, ${c2x.toFixed(2)} ${c2y.toFixed(2)}, ${x.toFixed(2)} ${y.toFixed(2)}`;
+    })
+    .join(" ");
   return (
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-16 w-full" role="img" aria-label="情绪分走势">
-      <polyline points={xy.join(" ")} fill="none" stroke={GOLD} strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-      {points.map((p, i) => {
-        const [x, y] = xy[i].split(",");
-        return <circle key={i} cx={x} cy={y} r="1.6" fill={GOLD} vectorEffect="non-scaling-stroke" />;
-      })}
+      <path d={d} fill="none" stroke={GOLD} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      {xy.map(([x, y], i) => (
+        <circle key={i} cx={x} cy={y} r="1.6" fill={GOLD} vectorEffect="non-scaling-stroke" />
+      ))}
     </svg>
   );
 }
