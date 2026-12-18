@@ -169,6 +169,11 @@ export default async function IntradayPage({
         ) : null}
       </div>
 
+      {/* 回看与盘后复盘一致放在顶部，长列表不用滚到底就能换日期 */}
+      <div className="flex justify-center">
+        <TradingDatePicker archivedDates={archivedDates} />
+      </div>
+
       {outsideSession ? (
         <p className="rounded-lg border border-ink/10 bg-paper-tint px-4 py-3 text-sm text-ink-mute">
           当前不在交易时段，今日暂无盘中内容。
@@ -208,11 +213,6 @@ export default async function IntradayPage({
         isHistorical={!isToday}
         auction={auction}
       />
-
-      {/* 回看放在内容下方 —— 顶部的位置让给主要内容了 */}
-      <div className="mt-3">
-        <TradingDatePicker archivedDates={archivedDates} />
-      </div>
 
       {/* 滚过一屏才出现的「回到顶部」小浮标 */}
       <BackToTop />

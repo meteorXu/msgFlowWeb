@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { ShareableCardView } from "@/components/shareable-card-view";
 import { DailyRecapReportView } from "@/components/daily-recap-report";
 import { TradingDatePicker } from "@/components/trading-date-picker";
+import { BackToTop } from "@/components/back-to-top";
 import type { DailyRecapReport } from "@/lib/daily-recap-types";
 import type { PaperDailyLeaderboard } from "@/lib/paper-daily-leaderboard";
 
@@ -129,6 +130,8 @@ export function RecapClient({
           shareFilename={`${data.date}-盘后复盘.png`}
         />
       )}
+      {/* 与其它主页面一致的「回到顶部」浮标 */}
+      <BackToTop />
     </div>
   );
 }

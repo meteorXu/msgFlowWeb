@@ -122,6 +122,10 @@ export default async function BriefTodayPage({
         ) : null}
       </div>
 
+      {/* 回看与盘后复盘一致放在顶部，长列表不用滚到底就能换日期 */}
+      <div className="flex justify-center">
+        <TradingDatePicker archivedDates={archivedDates} />
+      </div>
 
       {missingArchive && !invalidDate ? (
         <p className="rounded-lg border border-amber-200/70 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -153,13 +157,6 @@ export default async function BriefTodayPage({
         digestPending={digestPending}
         isAdmin={isAdmin}
       />
-
-      {/* 回看放在内容下方 —— 顶部的位置让给主要内容了 */}
-      <div className="mt-3">
-        <TradingDatePicker
-          archivedDates={archivedDates}
-        />
-      </div>
 
       {/* 滚过一屏才出现的「回到顶部」小浮标 */}
       <BackToTop />

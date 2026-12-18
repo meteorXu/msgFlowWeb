@@ -15,6 +15,7 @@ import type {
   ChannelSearchResult,
 } from "@/lib/channel-feed-types";
 import { ChannelFeedView } from "./channel-feed-view-v2";
+import { BackToTop } from "@/components/back-to-top";
 import { ChannelSidebar } from "./channel-sidebar";
 
 
@@ -563,6 +564,8 @@ export default function ZhijianPage() {
         onLoadMoreSearch={handleLoadMoreSearch}
         onLoadMore={handleLoadMore}
       />
+      {/* 消息流滚在自己的容器里，所以浮标监听那个容器而不是 window */}
+      <BackToTop scrollRef={scrollContainerRef} />
     </div>
   );
 }
