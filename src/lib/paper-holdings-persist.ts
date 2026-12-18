@@ -51,7 +51,10 @@ async function loadStatementRows(params: {
       channelId,
       signalContextVersion,
       ruleVersion: parserVersion,
-      action: "position",
+      // A 持仓总结 classifies as position, but a combined
+      // 持仓总结+今日止盈 classifies as sell (止盈 dominates). Both can be
+      // statements, so load both; the parser filters to actual statements.
+      action: { in: ["position", "sell"] },
       messageAt: { gte: start, lte: end },
     },
     select: { sourceTable: true, sourceId: true },
