@@ -151,6 +151,13 @@ export async function persistHoldingsSnapshots(params: {
     end,
     parserVersion,
   });
+  console.info("[holdings-reconcile] scan", {
+    channelId,
+    parserVersion,
+    signalContextVersion,
+    rows: rows.length,
+    statements: rows.filter((row) => parsePaperHoldingsStatement(row.content).isStatement).length,
+  });
 
   let snapshots = 0;
   let autoClosed = 0;
