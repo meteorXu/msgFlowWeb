@@ -50,23 +50,37 @@ export default function ContentPage() {
   );
   const [isAdmin, setIsAdmin] = useState(false);
 
+  // The override affordance depends on the session role alone, so it loads on
+  // its own and is not coupled to the message fetch (which can re-run and
+  // briefly remount the panel while the tab is open).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/auth/session", { cache: "no-store" });
+        if (!res.ok) return;
+        const session = await res.json();
+        if (!cancelled) setIsAdmin(session?.user?.role === "admin");
+      } catch {
+        // Not signed in or the read failed; the entry stays hidden.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const fetchData = useCallback(async () => {
     try {
-      const [channelRes, subscribedRes, contentRes, sessionRes] = await Promise.all([
+      const [channelRes, subscribedRes, contentRes] = await Promise.all([
         fetch(`/api/channels/${channelId}`),
         fetch("/api/channels/subscribed"),
-        fetch("/api/auth/session"),
         fetch(
           `/api/content/${channelId}?includeOcr=1${
             targetMessageId ? `&messageId=${encodeURIComponent(targetMessageId)}` : ""
           }`,
         ),
       ]);
-
-      if (sessionRes.ok) {
-        const session = await sessionRes.json();
-        setIsAdmin(session?.user?.role === "admin");
-      }
 
       if (channelRes.ok) {
         const data = await channelRes.json();
