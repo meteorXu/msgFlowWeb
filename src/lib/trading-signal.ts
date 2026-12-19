@@ -1614,6 +1614,55 @@ const CLAUSE_BREAKS = [
 ] as const;
 
 /** 取出某个位置所在的「句」。边界是换行和句末标点。 */
+/**
+ * A conditional limit order parsed from a clause.
+ *
+ * "德马科技开盘五个点我就卖了" is a limit sell at prevClose * 1.05, placed
+ * before the open: it fills only if the day high reaches the limit price,
+ * otherwise the order lapses. The percent is read as the offset above the
+ * previous close, not an absolute price, because KOLs quote "N 个点" as the
+ * move from yesterday, not a level.
+ */
+export interface ConditionalLimitOrder {
+  /** Percent above the previous close (e.g. 5 for "+5%"). */
+  percentAbovePrevClose: number;
+}
+
+/** "五个点" reads the same as "5个点"; support both numeral forms. */
+const CHINESE_DIGITS: Record<string, number> = {
+  零: 0, 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10,
+};
+
+function chineseNumeralToNumber(word: string): number | null {
+  if (!word) return null;
+  if (word === "十") return 10;
+  const parts = word.split("点");
+  const whole = parts[0] ?? "";
+  const frac = parts[1];
+  const wholeNum = CHINESE_DIGITS[whole];
+  if (wholeNum === undefined) return null;
+  if (frac === undefined || frac === "") return wholeNum;
+  const fracNum = CHINESE_DIGITS[frac];
+  if (fracNum === undefined) return null;
+  return wholeNum + fracNum / 10;
+}
+
+const LIMIT_SELL_PERCENT =
+  /(?:开盘|挂(?:好|了)?|挂单价|挂单)[^。；，]{0,12}?(\d+(?:\.\d+)?|[零一两二三四五六七八九十]+(?:点[零一二三四五六七八九])?)\s*(?:%|％|个点)\s*(?:我就)?卖/;;
+
+/**
+ * Parse the limit-sell condition of a clause, when the clause states one.
+ * Returns null when the clause is an unconditional market sell.
+ */
+export function parseConditionalSellLimit(clause: string): ConditionalLimitOrder | null {
+  const match = clause.match(LIMIT_SELL_PERCENT);
+  if (!match) return null;
+  const raw = match[1];
+  const percent = /^\d/.test(raw) ? Number(raw) : chineseNumeralToNumber(raw);
+  if (percent == null || !Number.isFinite(percent) || percent <= 0 || percent > 30) return null;
+  return { percentAbovePrevClose: percent };
+}
+
 export function tradeClauseRangeAt(text: string, index: number): [number, number] {
   let start = 0;
   for (const ch of CLAUSE_BREAKS) {

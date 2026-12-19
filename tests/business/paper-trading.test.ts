@@ -116,6 +116,23 @@ test('paper action extraction resolves both shorthand targets in one sell clause
   assert.deepEqual(analysis.issues, []);
 });
 
+test('a conditional limit sell carries its limit percent; an unconditional sell does not', () => {
+  const conditional = analyzePaperActionIntents(
+    '德马科技开盘五个点我就卖了',
+    null,
+    null,
+    'sell',
+  );
+  assert.deepEqual(conditional.executable, [
+    { code: '688360', name: '德马科技', action: 'sell', limitPercentAbovePrevClose: 5 },
+  ]);
+
+  const unconditional = analyzePaperActionIntents('汇顶科技我开盘就卖了', null, null, 'sell');
+  assert.deepEqual(unconditional.executable, [
+    { code: '603160', name: '汇顶科技', action: 'sell' },
+  ]);
+});
+
 test('each stock inherits only the action in its own clause', () => {
   const analysis = analyzePaperActionIntents(
     '买入贵州茅台，宁德时代等跌到10元再买入，中际旭创卖出',

@@ -11,6 +11,7 @@ import {
   prepareSignalText,
   tradeClauseRangeAt,
   type TradingAction,
+  parseConditionalSellLimit,
 } from "@/lib/trading-signal";
 import {
   isOverrideKind,
@@ -267,6 +268,12 @@ export interface PaperIntentAnalysis {
 
 export interface PaperActionIntent extends PaperStockIntent {
   action: "buy" | "sell";
+  /**
+   * Conditional limit order (#79): a sell that fills only when the day high
+   * reaches prevClose * (1 + limitPercentAbovePrevClose/100), at that limit
+   * price, and lapses otherwise. Null means an ordinary market order.
+   */
+  limitPercentAbovePrevClose?: number | null;
 }
 
 export type PaperIntentIssueReason =
@@ -422,10 +429,15 @@ export function analyzePaperActionIntents(
       const action = uniqueActions[0];
       const key = `${mention.code}|${action}`;
       if (!executableByAction.has(key)) {
+        const limit =
+          action === "sell"
+            ? parseConditionalSellLimit(text.slice(start, end))?.percentAbovePrevClose ?? null
+            : null;
         executableByAction.set(key, {
           code: mention.code,
           name: mention.name,
           action,
+          ...(limit != null ? { limitPercentAbovePrevClose: limit } : {}),
         });
       }
       const seenActions = executableActionsByCode.get(mention.code) ?? new Set<OrderSide>();
@@ -605,6 +617,8 @@ export interface PaperTradeLeg {
   parserVersion: string;
   /** True when signalAt is missing; the order must surface as rejected_no_anchor. */
   anchorMissing: boolean;
+  /** Conditional limit order (#79): percent above prevClose for a limit sell. */
+  limitPercentAbovePrevClose?: number | null;
   /** Which eligibility layer confirmed this leg (#53 provenance). */
   eligibilitySource?: string | null;
   /** Machine-readable eligibility reason for audit. */
@@ -1494,6 +1508,9 @@ export async function collectTradeLegs(
         name: intent.name,
         parserVersion: PARSER_VERSION,
         anchorMissing: false,
+        ...(intent.limitPercentAbovePrevClose != null
+          ? { limitPercentAbovePrevClose: intent.limitPercentAbovePrevClose }
+          : {}),
         eligibilitySource: row.eligibility?.source ?? null,
         eligibilityReason: row.eligibility?.reason ?? null,
       });
