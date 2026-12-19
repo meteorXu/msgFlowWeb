@@ -1649,8 +1649,12 @@ function chineseNumeralToNumber(word: string): number | null {
   return wholeNum + fracNum / 10;
 }
 
-const LIMIT_SELL_PERCENT =
-  /(?:开盘|挂(?:好|了)?|挂单价|挂单)[^。；，]{0,12}?(\d+(?:\.\d+)?|[零一两二三四五六七八九十]+(?:点[零一二三四五六七八九])?)\s*(?:%|％|个点)\s*(?:我就)?卖/;;
+const LIMIT_SELL_PERCENT = new RegExp(
+  "(?:\u5f00\u76d8|\u6302(?:\u597d|\u4e86)?|\u6302\u5355\u4ef7|\u6302\u5355)" +
+  "[^\u3002\uff1b\uff0c]{0,12}?" +
+  "(\\d+(?:\\.\\d+)?|[\u96f6\u4e00\u4e24\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]+(?:\u70b9[\u96f6\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d])?)" +
+  "\\s*(?:%|\uff05|\u4e2a\u70b9)\\s*(?:\u6211\u5c31)?\u5356",
+);;
 
 /**
  * Parse the limit-sell condition of a clause, when the clause states one.
