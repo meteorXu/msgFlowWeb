@@ -518,7 +518,12 @@ async function planLegOrder(
         const limitPrice = prevClose * (1 + limitPercent / 100);
         const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
         const touch = dayBars.find((bar) => bar.high >= limitPrice);
-        if (!touch) {
+        // The conditional order always executes (#80): it fills at the limit
+        // price when a bar of the day reaches it; otherwise it fills at the
+        // day's close, so a placed order never lapses silently.
+        const fillBar = touch ?? dayBars[dayBars.length - 1];
+        const fillPrice = touch ? limitPrice : fillBar?.close;
+        if (!fillBar || fillPrice == null || !Number.isFinite(fillPrice) || fillPrice <= 0) {
           return {
             leg,
             side,
@@ -527,7 +532,7 @@ async function planLegOrder(
             fillPrice: null,
             fee: 0,
             status: "rejected_unverifiable_market",
-            rejectReason: "limit_not_reached",
+            rejectReason: "no_close_bar",
             anchorPrice,
             nextBarOpen: null,
             tradingDate,
@@ -540,7 +545,7 @@ async function planLegOrder(
         }
         const plan = planFill({
           side,
-          bar: touch,
+          bar: fillBar,
           prevClose,
           code: leg.code,
           name: leg.name,
@@ -548,7 +553,7 @@ async function planLegOrder(
           existingPositionShares,
           totalValue,
           availableCash: state.cash,
-          executionPrice: limitPrice,
+          executionPrice: fillPrice,
         });
         return {
           leg,
@@ -560,12 +565,12 @@ async function planLegOrder(
           status: plan.status,
           rejectReason: plan.status === "filled" ? null : plan.status,
           anchorPrice,
-          nextBarOpen: touch.open,
+          nextBarOpen: fillBar.open,
           tradingDate,
-          fillAt: plan.status === "filled" ? beijingLabelToDate(touch.time) : null,
-          quoteSource: touch.quoteSource,
-          barIntervalMinutes: touch.barIntervalMinutes,
-          fillBarAt: plan.status === "filled" ? beijingLabelToDate(touch.time) : null,
+          fillAt: plan.status === "filled" ? beijingLabelToDate(fillBar.time) : null,
+          quoteSource: fillBar.quoteSource,
+          barIntervalMinutes: fillBar.barIntervalMinutes,
+          fillBarAt: plan.status === "filled" ? beijingLabelToDate(fillBar.time) : null,
           marketSemantics: PAPER_MARKET_SEMANTICS,
         };
       }

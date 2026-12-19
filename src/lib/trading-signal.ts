@@ -182,6 +182,8 @@ export const TERM_ACTIONS: Record<string, TradingAction> = {
   打板: "board", 接力: "board", 封板: "board", 炸板: "board", 撬板: "board",
   // 翘跌停 = 跌停价买入
   翘跌停: "buy", 跌停翘: "buy", 翘了跌停: "buy", 跌停撬开: "buy", 撬跌停: "buy",
+  // 回板要了 = 回封涨停时买入（涨停价成交）
+  回板: "buy", 回封买入: "buy",
 };
 
 /**
