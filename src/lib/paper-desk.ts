@@ -518,6 +518,7 @@ async function planLegOrder(
         const limitPrice = prevClose * (1 + limitPercent / 100);
         const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
         const touch = dayBars.find((bar) => bar.high >= limitPrice);
+        console.log("[PAPER][limit] " + leg.code + " pct=" + limitPercent + " limit=" + limitPrice.toFixed(3) + " prevClose=" + prevClose + " dayBars=" + dayBars.length + " touch=" + (touch ? "yes" : "no"));
         // The conditional order always executes (#80): it fills at the limit
         // price when a bar of the day reaches it; otherwise it fills at the
         // day's close, so a placed order never lapses silently.
