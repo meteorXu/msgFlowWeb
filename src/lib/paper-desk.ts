@@ -581,8 +581,11 @@ async function planLegOrder(
   // call-auction result), not at the signal-minute bar. The first bar of the
   // day carries that open.
   const atOpen = side === "sell" && leg.atOpen === true;
-  if (atOpen && selectedBar) {
-    const tradingDate = selectedBar.time.slice(0, 10);
+  if (atOpen) {
+    // The open fill needs the day's first bar, not a bar at the signal minute;
+    // a pre-open signal has no selectedBar, so key the day off the signal date.
+    // The top guard already rejects a missing signalAt, so this is non-null here.
+    const tradingDate = beijingDateLabel(leg.signalAt!);
     const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradingDate))) ?? 0;
     const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
     const openBar = dayBars[0];
