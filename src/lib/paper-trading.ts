@@ -9,10 +9,8 @@ import {
   isConditionalTradeClause,
   isQuestionClauseAt,
   prepareSignalText,
-  tradeClauseRangeAt,
   type TradingAction,
   parseConditionalSellLimit,
-  isAtOpenSell,
   isAtOpenSellAfter,
   stockClauseRangeAt,
 } from "@/lib/trading-signal";

@@ -1645,7 +1645,8 @@ function clauseStartWithConnectors(text: string, index: number): number {
  * stock's limit/at-open parsing.
  */
 export function stockClauseRangeAt(text: string, index: number): [number, number] {
-  let [start, end] = tradeClauseRangeAt(text, index);
+  const [start0, end] = tradeClauseRangeAt(text, index);
+  let start = start0;
   // Cut at the closest preceding order-closing verb that owns an earlier stock.
   const before = text.slice(start, index);
   const verbMatch = [...before.matchAll(/我就?卖[了了]?|我就?买[了了]?/g)].pop();
@@ -1737,7 +1738,7 @@ export function isAtOpenSellAfter(clause: string, mentionStartInClause: number):
 }
 
 export function tradeClauseRangeAt(text: string, index: number): [number, number] {
-  let start = clauseStartWithConnectors(text, index);
+  const start = clauseStartWithConnectors(text, index);
   let end = text.length;
   for (const ch of CLAUSE_BREAKS) {
     const at = text.indexOf(ch, index);
