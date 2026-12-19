@@ -1329,10 +1329,13 @@ async function persistChannel(
     const keptOrderKeys = simulation.orders
       .filter((order) => order.leg.signalAt != null)
       .map((order) => order.orderKey);
+    // Stale-order cleanup must span every parser version, not just the current
+    // one: an order written under an older rule keeps an outdated fillPrice even
+    // after the desk re-derives the leg. Delete by channel+window regardless of
+    // the parser version that produced the row.
     const inWindowSignals = await tx.paperSignal.findMany({
       where: {
         channelId,
-        parserVersion: PARSER_VERSION,
         signalAt: { gte: replayStart, lte: asOf },
       },
       select: { id: true },
