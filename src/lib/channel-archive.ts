@@ -843,6 +843,99 @@ export async function readArchivedIntradayFor(
 }
 
 /** 有归档的日期列表（倒序）。 */
+/** Result of one nightly correction pass over the archived sessions. */
+export interface ArchiveCorrectionResult {
+  checked: number;
+  corrected: string[];
+  flaggedForDigest: string[];
+}
+
+/**
+ * Nightly pass: rewrite an archived session whose stored signal payload no
+ * longer matches the live ledger.
+ *
+ * An archive is a snapshot by design - it is not recomputed on every read.
+ * But a human override after the close changes the confirmed set, so the
+ * snapshot drifts. This job recomputes the signal payload of every archived
+ * session in the window, compares the ledger fingerprint, and rewrites only
+ * the rows that drifted. The digest is intentionally NOT regenerated here:
+ * digest regeneration is expensive (LLM calls) and not time-critical, so a
+ * drifted session is flagged in SystemSettings for the nightly digest job to
+ * pick up. Profit-affecting data (paper ledger, leaderboard) is already
+ * updated synchronously by the override path (#53); this pass only corrects
+ * the read-side archive.
+ */
+export async function correctStaleArchiveDigests(
+  options: { days?: number } = {},
+): Promise<ArchiveCorrectionResult> {
+  const days = Math.max(1, Math.min(90, Math.floor(options.days ?? 30)));
+  const dates = await listArchivedDates(days);
+  const corrected: string[] = [];
+  const flagged: string[] = [];
+
+  for (const tradingDate of dates) {
+    // Skip non-trading dates defensively; the archive only holds trading days,
+    // but a hand-written row could point at a weekend.
+    if (!isValidDateLabel(tradingDate)) continue;
+
+    for (const kind of ["intraday", "plan"] as const) {
+      const stored = await prisma.channelSessionArchive.findUnique({
+        where: { tradingDate_kind: { tradingDate, kind } },
+        select: { payload: true },
+      });
+      if (!stored) continue;
+
+      let storedFingerprint: string | null = null;
+      try {
+        const payload = JSON.parse(stored.payload) as PlanMessageResult | IntradayResult;
+        storedFingerprint = archiveLedgerStateFingerprint(payload);
+      } catch {
+        continue;
+      }
+
+      const live =
+        kind === "intraday"
+          ? await getIntradaySignalsForTradingDate(tradingDate, { includeCoverage: true })
+          : await getPlanMessagesForTradingDate(tradingDate, { includeCoverage: true });
+      const liveFingerprint = archiveLedgerStateFingerprint(live);
+
+      if (storedFingerprint === liveFingerprint) continue;
+
+      // The payload drifted. Rewrite the signals and keep the existing digest:
+      // the digest is a summary of the old confirmed set and gets refreshed by
+      // the flagged nightly job, not inline here.
+      let digest: ArchivedDigest | null = null;
+      try {
+        const payload = JSON.parse(stored.payload) as { digest?: ArchivedDigest | null };
+        digest = payload.digest ?? null;
+      } catch {
+        digest = null;
+      }
+      await upsertArchive(kind, tradingDate, { ...live, digest });
+
+      corrected.push(`${kind}:${tradingDate}`);
+      if (!flagged.includes(tradingDate)) flagged.push(tradingDate);
+      logInfo("channel_archive", "archive_corrected_signal_drift", {
+        kind,
+        tradingDate,
+      });
+    }
+  }
+
+  if (flagged.length > 0) {
+    await prisma.systemSettings.upsert({
+      where: { key: "archive_digest_correction_pending" },
+      update: { value: JSON.stringify({ dates: flagged, flaggedAt: new Date().toISOString() }) },
+      create: {
+        key: "archive_digest_correction_pending",
+        value: JSON.stringify({ dates: flagged, flaggedAt: new Date().toISOString() }),
+      },
+    });
+  }
+
+  return { checked: dates.length, corrected, flaggedForDigest: flagged };
+}
+
 export async function listArchivedDates(limit = 60): Promise<string[]> {
   const rows = await prisma.channelSessionArchive.findMany({
     orderBy: { tradingDate: "desc" },
