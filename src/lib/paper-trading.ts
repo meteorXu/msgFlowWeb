@@ -13,6 +13,8 @@ import {
   type TradingAction,
   parseConditionalSellLimit,
   isAtOpenSell,
+  isAtOpenSellAfter,
+  stockClauseRangeAt,
 } from "@/lib/trading-signal";
 import {
   isOverrideKind,
@@ -404,7 +406,7 @@ export function analyzePaperActionIntents(
 
   for (const mention of findStockMentionsInText(text)) {
     if (isEtfCode(mention.code)) continue;
-    const [start, end] = tradeClauseRangeAt(text, mention.start);
+    const [start, end] = stockClauseRangeAt(text, mention.start);
     const clauseActions = actions.filter(
       (hit) => hit.start >= start && hit.end <= end,
     );
@@ -441,7 +443,13 @@ export function analyzePaperActionIntents(
           action === "sell"
             ? parseConditionalSellLimit(clause)?.percentAbovePrevClose ?? null
             : null;
-        const atOpen = action === "sell" && limit == null && isAtOpenSell(clause);
+        // The at-open flag is local to this stock: test only the part of the
+        // clause that follows its mention, so a later stock's 开盘 does not
+        // mark this one.
+        const atOpen =
+          action === "sell" &&
+          limit == null &&
+          isAtOpenSellAfter(clause, mention.start - start);
         executableByAction.set(key, {
           code: mention.code,
           name: mention.name,

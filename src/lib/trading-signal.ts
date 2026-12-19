@@ -1615,6 +1615,47 @@ const CLAUSE_BREAKS = [
   "\n", "\r", "\u3002", "\uFF1B", "\uFF01", "\uFF1F", "\uFF0C", ",", "?", "!",
 ] as const;
 
+/**
+ * A new stock after one of these connectors starts a fresh intent clause:
+ * "德马科技...五个点我就卖了 然后鸣志电器三个多点我就卖 汇顶科技我开盘就卖了"
+ * is three independent orders, not one clause that shares the "五个点" limit.
+ * Without this boundary the trailing stocks inherit the first stock's limit.
+ */
+const CLAUSE_CONNECTOR_BREAKS = ["然后", "接着", "随后", "同时", "另外", "还有", "再就是"] as const;
+
+function clauseStartWithConnectors(text: string, index: number): number {
+  let start = 0;
+  for (const ch of CLAUSE_BREAKS) {
+    const at = text.lastIndexOf(ch, index - 1);
+    if (at + 1 > start) start = at + 1;
+  }
+  for (const word of CLAUSE_CONNECTOR_BREAKS) {
+    const at = text.lastIndexOf(word, index - 1);
+    if (at >= 0 && at + word.length > start) start = at + word.length;
+  }
+  return start;
+}
+
+/**
+ * The clause for a stock mention, with the prior order cut off at its verb.
+ *
+ * "鸣志电器三个多点我就卖 汇顶科技我开盘就卖了" is two orders: the second
+ * stock starts at 汇顶科技, not at the connector, because 鸣志电器's order
+ * already closed at 我就卖. Without this the second stock inherits the first
+ * stock's limit/at-open parsing.
+ */
+export function stockClauseRangeAt(text: string, index: number): [number, number] {
+  let [start, end] = tradeClauseRangeAt(text, index);
+  // Cut at the closest preceding order-closing verb that owns an earlier stock.
+  const before = text.slice(start, index);
+  const verbMatch = [...before.matchAll(/我就?卖[了了]?|我就?买[了了]?/g)].pop();
+  if (verbMatch && verbMatch.index !== undefined) {
+    const verbEnd = start + verbMatch.index + verbMatch[0].length;
+    if (verbEnd > start) start = verbEnd;
+  }
+  return [start, end];
+}
+
 /** 取出某个位置所在的「句」。边界是换行和句末标点。 */
 /**
  * A conditional limit order parsed from a clause.
@@ -1650,10 +1691,10 @@ function chineseNumeralToNumber(word: string): number | null {
 }
 
 const LIMIT_SELL_PERCENT = new RegExp(
-  "(?:\u5f00\u76d8|\u6302(?:\u597d|\u4e86)?|\u6302\u5355\u4ef7|\u6302\u5355)" +
+  "(?:\u5f00\u76d8|\u6302(?:\u597d|\u4e86)?|\u6302\u5355\u4ef7|\u6302\u5355)?" +
   "[^\u3002\uff1b\uff0c]{0,12}?" +
   "(\\d+(?:\\.\\d+)?|[\u96f6\u4e00\u4e24\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]+(?:\u70b9[\u96f6\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d])?)" +
-  "\\s*(?:%|\uff05|\u4e2a\u70b9)\\s*(?:\u6211\u5c31)?\u5356",
+  "\\s*(?:%|\uff05|\u4e2a\u591a?\u70b9)\\s*(?:\u6211\u5c31)?\u5356",
 );;
 
 /**
@@ -1684,15 +1725,28 @@ export function isAtOpenSell(clause: string): boolean {
   return AT_OPEN_SELL.test(clause);
 }
 
+/**
+ * The at-open test local to one stock: the 开盘 must come after the stock
+ * mention, so "鸣志电器三个多点我就卖 汇顶科技我开盘就卖了" marks only 汇顶科技
+ * as at-open, never 鸣志电器.
+ */
+export function isAtOpenSellAfter(clause: string, mentionStartInClause: number): boolean {
+  if (parseConditionalSellLimit(clause)) return false;
+  const local = clause.slice(mentionStartInClause);
+  return AT_OPEN_SELL.test(local);
+}
+
 export function tradeClauseRangeAt(text: string, index: number): [number, number] {
-  let start = 0;
-  for (const ch of CLAUSE_BREAKS) {
-    const at = text.lastIndexOf(ch, index - 1);
-    if (at + 1 > start) start = at + 1;
-  }
+  let start = clauseStartWithConnectors(text, index);
   let end = text.length;
   for (const ch of CLAUSE_BREAKS) {
     const at = text.indexOf(ch, index);
+    if (at >= 0 && at < end) end = at;
+  }
+  // A connector that follows this mention also ends the clause, so the next
+  // stock's order does not bleed into this one ("...我就卖了 然后下一只是...").
+  for (const word of CLAUSE_CONNECTOR_BREAKS) {
+    const at = text.indexOf(word, index);
     if (at >= 0 && at < end) end = at;
   }
   return [start, end];
