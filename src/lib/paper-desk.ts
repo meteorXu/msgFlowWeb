@@ -590,6 +590,7 @@ async function planLegOrder(
     const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
     const openBar = dayBars[0];
     if (openBar) {
+      console.log("[PAPER][atOpen] " + leg.code + " openBar.open=" + openBar.open + " time=" + openBar.time);
       const plan = planFill({
         side,
         bar: openBar,
