@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LinkifiedText } from "@/components/linkified-text";
 import { PaperPerformancePanel } from "@/components/paper-performance-panel";
-import { ExternalLink, MessageSquare, ArrowLeft, TrendingUp, Loader2, LineChart } from "lucide-react";
+import { ExternalLink, MessageSquare, ArrowLeft, TrendingUp, Loader2, LineChart, CheckCircle2 } from "lucide-react";
 
 interface Channel {
   id: string;
@@ -43,21 +43,30 @@ export default function ContentPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"messages" | "thesis" | "performance">(() =>
-    requestedTab === "performance" || requestedTab === "thesis" ? requestedTab : "messages",
+  const [tab, setTab] = useState<"messages" | "thesis" | "performance" | "signals">(() =>
+    requestedTab === "performance" || requestedTab === "thesis" || requestedTab === "signals"
+      ? requestedTab
+      : "messages",
   );
+  const [isAdmin, setIsAdmin] = useState(false);
 
   const fetchData = useCallback(async () => {
     try {
-      const [channelRes, subscribedRes, contentRes] = await Promise.all([
+      const [channelRes, subscribedRes, contentRes, sessionRes] = await Promise.all([
         fetch(`/api/channels/${channelId}`),
         fetch("/api/channels/subscribed"),
+        fetch("/api/auth/session"),
         fetch(
           `/api/content/${channelId}?includeOcr=1${
             targetMessageId ? `&messageId=${encodeURIComponent(targetMessageId)}` : ""
           }`,
         ),
       ]);
+
+      if (sessionRes.ok) {
+        const session = await sessionRes.json();
+        setIsAdmin(session?.user?.role === "admin");
+      }
 
       if (channelRes.ok) {
         const data = await channelRes.json();
@@ -174,6 +183,19 @@ export default function ContentPage() {
           </button>
           <button
             type="button"
+            onClick={() => setTab("signals")}
+            aria-current={tab === "signals" ? "page" : undefined}
+            className={`inline-flex items-center gap-1.5 px-4 h-10 text-sm font-medium border-b-2 transition-colors ${
+              tab === "signals"
+                ? "border-sky-600 text-sky-700"
+                : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            实盘信号
+          </button>
+          <button
+            type="button"
             onClick={() => setTab("performance")}
             aria-current={tab === "performance" ? "page" : undefined}
             className={`inline-flex items-center gap-1.5 px-4 h-10 text-sm font-medium border-b-2 transition-colors ${
@@ -249,8 +271,10 @@ export default function ContentPage() {
         </>
       ) : tab === "thesis" ? (
         <ThesisPanel channelId={channelId} />
+      ) : tab === "signals" ? (
+        <PaperPerformancePanel channelId={channelId} view="signals" isAdmin={isAdmin} />
       ) : (
-        <PaperPerformancePanel channelId={channelId} />
+        <PaperPerformancePanel channelId={channelId} isAdmin={isAdmin} />
       )}
     </div>
   );

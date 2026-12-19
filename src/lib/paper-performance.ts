@@ -122,6 +122,21 @@ export interface PaperHoldingsSnapshotView {
   };
 }
 
+/** One confirmed trading signal on the channel (digest- or override-confirmed). */
+export interface PaperConfirmedSignal {
+  id: string;
+  messageId: string;
+  side: "buy" | "sell";
+  code: string | null;
+  name: string | null;
+  content: string;
+  signalAt: string;
+  /** How the signal earned confirmation. */
+  confirmation: "digest_confirmed" | "manual_override";
+  /** The operator's override kind, when one exists. */
+  override: string | null;
+}
+
 export interface PaperPerformanceResponse {
   channelId: string;
   channelName: string;
@@ -130,6 +145,7 @@ export interface PaperPerformanceResponse {
   openPositions: PaperPerformancePosition[];
   unfilledSellIntents: PaperPerformanceUnfilledSellIntent[];
   holdingsSnapshots: PaperHoldingsSnapshotView[];
+  confirmedSignals: PaperConfirmedSignal[];
   nextCursor: string | null;
   hasMore: boolean;
 }

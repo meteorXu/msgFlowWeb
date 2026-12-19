@@ -16,7 +16,7 @@ import {
   summarizeUnfilledSellIntents,
   type PaperPerformanceResponse,
 } from "@/lib/paper-performance";
-import type { PaperHoldingsSnapshotView } from "@/lib/paper-performance";
+import type { PaperConfirmedSignal, PaperHoldingsSnapshotView } from "@/lib/paper-performance";
 import {
   paperNumber,
   paperNumberOrZero,
@@ -242,6 +242,70 @@ export async function GET(
       };
     });
 
+
+    // Confirmed trading signals: the durable paper signal rows that earned
+    // confirmation (intraday LLM digest or a human buy/sell override). This is
+    // the read side of "已确认信号" for the performance page; suspected noise
+    // and unconfirmed rule candidates are excluded by the eligibility source.
+    const confirmedRows = await prisma.paperSignal.findMany({
+      where: {
+        channelId,
+        eligibilitySource: { in: ["digest_confirmed", "manual_override"] },
+      },
+      orderBy: [{ signalAt: "desc" }],
+      take: 200,
+      select: {
+        id: true,
+        action: true,
+        matched: true,
+        signalAt: true,
+        eligibilitySource: true,
+        sourceTable: true,
+        sourceId: true,
+        messageId: true,
+        originalMessageId: true,
+      },
+    });
+
+    // PaperSignal stores the verdict, not the text; join back to the source
+    // message for the content the reader is confirming.
+    const messageIds = confirmedRows.map((row) => row.messageId).filter((v): v is string => Boolean(v));
+    const historyIds = confirmedRows.map((row) => row.originalMessageId).filter((v): v is string => Boolean(v));
+    const [messages, historyMessages, overrideRows] = await Promise.all([
+      messageIds.length
+        ? prisma.message.findMany({ where: { id: { in: messageIds } }, select: { id: true, content: true } })
+        : Promise.resolve([]),
+      historyIds.length
+        ? prisma.messageHistory.findMany({ where: { originalMessageId: { in: historyIds } }, select: { originalMessageId: true, content: true } })
+        : Promise.resolve([]),
+      confirmedRows.length
+        ? prisma.signalOverride.findMany({
+            where: { messageId: { in: confirmedRows.flatMap((row) => [row.messageId, row.originalMessageId].filter((v): v is string => Boolean(v))) } },
+            select: { messageId: true, kind: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const contentByMessageId = new Map(messages.map((row) => [row.id, row.content ?? ""]));
+    const contentByHistoryId = new Map(historyMessages.map((row) => [row.originalMessageId, row.content ?? ""]));
+    const overrideByMessageId = new Map(overrideRows.map((row) => [row.messageId, row.kind]));
+
+    const confirmedSignals: PaperConfirmedSignal[] = confirmedRows.map((row) => ({
+      id: row.id,
+      messageId: row.messageId ?? row.originalMessageId ?? row.id,
+      side: row.action === "sell" ? "sell" : "buy",
+      // The ledger verdict row does not carry the stock identity; the reader
+      // sees the source text and the direction, not a guessed ticker.
+      code: null,
+      name: null,
+      content: (row.messageId ? contentByMessageId.get(row.messageId) : contentByHistoryId.get(row.originalMessageId ?? "")) ?? "",
+      signalAt: row.signalAt.toISOString(),
+      confirmation: row.eligibilitySource === "manual_override" ? "manual_override" : "digest_confirmed",
+      override:
+        overrideByMessageId.get(row.messageId ?? "") ??
+        overrideByMessageId.get(row.originalMessageId ?? "") ??
+        null,
+    }));
+
     const response: PaperPerformanceResponse = {
       channelId,
       channelName: channel.name,
@@ -308,6 +372,7 @@ export async function GET(
       }),
       unfilledSellIntents,
       holdingsSnapshots,
+      confirmedSignals,
       nextCursor:
         hasMore && pageRows.length > 0
           ? encodePaperPerformanceCursor({

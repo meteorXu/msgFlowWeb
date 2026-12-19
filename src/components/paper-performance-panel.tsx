@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type {
+  PaperConfirmedSignal,
   PaperHoldingsReportEntry,
   PaperHoldingsSnapshotView,
   PaperPerformancePosition,
@@ -48,6 +49,129 @@ function formatDate(value: string): string {
 function pnlTone(value: number | null | undefined): string {
   if (value == null || value === 0) return "text-gray-700";
   return value > 0 ? "text-rose-600" : "text-emerald-700";
+}
+
+/** The confirmed-signals tab: the channel's confirmed buy/sell verdicts. */
+function ConfirmedSignalsView({
+  signals,
+  loading,
+  failed,
+  isAdmin,
+  onOverride,
+}: {
+  signals: PaperConfirmedSignal[];
+  loading: boolean;
+  failed: boolean;
+  isAdmin: boolean;
+  onOverride: (messageId: string, kind: "buy" | "sell" | "noise" | "plan" | "review" | null) => Promise<void>;
+}) {
+  const [pending, setPending] = useState<string | null>(null);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-16">
+        <Loader2 className="h-6 w-6 animate-spin text-gray-400" />
+      </div>
+    );
+  }
+  if (failed) {
+    return (
+      <Card className="p-12 text-center">
+        <AlertCircle className="mx-auto mb-3 h-8 w-8 text-gray-300" />
+        <h3 className="text-base font-medium text-gray-900">信号加载失败</h3>
+        <p className="mt-1 text-sm text-gray-500">请稍后重试。</p>
+      </Card>
+    );
+  }
+  if (signals.length === 0) {
+    return (
+      <Card className="p-12 text-center">
+        <Target className="mx-auto mb-3 h-8 w-8 text-gray-300" />
+        <h3 className="text-base font-medium text-gray-900">暂无已确认信号</h3>
+        <p className="mt-1 text-sm text-gray-500">
+          通过盘中 LLM 复核或人工改判确认的买卖信号会出现在这里。
+        </p>
+      </Card>
+    );
+  }
+
+  const handle = async (messageId: string, kind: "buy" | "sell" | "noise" | "plan" | "review" | null) => {
+    setPending(messageId);
+    try {
+      await onOverride(messageId, kind);
+    } finally {
+      setPending(null);
+    }
+  };
+
+  return (
+    <Card className="overflow-hidden">
+      <ul className="divide-y divide-gray-100">
+        {signals.map((signal) => (
+          <li key={signal.id} className="px-4 py-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                      signal.side === "buy"
+                        ? "bg-red-50 text-red-600"
+                        : "bg-emerald-50 text-emerald-600"
+                    }`}
+                  >
+                    {signal.side === "buy" ? <TrendingUp className="h-3 w-3" /> : null}
+                    {signal.side === "buy" ? "买入" : "卖出"}
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums text-gray-400">
+                    {new Date(signal.signalAt).toLocaleString("zh-CN")}
+                  </span>
+                  <Badge variant={signal.confirmation === "manual_override" ? "default" : "secondary"}>
+                    {signal.confirmation === "manual_override" ? "人工确认" : "LLM 复核"}
+                  </Badge>
+                  {signal.override ? (
+                    <Badge variant="secondary">改判：{signal.override}</Badge>
+                  ) : null}
+                </div>
+                <p className="mt-2 text-sm leading-6 text-gray-700">{signal.content}</p>
+              </div>
+              {isAdmin ? (
+                <div className="flex flex-shrink-0 flex-col items-end gap-1">
+                  <span className="text-[10px] uppercase tracking-wider text-gray-400">改判</span>
+                  <div className="flex gap-1">
+                    {(["buy", "sell", "noise"] as const).map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        disabled={pending === signal.id}
+                        onClick={() => void handle(signal.messageId, kind)}
+                        className={`rounded border px-1.5 py-0.5 text-[11px] transition disabled:opacity-40 ${
+                          signal.override === kind
+                            ? "border-sky-600 bg-sky-50 text-sky-700"
+                            : "border-gray-200 text-gray-500 hover:border-gray-300 hover:text-gray-800"
+                        }`}
+                      >
+                        {kind === "buy" ? "买入" : kind === "sell" ? "卖出" : "噪音"}
+                      </button>
+                    ))}
+                    {signal.override ? (
+                      <button
+                        type="button"
+                        disabled={pending === signal.id}
+                        onClick={() => void handle(signal.messageId, null)}
+                        className="rounded border border-gray-200 px-1.5 py-0.5 text-[11px] text-gray-400 transition hover:border-gray-300 hover:text-gray-700 disabled:opacity-40"
+                      >
+                        撤销
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
 }
 
 function Metric({ label, value, tone }: { label: string; value: string; tone?: string }) {
@@ -274,7 +398,16 @@ function HoldingsSnapshotSection({ snapshot }: { snapshot: PaperHoldingsSnapshot
   );
 }
 
-export function PaperPerformancePanel({ channelId }: { channelId: string }) {
+export function PaperPerformancePanel({
+  channelId,
+  view = "performance",
+  isAdmin = false,
+}: {
+  channelId: string;
+  /** "performance" renders the desk book; "signals" renders confirmed signals. */
+  view?: "performance" | "signals";
+  isAdmin?: boolean;
+}) {
   const [days, setDays] = useState<PaperPerformanceWindow>(30);
   const [data, setData] = useState<PaperPerformanceResponse | null>(null);
   const [dataDays, setDataDays] = useState<PaperPerformanceWindow | null>(null);
@@ -337,6 +470,46 @@ export function PaperPerformancePanel({ channelId }: { channelId: string }) {
     } finally {
       setLoadingMore(false);
     }
+  }
+
+  async function applySignalOverride(messageId: string, kind: "buy" | "sell" | "noise" | "plan" | "review" | null) {
+    try {
+      const res = await fetch("/api/channel/signal-overrides", {
+        method: kind ? "POST" : "DELETE",
+        headers: kind ? { "Content-Type": "application/json" } : undefined,
+        body: kind ? JSON.stringify({ messageId, kind }) : undefined,
+        ...(kind ? {} : {}),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // Refresh the panel so the confirmation badge reflects the new verdict.
+      setData(null);
+      setDataDays(null);
+      setLoading(true);
+      const next = await fetch(
+        `/api/paper/channels/${encodeURIComponent(channelId)}/trades?days=${days}&limit=50`,
+      );
+      if (next.ok) {
+        const body: PaperPerformanceResponse = await next.json();
+        setData(body);
+        setDataDays(days);
+      }
+    } catch (error) {
+      console.error("signal override failed:", error);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (view === "signals") {
+    return (
+      <ConfirmedSignalsView
+        signals={currentData?.confirmedSignals ?? []}
+        loading={currentLoading}
+        failed={failed}
+        isAdmin={isAdmin}
+        onOverride={applySignalOverride}
+      />
+    );
   }
 
   return (
