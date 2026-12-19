@@ -129,7 +129,7 @@ test('a conditional limit sell carries its limit percent; an unconditional sell 
 
   const unconditional = analyzePaperActionIntents('汇顶科技我开盘就卖了', null, null, 'sell');
   assert.deepEqual(unconditional.executable, [
-    { code: '603160', name: '汇顶科技', action: 'sell' },
+    { code: '603160', name: '汇顶科技', action: 'sell', atOpen: true },
   ]);
 });
 

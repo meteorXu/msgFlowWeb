@@ -1665,6 +1665,21 @@ export function parseConditionalSellLimit(clause: string): ConditionalLimitOrder
   return { percentAbovePrevClose: percent };
 }
 
+/**
+ * A sell that executes at the open ("汇顶科技我开盘就卖了").
+ *
+ * Distinct from the conditional limit sell: this clause carries no percent,
+ * so it fills at the open price (the call-auction result), not at a limit.
+ * Returns true when the clause is an open-market sell.
+ */
+const AT_OPEN_SELL = /开盘[^。；，]{0,8}?(?:我就|我也|准备)?卖/;
+
+export function isAtOpenSell(clause: string): boolean {
+  // A percent-qualified "开盘五个点我就卖了" is a limit order, not an open fill.
+  if (parseConditionalSellLimit(clause)) return false;
+  return AT_OPEN_SELL.test(clause);
+}
+
 export function tradeClauseRangeAt(text: string, index: number): [number, number] {
   let start = 0;
   for (const ch of CLAUSE_BREAKS) {

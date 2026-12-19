@@ -577,6 +577,49 @@ async function planLegOrder(
     }
   }
 
+  // Open-market sell (#80): "开盘就卖了" fills at the day's open price (the
+  // call-auction result), not at the signal-minute bar. The first bar of the
+  // day carries that open.
+  const atOpen = side === "sell" && leg.atOpen === true;
+  if (atOpen && selectedBar) {
+    const tradingDate = selectedBar.time.slice(0, 10);
+    const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradingDate))) ?? 0;
+    const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
+    const openBar = dayBars[0];
+    if (openBar) {
+      const plan = planFill({
+        side,
+        bar: openBar,
+        prevClose,
+        code: leg.code,
+        name: leg.name,
+        availableShares,
+        existingPositionShares,
+        totalValue,
+        availableCash: state.cash,
+        executionPrice: openBar.open,
+      });
+      return {
+        leg,
+        side,
+        orderKey,
+        qty: plan.qty,
+        fillPrice: plan.status === "filled" ? plan.fillPrice : null,
+        fee: plan.fee,
+        status: plan.status,
+        rejectReason: plan.status === "filled" ? null : plan.status,
+        anchorPrice,
+        nextBarOpen: openBar.open,
+        tradingDate,
+        fillAt: plan.status === "filled" ? beijingLabelToDate(openBar.time) : null,
+        quoteSource: openBar.quoteSource,
+        barIntervalMinutes: openBar.barIntervalMinutes,
+        fillBarAt: plan.status === "filled" ? beijingLabelToDate(openBar.time) : null,
+        marketSemantics: PAPER_MARKET_SEMANTICS,
+      };
+    }
+  }
+
   if (selectedBar) {
     const tradingDate = selectedBar.time.slice(0, 10);
     const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradingDate))) ?? 0;

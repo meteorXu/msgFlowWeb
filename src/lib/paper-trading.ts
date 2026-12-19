@@ -12,6 +12,7 @@ import {
   tradeClauseRangeAt,
   type TradingAction,
   parseConditionalSellLimit,
+  isAtOpenSell,
 } from "@/lib/trading-signal";
 import {
   isOverrideKind,
@@ -274,6 +275,12 @@ export interface PaperActionIntent extends PaperStockIntent {
    * price, and lapses otherwise. Null means an ordinary market order.
    */
   limitPercentAbovePrevClose?: number | null;
+  /**
+   * Open-market sell (#80): "汇顶科技我开盘就卖了" fills at the open price
+   * (the call-auction result), not at the signal-minute bar and not at a
+   * limit. Null/absent means the ordinary signal-minute execution.
+   */
+  atOpen?: boolean;
 }
 
 export type PaperIntentIssueReason =
@@ -429,15 +436,18 @@ export function analyzePaperActionIntents(
       const action = uniqueActions[0];
       const key = `${mention.code}|${action}`;
       if (!executableByAction.has(key)) {
+        const clause = text.slice(start, end);
         const limit =
           action === "sell"
-            ? parseConditionalSellLimit(text.slice(start, end))?.percentAbovePrevClose ?? null
+            ? parseConditionalSellLimit(clause)?.percentAbovePrevClose ?? null
             : null;
+        const atOpen = action === "sell" && limit == null && isAtOpenSell(clause);
         executableByAction.set(key, {
           code: mention.code,
           name: mention.name,
           action,
           ...(limit != null ? { limitPercentAbovePrevClose: limit } : {}),
+          ...(atOpen ? { atOpen: true } : {}),
         });
       }
       const seenActions = executableActionsByCode.get(mention.code) ?? new Set<OrderSide>();
@@ -619,6 +629,8 @@ export interface PaperTradeLeg {
   anchorMissing: boolean;
   /** Conditional limit order (#79): percent above prevClose for a limit sell. */
   limitPercentAbovePrevClose?: number | null;
+  /** Open-market sell (#80): fills at the day's open price. */
+  atOpen?: boolean;
   /** Which eligibility layer confirmed this leg (#53 provenance). */
   eligibilitySource?: string | null;
   /** Machine-readable eligibility reason for audit. */
@@ -1511,6 +1523,7 @@ export async function collectTradeLegs(
         ...(intent.limitPercentAbovePrevClose != null
           ? { limitPercentAbovePrevClose: intent.limitPercentAbovePrevClose }
           : {}),
+        ...(intent.atOpen ? { atOpen: true } : {}),
         eligibilitySource: row.eligibility?.source ?? null,
         eligibilityReason: row.eligibility?.reason ?? null,
       });
