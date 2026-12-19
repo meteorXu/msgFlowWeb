@@ -321,3 +321,28 @@ Two lessons:
   build` catches this class of error in about ninety seconds; the type
   check cannot see it. The build fails on the static generation without a
   database, that part is expected locally.
+
+### A rule-version bump without a backfill blanks the paper board (2026-12-19)
+
+The paper desk reads the durable classification ledger with
+`ruleVersion = PARSER_VERSION` (`paper-trading.ts` / `paper-desk.ts`). When the
+vocabulary edit in #56 raised `SIGNAL_RULE_VERSION` to `2026-12-18.v21`, the
+ledger for that version had only the rows the live ingest had written - 274
+rows across 7 channels, versus 340,608 rows / 95 channels for the previous
+version. Every downstream consumer silently degraded: the 12-18 replay filled
+1 channel, the `/recap` leaderboard showed almost nothing, and the intraday
+page fell back to an older complete version.
+
+A version bump is a **schema migration for derived data**, not just a code
+change. The rule:
+
+1. Whenever `SIGNAL_RULE_VERSION` changes, queue a full reclassification in
+   the same release (`POST /api/cron/paper?enqueueAll=1`), not a `classify=0`
+   replay - the ledger has to exist before the desk can read it.
+2. The release is not done until the new version's ledger row count is in the
+   same order of magnitude as the previous version's. A 1000x drop is the
+   tell.
+3. The fallback-to-previous-version gate that protects history reads is the
+   wrong default for the live window (the previous version has no rows for
+   today); that is a separate design item, but the immediate safeguard is the
+   backfill-before-deploy discipline above.
