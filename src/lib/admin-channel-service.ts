@@ -252,6 +252,20 @@ export async function updateAdminChannel(id: string, input: ChannelInput, adminI
 
     const signalContextChanged = channelSignalContextChanged(existingChannel, data);
     const descriptionChanged = existingChannel.description !== data.description;
+    // Turning signal collection off must also clear the channel's derived
+    // paper state. The replay only touches enabled channels, so without this
+    // cleanup the disabled channel keeps its historical fills forever.
+    const signalsDisabledNow = existingChannel.signalsEnabled && !data.signalsEnabled;
+    if (signalsDisabledNow) {
+      await tx.paperOrder.deleteMany({ where: { channelId: id } });
+      await tx.paperSignal.deleteMany({ where: { channelId: id } });
+      await tx.paperRejectedSignal.deleteMany({ where: { channelId: id } });
+      await tx.paperPosition.deleteMany({ where: { channelId: id } });
+      await tx.paperLot.deleteMany({ where: { channelId: id } });
+      await tx.paperTrade.deleteMany({ where: { channelId: id } });
+      await tx.paperNav.deleteMany({ where: { channelId: id } });
+      await tx.paperScore.deleteMany({ where: { channelId: id } });
+    }
     const updated = await tx.channel.update({
       where: { id },
       data: {
