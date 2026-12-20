@@ -7,7 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LinkifiedText } from "@/components/linkified-text";
 import { PaperPerformancePanel } from "@/components/paper-performance-panel";
-import { ExternalLink, MessageSquare, ArrowLeft, TrendingUp, Loader2, LineChart, CheckCircle2 } from "lucide-react";
+import Link from "next/link";
+import { ExternalLink, MessageSquare, ArrowLeft, TrendingUp, Loader2, LineChart, CheckCircle2, Lock } from "lucide-react";
 
 interface Channel {
   id: string;
@@ -122,6 +123,8 @@ export default function ContentPage() {
     return subscriptions.some((s) => s.channelId === channelId);
   }
 
+  const subscribed = channel ? isSubscribed(channel.id) : false;
+
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
@@ -161,7 +164,7 @@ export default function ContentPage() {
             <p className="text-sm text-gray-500">{channel.description || "暂无描述"}</p>
           </div>
         </div>
-        {!isSubscribed(channel.id) && (
+        {!subscribed && (
           <Badge variant="secondary">未订阅</Badge>
         )}
       </div>
@@ -224,7 +227,9 @@ export default function ContentPage() {
         </nav>
       </div>
 
-      {tab === "messages" ? (
+      {!subscribed ? (
+        <PaywallCard channel={channel} />
+      ) : tab === "messages" ? (
         <>
       {/* Messages */}
       {messages.length === 0 ? (
@@ -390,5 +395,29 @@ function ThesisPanel({ channelId }: { channelId: string }) {
         ))}
       </div>
     </div>
+  );
+}
+
+
+// -------- Paywall --------
+
+function PaywallCard({ channel }: { channel: Channel }) {
+  const annual = Math.round(channel.monthlyCost * 12 * 0.8);
+  return (
+    <Card className="p-10 text-center">
+      <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gray-100">
+        <Lock className="h-7 w-7 text-gray-400" />
+      </div>
+      <h3 className="text-base font-medium text-gray-900">订阅后可见</h3>
+      <p className="mx-auto mt-2 max-w-md text-sm text-gray-500">
+        该频道的消息、近期核心标的、实盘信号和模拟盘战绩仅对订阅用户开放。
+      </p>
+      <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
+        <Link href="/channels">
+          <Button>去订阅（{channel.monthlyCost} 积分/月）</Button>
+        </Link>
+        <span className="text-xs text-gray-400">年付 {annual} 积分，享 8 折</span>
+      </div>
+    </Card>
   );
 }
