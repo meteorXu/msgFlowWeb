@@ -670,6 +670,8 @@ export interface PaperRejectedIntent {
   hintText?: string | null;
   /** The message instant (used as the trading day for a hinted position sell). */
   createdAt?: Date | null;
+  /** Sell proportion from the source text (减半/减1/3); null = full quantity. */
+  quantityRatio?: number | null;
 }
 
 export function paperRejectionKey(rejection: PaperRejectedIntent): string {
@@ -1646,6 +1648,7 @@ function sellHintToken(text: string): string | null {
     code: string | null = null,
     name: string | null = null,
     hintText: string | null = null,
+    quantityRatio: number | null = null,
   ) => {
     deps.onRejected?.({
       sourceTable: row.sourceTable,
@@ -1660,6 +1663,7 @@ function sellHintToken(text: string): string | null {
       parserVersion: PARSER_VERSION,
       reason,
       ...(hintText ? { hintText } : {}),
+      ...(quantityRatio != null ? { quantityRatio } : {}),
       createdAt: row.signalAt ?? null,
     });
   };
@@ -1790,7 +1794,10 @@ function sellHintToken(text: string): string | null {
         // resolve uniquely still carries the raw token for the execution
         // layer, which can bind it to a uniquely-held position.
         const hint = action === "sell" ? sellHintToken(content) : null;
-        reportRejection(row, action, "rejected_no_target", null, null, hint);
+        // A hinted sell like "电科我减半先" carries its proportion too; the
+        // position-alias path must not silently full-liquidate a 减半.
+        const ratio = action === "sell" ? sellRatioAt(content, 0, content.length) : null;
+        reportRejection(row, action, "rejected_no_target", null, null, hint, ratio);
       }
       continue;
     }

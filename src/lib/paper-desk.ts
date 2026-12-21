@@ -1017,6 +1017,7 @@ export async function simulateChannelLegs(
       name: target.name,
       parserVersion: reject.parserVersion,
       anchorMissing: false,
+      ...(reject.quantityRatio != null ? { quantityRatio: reject.quantityRatio } : {}),
       eligibilitySource: "position_alias",
       eligibilityReason: `hint:${token}`,
     };
