@@ -584,14 +584,27 @@ async function enqueuePaperReplayForDigestChanges(input: DigestReplayInput): Pro
     const channel = channelById.get(summary.channelId);
     if (!channel || !channel.signalsEnabled) continue;
 
-    const anchors = moved
+    // A removed confirmation only counts as a human revocation when the
+    // message is still part of the current session's candidates. A message
+    // that dropped out merely because the digest rolled over to a new trading
+    // day is NOT a revoked verdict - it is the day boundary, and treating it
+    // as a removal used to enqueue a full rebuild (affectedFrom = null) that
+    // wiped the channel's legitimate historical fills.
+    const removedInSession = removed.filter((id) => anchorById.has(id));
+    const relevant = [...changed, ...removedInSession];
+
+    const anchors = relevant
       .map((id) => anchorById.get(id))
       .filter((iso): iso is string => Boolean(iso))
       .map((iso) => new Date(iso))
       .filter((date) => !Number.isNaN(date.getTime()))
       .sort((a, b) => a.getTime() - b.getTime());
-    // A moved confirmation with no trustworthy anchor must not invent one:
-    // it falls back to a full rebuild, so the change can never be skipped.
+
+    // Only a verdict that actually moved inside the live session replays, and
+    // always as a bounded suffix from the earliest moved anchor. There is no
+    // path to a full rebuild here anymore: an unanchorable id can only be a
+    // cross-day rollover, which must not touch the desk at all.
+    if (anchors.length === 0) continue;
     const affectedFrom = anchors[0] ?? null;
     await enqueuePaperRebuild(prisma, {
       channelId: channel.id,

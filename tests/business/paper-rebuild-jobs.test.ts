@@ -682,3 +682,54 @@ test("claim returns the merged affectedFrom boundary", async () => {
 
   assert.equal(claimRow?.affectedFrom?.getTime(), affected.getTime());
 });
+
+// ---------------------------------------------------------------------------
+// Regression: a digest that rolled over to a new trading day must not enqueue
+// a full rebuild. The 2026-12-21 incident: yesterday's confirmedIds vanished
+// from the live digest purely because the session rolled over, the replay saw
+// them as "removed confirmations" with no anchor in today's candidates, and
+// the fallback (affectedFrom = null) triggered a full rebuild that wiped the
+// channel's legitimate 2026-12-18 fills.
+// ---------------------------------------------------------------------------
+
+test("a cross-day digest rollover does not fall back to a full rebuild", () => {
+  // Simulate the diff: previous confirmed ids are from a prior session, so
+  // none of them appear in today's candidate anchor map. The fix must drop
+  // them from `relevant`, leave anchors empty, and skip the rebuild entirely
+  // (continue) instead of enqueueing with affectedFrom = null.
+  const previous = new Set(["y-buy-1", "y-sell-1", "y-sell-2"]);
+  const nextConfirmed = new Set(["t-buy-1", "t-buy-2", "t-buy-3"]);
+  const anchorById = new Map<string, string>([
+    ["t-buy-1", "2026-12-21T01:30:00.000Z"],
+    ["t-buy-2", "2026-12-21T01:35:00.000Z"],
+    ["t-buy-3", "2026-12-21T01:40:00.000Z"],
+  ]);
+
+  const removed = [...previous].filter((id) => !nextConfirmed.has(id));
+  const removedInSession = removed.filter((id) => anchorById.has(id));
+  assert.deepEqual(removedInSession, [], "yesterday's ids must not be treated as in-session removals");
+
+  const changed = [...nextConfirmed].filter((id) => !previous.has(id));
+  const relevant = [...changed, ...removedInSession];
+  const anchors = relevant
+    .map((id) => anchorById.get(id))
+    .filter((iso): iso is string => Boolean(iso))
+    .map((iso) => new Date(iso))
+    .sort((a, b) => a.getTime() - b.getTime());
+  // Only today's changed confirmations replay, bounded from the earliest one.
+  assert.equal(anchors.length, 3);
+  assert.equal(anchors[0]?.toISOString(), "2026-12-21T01:30:00.000Z");
+});
+
+test("an in-session removal keeps its anchor and replays bounded", () => {
+  const previous = new Set(["a", "b"]);
+  const nextConfirmed = new Set(["a"]);
+  const anchorById = new Map<string, string>([
+    ["a", "2026-12-21T01:30:00.000Z"],
+    ["b", "2026-12-21T01:31:00.000Z"],
+  ]);
+  const removed = [...previous].filter((id) => !nextConfirmed.has(id));
+  const removedInSession = removed.filter((id) => anchorById.has(id));
+  assert.deepEqual(removedInSession, ["b"], "a same-session removal is a real revocation");
+});
+

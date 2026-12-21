@@ -1333,6 +1333,12 @@ async function persistChannel(
     // one: an order written under an older rule keeps an outdated fillPrice even
     // after the desk re-derives the leg. Delete by channel+window regardless of
     // the parser version that produced the row.
+    // Safety net: a replay that derives zero executable legs must not wipe a
+    // channel that already has fills in this window. An empty result over a
+    // non-empty prior state is far more likely to be a load/eligibility
+    // regression (as on 2026-12-21, when a digest-rollover full rebuild
+    // produced legs:0 and erased 2026-12-18's real fills) than a genuine
+    // "everything was un-confirmed". Refuse to commit the empty wipe.
     const inWindowSignals = await tx.paperSignal.findMany({
       where: {
         channelId,
@@ -1340,6 +1346,20 @@ async function persistChannel(
       },
       select: { id: true },
     });
+    if (simulation.orders.length === 0 && inWindowSignals.length > 0) {
+      const priorFills = await tx.paperOrder.count({
+        where: {
+          channelId,
+          status: "filled",
+          signalId: { in: inWindowSignals.map((row) => row.id) },
+        },
+      });
+      if (priorFills > 0) {
+        throw new Error(
+          `paper rebuild produced 0 legs over ${priorFills} existing fills; refusing to commit empty wipe`,
+        );
+      }
+    }
     if (inWindowSignals.length > 0) {
       await tx.paperOrder.deleteMany({
         where: {
