@@ -563,6 +563,8 @@ async function planLegOrder(
           totalValue,
           availableCash: state.cash,
           executionPrice: fillPrice,
+          quantityRatio: leg.quantityRatio ?? null,
+          targetNotionalRatio: leg.targetNotionalRatio ?? null,
         });
         return {
           leg,
@@ -611,6 +613,8 @@ async function planLegOrder(
         totalValue,
         availableCash: state.cash,
         executionPrice: openBar.open,
+        quantityRatio: leg.quantityRatio ?? null,
+        targetNotionalRatio: leg.targetNotionalRatio ?? null,
       });
       return {
         leg,
@@ -648,6 +652,8 @@ async function planLegOrder(
       totalValue,
       availableCash: state.cash,
       executionPrice: selectedBar.open,
+      quantityRatio: leg.quantityRatio ?? null,
+      targetNotionalRatio: leg.targetNotionalRatio ?? null,
     });
 
     const fillBarAt =

@@ -200,6 +200,10 @@ export function planFill(params: {
   openPriceFallback?: number | null;
   /** Observable execution price. Defaults to bar.open for legacy callers. */
   executionPrice?: number | null;
+  /** Sell proportion from the text (减半/减1/3/清仓/全卖); default full quantity. */
+  quantityRatio?: number | null;
+  /** Buy position size as a fraction of account totalValue (一成=0.1, 满仓=1). */
+  targetNotionalRatio?: number | null;
 }): FillPlan {
   const {
     side,
@@ -225,7 +229,13 @@ export function planFill(params: {
     if (availableShares <= 0) {
       return { side, qty: 0, fillPrice: executionPrice, fee: 0, status: "rejected_t_plus_one" };
     }
-    const qty = roundLotShares("sell", availableShares);
+    // A proportional sell (减半/减1/3/清仓/全卖) fills only that fraction of
+    // the held shares; absent a ratio it is the ordinary full-quantity sell.
+    const ratio =
+      params.quantityRatio != null
+        ? Math.min(1, Math.max(0, params.quantityRatio))
+        : 1;
+    const qty = roundLotShares("sell", Math.floor(availableShares * ratio));
     if (qty <= 0) {
       return { side, qty: 0, fillPrice: executionPrice, fee: 0, status: "rejected_lot" };
     }
@@ -234,7 +244,14 @@ export function planFill(params: {
   }
 
   // 风险上限已移除（#75）：单笔名义金额即上限，不再按总资产比例封顶。
-  const targetShares = roundLotShares("buy", ORDER_NOTIONAL / executionPrice);
+  // A position-size directive (一成/两成/三成/五成/七成/满仓) sizes the buy
+  // as that fraction of the account's total value instead of the fixed
+  // nominal order.
+  const targetNotional =
+    params.targetNotionalRatio != null
+      ? totalValue * Math.min(1, Math.max(0, params.targetNotionalRatio))
+      : ORDER_NOTIONAL;
+  const targetShares = roundLotShares("buy", targetNotional / executionPrice);
   let qty = targetShares;
 
   if (qty <= 0) {
@@ -281,6 +298,18 @@ export interface PaperActionIntent extends PaperStockIntent {
    * limit. Null/absent means the ordinary signal-minute execution.
    */
   atOpen?: boolean;
+  /**
+   * Sell proportion parsed from the text: 减半/减一半/减1/2/减二分之一 -> 0.5,
+   * 减1/3/减三分之一 -> 1/3, 减2/3/减三分之二 -> 2/3, 清仓/全卖/全部卖出/清空 -> 1.
+   * Absent means the ordinary full-quantity sell. A 统一减/各减 directive is
+   * channel-level and handled in the execution layer.
+   */
+  quantityRatio?: number | null;
+  /**
+   * Buy position size as a fraction of account totalValue: 一成=0.1, 两成=0.2,
+   * 三成=0.3, 五成=0.5, 七成=0.7, 满仓=1. Absent means the fixed nominal order.
+   */
+  targetNotionalRatio?: number | null;
 }
 
 export type PaperIntentIssueReason =
@@ -374,6 +403,58 @@ export function sliceIntents(
  * classification is only a hard gate; it must never be copied onto every stock
  * in a multi-clause post.
  */
+
+/** Sell-proportion phrases and their ratio. Longest/more specific first. */
+const SELL_RATIO_TERMS: ReadonlyArray<readonly [string, number]> = [
+  ["减三分之一", 1 / 3],
+  ["减1/3", 1 / 3],
+  ["减1/2", 0.5],
+  ["减二分之一", 0.5],
+  ["减一半", 0.5],
+  ["减半", 0.5],
+  ["减三分之二", 2 / 3],
+  ["减2/3", 2 / 3],
+  ["清仓", 1],
+  ["清空", 1],
+  ["全卖", 1],
+  ["全部卖出", 1],
+  ["全部卖", 1],
+];
+
+/**
+ * The sell proportion named near a stock mention. Only an explicit ratio
+ * changes the quantity; a bare 卖出/减仓 keeps the ordinary full-quantity
+ * behavior, so existing fills are unchanged unless the text asks for a
+ * fraction or a full liquidation.
+ */
+const BUY_RATIO_TERMS: ReadonlyArray<readonly [string, number]> = [
+  ["满仓", 1],
+  ["七成", 0.7],
+  ["五成", 0.5],
+  ["半仓", 0.5],
+  ["三成", 0.3],
+  ["两成", 0.2],
+  ["二成", 0.2],
+  ["一成", 0.1],
+];
+
+/** The buy position size named near a stock mention (X成/满仓). */
+function buyRatioAt(text: string, start: number, end: number): number | null {
+  const clause = text.slice(Math.max(0, start - 30), Math.min(text.length, end + 30));
+  for (const [term, ratio] of BUY_RATIO_TERMS) {
+    if (clause.includes(term)) return ratio;
+  }
+  return null;
+}
+
+function sellRatioAt(text: string, start: number, end: number): number | null {
+  const clause = text.slice(Math.max(0, start - 30), Math.min(text.length, end + 30));
+  for (const [term, ratio] of SELL_RATIO_TERMS) {
+    if (clause.includes(term)) return ratio;
+  }
+  return null;
+}
+
 export function analyzePaperActionIntents(
   content: string,
   channelName: string | null | undefined,
@@ -472,12 +553,20 @@ export function analyzePaperActionIntents(
           action === "sell" &&
           limit == null &&
           isAtOpenSellAfter(clause, mention.start - start);
+        // A sell that names a proportion (减半/减1/3/清仓/全卖) fills only
+        // that fraction of the held shares instead of all of them.
+        const ratio = action === "sell" ? sellRatioAt(text, start, end) : null;
+        // A buy that names a position size (X成/满仓) sizes the order as that
+        // fraction of the account's total value.
+        const targetRatio = action === "buy" ? buyRatioAt(text, start, end) : null;
         executableByAction.set(key, {
           code: mention.code,
           name: mention.name,
           action,
           ...(limit != null ? { limitPercentAbovePrevClose: limit } : {}),
           ...(atOpen ? { atOpen: true } : {}),
+          ...(ratio != null ? { quantityRatio: ratio } : {}),
+          ...(targetRatio != null ? { targetNotionalRatio: targetRatio } : {}),
         });
       }
       const seenActions = executableActionsByCode.get(mention.code) ?? new Set<OrderSide>();
@@ -669,6 +758,10 @@ export interface PaperTradeLeg {
   limitPercentAbovePrevClose?: number | null;
   /** Open-market sell (#80): fills at the day's open price. */
   atOpen?: boolean;
+  /** Sell proportion from the text (减半/减1/3/清仓/全卖); null = full quantity. */
+  quantityRatio?: number | null;
+  /** Buy position size as a fraction of account totalValue (一成=0.1, 满仓=1). */
+  targetNotionalRatio?: number | null;
   /** Which eligibility layer confirmed this leg (#53 provenance). */
   eligibilitySource?: string | null;
   /** Machine-readable eligibility reason for audit. */
@@ -1597,6 +1690,8 @@ function sellHintToken(text: string): string | null {
           ? { limitPercentAbovePrevClose: intent.limitPercentAbovePrevClose }
           : {}),
         ...(intent.atOpen ? { atOpen: true } : {}),
+        ...(intent.quantityRatio != null ? { quantityRatio: intent.quantityRatio } : {}),
+        ...(intent.targetNotionalRatio != null ? { targetNotionalRatio: intent.targetNotionalRatio } : {}),
         eligibilitySource: row.eligibility?.source ?? null,
         eligibilityReason: row.eligibility?.reason ?? null,
       });

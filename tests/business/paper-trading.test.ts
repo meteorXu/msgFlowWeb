@@ -1613,3 +1613,64 @@ test("a hinted sell does not bind when multiple held stocks match the abbreviati
   );
 });
 
+
+test("a 减半 sell fills half the held shares, 清仓 fills all", () => {
+  const half = planFill({
+    side: "sell",
+    bar: bar({ time: "2026-12-02 09:30", open: 10, close: 10, volume: 1000 }),
+    prevClose: 10,
+    code: "002467",
+    name: "二六三",
+    availableShares: 13400,
+    existingPositionShares: 13400,
+    totalValue: 100000,
+    quantityRatio: 0.5,
+  });
+  assert.equal(half.status, "filled");
+  assert.equal(half.qty, 6700);
+
+  const full = planFill({
+    side: "sell",
+    bar: bar({ time: "2026-12-02 09:30", open: 10, close: 10, volume: 1000 }),
+    prevClose: 10,
+    code: "002467",
+    name: "二六三",
+    availableShares: 13400,
+    existingPositionShares: 13400,
+    totalValue: 100000,
+    quantityRatio: 1,
+  });
+  assert.equal(full.qty, 13400);
+
+  const third = planFill({
+    side: "sell",
+    bar: bar({ time: "2026-12-02 09:30", open: 10, close: 10, volume: 1000 }),
+    prevClose: 10,
+    code: "002467",
+    name: "二六三",
+    availableShares: 13400,
+    existingPositionShares: 13400,
+    totalValue: 100000,
+    quantityRatio: 1 / 3,
+  });
+  // 13400 * 1/3 = 4466.67, floored to 4466 (sell lots are not 100-rounded).
+  assert.equal(third.qty, 4466);
+});
+
+test("a 三成 buy sizes the order as 30% of account total value", () => {
+  const plan = planFill({
+    side: "buy",
+    bar: bar({ time: "2026-12-02 09:30", open: 10, close: 10, volume: 1000 }),
+    prevClose: 10,
+    code: "600519",
+    name: "Test",
+    availableShares: 0,
+    totalValue: 100000,
+    availableCash: 100000,
+    targetNotionalRatio: 0.3,
+  });
+  assert.equal(plan.status, "filled");
+  // 30% of 100000 = 30000, /10 = 3000 shares, rounded to lots.
+  assert.equal(plan.qty, 3000);
+});
+
