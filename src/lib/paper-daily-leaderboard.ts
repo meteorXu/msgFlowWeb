@@ -30,6 +30,13 @@ export interface PaperDailyLeaderboardRow {
   /** The buys and the sells of that day. */
   buys: number;
   sells: number;
+  /**
+   * Why the channel is on the board: "trade" when it filled an order today,
+   * "holding" when it holds a position but filled nothing today. A holding
+   * row still earns its place because the position's mark-to-market moves
+   * its day P&L - the account is real even on a no-trade day.
+   */
+  listedFor?: "trade" | "holding";
 }
 
 export interface PaperDailyLeaderboard {
@@ -75,8 +82,11 @@ export function buildPaperDailyLeaderboard(input: {
   const rows: PaperDailyLeaderboardRow[] = [];
   for (const nav of input.navRows) {
     const trades = tradesByChannel.get(nav.channelId);
-    // Only the channels that traded that day belong on the board.
-    if (!trades || trades.trades === 0) continue;
+    // A channel belongs on the board when it traded today OR when it still
+    // holds a position. A holding-only channel is shown because its open
+    // positions mark to market and move its day P&L even without a trade.
+    const traded = Boolean(trades && trades.trades > 0);
+    if (!traded && nav.positionCount <= 0) continue;
     const channel = input.channelNames.get(nav.channelId);
     const totalValue = toNumber(nav.totalValue);
     const previousMonthTotalValue = input.previousMonthTotalValues?.get(nav.channelId);
@@ -94,9 +104,10 @@ export function buildPaperDailyLeaderboard(input: {
       cumPnl: toNumber(nav.cumPnl),
       totalValue,
       positionCount: nav.positionCount,
-      trades: trades.trades,
-      buys: trades.buys,
-      sells: trades.sells,
+      trades: trades?.trades ?? 0,
+      buys: trades?.buys ?? 0,
+      sells: trades?.sells ?? 0,
+      listedFor: traded ? "trade" : "holding",
     });
   }
 

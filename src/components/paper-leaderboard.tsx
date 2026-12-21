@@ -115,12 +115,22 @@ export function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
                 {String(index + 1).padStart(2, "0")}
               </td>
               <td className="px-2 py-2">
-                <Link
-                  href={`/content/${encodeURIComponent(row.channelId)}?tab=performance`}
-                  className="font-medium text-ink underline-offset-4 transition-colors hover:text-teal-800 hover:underline"
-                >
-                  {row.name}
-                </Link>
+                <span className="inline-flex items-baseline gap-1.5">
+                  <Link
+                    href={`/content/${encodeURIComponent(row.channelId)}?tab=performance`}
+                    className="font-medium text-ink underline-offset-4 transition-colors hover:text-teal-800 hover:underline"
+                  >
+                    {row.name}
+                  </Link>
+                  {row.listedFor === "holding" ? (
+                    <span
+                      className="rounded bg-ink/[0.06] px-1 text-[10px] font-medium leading-4 text-ink-mute"
+                      title="今日无成交，按持仓浮动盈亏计入"
+                    >
+                      持仓
+                    </span>
+                  ) : null}
+                </span>
               </td>
               <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.dayPnl))}>
                 {money(row.dayPnl)}
