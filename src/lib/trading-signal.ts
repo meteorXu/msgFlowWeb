@@ -1584,6 +1584,7 @@ const CONDITIONAL_MARKERS = [
  * 或者一堂课（9991的单子就买了好几笔），不是本人已经成交。
  */
 const HYPOTHESIS_CONTEXT_MARKERS = [
+  "创新高", "不创新高", "炸板", "不炸板", "不炸就", "封板就",
   "不破", "才会", "就会", "按纪律", "纪律", "战法", "估计", "假设", "模拟盘",
   "跌破", "回踩", "等修复", "的单子", "如果", "假如", "要是", "万一",
 ];
@@ -2881,7 +2882,7 @@ export function findTradeActionHits(
  *   动作后紧跟的「没/不出手」是通用否定 —— 「买点也没出手」「这里没出手」表示
  *   根本没动手，即使前面命中「买点/买入」也要抵消，不再当成买入信号。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-21.v22";
+export const SIGNAL_RULE_VERSION = "2026-12-21.v23";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
@@ -2914,6 +2915,14 @@ export interface SignalContext {
  * must not be lost to the free-text "增持/减持" vocabulary gaps (which only
  * cover 增持评级/减持评级 research ratings). Detect it before genre routing.
  */
+/**
+ * Conditional / plan phrases: the action depends on a condition, so it is a
+ * plan, not an executed trade. Covers "不创新高/创新高...不卖/卖光",
+ * "炸板就.../不炸就...", and generic "如果/假如/要是...就..." conditions.
+ */
+const CONDITIONAL_PLAN_RE =
+  /(不创新高|创新高|炸板|不炸板|封板|如果|假如|要是|万一|跌破|不破)[^。；\n]{0,40}(不卖|卖光|就卖|就减|就清|继续锁仓|继续拿)/;
+
 const STOCK_POOL_LINE_RE =
   /[一-龥A-Za-z0-9]{2,10}\s*\[[0-9]{6}\]\s*-{2,}[\s\S]*?-{2,}\s*(买入|增持|减持|移除)/;
 
@@ -2950,6 +2959,18 @@ export function detectTradingSignals(
 
   // 只有栏目名的空标题没有内容，不进任何一栏（严格全条匹配实测仅 1 条）。
   if (BARE_COLUMN_TITLE_RE.test(text)) return null;
+
+  // A conditional / pre-market plan ("不创新高卖光", "炸板就减仓", "如果X就Y")
+  // is not an executed trade: the action depends on a condition, so it is a
+  // plan, not a sell that fires now.
+  if (CONDITIONAL_PLAN_RE.test(text)) {
+    return {
+      action: "plan",
+      matched: ["conditional_plan"],
+      confidence: 0.85,
+      ruleVersion: SIGNAL_RULE_VERSION,
+    };
+  }
 
   // A structured stock-pool line is an explicit book action, not a document.
   const stockPool = detectStockPoolUpdate(text);

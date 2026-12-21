@@ -734,3 +734,21 @@ test("structured stock-pool update: 买入/增持 map to buy, 减持/移除 map 
   }
 });
 
+
+test("conditional / pre-market plan phrases classify as plan, not sell", () => {
+  const cases = [
+    "康力源稳妥的直接竞价减，今天原则创新高不卖。不创新高卖光。精锻科技也一样",
+    "华东我早上也加了，你们如果炸板就减，不炸板就继续锁仓",
+    "如果跌破5日线就清仓",
+  ];
+  for (const text of cases) {
+    const signal = detectTradingSignals(text, { channelName: "财经安妮" });
+    assert.equal(signal?.action, "plan", `expected plan for: ${text.slice(0, 20)}`);
+  }
+});
+
+test("an ordinary sell is not turned into a plan by the conditional guard", () => {
+  const signal = detectTradingSignals("二六三统一减1/3把", { channelName: "财经安妮" });
+  assert.equal(signal?.action, "sell");
+});
+
