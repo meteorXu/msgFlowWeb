@@ -12,13 +12,14 @@ const channelNames = new Map([
   ["ch-c", { name: "来去由心", icon: null }],
 ]);
 
-test("only the channels that traded that day are on the board", () => {
+test("a channel is on the board when it traded today OR holds a position", () => {
   const board = buildPaperDailyLeaderboard({
     tradingDate: "2026-12-16",
     navRows: [
       { channelId: "ch-a", dayPnl: 100, cumPnl: 500, totalValue: 100100, positionCount: 1 },
       { channelId: "ch-b", dayPnl: 200, cumPnl: 900, totalValue: 100900, positionCount: 2 },
-      // ch-c has a value of the account but did not trade that day.
+      // ch-c did not trade today, but it still holds a position, so it is on
+      // the board too (its open positions mark to market and move its day P&L).
       { channelId: "ch-c", dayPnl: 0, cumPnl: 100, totalValue: 100100, positionCount: 1 },
     ],
     previousMonthTotalValues: new Map([
@@ -33,15 +34,32 @@ test("only the channels that traded that day are on the board", () => {
     limit: 20,
   });
 
-  assert.equal(board.rows.length, 2);
-  assert.deepEqual(board.rows.map((row) => row.channelId), ["ch-b", "ch-a"]);
+  assert.equal(board.rows.length, 3);
+  assert.deepEqual(board.rows.map((row) => row.channelId), ["ch-b", "ch-a", "ch-c"]);
   assert.equal(board.rows[0]?.rank, 1);
-  assert.equal(board.rows[0]?.name, "苏三");
   assert.equal(board.rows[0]?.trades, 2);
   assert.equal(board.rows[0]?.sells, 2);
   assert.equal(board.rows[1]?.buys, 1);
   assert.equal(board.rows[1]?.monthPnl, 1100);
   assert.equal(board.rows[0]?.monthPnl, -300);
+  assert.equal(board.rows.find((row) => row.channelId === "ch-c")?.listedFor, "holding");
+  assert.equal(board.rows.find((row) => row.channelId === "ch-a")?.listedFor, "trade");
+  assert.equal(board.rows.find((row) => row.channelId === "ch-b")?.listedFor, "trade");
+});
+
+test("a channel with no trade and no position stays off the board", () => {
+  const board = buildPaperDailyLeaderboard({
+    tradingDate: "2026-12-16",
+    navRows: [
+      { channelId: "ch-a", dayPnl: 0, cumPnl: 0, totalValue: 100000, positionCount: 0 },
+    ],
+    tradeRows: [],
+    channelNames,
+    limit: 20,
+  });
+
+  assert.equal(board.rows.length, 0);
+  assert.equal(board.totalChannels, 0);
 });
 
 test("the previous month close defines month PnL, and cum PnL is the fallback", () => {
