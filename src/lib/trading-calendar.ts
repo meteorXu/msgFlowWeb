@@ -11,10 +11,31 @@ import { cachedJson, deleteCache } from "@/lib/cache";
  * It also must not turn a weekend or a known holiday into a trading day.
  */
 
-const CALENDAR_CACHE_KEY = "trading-calendar:days:v6";
+/**
+ * The cache key is scoped to the Beijing calendar day. A cached calendar may
+ * never straddle the daily rollover: a calendar fetched late Sunday must not
+ * still be the answer on Monday morning (that exact staleness made 2026-12-21
+ * read as a non-trading day although every provider already listed it). Keying
+ * by day gives each rollover a fresh read for free and keeps the TTL honest.
+ */
+function calendarCacheKey(): string {
+  return `trading-calendar:days:v7:${beijingDayLabelForKey()}`;
+}
 const CALENDAR_FAILURE_CACHE_KEY = "trading-calendar:days:fail:v2";
+/** One hour, and never longer than the rest of the Beijing day. */
 const CALENDAR_TTL_SECONDS = 3600;
 const CALENDAR_FAILURE_TTL_SECONDS = 30;
+
+function beijingDayLabelForKey(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
 
 // Provider endpoints are verified against the live services: the
 // `fqkline/get` route answers `{"msg":"param error"}` and the
@@ -212,7 +233,7 @@ function firstNonEmptyCalendar(promises: Promise<string[]>[]): Promise<string[]>
  */
 export async function fetchRecentTradingDays(): Promise<string[]> {
   const days = await cachedJson(
-    CALENDAR_CACHE_KEY,
+    calendarCacheKey(),
     CALENDAR_TTL_SECONDS,
     async () => {
       try {
@@ -231,7 +252,7 @@ export async function fetchRecentTradingDays(): Promise<string[]> {
 
   if (days.length === 0) {
     // Do not let a provider outage occupy the one-hour success cache.
-    await deleteCache([CALENDAR_CACHE_KEY]);
+    await deleteCache([calendarCacheKey()]);
   }
   return days;
 }
@@ -363,4 +384,21 @@ export async function lastClosedSessionUtc(now: Date): Promise<string | null> {
     else break;
   }
   return candidate;
+}
+
+/**
+ * Force the day-scoped calendar to be re-read now. The daily rollover cron
+ * calls this at the start of every day so the first consumer of the new day
+ * always sees a calendar that includes it, instead of inheriting yesterday's
+ * cached answer.
+ */
+export async function refreshTradingCalendarForToday(): Promise<{
+  day: string;
+  count: number;
+  includesToday: boolean;
+}> {
+  const day = beijingDayLabelForKey();
+  await deleteCache([calendarCacheKey(), CALENDAR_FAILURE_CACHE_KEY]);
+  const days = await fetchRecentTradingDays();
+  return { day, count: days.length, includesToday: days.includes(day) };
 }

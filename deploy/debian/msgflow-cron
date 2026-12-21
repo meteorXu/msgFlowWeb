@@ -23,6 +23,10 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 CRON_TZ=Asia/Shanghai
 
+# Daily rollover: refresh the day-scoped trading calendar at 00:05 so the
+# new trading day is included before any market-facing consumer asks for it.
+5 0 * * * root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=60 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/trading-calendar-refresh"' >> /var/log/msgflow-cron.log 2>&1
+
 # Media summaries: 07:40 Tue-Sat Shanghai time.
 40 7 * * 2-6 root /usr/local/sbin/msgflow-cron-run /bin/bash /app/msgFlowWeb/scripts/heavy-job-run.sh --shared --wait=300 /bin/bash -lc 'source /app/msgflowweb.env && curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "http://127.0.0.1:3000/api/cron/media-summaries"' >> /var/log/msgflow-cron.log 2>&1
 
