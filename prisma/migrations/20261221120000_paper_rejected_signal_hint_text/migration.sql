@@ -1,2 +1,2 @@
-﻿-- rejected_no_target 卖出消息里的原始股票简称（供持仓消歧用）。
+-- rejected_no_target sell: raw stock abbreviation for position disambiguation.
 ALTER TABLE "PaperRejectedSignal" ADD COLUMN "hintText" TEXT;
