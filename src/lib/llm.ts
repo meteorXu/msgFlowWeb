@@ -20,7 +20,14 @@ export type { CallLLMOptions, LLMError, LLMMessage, LLMProvider, LLMResult, LLMS
 
 const DEFAULT_NON_RESPONSES_MAX_TOKENS = 2048;
 const DEFAULT_ANTHROPIC_MAX_TOKENS = 4096;
+/** Long cooldown: a model the provider says is gone (404/model_unavailable). */
 const MODEL_POOL_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+/**
+ * Short cooldown: a transient retryable error (timeout, 5xx, empty body). One
+ * slow response must not bench a fallback model for 6 hours - that is what
+ * starved the pool and made the daily archive / digest run long-tail failures.
+ */
+const MODEL_POOL_TRANSIENT_COOLDOWN_MS = 5 * 60 * 1000;
 const MODEL_POOL_DISABLE_MS = 365 * 24 * 60 * 60 * 1000;
 const MODEL_POOL_DISABLE_REDIS_PREFIX = "llm:model_disabled:";
 
@@ -134,8 +141,12 @@ function withModel(config: ResolvedProviderConfig, model: string): ResolvedProvi
   };
 }
 
-function markModelCooling(config: ResolvedProviderConfig, model: string): void {
-  modelCooldownUntil.set(modelCooldownKey(config, model), Date.now() + MODEL_POOL_COOLDOWN_MS);
+function markModelCooling(
+  config: ResolvedProviderConfig,
+  model: string,
+  cooldownMs: number = MODEL_POOL_COOLDOWN_MS,
+): void {
+  modelCooldownUntil.set(modelCooldownKey(config, model), Date.now() + cooldownMs);
 }
 
 function disableModel(config: ResolvedProviderConfig, model: string): void {
@@ -468,14 +479,14 @@ export async function callSingleProvider(
     // that the provider or the other models in this pool are down. Keep
     // walking the configured pool before callLLM gives up on the provider.
     if (models.length > 1 && shouldFallback(result.error)) {
-      markModelCooling(config, model);
+      markModelCooling(config, model, MODEL_POOL_TRANSIENT_COOLDOWN_MS);
       logWarn("llm", "model_pool_model_cooled", {
         provider: config.provider,
         endpoint: config.endpoint,
         model,
         purpose: opts.purpose ?? "unspecified",
         reason: "retryable_model_error",
-        cooldownMs: MODEL_POOL_COOLDOWN_MS,
+        cooldownMs: MODEL_POOL_TRANSIENT_COOLDOWN_MS,
       });
       continue;
     }
