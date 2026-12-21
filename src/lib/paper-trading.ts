@@ -406,6 +406,9 @@ export function sliceIntents(
 
 /** Sell-proportion phrases and their ratio. Longest/more specific first. */
 const SELL_RATIO_TERMS: ReadonlyArray<readonly [string, number]> = [
+  ["对子顶起码减半", 0.5],
+  ["起码减半", 0.5],
+  ["卖一些", 1 / 3],
   ["减三分之一", 1 / 3],
   ["减1/3", 1 / 3],
   ["减1/2", 0.5],
