@@ -395,12 +395,36 @@ export function analyzePaperActionIntents(
   const targetAnalysis = analyzePaperIntents(normalized, channelName, kolNickname, ledgerAction);
   if (!text.trim()) return { executable: [], issues: [], etfs: targetAnalysis.etfs };
 
+  // A structured stock-pool line `名称[代码]----时间----动作` carries both the
+  // code and the action in one line, so the durable buy/sell verdict maps
+  // directly to an executable intent without relying on the free-text verb
+  // table (which lacks 增持/减持/移除). Parse it before the generic scan.
+  const POOL_LINE_RE = /([一-龥A-Za-z0-9]{2,10})\s*\[([0-9]{6})\]\s*-{2,}[\s\S]*?-{2,}\s*(买入|增持|减持|移除)/g;
+  const poolIntents: PaperActionIntent[] = [];
+  const poolSeen = new Set<string>();
+  if (ledgerAction === "buy" || ledgerAction === "sell") {
+    for (const match of normalized.matchAll(POOL_LINE_RE)) {
+      const verb = match[3];
+      const action: OrderSide =
+        verb === "买入" || verb === "增持" ? "buy" : "sell";
+      if (action !== ledgerAction) continue;
+      const code = match[2];
+      if (isEtfCode(code) || poolSeen.has(code)) continue;
+      poolSeen.add(code);
+      poolIntents.push({ code, name: match[1], action });
+    }
+  }
+
   const actions = findTradeActionHits(normalized, { channelName, kolNickname });
   const executableByAction = new Map<string, PaperActionIntent>();
   const executableActionsByCode = new Map<string, Set<OrderSide>>();
   const conflictedCodes = new Set<string>();
   const issues: PaperIntentIssue[] = [];
   const seenIssue = new Set<string>();
+
+  if (poolIntents.length > 0) {
+    return { executable: poolIntents, issues: [], etfs: targetAnalysis.etfs };
+  }
 
   for (const mention of findStockMentionsInText(text)) {
     if (isEtfCode(mention.code)) continue;

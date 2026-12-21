@@ -1493,3 +1493,36 @@ test('ambiguous 2-char alias never resolves by guess, but context full-name disa
     { code: '000158', name: '常山北明', action: 'buy' },
   ]);
 });
+
+
+test("structured stock-pool line yields an executable intent for the durable verdict", () => {
+  const add = analyzePaperActionIntents(
+    "股池更新\n无敌雷神\n五洲新春[603667]----2026-12-21 09:49----增持",
+    "无敌雷神",
+    null,
+    "buy",
+  );
+  assert.equal(add.executable.length, 1);
+  assert.equal(add.executable[0].code, "603667");
+  assert.equal(add.executable[0].action, "buy");
+
+  const remove = analyzePaperActionIntents(
+    "股池更新\n无敌雷神\n光洋股份[002708]----2026-12-15 11:06----移除",
+    "无敌雷神",
+    null,
+    "sell",
+  );
+  assert.equal(remove.executable.length, 1);
+  assert.equal(remove.executable[0].code, "002708");
+  assert.equal(remove.executable[0].action, "sell");
+
+  // A verb that does not match the durable verdict must not force an intent.
+  const mismatch = analyzePaperActionIntents(
+    "股池更新\n无敌雷神\n五洲新春[603667]----2026-12-21 09:49----增持",
+    "无敌雷神",
+    null,
+    "sell",
+  );
+  assert.equal(mismatch.executable.length, 0);
+});
+
