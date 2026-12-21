@@ -2999,6 +2999,8 @@ export function detectTradingSignals(
   // first-person ops are preserved before this guard, so a real position
   // statement like 一鸣[code]----买入 or 建仓建议+现价上车 is never downgraded.
   if (
+    !detectDocumentGenre(text) &&
+    !detectTitleLineGenre(text) &&
     !hasExplicitFirstPersonExecutedTrade(text) &&
     !hasFirstPersonTrade(text) &&
     SUGGESTION_ADVICE_RE.test(text) &&
