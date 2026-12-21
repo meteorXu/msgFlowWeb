@@ -108,9 +108,10 @@ export const TERM_WEIGHTS: Record<string, number> = {
   卖出: 1, 卖掉: 1, 卖了: 1, 再卖: 1, 减仓: 1, 清仓: 1, 出手: 1, 离场: 1,
   下车: 1, 兑现: 1, 落袋: 1, 止盈: 1, 减掉: 1, 减一点: 1, 卖掉一半: 1,
   // 「卖一笔/卖一点/卖一些」：带量词的卖出
+  板卖完: 1, 涨停卖完: 1, 全部卖完: 1,
   卖一笔: 1, 卖一点: 1, 卖一些: 1,
   // 减一半 —— "乐鑫科技减一半"（2026-11-10 09:33）
-  减一半: 1, 减了一半: 1,
+  减一半: 1, 减了一半: 1, 减半: 1,
   // 卖出口语（2026-11-19 审计：这些说法在盘前计划里大量出现）
   割肉: 1, 割了: 1, 出掉: 1, 清了: 1, 清掉: 1, 走了: 1,
   // 「明天全剁完」「抓紧剁蛋跑路」—— 群里的卖出口语
@@ -159,8 +160,9 @@ export const TERM_ACTIONS: Record<string, TradingAction> = {
   卖出: "sell", 卖掉: "sell", 卖了: "sell", 再卖: "sell", 减仓: "sell", 清仓: "sell",
   出手: "sell", 离场: "sell", 下车: "sell", 兑现: "sell", 落袋: "sell", 止盈: "sell",
   减掉: "sell", 减一点: "sell", 卖掉一半: "sell",
+  板卖完: "sell", 涨停卖完: "sell", 全部卖完: "sell",
   卖一笔: "sell", 卖一点: "sell", 卖一些: "sell",
-  减一半: "sell", 减了一半: "sell",
+  减一半: "sell", 减了一半: "sell", 减半: "sell",
   // 卖出口语
   割肉: "sell", 割了: "sell", 出掉: "sell", 清了: "sell", 清掉: "sell", 走了: "sell",
   剁完: "sell", 全剁: "sell", 剁掉: "sell", 剁了: "sell", 剁蛋: "sell",
@@ -1743,7 +1745,13 @@ export function tradeClauseRangeAt(text: string, index: number): [number, number
   let end = text.length;
   for (const ch of CLAUSE_BREAKS) {
     const at = text.indexOf(ch, index);
-    if (at >= 0 && at < end) end = at;
+    if (at < 0 || at >= end) continue;
+    // "电科网安，我减半了" is one action sentence: a comma that introduces the
+    // speaker's own action (我/俺/咱 + verb) does NOT cut the stock from its
+    // action. Skip the comma as a boundary in that case.
+    const rest = text.slice(at + 1).replace(/^\s+/, "");
+    if (/^[我俺咱]/.test(rest)) continue;
+    end = at;
   }
   // A connector that follows this mention also ends the clause, so the next
   // stock's order does not bleed into this one ("...我就卖了 然后下一只是...").
