@@ -304,6 +304,8 @@ export interface EvidenceRow {
   confirmed?: boolean;
   /** 管理员的人工改判（没有就是规则判的） */
   override?: OverrideKind | null;
+  /** 买/卖方向：时间线的圆点颜色靠它区分（红=买、绿=卖）。 */
+  side?: "buy" | "sell" | null;
 }
 
 /** 原文截断 —— 证据表里只给个头，完整原文去频道里看。 */
@@ -479,53 +481,74 @@ export function EvidenceTimeline({
     return <p className="px-4 py-6 text-center text-xs text-ink-mute">{emptyText}</p>;
   }
   return (
-    <ul className="divide-y divide-ink/5">
-      {rows.map((row) => (
-        <li key={row.id}>
-          <button
-            type="button"
-            onClick={() => onSelect?.(row)}
-            className={cn(
-              // 窄屏：时间/渠道 一行 → 原文独占一行 → 召回证据另起一行
-              // 宽屏：时间 | 渠道 | 召回证据 | 原文 | 徽标 横排
-              "flex w-full flex-col gap-1 px-4 py-2 text-left transition hover:bg-paper-tint md:flex-row md:items-start md:gap-3",
-              row.noise && "opacity-60",
-            )}
-          >
-            {/* 时间 / 渠道 / 徽标 —— 窄屏并成一行，宽屏摊回各自的列 */}
-            <span className="flex items-center gap-2 md:contents">
-              <span className="order-1 w-12 shrink-0 font-mono text-[11px] tabular-nums text-ink-pale md:pt-0.5">
+    <ul className="relative">
+      {/* 安静时间线：去掉卡片外框与每条的分隔线，只留一条细时间轴贯穿左侧。 */}
+      <span
+        aria-hidden
+        className="absolute bottom-2 left-[52px] top-2 w-px bg-ink/10"
+      />
+      {rows.map((row) => {
+        const side = row.side ?? null;
+        const dot =
+          side === "buy"
+            ? "bg-rose-600"
+            : side === "sell"
+              ? "bg-emerald-700"
+              : "bg-ink-pale";
+        const actBadge =
+          side === "buy" ? (
+            <span className="rounded bg-rose-600/10 px-1.5 text-[11px] font-semibold leading-5 text-rose-700">
+              买入
+            </span>
+          ) : side === "sell" ? (
+            <span className="rounded bg-emerald-700/10 px-1.5 text-[11px] font-semibold leading-5 text-emerald-800">
+              卖出
+            </span>
+          ) : null;
+        return (
+          <li key={row.id} className="relative">
+            <button
+              type="button"
+              onClick={() => onSelect?.(row)}
+              className={cn(
+                "grid w-full grid-cols-[2.5rem_0.9rem_1fr] items-start gap-x-2 rounded-md px-1 py-2 text-left transition hover:bg-paper-tint",
+                row.noise && "opacity-60",
+              )}
+            >
+              <span className="pt-0.5 text-right font-mono text-[11px] tabular-nums text-ink-pale">
                 {row.time}
               </span>
-              <span className="order-2 min-w-0 truncate text-[11px] text-ink-mute md:w-24 md:shrink-0 md:pt-0.5">
-                {row.channel}
+              <span className="relative flex justify-center pt-[7px]">
+                <span className={cn("h-[7px] w-[7px] rounded-full", dot)} />
               </span>
-              <span className="order-5 ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1 md:ml-0 md:pt-0.5">
-                {row.noise ? <NoiseBadge /> : null}
-                {row.confirmed ? <ConfirmedBadge /> : null}
-                {row.override ? <OverrideBadge kind={row.override} /> : null}
-              </span>
-            </span>
-
-            {/* 原文 —— 主角：窄屏独占一行、占满宽度 */}
-            <span className="order-2 w-full min-w-0 text-[14px] leading-6 text-ink-soft md:order-4 md:w-auto md:flex-1 md:text-[13px]">
-              {row.content}
-            </span>
-
-            {/* 召回证据 —— 窄屏收成一行小标签，不跟正文抢宽度 */}
-            <span className="order-3 flex flex-wrap gap-1 md:w-24 md:shrink-0 md:pt-0.5">
-              {row.matched.slice(0, 3).map((word) => (
-                <span
-                  key={word}
-                  className="rounded bg-paper-tint px-1 py-0.5 text-[11px] text-ink-soft"
-                >
-                  {word}
+              <span className="min-w-0">
+                <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="text-[12px] font-semibold text-ink">{row.channel}</span>
+                  {actBadge}
+                  {row.noise ? <NoiseBadge /> : null}
+                  {row.confirmed ? <ConfirmedBadge /> : null}
+                  {row.override ? <OverrideBadge kind={row.override} /> : null}
                 </span>
-              ))}
-            </span>
-          </button>
-        </li>
-      ))}
+                <span className="mt-0.5 block text-[13.5px] leading-6 text-ink-soft">
+                  {row.content}
+                </span>
+                {row.matched.length > 0 ? (
+                  <span className="mt-1 flex flex-wrap gap-1">
+                    {row.matched.slice(0, 3).map((word) => (
+                      <span
+                        key={word}
+                        className="rounded bg-paper-tint px-1 py-0.5 text-[11px] text-ink-soft"
+                      >
+                        {word}
+                      </span>
+                    ))}
+                  </span>
+                ) : null}
+              </span>
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

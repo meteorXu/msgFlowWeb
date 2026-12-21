@@ -199,6 +199,7 @@ export function IntradayFeed({
           noise: noiseIds.has(signal.id),
           confirmed: confirmedIds.has(signal.id),
           override: signal.override ?? null,
+          side: signal.action === "buy" || signal.action === "sell" ? signal.action : null,
         });
       }
     }

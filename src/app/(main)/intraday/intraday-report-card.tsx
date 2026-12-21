@@ -271,7 +271,7 @@ export function IntradayReportCard({
             title="交易证据"
             note={`${evidenceRows.length} 条`}
           />
-          <div className="max-h-[640px] overflow-y-auto rounded-lg border border-ink/10 bg-paper md:max-h-[560px]">
+          <div className="max-h-[640px] overflow-y-auto md:max-h-[560px]">
             <EvidenceTimeline
               rows={evidenceRows}
               onSelect={onSelectEvidence}
