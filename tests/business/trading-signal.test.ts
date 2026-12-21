@@ -752,3 +752,15 @@ test("an ordinary sell is not turned into a plan by the conditional guard", () =
   assert.equal(signal?.action, "sell");
 });
 
+
+test("板卖完 is an explicit full sell, 说完/看完 are not sells", () => {
+  const sell = detectTradingSignals("西安饮食板卖完", { channelName: "财经安妮" });
+  assert.equal(sell?.action, "sell");
+  assert.ok(sell?.matched.includes("板卖完"));
+
+  for (const text of ["我说完了", "看完了研报"]) {
+    const s = detectTradingSignals(text, { channelName: "财经安妮" });
+    assert.notEqual(s?.action, "sell", `${text} must not be a sell`);
+  }
+});
+

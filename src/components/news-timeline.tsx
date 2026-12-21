@@ -53,7 +53,21 @@ export function NewsTimeline({ initial = null }: { initial?: NewsFeedResult | nu
     const data = (await res.json()) as NewsFeedResult;
     cursorRef.current = data.nextCursor;
     setHasMore(data.hasMore);
-    setItems((prev) => (append ? [...prev, ...data.items] : data.items));
+    setItems((prev) => {
+      if (append) {
+        // 加载更多:append the older page, deduped by id so a refresh that raced
+        // a load-more never double-lists a message.
+        const seen = new Set(prev.map((item) => item.id));
+        return [...prev, ...data.items.filter((item) => !seen.has(item.id))];
+      }
+      // Auto-refresh: merge instead of replacing. Keep every message already on
+      // screen (including the pages the user pulled with 加载更多) and prepend
+      // only genuinely new items, so the auto-refresh never collapses what the
+      // user expanded.
+      const seen = new Set(data.items.map((item) => item.id));
+      const kept = prev.filter((item) => !seen.has(item.id));
+      return [...data.items, ...kept];
+    });
     setUpdatedAt(new Date().toISOString());
     return data;
   }, []);
