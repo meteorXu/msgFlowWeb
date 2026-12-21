@@ -522,6 +522,8 @@ model PaperRejectedSignal {
   name                 String?
   parserVersion        String
   reason               String
+  /// rejected_no_target 卖出消息里的原始股票简称（供持仓消歧，如「神州」）。
+  hintText             String?
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 

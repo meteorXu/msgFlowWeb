@@ -564,6 +564,14 @@ export interface PaperRejectedIntent {
   name: string | null;
   parserVersion: string;
   reason: PaperRejectionReason;
+  /**
+   * The raw stock-name abbreviation from the source text when reason is
+   * rejected_no_target (e.g. 神州 in 神州卖出). The execution layer binds it
+   * to a uniquely-held position - a fact-based disambiguation, never a guess.
+   */
+  hintText?: string | null;
+  /** The message instant (used as the trading day for a hinted position sell). */
+  createdAt?: Date | null;
 }
 
 export function paperRejectionKey(rejection: PaperRejectedIntent): string {
@@ -1497,12 +1505,33 @@ export async function collectTradeLegs(
   // on different days and those are two real trades, not a duplicate ingest.
   const seenLogical = new Set<string>();
 
+
+/** Pull the most likely stock-name abbreviation (2-4 chars) out of a sell text. */
+function sellHintToken(text: string): string | null {
+  const cleaned = text.replace(/\s+/g, "");
+  const runs = cleaned.match(/[一-龥]{2,4}/g) ?? [];
+  const common = new Set([
+    "卖出", "减持", "清仓", "止盈", "止损", "全部", "一半", "今天",
+    "明日", "开盘", "收盘", "没有", "可以", "考虑", "如果", "已经", "现在",
+  ]);
+  for (const run of runs) {
+    if (common.has(run)) continue;
+    for (const len of [4, 3, 2]) {
+      if (run.length < len) continue;
+      const token = run.slice(0, len);
+      if (!common.has(token)) return token;
+    }
+  }
+  return null;
+}
+
   const reportRejection = (
     row: PaperSourceMessage,
     action: TradingAction,
     reason: PaperRejectionReason,
     code: string | null = null,
     name: string | null = null,
+    hintText: string | null = null,
   ) => {
     deps.onRejected?.({
       sourceTable: row.sourceTable,
@@ -1516,6 +1545,8 @@ export async function collectTradeLegs(
       name,
       parserVersion: PARSER_VERSION,
       reason,
+      ...(hintText ? { hintText } : {}),
+      createdAt: row.signalAt ?? null,
     });
   };
 
@@ -1639,7 +1670,11 @@ export async function collectTradeLegs(
       if (etf && intents.issues.length === 0) {
         reportRejection(row, action, "rejected_etf_only", etf.code, etf.name);
       } else if (intents.issues.length === 0) {
-        reportRejection(row, action, "rejected_no_target");
+        // A sell that names an abbreviation (神州) the dictionary cannot
+        // resolve uniquely still carries the raw token for the execution
+        // layer, which can bind it to a uniquely-held position.
+        const hint = action === "sell" ? sellHintToken(content) : null;
+        reportRejection(row, action, "rejected_no_target", null, null, hint);
       }
       continue;
     }

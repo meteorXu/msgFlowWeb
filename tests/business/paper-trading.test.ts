@@ -1526,3 +1526,90 @@ test("structured stock-pool line yields an executable intent for the durable ver
   assert.equal(mismatch.executable.length, 0);
 });
 
+
+test("a hinted sell binds to a uniquely-held position (神州 -> 神州信息)", async () => {
+  // Buy 神州信息 first so the account holds it, then a rejected_no_target
+  // sell with the abbreviation 神州 must bind to it and sell at the
+  // signal-minute bar open.
+  const buy = paperLeg({
+    sourceId: "buy-shenzhou",
+    messageId: "buy-shenzhou",
+    channelId: "ch-alias",
+    action: "buy",
+    code: "000555",
+    name: "神州信息",
+    signalAt: new Date("2026-12-02T01:30:00.000Z"),
+  });
+  const hintedReject = {
+    sourceTable: "Message" as const,
+    sourceId: "zz-reject-shenzhou",
+    messageId: "zz-reject-shenzhou",
+    originalMessageId: null,
+    channelId: "ch-alias",
+    signalContextVersion: 1,
+    action: "sell" as const,
+    code: null,
+    name: null,
+    parserVersion: PARSER_VERSION,
+    reason: "rejected_no_target" as const,
+    hintText: "神州",
+    createdAt: new Date("2026-12-02T02:30:00.000Z"),
+  };
+  const provider = {
+    bars: async () => [
+      strictOneMinuteBar("2026-12-02 09:30", { open: 10, close: 10 }),
+      strictOneMinuteBar("2026-12-02 10:30", { open: 12, close: 12 }),
+    ],
+    prevClose: async () => 10,
+    dailyClose: async () => 10,
+    latestPrice: async () => 12,
+  };
+  const simulation = await simulateChannelLegs("ch-alias", [buy], provider, {
+    asOf: new Date("2026-12-02T08:00:00.000Z"),
+    windowStart: new Date("2026-09-03T02:00:00.000Z"),
+    rejections: [hintedReject],
+  });
+
+  const sell = simulation.orders.find(
+    (order) => order.leg.action === "sell" && order.leg.code === "000555",
+  );
+  assert.ok(sell, "expected a hinted sell order for 神州信息");
+  assert.equal(sell.leg.eligibilitySource, "position_alias");
+  assert.equal(sell.leg.eligibilityReason, "hint:神州");
+});
+
+test("a hinted sell does not bind when multiple held stocks match the abbreviation", async () => {
+  const hintedReject = {
+    sourceTable: "Message" as const,
+    sourceId: "zz-reject-ambig",
+    messageId: "zz-reject-ambig",
+    originalMessageId: null,
+    channelId: "ch-ambig",
+    signalContextVersion: 1,
+    action: "sell" as const,
+    code: null,
+    name: null,
+    parserVersion: PARSER_VERSION,
+    reason: "rejected_no_target" as const,
+    hintText: "神州",
+    createdAt: new Date("2026-12-02T02:30:00.000Z"),
+  };
+  const provider = {
+    bars: async () => [strictOneMinuteBar("2026-12-02 09:30", { open: 10, close: 10 })],
+    prevClose: async () => 10,
+    dailyClose: async () => 10,
+    latestPrice: async () => 10,
+  };
+  // No legs at all: the account holds nothing, so the hinted sell must not fire.
+  const simulation = await simulateChannelLegs("ch-ambig", [], provider, {
+    asOf: new Date("2026-12-02T08:00:00.000Z"),
+    windowStart: new Date("2026-09-03T02:00:00.000Z"),
+    rejections: [hintedReject],
+  });
+  assert.equal(
+    simulation.orders.filter((order) => order.leg.action === "sell").length,
+    0,
+    "a hinted sell with no uniquely-held position must not produce an order",
+  );
+});
+

@@ -72,6 +72,13 @@ const CODE_RE = /\d{6}/;
 /** 「中文前缀 + 拼音首字母」 */
 const SEGMENT_RE = /([一-龥]{1,6})([A-Za-z]{1,8})/g;
 /** 全量股票名（词云、其它模块用）。 */
+/** 中文名称前缀 -> 全部候选股票（导出供持仓消歧用）。 */
+export function stockCandidatesByPrefix(
+  prefix: string,
+): Array<{ code: string; name: string }> {
+  return BY_PREFIX.get(prefix) ?? [];
+}
+
 export function allStockNames(): string[] {
   return STOCKS.map((row) => row.name);
 }

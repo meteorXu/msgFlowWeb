@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { stockCandidatesByPrefix } from "@/lib/stock-names";
 import { applyCorporateAction, fetchAdjustmentEvents, type AdjustmentEvent } from "@/lib/adjustment-factors";
 import { type Prisma } from '@prisma/client';
 import {
@@ -423,6 +424,14 @@ export interface SimulateOptions {
   windowStart?: Date;
   asOf?: Date;
   memo?: MarketMemo;
+  /**
+   * The channel's rejected intents of the same window. A rejected_no_target
+   * sell that carries a raw hint token is re-examined here against the
+   * positions the account holds at that moment: when exactly one held stock
+   * matches the token, the sell binds to it. This is a fact-based
+   * disambiguation driven by the account's own state, never a price guess.
+   */
+  rejections?: readonly PaperRejectedIntent[];
 }
 
 interface RunningState {
@@ -949,12 +958,82 @@ export async function simulateChannelLegs(
     entries: [],
     orphanSells: [],
   };
+  // Fold the channel's rejected_no_target sells into the same time-ordered
+  // stream: a sell like 神州卖出 binds to a uniquely-held position at that
+  // moment. The disambiguation uses the account state as it exists when the
+  // sell happens, so a stock bought later cannot retroactively justify it.
+  // Fold the channel's rejected_no_target sells into the same time-ordered
+  // stream: a sell like 神州卖出 binds to a uniquely-held position at that
+  // moment. The disambiguation uses the account state as it exists when the
+  // sell happens, so a stock bought later cannot retroactively justify it.
+  // A rejection has no trusted signalAt, so it is examined in sourceId order
+  // (cuid is time-ordered) interleaved with the legs.
+  const hintedQueue = (options.rejections ?? [])
+    .filter(
+      (rejection) =>
+        rejection.channelId === channelId &&
+        rejection.reason === "rejected_no_target" &&
+        rejection.action === "sell" &&
+        typeof rejection.hintText === "string" &&
+        rejection.hintText.length >= 2 &&
+        rejection.createdAt != null,
+    )
+    .slice()
+    .sort(
+      (a, b) =>
+        (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0),
+    );
+
+  const tryHintedSell = async (reject: PaperRejectedIntent): Promise<void> => {
+    const token = reject.hintText ?? "";
+    // The abbreviation must resolve to exactly one stock the account holds now.
+    const heldCandidates = stockCandidatesByPrefix(token).filter((c) => {
+      const pos = state.positions.get(c.code);
+      return pos !== undefined && pos.qty > 0;
+    });
+    if (heldCandidates.length !== 1) return;
+    const target = heldCandidates[0]!;
+    // The sell targets a position the account verifiably holds, and it fills
+    // at the signal-minute bar open of that held stock - the observable price
+    // at the moment the KOL said to sell, not the day's open and not a guess.
+    // The rejection's creation instant supplies the signal time.
+    const leg: PaperTradeLeg = {
+      sourceTable: reject.sourceTable,
+      sourceId: reject.sourceId,
+      messageId: reject.messageId,
+      originalMessageId: reject.originalMessageId,
+      channelId: reject.channelId,
+      signalContextVersion: reject.signalContextVersion,
+      signalAt: reject.createdAt ?? null,
+      anchorSource: "ingested_at",
+      action: "sell",
+      code: target.code,
+      name: target.name,
+      parserVersion: reject.parserVersion,
+      anchorMissing: false,
+      eligibilitySource: "position_alias",
+      eligibilityReason: `hint:${token}`,
+    };
+    const order = await planLegOrder(leg, state, memo, asOf);
+    orders.push(order);
+    applyFill(state, order);
+  };
+
   const orders: PlannedOrderRecord[] = [];
   for (const leg of ordered) {
+    // Process hinted sells whose instant is at or before this leg, so the
+    // position the sell binds to already exists when it is examined.
+    while (
+      hintedQueue.length > 0 &&
+      (hintedQueue[0]!.createdAt?.getTime() ?? 0) <= (leg.signalAt?.getTime() ?? 0)
+    ) {
+      await tryHintedSell(hintedQueue.shift()!);
+    }
     const order = await planLegOrder(leg, state, memo, asOf);
     orders.push(order);
     applyFill(state, order);
   }
+  while (hintedQueue.length > 0) await tryHintedSell(hintedQueue.shift()!);
 
   const ledger = buildLedger(state.entries);
   const openLots: PaperOpenLotRecord[] = [];
@@ -1153,6 +1232,7 @@ async function persistChannel(
         name: rejection.name,
         parserVersion: rejection.parserVersion,
         reason: rejection.reason,
+        ...(rejection.hintText ? { hintText: rejection.hintText } : {}),
       }));
       for (const batch of chunked(rejectionRows, PAPER_REBUILD_INSERT_BATCH_SIZE)) {
         await tx.paperRejectedSignal.createMany({ data: batch });
@@ -1174,6 +1254,7 @@ async function persistChannel(
             name: rejection.name,
             parserVersion: rejection.parserVersion,
             reason: rejection.reason,
+            hintText: rejection.hintText ?? null,
           },
           create: {
             rejectionKey,
@@ -1188,6 +1269,7 @@ async function persistChannel(
             name: rejection.name,
             parserVersion: rejection.parserVersion,
             reason: rejection.reason,
+            hintText: rejection.hintText ?? null,
           },
         });
         rejectedSignals += 1;
@@ -1641,7 +1723,12 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
   for (const batch of chunked([...byChannel.entries()], concurrency)) {
     const simulations = await Promise.all(
       batch.map(([channelId, channelLegs]) =>
-        simulateChannelLegs(channelId, channelLegs, provider, { asOf, memo, windowStart: paperStart }),
+        simulateChannelLegs(channelId, channelLegs, provider, {
+          asOf,
+          memo,
+          windowStart: paperStart,
+          rejections: rejectionsByChannel.get(channelId) ?? [],
+        }),
       ),
     );
     for (const simulation of simulations) {
