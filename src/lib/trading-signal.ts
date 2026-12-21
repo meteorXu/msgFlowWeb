@@ -2890,7 +2890,7 @@ export function findTradeActionHits(
  *   动作后紧跟的「没/不出手」是通用否定 —— 「买点也没出手」「这里没出手」表示
  *   根本没动手，即使前面命中「买点/买入」也要抵消，不再当成买入信号。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-21.v23";
+export const SIGNAL_RULE_VERSION = "2026-12-22.v24";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {

@@ -95,7 +95,7 @@ test("a pure empty-book declaration closes every desk position regardless of pol
 test("a partial statement does not trigger the empty-book close", () => {
   const statement = {
     isStatement: true,
-    holdings: [{ code: "000721", name: "西安饮食" }],
+    holdings: [{ code: "000721", name: "西安饮食", pinyin: "XAYS" }],
     closed: [],
     unresolvedNames: [],
   };
