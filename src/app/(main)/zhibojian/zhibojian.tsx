@@ -519,7 +519,7 @@ export default function ZhijianPage() {
           type="button"
           onClick={() => setSidebarOpen(true)}
           aria-label="打开频道列表"
-          className="fixed left-0 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1 rounded-r-xl border border-l-0 border-gray-200 bg-white/95 py-3 pl-1 pr-1.5 shadow-lg backdrop-blur active:bg-gray-100 md:hidden"
+          className="fixed left-0 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1 rounded-r-xl border border-l-0 border-gray-200 bg-white/95 py-3 pl-1 pr-1.5 shadow-sm backdrop-blur active:bg-gray-100 md:hidden"
         >
           <ChevronRight className="h-5 w-5 text-sky-600" />
           {totalUnread > 0 && (
