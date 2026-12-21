@@ -718,3 +718,19 @@ test("「去了X」= 仓位流向这只票，仅紧邻标的时判买入", () =>
   assert.equal(detectTradingSignals("他去了北京")?.action ?? null, null);
   assert.equal(detectTradingSignals("我去了趟医院")?.action ?? null, null);
 });
+
+
+test("structured stock-pool update: 买入/增持 map to buy, 减持/移除 map to sell", () => {
+  const cases: Array<[string, string]> = [
+    ["股池更新\n无敌雷神\n五洲新春[603667]----2026-12-21 09:49----增持", "buy"],
+    ["股池更新\n无敌雷神\n五洲新春[603667]----2026-12-18 09:47----买入", "buy"],
+    ["股池更新\n无敌雷神\n光洋股份[002708]----2026-12-15 11:06----移除", "sell"],
+    ["股池更新\n无敌雷神\n神州信息[000555]----2026-12-9 09:50----减持", "sell"],
+  ];
+  for (const [text, expected] of cases) {
+    const signal = detectTradingSignals(text, { channelName: "无敌雷神" });
+    assert.ok(signal, `expected a signal for: ${text}`);
+    assert.equal(signal.action, expected, `wrong action for: ${text}`);
+  }
+});
+

@@ -3,6 +3,7 @@
  * Replaces Python OCR engine dependency for msgFlowWeb
  */
 
+import { isVisionModel } from "@/lib/llm-vision";
 import { cleanOcrText } from "./ocr-text-cleaner";
 import { getMinimaxApiKey, getMinimaxOcrEndpoint } from "./runtime-secrets";
 
@@ -142,6 +143,18 @@ async function callSiliconFlow(imageBase64: string): Promise<OCRResult> {
  * Call MiniMax OCR API
  */
 async function callMiniMax(imageBase64: string): Promise<OCRResult> {
+  // Never send an image to a model that cannot see: a misconfigured text-only
+  // OCR model must fail loudly here instead of returning a provider error.
+  const configuredModel = process.env.MINIMAX_OCR_MODEL || PROVIDERS.minimax.model;
+  if (!isVisionModel(configuredModel)) {
+    return {
+      success: false,
+      errors: [{
+        provider: "minimax",
+        error: `OCR model ${configuredModel} is not vision-capable; refusing to send an image`,
+      }],
+    };
+  }
   const config = await resolveMiniMaxConfig();
   if (!config.apiKey) {
     return {

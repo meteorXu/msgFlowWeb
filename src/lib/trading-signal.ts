@@ -2881,7 +2881,7 @@ export function findTradeActionHits(
  *   动作后紧跟的「没/不出手」是通用否定 —— 「买点也没出手」「这里没出手」表示
  *   根本没动手，即使前面命中「买点/买入」也要抵消，不再当成买入信号。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-18.v21";
+export const SIGNAL_RULE_VERSION = "2026-12-21.v22";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
@@ -2904,6 +2904,33 @@ export interface SignalContext {
  * 判断一条消息里有没有交易信号。
  * 返回 null 表示没有（或者弱到可以忽略）。
  */
+/**
+ * A KOL's structured stock-pool update: `名称[代码]----2026-12-21 09:49----动作`.
+ *
+ * Some KOLs (e.g. 无敌雷神) publish their book through a tool that emits this
+ * exact line: the instrument name and code, a timestamp, and one of four
+ * actions - 买入 (open), 增持 (add), 减持 (reduce), 移除 (remove/close). The
+ * code is already in the message, so this is a high-confidence signal that
+ * must not be lost to the free-text "增持/减持" vocabulary gaps (which only
+ * cover 增持评级/减持评级 research ratings). Detect it before genre routing.
+ */
+const STOCK_POOL_LINE_RE =
+  /[一-龥A-Za-z0-9]{2,10}\s*\[[0-9]{6}\]\s*-{2,}[\s\S]*?-{2,}\s*(买入|增持|减持|移除)/;
+
+function detectStockPoolUpdate(text: string): TradingSignal | null {
+  const match = STOCK_POOL_LINE_RE.exec(text);
+  if (!match) return null;
+  const verb = match[1];
+  const action: TradingAction =
+    verb === "买入" || verb === "增持" ? "buy" : "sell";
+  return {
+    action,
+    matched: [verb],
+    confidence: 0.92,
+    ruleVersion: SIGNAL_RULE_VERSION,
+  };
+}
+
 export function detectTradingSignals(
   rawText: string,
   ctx: SignalContext = {},
@@ -2923,6 +2950,10 @@ export function detectTradingSignals(
 
   // 只有栏目名的空标题没有内容，不进任何一栏（严格全条匹配实测仅 1 条）。
   if (BARE_COLUMN_TITLE_RE.test(text)) return null;
+
+  // A structured stock-pool line is an explicit book action, not a document.
+  const stockPool = detectStockPoolUpdate(text);
+  if (stockPool) return stockPool;
 
   // 体裁先定：别人的话、文档小节、早午评论，正文里的买卖词说的是文中的事。
   const genre = detectDocumentGenre(text);
