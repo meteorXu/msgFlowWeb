@@ -202,7 +202,9 @@ export function IntradayFeed({
         });
       }
     }
-    rows.sort((a, b) => a.time.localeCompare(b.time));
+    // Newest first: the timeline opens on the latest signals instead of
+    // forcing the reader to scroll to the bottom for what just happened.
+    rows.sort((a, b) => b.time.localeCompare(a.time));
     return rows;
   }, [filtered, noiseIds, confirmedIds]);
 

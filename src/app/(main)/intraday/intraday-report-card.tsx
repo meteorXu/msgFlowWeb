@@ -271,7 +271,7 @@ export function IntradayReportCard({
             title="交易证据"
             note={`${evidenceRows.length} 条`}
           />
-          <div className="max-h-[420px] overflow-y-auto rounded-lg border border-ink/10 bg-paper md:max-h-[320px]">
+          <div className="max-h-[640px] overflow-y-auto rounded-lg border border-ink/10 bg-paper md:max-h-[560px]">
             <EvidenceTimeline
               rows={evidenceRows}
               onSelect={onSelectEvidence}
@@ -280,7 +280,7 @@ export function IntradayReportCard({
           </div>
 
           {/* 管理员：被改判移出本页的消息 —— 撤销改判就能放回来 */}
-          {movedMessages.length > 0 ? (
+          {isAdmin && movedMessages.length > 0 ? (
             <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-50/70 p-4">
               <p className="text-[12px] font-semibold text-amber-900">
                 这一段里的非买卖内容 · {movedMessages.length} 条
