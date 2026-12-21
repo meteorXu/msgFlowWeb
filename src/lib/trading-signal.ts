@@ -2931,14 +2931,6 @@ export interface SignalContext {
 const CONDITIONAL_PLAN_RE =
   /(不创新高|创新高|炸板|不炸板|封板|如果|假如|要是|万一|跌破|不破)[^。；\n]{0,40}(不卖|卖光|就卖|就减|就清|继续锁仓|继续拿)/;
 
-/**
- * Advice markers that turn a trade-looking message into a suggestion:
- * 可以/建议/考虑/如果/若/一旦 + a trade verb nearby, with no first-person
- * executed action. Used by the suggestion guard to downgrade to watch.
- */
-const SUGGESTION_ADVICE_RE =
-  /(可以|建议|考虑|如果|若|一旦|看好|关注|低吸|止盈|减仓)[^。；\n]{0,30}(低吸|买|卖|止盈|减仓|清仓|上车|跟随)/;
-
 const STOCK_POOL_LINE_RE =
   /[一-龥A-Za-z0-9]{2,10}\s*\[[0-9]{6}\]\s*-{2,}[\s\S]*?-{2,}\s*(买入|增持|减持|移除)/;
 
@@ -2991,30 +2983,6 @@ export function detectTradingSignals(
   // A structured stock-pool line is an explicit book action, not a document.
   const stockPool = detectStockPoolUpdate(text);
   if (stockPool) return stockPool;
-
-  // A suggestion with no first-person executed action is not a trade. "可以
-  // 低吸", "可以止盈", "可以考虑跟随", "建议关注" without "我买了/我卖了/
-  // 上车/现价上车" is advice, not an executed order; classify as watch
-  // instead of buy/sell. Structured pool updates (above) and genuine
-  // first-person ops are preserved before this guard, so a real position
-  // statement like 一鸣[code]----买入 or 建仓建议+现价上车 is never downgraded.
-  if (
-    !detectDocumentGenre(text) &&
-    !detectTitleLineGenre(text) &&
-    !hasExplicitFirstPersonExecutedTrade(text) &&
-    !hasFirstPersonTrade(text) &&
-    SUGGESTION_ADVICE_RE.test(text) &&
-    findTermHits(text, new Date(), ctx.context).some(
-      (hit) => hit.action === "buy" || hit.action === "sell",
-    )
-  ) {
-    return {
-      action: "watch",
-      matched: ["suggestion_advice"],
-      confidence: 0.7,
-      ruleVersion: SIGNAL_RULE_VERSION,
-    };
-  }
 
   // 体裁先定：别人的话、文档小节、早午评论，正文里的买卖词说的是文中的事。
   const genre = detectDocumentGenre(text);
