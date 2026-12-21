@@ -544,18 +544,22 @@ export async function drainPaperRebuildJobs(
       }
       const channel = await loadChannel(claim.channelId);
       if (channel && isSignalTradingChannel(channel)) {
-        // A null affectedFrom is the explicit full-rebuild marker: rule or
-        // context changes, and any override whose source timestamp could not
-        // be resolved, must replay the whole window because there is no
-        // trustworthy checkpoint. A concrete timestamp allows the bounded
-        // suffix replay instead.
-        const boundedStart = claim.affectedFrom;
+        // A fullRebuild wipes the WHOLE channel before rebuilding, so its
+        // replay window MUST cover the channel's entire history - otherwise
+        // the delete range exceeds the rebuild range and fills before the
+        // window start are silently destroyed (this is what erased 潘凤's
+        // 2026-12-18 fills twice: an affectedFrom-bounded replay ran with
+        // fullRebuild:true). Positions and NAV are path-dependent, so a
+        // suffix-only replay can never be correct anyway. Therefore
+        // affectedFrom is deliberately NOT used as paperStart here; the
+        // replay always covers the full backfill window, making the delete
+        // range equal the rebuild range and the operation idempotent.
         await rebuild({
           channelIds: [claim.channelId],
           asOf: rebuildAsOf,
-          paperStart:
-            boundedStart ??
-            new Date(rebuildAsOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000),
+          paperStart: new Date(
+            rebuildAsOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000,
+          ),
           fullRebuild: true,
           deps: { loadActiveChannelIds: async () => [claim.channelId] },
           assertPersistAllowed: async (channelId, tx) => {

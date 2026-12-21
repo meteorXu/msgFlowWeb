@@ -341,7 +341,15 @@ test("drain replays a bounded suffix when affectedFrom is set, full window when 
 
   assert.equal(result.completed, 2);
   assert.equal(rebuilds.length, 2);
-  assert.equal((rebuilds[0]?.paperStart as Date).getTime(), boundedFrom.getTime());
+  // affectedFrom no longer narrows the replay window: a fullRebuild wipes the
+  // whole channel, so the replay must cover the whole backfill window to keep
+  // the delete range equal to the rebuild range (positions/NAV are
+  // path-dependent and a suffix-only replay is never correct). Both claims now
+  // replay the full window regardless of their affectedFrom boundary.
+  assert.equal(
+    (rebuilds[0]?.paperStart as Date).getTime(),
+    rebuildAsOf.getTime() - 90 * 86_400_000,
+  );
   assert.equal(
     (rebuilds[1]?.paperStart as Date).getTime(),
     rebuildAsOf.getTime() - 90 * 86_400_000,
