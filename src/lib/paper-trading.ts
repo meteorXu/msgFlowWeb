@@ -419,6 +419,9 @@ const SELL_RATIO_TERMS: ReadonlyArray<readonly [string, number]> = [
   ["全卖", 1],
   ["全部卖出", 1],
   ["全部卖", 1],
+  ["板卖完", 1],
+  ["全部卖完", 1],
+  ["卖完", 1],
 ];
 
 /**
