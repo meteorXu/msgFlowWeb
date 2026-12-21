@@ -346,3 +346,22 @@ change. The rule:
    wrong default for the live window (the previous version has no rows for
    today); that is a separate design item, but the immediate safeguard is the
    backfill-before-deploy discipline above.
+
+
+## Calendar-scoped caches must be keyed by day and refreshed at the rollover
+
+Incident 2026-12-21: the 09:30 auction cron reported `non_trading_day` and
+stopped after one attempt even though the upstream already had the rows. Root
+cause: the trading calendar was cached under a flat 1-hour TTL regardless of
+date, so a calendar cached over the weekend (newest day Friday 2026-12-18) was
+still the answer on Monday morning. The long-lived web process also held the
+stale calendar in its in-process memory cache, which only a restart cleared.
+
+Rule: any cache of a calendar-scoped fact (trading days, session dates,
+anything that changes meaning across a day boundary) must be keyed by that day
+and refreshed at the daily rollover - never by a flat clock TTL that can
+straddle the boundary. The daily-rollover cron now refreshes the calendar at
+00:05 (`/api/cron/trading-calendar-refresh`) before any market-facing consumer
+needs it. When a "today is missing" symptom appears, first check what the
+cached calendar actually contains and whether the long-lived process is holding
+a stale copy in memory, not just Redis.
