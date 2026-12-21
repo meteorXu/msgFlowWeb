@@ -69,3 +69,42 @@ test("policy defaults to dry_run unless explicitly auto_close", () => {
   assert.equal(resolveHoldingsReconcilePolicy("auto_close"), "auto_close");
   assert.equal(resolveHoldingsReconcilePolicy("anything"), "dry_run");
 });
+
+
+test("a pure empty-book declaration closes every desk position regardless of policy", () => {
+  const statement = {
+    isStatement: true,
+    holdings: [],
+    closed: [],
+    unresolvedNames: [],
+  };
+  const deskPositions = [
+    { code: "000721", name: "西安饮食", qty: 5700 },
+    { code: "002467", name: "二六三", qty: 4467 },
+  ];
+  const report = reconcileHoldingsStatement({ statement, deskPositions });
+  assert.equal(report.isEmptyBook, true);
+  assert.equal(report.toClose.length, 2);
+  assert.deepEqual(
+    report.toClose.map((e) => e.code).sort(),
+    ["000721", "002467"],
+  );
+  assert.equal(report.divergeMissing.length, 0);
+});
+
+test("a partial statement does not trigger the empty-book close", () => {
+  const statement = {
+    isStatement: true,
+    holdings: [{ code: "000721", name: "西安饮食" }],
+    closed: [],
+    unresolvedNames: [],
+  };
+  const deskPositions = [
+    { code: "000721", name: "西安饮食", qty: 5700 },
+    { code: "002467", name: "二六三", qty: 4467 },
+  ];
+  const report = reconcileHoldingsStatement({ statement, deskPositions });
+  assert.equal(report.isEmptyBook, false);
+  assert.equal(report.toClose.length, 0);
+});
+

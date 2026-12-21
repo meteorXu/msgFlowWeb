@@ -167,8 +167,12 @@ export async function persistHoldingsSnapshots(params: {
     if (!statement.isStatement) continue;
 
     const report = reconcileHoldingsStatement({ statement, deskPositions });
+    // An empty-book declaration (持仓：空仓) closes everything regardless of
+    // the channel policy; a partial statement closes only under auto_close.
     const appliedCloses: string[] =
-      policy === "auto_close" ? report.toClose.map((entry) => entry.code) : [];
+      policy === "auto_close" || report.isEmptyBook
+        ? report.toClose.map((entry) => entry.code)
+        : [];
 
     await tx.paperHoldingsSnapshot.upsert({
       where: {
@@ -209,8 +213,9 @@ export async function persistHoldingsSnapshots(params: {
     snapshots += 1;
 
     // Auto-close only corroborated positions: the desk holds the code and the
-    // statement explicitly says it was closed. Everything else stays.
-    if (policy === "auto_close" && appliedCloses.length > 0) {
+    // statement explicitly says it was closed. Everything else stays. An
+    // empty-book declaration closes all of them regardless of policy.
+    if (appliedCloses.length > 0) {
       await tx.paperPosition.deleteMany({
         where: { channelId, code: { in: appliedCloses } },
       });

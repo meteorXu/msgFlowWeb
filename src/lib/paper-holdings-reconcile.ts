@@ -37,6 +37,7 @@ export interface HoldingsReconciliation {
   /** Names the statement could not resolve (surfaced, never acted on). */
   unresolvedNames: string[];
   matches: number;
+  isEmptyBook: boolean;
 }
 
 export interface DeskPositionInput {
@@ -121,6 +122,27 @@ export function reconcileHoldingsStatement(params: {
     divergeMissing.push(entry);
   }
 
+  // A pure empty-book declaration (持仓：空仓, no closed block) is an
+  // unambiguous full-liquidation directive: the KOL says they hold nothing,
+  // so every desk position must close at the current price regardless of the
+  // channel policy. This is not a partial reconciliation - it is the KOL
+  // saying "I am flat", which has no diverge_missing reading.
+  const isEmptyBook =
+    statement.isStatement &&
+    statement.holdings.length === 0 &&
+    statement.closed.length === 0;
+  if (isEmptyBook) {
+    for (const entry of entries) {
+      if (entry.action === "diverge_missing") {
+        entry.action = "close";
+        entry.note =
+          "empty-book declaration (持仓：空仓): close every desk position at the current price";
+        toClose.push(entry);
+        divergeMissing.splice(divergeMissing.indexOf(entry), 1);
+      }
+    }
+  }
+
   return {
     entries,
     toClose,
@@ -128,6 +150,7 @@ export function reconcileHoldingsStatement(params: {
     divergeExtra,
     unresolvedNames: statement.unresolvedNames,
     matches,
+    isEmptyBook,
   };
 }
 
