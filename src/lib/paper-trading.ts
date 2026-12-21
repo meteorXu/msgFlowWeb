@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { SIGNAL_TRADING_CHANNEL_WHERE } from "@/lib/signal-classification-scope";
-import { findStockMentionsInText, findStocksInText } from "@/lib/stock-names";
+import { findStockMentionsInText, findStocksInText, stockCandidatesByPrefix } from "@/lib/stock-names";
 import { extractSuccessfulOcrFromJson, normalizeHtmlWhitespace } from "@/lib/text-normalize";
 import {
   SIGNAL_RULE_VERSION,
@@ -1506,9 +1506,19 @@ export async function collectTradeLegs(
   const seenLogical = new Set<string>();
 
 
-/** Pull the most likely stock-name abbreviation (2-4 chars) out of a sell text. */
+/**
+ * Pull the stock-name abbreviation out of a sell text. The action words are
+ * stripped first so 神州减半 yields 神州, not 神州减半; the candidate must be a
+ * real stock-name prefix in the dictionary, so KOL names and chatter fall out
+ * naturally.
+ */
 function sellHintToken(text: string): string | null {
-  const cleaned = text.replace(/\s+/g, "");
+  const cleaned = text
+    .replace(/\s+/g, "")
+    .replace(
+      /(卖出|减半|清仓|止盈|止损|走了|走了吧|减了|减仓|减一半|全部|一半|清仓了)/g,
+      " ",
+    );
   const runs = cleaned.match(/[一-龥]{2,4}/g) ?? [];
   const common = new Set([
     "卖出", "减持", "清仓", "止盈", "止损", "全部", "一半", "今天",
@@ -1519,7 +1529,9 @@ function sellHintToken(text: string): string | null {
     for (const len of [4, 3, 2]) {
       if (run.length < len) continue;
       const token = run.slice(0, len);
-      if (!common.has(token)) return token;
+      if (!common.has(token) && stockCandidatesByPrefix(token).length > 0) {
+        return token;
+      }
     }
   }
   return null;
