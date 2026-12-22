@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyAdminToken } from "@/lib/admin-auth";
+import { requireBearerSecret } from "@/lib/bearer-auth";
 import { enrichChannelProfiles } from "@/lib/channel-profile-enrichment";
 
 /**
@@ -12,8 +13,11 @@ import { enrichChannelProfiles } from "@/lib/channel-profile-enrichment";
  * 这样做是因为一次补齐上百个频道要跑好几分钟，不能塞在一个 HTTP 请求里。
  */
 export async function POST(req: Request) {
-  const adminId = await verifyAdminToken();
-  if (!adminId) {
+  // Allow either the admin session or the cron bearer so the enrichment can be
+  // scheduled; new channels then get their style/description automatically.
+  const cronError = requireBearerSecret(req as never, "CRON_SECRET");
+  const adminId = cronError ? await verifyAdminToken() : "cron";
+  if (cronError && !adminId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
