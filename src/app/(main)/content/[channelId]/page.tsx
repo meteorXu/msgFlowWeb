@@ -52,7 +52,7 @@ export default function ContentPage() {
       : "messages",
   );
   const [isAdmin, setIsAdmin] = useState(false);
-  const [overrides, setOverrides] = useState<Record<string, OverrideKind>>({});
+  const [overrides, setOverrides] = useState<Map<string, OverrideKind>>(new Map());
   const [pendingOverride, setPendingOverride] = useState<string | null>(null);
   const [overrideError, setOverrideError] = useState<string | null>(null);
 
@@ -140,7 +140,11 @@ export default function ContentPage() {
         body: JSON.stringify({ messageId, kind }),
       });
       if (!res.ok) throw new Error(`改判失败（${res.status}）`);
-      setOverrides((prev) => ({ ...prev, [messageId]: kind }));
+      setOverrides((prev) => {
+        const next = new Map(prev);
+        next.set(messageId, kind);
+        return next;
+      });
       await fetchData();
     } catch (error) {
       setOverrideError(error instanceof Error ? error.message : "改判失败");
@@ -159,8 +163,8 @@ export default function ContentPage() {
       );
       if (!res.ok) throw new Error(`撤销失败（${res.status}）`);
       setOverrides((prev) => {
-        const next = { ...prev };
-        delete next[messageId];
+        const next = new Map(prev);
+        next.delete(messageId);
         return next;
       });
       await fetchData();
@@ -326,7 +330,7 @@ export default function ContentPage() {
                       {isAdmin && (
                         <OverrideMenu
                           messageId={msg.id}
-                          current={overrides[msg.id] ?? null}
+                          current={overrides.get(msg.id) ?? null}
                           options={OVERRIDE_OPTIONS}
                           onSet={(id, kind) => {
                             void applyOverride(id, kind);
