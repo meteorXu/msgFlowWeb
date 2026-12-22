@@ -777,6 +777,12 @@ export interface PaperTradeLeg {
   eligibilitySource?: string | null;
   /** Machine-readable eligibility reason for audit. */
   eligibilityReason?: string | null;
+  /**
+   * Empty-book close (持仓都取关 / 持仓：空仓): a sell with no stock of its own
+   * that liquidates every position the account holds at this leg's instant.
+   * The simulation expands it into one sell leg per held code at signal time.
+   */
+  emptyBook?: boolean;
 }
 
 /**
@@ -1641,6 +1647,13 @@ function sellHintToken(text: string): string | null {
   return null;
 }
 
+  // An empty-book close (持仓都取关 / 持仓全部取关 / 全部取关 / 持仓：空仓): a
+  // sell with no stock of its own that liquidates the whole book. It mirrors
+  // the holdings-statement EMPTY_BOOK_RE so the trade replay treats the same
+  // phrasing as a full close instead of a no-target rejection.
+  const EMPTY_BOOK_RE =
+    /(?:全部|持仓都|全部持仓|持仓)[^。；\n]{0,10}(?:取关|卖出|清仓|全部卖出|卖光|落袋)/;
+
   const reportRejection = (
     row: PaperSourceMessage,
     action: TradingAction,
@@ -1737,6 +1750,40 @@ function sellHintToken(text: string): string | null {
     const content = [row.content, ...row.ocrTexts].filter(Boolean).join("\n");
     if (!content.trim()) {
       reportRejection(row, action, "rejected_no_target");
+      continue;
+    }
+
+    // An empty-book sell liquidates every position the account holds at this
+    // instant, so it does not need a parsed stock. Emit one marker leg; the
+    // simulation expands it into one sell per held code at signal time, which
+    // keeps PaperPosition, PaperLot and PaperNav consistent and time-ordered.
+    if (action === "sell" && EMPTY_BOOK_RE.test(content)) {
+      if (row.signalAt == null) {
+        reportRejection(row, action, "rejected_no_anchor");
+        continue;
+      }
+      const key = [row.channelId, row.signalContextVersion, row.sourceTable, row.sourceId, "", "sell"].join("|");
+      if (!emitted.has(key)) {
+        emitted.add(key);
+        legs.push({
+          sourceTable: row.sourceTable,
+          sourceId: row.sourceId,
+          messageId: row.messageId,
+          originalMessageId: row.originalMessageId,
+          channelId: row.channelId,
+          signalContextVersion: row.signalContextVersion,
+          signalAt: row.signalAt,
+          anchorSource: row.anchorSource,
+          action: "sell",
+          code: "",
+          name: "",
+          parserVersion: PARSER_VERSION,
+          anchorMissing: false,
+          emptyBook: true,
+          eligibilitySource: row.eligibility?.source ?? null,
+          eligibilityReason: row.eligibility?.reason ?? null,
+        });
+      }
       continue;
     }
 

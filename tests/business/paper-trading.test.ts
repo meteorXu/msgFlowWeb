@@ -1674,3 +1674,123 @@ test("a 三成 buy sizes the order as 30% of account total value", () => {
   assert.equal(plan.qty, 3000);
 });
 
+test('an empty-book close liquidates every held position in the ledger, keeping the three tables consistent', async () => {
+  const channelId = 'empty-book-channel';
+  // Day 1: buy 贵州茅台 (600519) and a second stock so the close must cover both.
+  const buyA = paperLeg({
+    channelId,
+    sourceId: 'buy-a',
+    action: 'buy',
+    code: '600519',
+    name: '贵州茅台',
+    signalAt: new Date('2026-12-01T01:30:00.000Z'),
+  });
+  const buyB = paperLeg({
+    channelId,
+    sourceId: 'buy-b',
+    action: 'buy',
+    code: '000001',
+    name: '平安银行',
+    signalAt: new Date('2026-12-01T01:31:00.000Z'),
+  });
+  // Day 2: 持仓都取关 - an empty-book close marker leg (no code of its own).
+  const emptyBook = paperLeg({
+    channelId,
+    sourceId: 'empty-book',
+    action: 'sell',
+    code: '',
+    name: '',
+    emptyBook: true,
+    signalAt: new Date('2026-12-02T01:30:00.000Z'),
+  });
+
+  const day1Bars = [
+    strictOneMinuteBar('2026-12-01 09:30', { open: 100, close: 100 }),
+    strictOneMinuteBar('2026-12-01 09:31', { open: 100, close: 100 }),
+  ];
+  const day2Bars = [
+    strictOneMinuteBar('2026-12-02 09:30', { open: 101, close: 101 }),
+    strictOneMinuteBar('2026-12-02 09:31', { open: 101, close: 101 }),
+  ];
+
+  const simulation = await simulateChannelLegs(
+    channelId,
+    [buyA, buyB, emptyBook],
+    {
+      bars: async (_code, start) => (start === '2026-12-01' ? day1Bars : day2Bars),
+      prevClose: async () => 100,
+      dailyClose: async () => 100,
+      latestPrice: async () => 100,
+    },
+    {
+      asOf: new Date('2026-12-02T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  // Two buys filled, two empty-book sells filled (one per held code).
+  const fills = simulation.orders.filter((order) => order.status === 'filled');
+  assert.equal(fills.filter((order) => order.side === 'buy').length, 2);
+  assert.equal(fills.filter((order) => order.side === 'sell').length, 2);
+
+  // The position snapshot, the open lots and the NAV all agree: flat.
+  assert.equal(simulation.positions.length, 0);
+  assert.equal(simulation.openLots.length, 0);
+  assert.equal(simulation.closed.length, 2);
+});
+test('collectTradeLegs turns a sell-verdict empty-book message into an empty-book leg, not a no-target rejection', async () => {
+  const SELL_ALL = (_params: { rows: readonly PaperSourceMessage[] }) =>
+    Promise.resolve<DecisionMap>(new Map(_params.rows.map((row) => [
+      paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      }),
+      'sell' as const,
+    ])));
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(
+    [source({ content: '持仓都取关58' })],
+    ['ch_1'],
+    SELL_ALL,
+    (rejection) => rejections.push(rejection),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.equal(legs.length, 1);
+  assert.equal(legs[0]!.action, 'sell');
+  assert.equal(legs[0]!.emptyBook, true);
+  assert.equal(legs[0]!.code, '');
+  // It must not be reported as a no-target rejection - it is a real close.
+  assert.equal(rejections.filter((rejection) => rejection.reason === 'rejected_no_target').length, 0);
+});
+
+test('collectTradeLegs does not treat a single-stock 取关 as an empty-book close', async () => {
+  const SELL_ALL = (_params: { rows: readonly PaperSourceMessage[] }) =>
+    Promise.resolve<DecisionMap>(new Map(_params.rows.map((row) => [
+      paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      }),
+      'sell' as const,
+    ])));
+  const { deps } = depsFor(
+    [source({ content: '神州信息取关' })],
+    ['ch_1'],
+    SELL_ALL,
+    () => {},
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  // A single-stock 取关 is a plain sell, never an empty-book marker.
+  assert.equal(legs.some((leg) => leg.emptyBook), false);
+});

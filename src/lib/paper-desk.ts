@@ -1036,6 +1036,33 @@ export async function simulateChannelLegs(
     ) {
       await tryHintedSell(hintedQueue.shift()!);
     }
+    // An empty-book close (持仓都取关 / 持仓：空仓) liquidates every position the
+    // account holds at this instant. Expand the marker leg into one sell leg
+    // per held code, priced at that code's signal-minute bar open by
+    // planLegOrder. Closing through applyFill/buildLedger keeps PaperPosition,
+    // PaperLot, PaperTrade and PaperNav consistent and time-ordered - unlike
+    // the old snapshot delete, which diverged the three tables.
+    if (leg.emptyBook) {
+      const heldCodes = [...state.positions.entries()]
+        .filter(([, held]) => held.qty > 0)
+        .map(([code]) => code);
+      for (const code of heldCodes) {
+        const held = state.positions.get(code)!;
+        const sellLeg: PaperTradeLeg = {
+          ...leg,
+          action: "sell",
+          code,
+          name: held.name,
+          emptyBook: false,
+          eligibilitySource: leg.eligibilitySource ?? "empty_book",
+          eligibilityReason: leg.eligibilityReason ?? "empty_book_close",
+        };
+        const order = await planLegOrder(sellLeg, state, memo, asOf);
+        orders.push(order);
+        applyFill(state, order);
+      }
+      continue;
+    }
     const order = await planLegOrder(leg, state, memo, asOf);
     orders.push(order);
     applyFill(state, order);
