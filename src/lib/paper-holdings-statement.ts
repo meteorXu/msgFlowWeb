@@ -99,6 +99,21 @@ export function parsePaperHoldingsStatement(text: string): PaperHoldingsStatemen
   };
   if (!text || !text.trim()) return empty;
 
+  // "持仓/持仓都/全部持仓 + 取关/卖出/清仓" is an explicit empty-book close:
+  // the KOL says all holdings are gone, so the whole desk liquidates. The
+  // scope word (持仓/持仓都/全部持仓) already means every holding, so no
+  // single stock name is required.
+  const EMPTY_BOOK_RE =
+    /(?:全部|持仓都|全部持仓|持仓)[^。；\n]{0,10}(?:取关|卖出|清仓|全部卖出|卖光|落袋)/;
+  if (EMPTY_BOOK_RE.test(text)) {
+    return {
+      isStatement: true,
+      holdings: [],
+      closed: [],
+      unresolvedNames: [],
+    };
+  }
+
   const holdingsMarker = HOLDINGS_MARKERS.find((marker) => text.includes(marker));
   const closedMarker = CLOSED_MARKERS.find((marker) => text.includes(marker));
   if (!holdingsMarker && !closedMarker) return empty;

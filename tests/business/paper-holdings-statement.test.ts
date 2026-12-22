@@ -108,3 +108,16 @@ test("a partial statement does not trigger the empty-book close", () => {
   assert.equal(report.toClose.length, 0);
 });
 
+
+test("持仓都取关 / 持仓全部取关 / 全部取关 is an empty-book close, 神州信息取关 is not", () => {
+  for (const text of ["持仓都取关58", "持仓全部取关", "全部取关"]) {
+    const stmt = parsePaperHoldingsStatement(text);
+    assert.equal(stmt.isStatement, true, text);
+    assert.equal(stmt.holdings.length, 0, text);
+    assert.equal(stmt.closed.length, 0, text);
+  }
+  // A single-stock 取关 is not a holdings statement; it is a plain sell.
+  const single = parsePaperHoldingsStatement("神州信息取关");
+  assert.equal(single.isStatement, false);
+});
+
