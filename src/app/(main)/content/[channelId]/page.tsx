@@ -7,6 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LinkifiedText } from "@/components/linkified-text";
 import { PaperPerformancePanel } from "@/components/paper-performance-panel";
+import { OverrideMenu } from "@/components/report-kit";
+import type { OverrideKind } from "@/lib/signal-actions";
 import Link from "next/link";
 import { ExternalLink, MessageSquare, ArrowLeft, TrendingUp, Loader2, LineChart, CheckCircle2, Lock } from "lucide-react";
 
@@ -50,6 +52,9 @@ export default function ContentPage() {
       : "messages",
   );
   const [isAdmin, setIsAdmin] = useState(false);
+  const [overrides, setOverrides] = useState<Record<string, OverrideKind>>({});
+  const [pendingOverride, setPendingOverride] = useState<string | null>(null);
+  const [overrideError, setOverrideError] = useState<string | null>(null);
 
   // The override affordance depends on the session role alone, so it loads on
   // its own and is not coupled to the message fetch (which can re-run and
@@ -111,6 +116,61 @@ export default function ContentPage() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [channelId, fetchData]);
+
+  const OVERRIDE_OPTIONS: { kind: OverrideKind; label: string }[] = [
+    { kind: "buy", label: "买入" },
+    { kind: "sell", label: "卖出" },
+    { kind: "watch", label: "关注" },
+    { kind: "position", label: "持仓" },
+    { kind: "board", label: "板异动" },
+    { kind: "experience", label: "个人经验" },
+    { kind: "research", label: "研报" },
+    { kind: "plan", label: "盘前计划" },
+    { kind: "review", label: "复盘" },
+    { kind: "noise", label: "噪音" },
+  ];
+
+  const applyOverride = async (messageId: string, kind: OverrideKind) => {
+    setPendingOverride(messageId);
+    setOverrideError(null);
+    try {
+      const res = await fetch("/api/channel/signal-overrides", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId, kind }),
+      });
+      if (!res.ok) throw new Error(`改判失败（${res.status}）`);
+      setOverrides((prev) => ({ ...prev, [messageId]: kind }));
+      await fetchData();
+    } catch (error) {
+      setOverrideError(error instanceof Error ? error.message : "改判失败");
+    } finally {
+      setPendingOverride(null);
+    }
+  };
+
+  const revertOverride = async (messageId: string) => {
+    setPendingOverride(messageId);
+    setOverrideError(null);
+    try {
+      const res = await fetch(
+        `/api/channel/signal-overrides?messageId=${encodeURIComponent(messageId)}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) throw new Error(`撤销失败（${res.status}）`);
+      setOverrides((prev) => {
+        const next = { ...prev };
+        delete next[messageId];
+        return next;
+      });
+      await fetchData();
+    } catch (error) {
+      setOverrideError(error instanceof Error ? error.message : "撤销失败");
+    } finally {
+      setPendingOverride(null);
+    }
+  };
+
 
   useEffect(() => {
     if (!targetMessageId || loading) return;
@@ -227,6 +287,11 @@ export default function ContentPage() {
         </nav>
       </div>
 
+      {overrideError ? (
+        <p className="rounded-lg border border-rose-100 bg-rose-50 px-4 py-2 text-sm text-rose-600">
+          {overrideError}
+        </p>
+      ) : null}
       {!subscribed ? (
         <PaywallCard channel={channel} />
       ) : tab === "messages" ? (
@@ -257,8 +322,20 @@ export default function ContentPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <span className="font-medium text-gray-900">{channel.name}</span>
-                    <span className="text-xs text-gray-400 whitespace-nowrap">
-                      {new Date(msg.createdAt).toLocaleString("zh-CN")}
+                    <span className="flex items-center gap-2">
+                      {isAdmin && (
+                        <OverrideMenu
+                          messageId={msg.id}
+                          current={overrides[msg.id] ?? null}
+                          options={OVERRIDE_OPTIONS}
+                          onSet={(id, kind) => void applyOverride(id, kind)}
+                          onClear={(id) => void revertOverride(id)}
+                          disabled={pendingOverride === msg.id}
+                        />
+                      )}
+                      <span className="text-xs text-gray-400 whitespace-nowrap">
+                        {new Date(msg.createdAt).toLocaleString("zh-CN")}
+                      </span>
                     </span>
                   </div>
                   <LinkifiedText
