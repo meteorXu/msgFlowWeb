@@ -328,8 +328,12 @@ export default function ContentPage() {
                           messageId={msg.id}
                           current={overrides[msg.id] ?? null}
                           options={OVERRIDE_OPTIONS}
-                          onSet={(id, kind) => void applyOverride(id, kind)}
-                          onClear={(id) => void revertOverride(id)}
+                          onSet={(id, kind) => {
+                            void applyOverride(id, kind);
+                          }}
+                          onClear={(id) => {
+                            void revertOverride(id);
+                          }}
                           disabled={pendingOverride === msg.id}
                         />
                       )}
