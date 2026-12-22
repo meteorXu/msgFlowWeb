@@ -237,9 +237,17 @@ export async function fetchRecentTradingDays(): Promise<string[]> {
     CALENDAR_TTL_SECONDS,
     async () => {
       try {
-        // Race independent providers. A blocked provider must not delay the
-        // healthy one, while any valid calendar still wins over an outage.
-        return await firstNonEmptyCalendar(calendarProviders().map(fetchProvider));
+        // The official Tonghuashun calendar is authoritative and includes the
+        // current trading day; the scraped public index klines lag a day
+        // behind. Try the official source first so a slow-but-correct answer
+        // is never beaten by a fast-but-stale one, then fall back to racing
+        // the public sources on an outage.
+        const official = hithinkCalendarProvider();
+        if (official) {
+          const officialDays = await fetchProvider(official).catch(() => []);
+          if (officialDays.length > 0) return officialDays;
+        }
+        return await firstNonEmptyCalendar(CALENDAR_PROVIDERS.map(fetchProvider));
       } catch {
         return cachedJson(
           CALENDAR_FAILURE_CACHE_KEY,
