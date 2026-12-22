@@ -167,10 +167,17 @@ export async function persistHoldingsSnapshots(params: {
     if (!statement.isStatement) continue;
 
     const report = reconcileHoldingsStatement({ statement, deskPositions });
-    // An empty-book declaration (持仓：空仓) closes everything regardless of
-    // the channel policy; a partial statement closes only under auto_close.
+    // Only an explicit auto_close may close a corroborated position here, and
+    // only for a partial statement that names the position. An empty-book
+    // declaration (持仓都取关 / 持仓：空仓) is never applied as a physical
+    // delete: it is a time-agnostic wipe that runs after the replay wrote the
+    // correct snapshot, deletes positions the statement never saw (any buy
+    // after the message), and bypasses the ledger so PaperPosition, PaperLot
+    // and PaperNav diverge. The empty-book liquidation belongs in the ledger
+    // as time-stamped sell legs (handled by the trade replay), so this pass
+    // only records the report and leaves the book intact.
     const appliedCloses: string[] =
-      policy === "auto_close" || report.isEmptyBook
+      policy === "auto_close" && !report.isEmptyBook
         ? report.toClose.map((entry) => entry.code)
         : [];
 
@@ -214,7 +221,8 @@ export async function persistHoldingsSnapshots(params: {
 
     // Auto-close only corroborated positions: the desk holds the code and the
     // statement explicitly says it was closed. Everything else stays. An
-    // empty-book declaration closes all of them regardless of policy.
+    // empty-book declaration no longer reaches this branch - it is recorded
+    // in the report only, never deleted from the snapshot here.
     if (appliedCloses.length > 0) {
       await tx.paperPosition.deleteMany({
         where: { channelId, code: { in: appliedCloses } },
