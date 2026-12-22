@@ -783,6 +783,13 @@ export interface PaperTradeLeg {
    * The simulation expands it into one sell leg per held code at signal time.
    */
   emptyBook?: boolean;
+  /**
+   * An empty-book liquidation fill: take the observable price at the signal
+   * minute, and when no one-minute bar covers it (a pre-open / off-hours
+   * message) fall back to the day's close. The close is observable, so this
+   * stays verifiable while a flat-book directive always fills.
+   */
+  closeFallback?: boolean;
 }
 
 /**

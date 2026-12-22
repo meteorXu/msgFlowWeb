@@ -1794,3 +1794,97 @@ test('collectTradeLegs does not treat a single-stock 取关 as an empty-book clo
   // A single-stock 取关 is a plain sell, never an empty-book marker.
   assert.equal(legs.some((leg) => leg.emptyBook), false);
 });
+test('an empty-book close fills at the day close when the signal minute has no bar (off-hours message)', async () => {
+  const channelId = 'empty-book-offhours';
+  // Day 1: buy during trading hours.
+  const buy = paperLeg({
+    channelId,
+    sourceId: 'buy-x',
+    action: 'buy',
+    code: '600519',
+    name: '贵州茅台',
+    signalAt: new Date('2026-12-01T01:30:00.000Z'),
+  });
+  // Day 2: 持仓都取关 at 01:33 (off-hours, no 1-minute bar at that minute).
+  const emptyBook = paperLeg({
+    channelId,
+    sourceId: 'empty-x',
+    action: 'sell',
+    code: '',
+    name: '',
+    emptyBook: true,
+    signalAt: new Date('2026-12-01T17:33:00.000Z'), // 2026-12-02 01:33 Beijing
+  });
+
+  const simulation = await simulateChannelLegs(
+    channelId,
+    [buy, emptyBook],
+    {
+      bars: async (_code, start) =>
+        start === '2026-12-01'
+          ? [strictOneMinuteBar('2026-12-01 09:30', { open: 100, close: 100 })]
+          : [strictOneMinuteBar('2026-12-02 15:00', { open: 105, close: 105 })],
+      prevClose: async () => 100,
+      dailyClose: async () => 105,
+      latestPrice: async () => 100,
+    },
+    {
+      asOf: new Date('2026-12-02T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const sell = simulation.orders.find((order) => order.side === 'sell');
+  assert.equal(sell?.status, 'filled');
+  assert.equal(sell?.fillPrice, 105); // the day close, not the signal-minute bar
+  assert.equal(simulation.positions.length, 0);
+  assert.equal(simulation.openLots.length, 0);
+});
+
+test('an empty-book close still uses the signal-minute price when a bar covers it', async () => {
+  const channelId = 'empty-book-trading-hours';
+  const buy = paperLeg({
+    channelId,
+    sourceId: 'buy-y',
+    action: 'buy',
+    code: '600519',
+    name: '贵州茅台',
+    signalAt: new Date('2026-12-01T01:30:00.000Z'),
+  });
+  // Empty-book the next day during trading hours: the 09:31 bar covers the
+  // signal minute, and the buy from the prior day is settled (T+1 satisfied).
+  const emptyBook = paperLeg({
+    channelId,
+    sourceId: 'empty-y',
+    action: 'sell',
+    code: '',
+    name: '',
+    emptyBook: true,
+    signalAt: new Date('2026-12-02T01:31:00.000Z'),
+  });
+
+  const simulation = await simulateChannelLegs(
+    channelId,
+    [buy, emptyBook],
+    {
+      bars: async (_code, start) =>
+        start === '2026-12-01'
+          ? [strictOneMinuteBar('2026-12-01 09:30', { open: 100, close: 100 })]
+          : [
+              strictOneMinuteBar('2026-12-02 09:30', { open: 101, close: 101 }),
+              strictOneMinuteBar('2026-12-02 09:31', { open: 102, close: 102 }),
+            ],
+      prevClose: async () => 100,
+      dailyClose: async () => 105,
+      latestPrice: async () => 100,
+    },
+    {
+      asOf: new Date('2026-12-02T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const sell = simulation.orders.find((order) => order.side === 'sell');
+  assert.equal(sell?.status, 'filled');
+  assert.equal(sell?.fillPrice, 102); // the signal-minute bar open, not the day close
+});

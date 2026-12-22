@@ -637,6 +637,69 @@ async function planLegOrder(
     }
   }
 
+  // An empty-book liquidation must fill even when no one-minute bar covers
+  // the signal (a pre-open or off-hours 持仓都取关 / 持仓：空仓). Use the signal
+  // minute price when it exists; otherwise fall back to the day's close, an
+  // observable price, so a flat-book directive never dies on a missing bar.
+  if (!selectedBar && leg.closeFallback && leg.signalAt) {
+    const tradingDate = beijingDateLabel(leg.signalAt);
+    const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
+    const closeBar = dayBars[dayBars.length - 1] ?? null;
+    const closePrice =
+      closeBar?.close ?? (await quoteOrNull(() => memo.dailyClose(leg.code, tradingDate))) ?? null;
+    if (closePrice != null && Number.isFinite(closePrice) && closePrice > 0) {
+      const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradingDate))) ?? 0;
+      // A synthetic bar at the close price: planFill only reads open/volume,
+      // so a one-minute-shaped bar carrying the close keeps it verifiable.
+      const syntheticBar: MinuteBar = closeBar
+        ? { ...closeBar, open: closePrice }
+        : {
+            time: `${tradingDate} 15:00`,
+            open: closePrice,
+            high: closePrice,
+            low: closePrice,
+            close: closePrice,
+            volume: 1,
+            ohlcComplete: true,
+            quoteSource: "eastmoney",
+            barIntervalMinutes: 1,
+          };
+      const plan = planFill({
+        side,
+        bar: syntheticBar,
+        prevClose,
+        code: leg.code,
+        name: leg.name,
+        availableShares,
+        existingPositionShares,
+        totalValue,
+        availableCash: state.cash,
+        executionPrice: closePrice,
+        quantityRatio: leg.quantityRatio ?? null,
+        targetNotionalRatio: leg.targetNotionalRatio ?? null,
+      });
+      const fillBarAt = plan.status === "filled" ? beijingLabelToDate(syntheticBar.time) : null;
+      return {
+        leg,
+        side,
+        orderKey,
+        qty: plan.qty,
+        fillPrice: plan.status === "filled" ? plan.fillPrice : null,
+        fee: plan.fee,
+        status: plan.status,
+        rejectReason: plan.status === "filled" ? null : plan.status,
+        anchorPrice,
+        nextBarOpen: closePrice,
+        tradingDate,
+        fillAt: plan.status === "filled" ? leg.signalAt : null,
+        quoteSource: syntheticBar.quoteSource,
+        barIntervalMinutes: syntheticBar.barIntervalMinutes,
+        fillBarAt,
+        marketSemantics: PAPER_MARKET_SEMANTICS,
+      };
+    }
+  }
+
   if (selectedBar) {
     const tradingDate = selectedBar.time.slice(0, 10);
     const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradingDate))) ?? 0;
@@ -1054,6 +1117,9 @@ export async function simulateChannelLegs(
           code,
           name: held.name,
           emptyBook: false,
+          // The flat-book directive must fill: take the signal-minute price
+          // when a bar covers it, otherwise the day's close.
+          closeFallback: true,
           eligibilitySource: leg.eligibilitySource ?? "empty_book",
           eligibilityReason: leg.eligibilityReason ?? "empty_book_close",
         };
