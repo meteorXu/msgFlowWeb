@@ -130,6 +130,14 @@ export function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
                       持仓
                     </span>
                   ) : null}
+                  {row.listedFor === "history" ? (
+                    <span
+                      className="rounded bg-ink/[0.06] px-1 text-[10px] font-medium leading-4 text-ink-mute"
+                      title="已清仓，按历史累计盈亏计入对比"
+                    >
+                      已清仓
+                    </span>
+                  ) : null}
                 </span>
               </td>
               <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.dayPnl))}>

@@ -12,7 +12,7 @@ const channelNames = new Map([
   ["ch-c", { name: "来去由心", icon: null }],
 ]);
 
-test("a channel is on the board when it traded today OR holds a position", () => {
+test("a channel is on the board when it traded today OR ever traded", () => {
   const board = buildPaperDailyLeaderboard({
     tradingDate: "2026-12-16",
     navRows: [
@@ -30,6 +30,9 @@ test("a channel is on the board when it traded today OR holds a position", () =>
       { channelId: "ch-a", side: "buy", count: 1 },
       { channelId: "ch-b", side: "sell", count: 2 },
     ],
+    // ch-c did not trade today, but it traded before, so it stays on the
+    // board (its cumulative P&L still carries comparison value).
+    everTradedChannelIds: new Set(["ch-a", "ch-b", "ch-c"]),
     channelNames,
     limit: 20,
   });
@@ -47,7 +50,7 @@ test("a channel is on the board when it traded today OR holds a position", () =>
   assert.equal(board.rows.find((row) => row.channelId === "ch-b")?.listedFor, "trade");
 });
 
-test("a channel with no trade and no position stays off the board", () => {
+test("a channel that never traded stays off the board", () => {
   const board = buildPaperDailyLeaderboard({
     tradingDate: "2026-12-16",
     navRows: [
@@ -60,6 +63,28 @@ test("a channel with no trade and no position stays off the board", () => {
 
   assert.equal(board.rows.length, 0);
   assert.equal(board.totalChannels, 0);
+});
+
+test("a channel that fully closed its book stays on the board", () => {
+  const board = buildPaperDailyLeaderboard({
+    tradingDate: "2026-12-22",
+    navRows: [
+      // ch-a fully closed today: flat (0 positions), no trade today, but it
+      // traded before, so its cumulative P&L still earns it a row.
+      { channelId: "ch-a", dayPnl: 50, cumPnl: 800, totalValue: 100800, positionCount: 0 },
+      // ch-b never traded at all: flat, no trade, no history - dropped.
+      { channelId: "ch-b", dayPnl: 0, cumPnl: 0, totalValue: 100000, positionCount: 0 },
+    ],
+    tradeRows: [],
+    everTradedChannelIds: new Set(["ch-a"]),
+    channelNames,
+    limit: 20,
+  });
+
+  assert.deepEqual(board.rows.map((row) => row.channelId), ["ch-a"]);
+  assert.equal(board.rows[0]?.listedFor, "history");
+  assert.equal(board.rows[0]?.cumPnl, 800);
+  assert.equal(board.totalChannels, 1);
 });
 
 test("the previous month close defines month PnL, and cum PnL is the fallback", () => {

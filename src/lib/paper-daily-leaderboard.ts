@@ -32,11 +32,13 @@ export interface PaperDailyLeaderboardRow {
   sells: number;
   /**
    * Why the channel is on the board: "trade" when it filled an order today,
-   * "holding" when it holds a position but filled nothing today. A holding
-   * row still earns its place because the position's mark-to-market moves
-   * its day P&L - the account is real even on a no-trade day.
+   * "holding" when it holds a position but filled nothing today, "history"
+   * when it has traded before but is flat today. The board is a cumulative
+   * P&L comparison of every channel that ever traded, so a channel that fully
+   * closed its book keeps its place - its day and cumulative P&L still carry
+   * comparison value. A channel that never traded at all stays off the board.
    */
-  listedFor?: "trade" | "holding";
+  listedFor?: "trade" | "holding" | "history";
 }
 
 export interface PaperDailyLeaderboard {
@@ -67,6 +69,13 @@ export function buildPaperDailyLeaderboard(input: {
   }>;
   previousMonthTotalValues?: ReadonlyMap<string, unknown>;
   tradeRows: Array<{ channelId: string; side: string; count: number }>;
+  /**
+   * The channels that filled at least one order before today. A channel on
+   * this list stays on the board even when it is flat today, because its
+   * realized P&L is what the board compares. Channels absent from this list
+   * and with no trade today are the never-traded accounts the board drops.
+   */
+  everTradedChannelIds?: ReadonlySet<string>;
   channelNames: Map<string, { name: string; icon: string | null }>;
   limit: number;
 }): PaperDailyLeaderboard {
@@ -82,11 +91,14 @@ export function buildPaperDailyLeaderboard(input: {
   const rows: PaperDailyLeaderboardRow[] = [];
   for (const nav of input.navRows) {
     const trades = tradesByChannel.get(nav.channelId);
-    // A channel belongs on the board when it traded today OR when it still
-    // holds a position. A holding-only channel is shown because its open
-    // positions mark to market and move its day P&L even without a trade.
+    // A channel belongs on the board when it traded today OR when it has
+    // ever traded. The board compares the realized P&L of every channel that
+    // ever filled an order, so a channel that fully closed its book keeps its
+    // place; a channel that never traded at all (no fill before, no fill
+    // today) is dropped even though the desk still writes a nav row for it.
     const traded = Boolean(trades && trades.trades > 0);
-    if (!traded && nav.positionCount <= 0) continue;
+    const everTraded = input.everTradedChannelIds?.has(nav.channelId) ?? false;
+    if (!traded && !everTraded) continue;
     const channel = input.channelNames.get(nav.channelId);
     const totalValue = toNumber(nav.totalValue);
     const previousMonthTotalValue = input.previousMonthTotalValues?.get(nav.channelId);
@@ -107,7 +119,7 @@ export function buildPaperDailyLeaderboard(input: {
       trades: trades?.trades ?? 0,
       buys: trades?.buys ?? 0,
       sells: trades?.sells ?? 0,
-      listedFor: traded ? "trade" : "holding",
+      listedFor: traded ? "trade" : nav.positionCount > 0 ? "holding" : "history",
     });
   }
 
@@ -140,7 +152,7 @@ export async function loadPaperDailyLeaderboard(
   tradingDate: string,
   limit = PAPER_DAILY_LEADERBOARD_MAX_ROWS,
 ): Promise<PaperDailyLeaderboard> {
-  const [navRows, previousMonthNavRows, tradeRows, channels] = await Promise.all([
+  const [navRows, previousMonthNavRows, tradeRows, everTradedRows, channels] = await Promise.all([
     prisma.paperNav.findMany({
       where: { tradingDate },
       select: {
@@ -161,6 +173,15 @@ export async function loadPaperDailyLeaderboard(
       by: ["channelId", "side"],
       where: { tradingDate, status: "filled" },
       _count: { _all: true },
+    }),
+    // The channels that filled at least one order before this day. The board
+    // is a cumulative comparison, so a channel that ever traded keeps its row
+    // even after it fully closes its book; the never-traded accounts the desk
+    // still writes a nav row for are left off.
+    prisma.paperOrder.findMany({
+      where: { status: "filled", tradingDate: { lt: tradingDate } },
+      select: { channelId: true },
+      distinct: ["channelId"],
     }),
     prisma.channel.findMany({
       where: { isActive: true, isListed: true },
@@ -190,6 +211,7 @@ export async function loadPaperDailyLeaderboard(
       side: row.side,
       count: row._count._all,
     })),
+    everTradedChannelIds: new Set(everTradedRows.map((row) => row.channelId)),
     channelNames: new Map(channels.map((channel) => [channel.id, { name: channel.name, icon: channel.icon }])),
     limit,
   });
