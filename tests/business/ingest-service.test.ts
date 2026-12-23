@@ -4,12 +4,14 @@ import test from "node:test";
 import {
   cleanPromotionalContent,
   getIngestRequestMetrics,
+  parseIngestedAt,
   planImageOcrPropagation,
   isPromotionalContent,
   prepareIngestMessages,
   resolveIngestTransactionTimeoutMs,
   shouldApplyImageStatusUpdate,
   terminalFailureContentUpdate,
+  toBeijingWallClock,
 } from "@/lib/ingest-service";
 import { appendUniqueOcrText, reflowOcrText, stripHtmlMarkup } from "@/lib/text-normalize";
 
@@ -311,4 +313,29 @@ test("cleanPromotionalContent never touches a url", () => {
     cleanPromotionalContent("一手订阅 https://q.com/p 结束"),
     "一手订阅 https://q.com/p 结束",
   );
+});
+test("prepareIngestMessages stores the message time as Beijing wall-clock, not the UTC instant", () => {
+  // A Feishu message sent at Beijing 09:34 has create_time equal to 01:34 UTC.
+  // The crawler reports it as a UTC ISO string; the stored wall clock must be
+  // Beijing 09:34, not 01:34, so the intraday / paper replay prices it against
+  // the real 09:34 one-minute bar.
+  const prepared = prepareIngestMessages([
+    { feishuMsgId: "tz1", content: "持仓都取关", createdAt: "2026-12-22T01:34:00.000Z" },
+  ]);
+  const stored = prepared.uniqueMessages[0]!.createdAt;
+  // 01:34 UTC + 8h = 09:34 Beijing wall-clock.
+  assert.equal(stored.getTime(), new Date("2026-12-22T09:34:00.000Z").getTime());
+});
+
+test("toBeijingWallClock shifts an absolute instant by eight hours", () => {
+  const instant = new Date("2026-12-22T01:33:53.000Z");
+  assert.equal(toBeijingWallClock(instant).getTime(), instant.getTime() + 8 * 3_600_000);
+});
+
+test("parseIngestedAt converts the crawl instant to Beijing wall-clock and tolerates bad input", () => {
+  const parsed = parseIngestedAt("2026-12-22T01:34:00.000Z");
+  assert.ok(parsed);
+  assert.equal(parsed.getTime(), new Date("2026-12-22T09:34:00.000Z").getTime());
+  assert.equal(parseIngestedAt("not-a-date"), null);
+  assert.equal(parseIngestedAt(null), null);
 });

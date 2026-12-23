@@ -173,14 +173,32 @@ export function resolveIngestTransactionTimeoutMs(value: unknown): number {
   return Math.min(Math.max(Math.trunc(parsed), 5_000), 60_000);
 }
 
+/** Beijing is the storage wall-clock for every TIMESTAMP column (readers
+ * interpret values as Beijing time via beijingDateLabel / AT TIME ZONE
+ * 'Asia/Shanghai'). An external timestamp arrives as an absolute instant
+ * (usually a UTC ISO string from the crawler); persisting that instant's Date
+ * directly stores the UTC wall clock and drops eight hours. Shift it so the
+ * stored wall clock is Beijing.
+ */
+const BEIJING_OFFSET_MS = 8 * 3_600_000;
+
+export function toBeijingWallClock(instant: Date): Date {
+  return new Date(instant.getTime() + BEIJING_OFFSET_MS);
+}
+
+function parseExternalInstant(value: unknown): Date | null {
+  if (!value) return null;
+  const parsed = new Date(String(value));
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 /**
  * 抓取侧上报的 ingestedAt。容忍空值/坏值：解析不了就记 null，
  * 不能因为一个坏时间戳把整条消息的入库搞崩。
  */
 export function parseIngestedAt(value: unknown): Date | null {
-  if (!value) return null;
-  const parsed = new Date(String(value));
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  const instant = parseExternalInstant(value);
+  return instant ? toBeijingWallClock(instant) : null;
 }
 export function getIngestRequestMetrics(messages: IngestMessage[]): IngestRequestMetrics {
   return {
@@ -286,7 +304,9 @@ export function prepareIngestMessages(messages: IngestMessage[]): {
       return {
         feishuMsgId: msg.feishuMsgId as string,
         content: cleanPromotionalContent(String(msg.content ?? "")),
-        createdAt: msg.createdAt ? new Date(msg.createdAt) : new Date(),
+        createdAt: msg.createdAt
+          ? toBeijingWallClock(new Date(msg.createdAt))
+          : toBeijingWallClock(new Date()),
         ingestedAt: parseIngestedAt(msg.ingestedAt),
         images: imageKeys.length > 0 ? JSON.stringify(imageKeys) : null,
         imageEntries,
