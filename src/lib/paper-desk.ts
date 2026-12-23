@@ -652,8 +652,23 @@ async function planLegOrder(
     const tradingDate = beijingDateLabel(leg.signalAt);
     const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
     const closeBar = dayBars[dayBars.length - 1] ?? null;
-    const closePrice =
+    let closePrice =
       closeBar?.close ?? (await quoteOrNull(() => memo.dailyClose(leg.code, tradingDate))) ?? null;
+    // An empty-book close must fill even when the shared quote chain is
+    // circuit-broken: fall back to a direct Tencent daily close.
+    if (closePrice == null || !Number.isFinite(closePrice) || closePrice <= 0) {
+      try {
+        const symbol = leg.code.startsWith("6") ? "sh" + leg.code : leg.code.startsWith("0") || leg.code.startsWith("3") ? "sz" + leg.code : "bj" + leg.code;
+        const url = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=" + symbol + ",day," + tradingDate + "," + tradingDate + ",1,bfq";
+        const response = await fetch(url, { headers: { Referer: "https://gu.qq.com/" }, signal: AbortSignal.timeout(10_000) });
+        const payload = await response.json() as { data?: Record<string, { day?: unknown[][] }> };
+        const dayRows = payload?.data?.[symbol]?.day;
+        const close = Array.isArray(dayRows) && dayRows.length > 0 ? Number(dayRows[dayRows.length - 1]?.[2]) : null;
+        if (close != null && Number.isFinite(close) && close > 0) closePrice = close;
+      } catch {
+        // keep closePrice null; the caller will reject as unverifiable
+      }
+    }
     if (closePrice != null && Number.isFinite(closePrice) && closePrice > 0) {
       const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradingDate))) ?? 0;
       // A synthetic bar at the close price: planFill only reads open/volume,
