@@ -17,6 +17,10 @@ STAMP="$(date +%Y%m%d_%H%M%S)"
 TARGET="$BACKUP_DIR/identity-$STAMP.dump"
 TEMP="$TARGET.tmp"
 
+# The backup directory may be absent on a fresh host. Create it before the
+# shell opens the temporary output file, otherwise redirection fails first.
+install -d "$BACKUP_DIR"
+
 # PostgreSQL folds unquoted identifiers to lower case. The Prisma tables are
 # mixed-case ("User", "PaperSignal", ...), so every table pattern handed to
 # pg_dump must keep its double quotes; -t User silently becomes -t user and
