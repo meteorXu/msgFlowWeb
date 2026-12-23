@@ -625,6 +625,10 @@ test("disk maintenance protects backups and removes only explicit legacy garbage
     "maintenance script must clean legacy /opt backups without deleting the backups directory",
   );
   assert.ok(
+    normalize.includes("KEEP_STAGING=\"${KEEP_STAGING:-1}\""),
+    "maintenance script retains more than one web staging snapshot",
+  );
+  assert.ok(
     normalize.includes("TRADING_LOGS_KEEP_DAYS"),
     "maintenance script lost Trading log retention",
   );

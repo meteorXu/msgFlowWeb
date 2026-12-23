@@ -28,9 +28,9 @@ STAGING_ROOT="${STAGING_ROOT:-/app/.deploy-staging}"
 LOG_FILE="${LOG_FILE:-/var/log/msgflow-disk.log}"
 TRADING_DIR="${TRADING_DIR:-/app/msgflowtrading}"
 
-# 保留最近几份备份 / staging。3 份足够回滚，多了纯占磁盘。
+# ?????????staging ???? 1 ??????
 KEEP_BACKUPS="${KEEP_BACKUPS:-3}"
-KEEP_STAGING="${KEEP_STAGING:-3}"
+KEEP_STAGING="${KEEP_STAGING:-1}"
 
 # 磁盘水位（百分比）。超过 WARN 告警，超过 CRIT 升级告警。
 WARN_PCT="${WARN_PCT:-85}"
