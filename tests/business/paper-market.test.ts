@@ -281,6 +281,102 @@ test('the official daily K is used ahead of the scraped providers when the key i
   }
 });
 
+test('a per-symbol Hithink business error does not open the provider circuit', async () => {
+  const previous = process.env.HITHINK_FINANCE_API_KEY;
+  process.env.HITHINK_FINANCE_API_KEY = 'test-key';
+  let hithinkCalls = 0;
+  try {
+    await withMockFetch(async (url) => {
+      if (url.includes('fuyao.aicubes.cn/api/a-share/prices/historical')) {
+        hithinkCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({ code: 1002, message: 'symbol not found', data: null }),
+        } as Response;
+      }
+      if (url.includes('push2his.eastmoney.com')) {
+        return response({
+          data: { klines: ['2026-12-02,10,10.2,10.3,9.9,1000,10200'] },
+        });
+      }
+      throw new Error('unexpected URL ' + url);
+    }, async () => {
+      const first = await fetchDailyBars('600519', '2026-12-01', '2026-12-03');
+      assert.equal(first.length, 1);
+      assert.equal(first[0]?.close, 10.2);
+      const second = await fetchDailyBars('600519', '2026-12-01', '2026-12-03');
+      assert.equal(second.length, 1);
+    });
+    // The second lookup must actually try Hithink again; a circuit opened by a
+    // per-symbol 1002 would leave this at 1 instead of 2.
+    assert.equal(hithinkCalls, 2);
+  } finally {
+    if (previous === undefined) delete process.env.HITHINK_FINANCE_API_KEY;
+    else process.env.HITHINK_FINANCE_API_KEY = previous;
+  }
+});
+
+test('a malformed Hithink payload does not open the provider circuit', async () => {
+  const previous = process.env.HITHINK_FINANCE_API_KEY;
+  process.env.HITHINK_FINANCE_API_KEY = 'test-key';
+  let hithinkCalls = 0;
+  try {
+    await withMockFetch(async (url) => {
+      if (url.includes('fuyao.aicubes.cn/api/a-share/prices/historical')) {
+        hithinkCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({ code: 0, message: 'success', data: { items: 'wrong-shape' } }),
+        } as Response;
+      }
+      if (url.includes('push2his.eastmoney.com')) {
+        return response({
+          data: { klines: ['2026-12-02,10,10.2,10.3,9.9,1000,10200'] },
+        });
+      }
+      throw new Error('unexpected URL ' + url);
+    }, async () => {
+      await fetchDailyBars('600519', '2026-12-01', '2026-12-03');
+      await fetchDailyBars('600519', '2026-12-01', '2026-12-03');
+    });
+    assert.equal(hithinkCalls, 2);
+  } finally {
+    if (previous === undefined) delete process.env.HITHINK_FINANCE_API_KEY;
+    else process.env.HITHINK_FINANCE_API_KEY = previous;
+  }
+});
+
+test('a Hithink network outage still opens the provider circuit', async () => {
+  const previous = process.env.HITHINK_FINANCE_API_KEY;
+  process.env.HITHINK_FINANCE_API_KEY = 'test-key';
+  let hithinkCalls = 0;
+  try {
+    await withMockFetch(async (url) => {
+      if (url.includes('fuyao.aicubes.cn/api/a-share/prices/historical')) {
+        hithinkCalls += 1;
+        throw new Error('network down');
+      }
+      if (url.includes('push2his.eastmoney.com')) {
+        return response({
+          data: { klines: ['2026-12-02,10,10.2,10.3,9.9,1000,10200'] },
+        });
+      }
+      throw new Error('unexpected URL ' + url);
+    }, async () => {
+      await fetchDailyBars('600519', '2026-12-01', '2026-12-03');
+      await fetchDailyBars('600519', '2026-12-01', '2026-12-03');
+    });
+    assert.equal(hithinkCalls, 1);
+  } finally {
+    if (previous === undefined) delete process.env.HITHINK_FINANCE_API_KEY;
+    else process.env.HITHINK_FINANCE_API_KEY = previous;
+  }
+});
+
 test('the scraped daily source is the fallback when the official call returns nothing', async () => {
   const previous = process.env.HITHINK_FINANCE_API_KEY;
   process.env.HITHINK_FINANCE_API_KEY = 'test-key';

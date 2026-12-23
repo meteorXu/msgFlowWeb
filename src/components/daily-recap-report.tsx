@@ -721,7 +721,7 @@ export function DailyRecapReportView({
           </section>
         )}
 
-        {/* 14 实盘龙虎榜 —— 当天有模拟盘成交的频道，按当日盈利排名 */}
+        {/* 14 实盘龙虎榜 —— 累计在模拟盘成交过的频道，按当日盈利排名 */}
         {leaderboard && leaderboard.rows.length > 0 && (
           <section>
             <SectionHead no="14" title="实盘龙虎榜" note={leaderboard.tradingDate} />
@@ -729,7 +729,7 @@ export function DailyRecapReportView({
               <PaperLeaderboard board={leaderboard} />
               {leaderboard.totalChannels > leaderboard.rows.length ? (
                 <p className="mt-3 text-xs text-ink-mute">
-                  当日共有 {leaderboard.totalChannels} 个频道在模拟盘有成交，列出前{" "}
+                  累计共有 {leaderboard.totalChannels} 个频道在模拟盘有成交，列出前{" "}
                   {leaderboard.rows.length} 名。
                 </p>
               ) : null}

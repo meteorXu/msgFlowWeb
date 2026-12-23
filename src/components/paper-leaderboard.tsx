@@ -75,7 +75,7 @@ function SortHeader({
 }
 
 /**
- * The leaderboard of the simulation for the day: the channels that traded,
+ * The cumulative simulation leaderboard: every channel that has ever traded,
  * with the reader choosing which profit column orders them.
  */
 export function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
@@ -87,7 +87,7 @@ export function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
   );
 
   if (board.rows.length === 0) {
-    return <p className="py-4 text-center text-xs text-ink-mute">当日模拟盘无成交</p>;
+    return <p className="py-4 text-center text-xs text-ink-mute">暂无在模拟盘成交过的频道</p>;
   }
 
   return (
@@ -125,7 +125,7 @@ export function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
                   {row.listedFor === "holding" ? (
                     <span
                       className="rounded bg-ink/[0.06] px-1 text-[10px] font-medium leading-4 text-ink-mute"
-                      title="今日无成交，按持仓浮动盈亏计入"
+                      title={row.carriedForward ? "使用最近净值，当日盈亏记 0" : "今日无成交，按持仓浮动盈亏计入"}
                     >
                       持仓
                     </span>
@@ -133,7 +133,7 @@ export function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
                   {row.listedFor === "history" ? (
                     <span
                       className="rounded bg-ink/[0.06] px-1 text-[10px] font-medium leading-4 text-ink-mute"
-                      title="已清仓，按历史累计盈亏计入对比"
+                      title={row.carriedForward ? "使用最近净值，已清仓，按累计盈亏计入对比" : "已清仓，按历史累计盈亏计入对比"}
                     >
                       已清仓
                     </span>

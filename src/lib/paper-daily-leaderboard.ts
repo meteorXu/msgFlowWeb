@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+
 import { prisma } from "@/lib/db";
 
 /**
@@ -39,6 +41,12 @@ export interface PaperDailyLeaderboardRow {
    * comparison value. A channel that never traded at all stays off the board.
    */
   listedFor?: "trade" | "holding" | "history";
+  /**
+   * True when today's NAV row is missing and the most recent historical NAV
+   * is used instead. Day P&L is then zero (there is no today mark) rather than
+   * pretending the old day's result happened today.
+   */
+  carriedForward?: boolean;
 }
 
 export interface PaperDailyLeaderboard {
@@ -66,6 +74,8 @@ export function buildPaperDailyLeaderboard(input: {
     cumPnl: unknown;
     totalValue: unknown;
     positionCount: number;
+    /** Set by loadPaperDailyLeaderboard for fallback rows without today's NAV. */
+    carriedForward?: boolean;
   }>;
   previousMonthTotalValues?: ReadonlyMap<string, unknown>;
   tradeRows: Array<{ channelId: string; side: string; count: number }>;
@@ -89,7 +99,11 @@ export function buildPaperDailyLeaderboard(input: {
   }
 
   const rows: PaperDailyLeaderboardRow[] = [];
+  const seenChannelIds = new Set<string>();
   for (const nav of input.navRows) {
+    // Today's real NAV wins over a carried-forward row for the same channel.
+    if (seenChannelIds.has(nav.channelId)) continue;
+    seenChannelIds.add(nav.channelId);
     const trades = tradesByChannel.get(nav.channelId);
     // A channel belongs on the board when it traded today OR when it has
     // ever traded. The board compares the realized P&L of every channel that
@@ -106,12 +120,13 @@ export function buildPaperDailyLeaderboard(input: {
       previousMonthTotalValue === undefined
         ? toNumber(nav.cumPnl)
         : totalValue - toNumber(previousMonthTotalValue);
+    const carriedForward = nav.carriedForward === true;
     rows.push({
       rank: 0,
       channelId: nav.channelId,
       name: channel?.name ?? nav.channelId,
       icon: channel?.icon ?? null,
-      dayPnl: toNumber(nav.dayPnl),
+      dayPnl: carriedForward ? 0 : toNumber(nav.dayPnl),
       monthPnl,
       cumPnl: toNumber(nav.cumPnl),
       totalValue,
@@ -120,6 +135,7 @@ export function buildPaperDailyLeaderboard(input: {
       buys: trades?.buys ?? 0,
       sells: trades?.sells ?? 0,
       listedFor: traded ? "trade" : nav.positionCount > 0 ? "holding" : "history",
+      ...(carriedForward ? { carriedForward: true } : {}),
     });
   }
 
@@ -174,20 +190,45 @@ export async function loadPaperDailyLeaderboard(
       where: { tradingDate, status: "filled" },
       _count: { _all: true },
     }),
-    // The channels that filled at least one order before this day. The board
-    // is a cumulative comparison, so a channel that ever traded keeps its row
-    // even after it fully closes its book; the never-traded accounts the desk
-    // still writes a nav row for are left off.
+    // All ever-filled channels, including one that filled today but has no
+    // today's NAV row yet. The board is a cumulative comparison, so a channel
+    // that ever traded keeps its row; never-traded accounts stay off.
     prisma.paperOrder.findMany({
-      where: { status: "filled", tradingDate: { lt: tradingDate } },
+      where: { status: "filled" },
       select: { channelId: true },
       distinct: ["channelId"],
     }),
+    // Names are display-only; include inactive/unlisted channels so a carried
+    // historical row never degrades to a raw cuid.
     prisma.channel.findMany({
-      where: { isActive: true, isListed: true },
       select: { id: true, name: true, icon: true },
     }),
   ]);
+
+  // Some ever-traded channels did not receive a fresh NAV row today. Carry
+  // their most recent NAV forward so the cumulative board keeps them while
+  // never inventing a day P&L (buildPaperDailyLeaderboard forces dayPnl=0 for
+  // carried rows). Exclude channels that already have today's NAV.
+  const todayNavChannelIds = new Set(navRows.map((row) => row.channelId));
+  const carriedChannelIds = everTradedRows
+    .map((row) => row.channelId)
+    .filter((channelId) => !todayNavChannelIds.has(channelId));
+  const carriedNavRows = carriedChannelIds.length > 0
+    ? await prisma.$queryRaw<Array<{
+        channelId: string;
+        dayPnl: unknown;
+        cumPnl: unknown;
+        totalValue: unknown;
+        positionCount: number;
+      }>>(Prisma.sql`
+        SELECT DISTINCT ON ("channelId")
+          "channelId", "dayPnl", "cumPnl", "totalValue", "positionCount"
+        FROM "PaperNav"
+        WHERE "channelId" IN (${Prisma.join(carriedChannelIds)})
+          AND "tradingDate" <= ${tradingDate}
+        ORDER BY "channelId", "tradingDate" DESC
+      `)
+    : [];
 
   const previousMonthTotalValues = new Map<string, unknown>();
   for (const row of previousMonthNavRows) {
@@ -198,13 +239,23 @@ export async function loadPaperDailyLeaderboard(
 
   return buildPaperDailyLeaderboard({
     tradingDate,
-    navRows: navRows.map((row) => ({
-      channelId: row.channelId,
-      dayPnl: row.dayPnl,
-      cumPnl: row.cumPnl,
-      totalValue: row.totalValue,
-      positionCount: row.positionCount,
-    })),
+    navRows: [
+      ...navRows.map((row) => ({
+        channelId: row.channelId,
+        dayPnl: row.dayPnl,
+        cumPnl: row.cumPnl,
+        totalValue: row.totalValue,
+        positionCount: row.positionCount,
+      })),
+      ...carriedNavRows.map((row) => ({
+        channelId: row.channelId,
+        dayPnl: row.dayPnl,
+        cumPnl: row.cumPnl,
+        totalValue: row.totalValue,
+        positionCount: row.positionCount,
+        carriedForward: true,
+      })),
+    ],
     previousMonthTotalValues,
     tradeRows: tradeRows.map((row) => ({
       channelId: row.channelId,

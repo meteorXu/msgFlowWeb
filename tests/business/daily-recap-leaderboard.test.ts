@@ -4,6 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DailyRecapReportView } from "@/components/daily-recap-report";
+import { PaperLeaderboard } from "@/components/paper-leaderboard";
 import type { DailyRecapReport } from "@/lib/daily-recap-types";
 import type { PaperDailyLeaderboard } from "@/lib/paper-daily-leaderboard";
 import {
@@ -139,6 +140,61 @@ test("the first click on a column is descending, and a second click reverses it"
     key: "dayPnl",
     direction: "asc",
   });
+});
+
+test("carried-forward rows explain the date and cumulative footer uses cumulative wording", () => {
+  const carried: PaperDailyLeaderboard = {
+    tradingDate: "2026-12-23",
+    totalChannels: 5,
+    rows: [
+      {
+        rank: 1,
+        channelId: "ch-b",
+        name: "苏三",
+        icon: null,
+        dayPnl: 0,
+        monthPnl: 900,
+        cumPnl: 900,
+        totalValue: 100900,
+        positionCount: 2,
+        trades: 0,
+        buys: 0,
+        sells: 0,
+        listedFor: "holding",
+        carriedForward: true,
+      },
+      {
+        rank: 2,
+        channelId: "ch-c",
+        name: "来去由心",
+        icon: null,
+        dayPnl: 0,
+        monthPnl: 100,
+        cumPnl: 100,
+        totalValue: 100100,
+        positionCount: 0,
+        trades: 0,
+        buys: 0,
+        sells: 0,
+        listedFor: "history",
+        carriedForward: true,
+      },
+    ],
+  };
+  const html = render(carried);
+
+  assert.match(html, /使用最近净值，当日盈亏记 0/);
+  assert.match(html, /使用最近净值，已清仓，按累计盈亏计入对比/);
+  assert.match(html, /累计共有 5 个频道在模拟盘有成交，列出前 2 名。/);
+});
+
+test("the empty leaderboard uses the cumulative wording", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(PaperLeaderboard, {
+      board: { tradingDate: "2026-12-23", totalChannels: 0, rows: [] },
+    }),
+  );
+  assert.match(html, /暂无在模拟盘成交过的频道/);
 });
 
 test("without a board the section is not rendered at all", () => {

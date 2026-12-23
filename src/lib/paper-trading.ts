@@ -516,13 +516,85 @@ export function analyzePaperActionIntents(
     return { executable: poolIntents, issues: [], etfs: targetAnalysis.etfs };
   }
 
-  for (const mention of findStockMentionsInText(text)) {
+  const mentionsInText = findStockMentionsInText(text);
+  for (const mention of mentionsInText) {
     if (isEtfCode(mention.code)) continue;
     const [start, end] = stockClauseRangeAt(text, mention.start);
-    const clauseActions = actions.filter(
-      (hit) => hit.start >= start && hit.end <= end,
+    let clauseStart = start;
+    let clauseEnd = end;
+    let clauseActions = actions.filter(
+      (hit) => hit.start >= clauseStart && hit.end <= clauseEnd,
     );
-    const uniqueActions = [...new Set(clauseActions.map((hit) => hit.action))];
+    let uniqueActions = [...new Set(clauseActions.map((hit) => hit.action))];
+
+    // KOLs often put a single target on its own line and put the instruction
+    // in the next paragraph:
+    //
+    //   二六三
+    //
+    //   冲高取关nn
+    //
+    // The ordinary clause range stops at the newline, so the target looks
+    // action-less. Bind only this narrow shape: the mention must be the only
+    // content on its line, and the next non-empty paragraph must start with
+    // an action within a short modifier window. Do not cross another stock,
+    // a terminal clause break, a question or a conditional phrase.
+    if (clauseActions.length === 0) {
+      const lineStart = Math.max(
+        text.lastIndexOf("\n", mention.start - 1) + 1,
+        text.lastIndexOf("\r", mention.start - 1) + 1,
+      );
+      const nextLf = text.indexOf("\n", mention.end);
+      const lineEnd = nextLf < 0 ? text.length : nextLf;
+      const beforeOnLine = text.slice(lineStart, mention.start);
+      const afterOnLine = text.slice(mention.end, lineEnd);
+      const isExclusiveTargetLine =
+        !beforeOnLine.trim() && !afterOnLine.trim();
+
+      if (isExclusiveTargetLine) {
+        let nextParagraphStart = lineEnd;
+        while (
+          nextParagraphStart < text.length &&
+          /[\s\u3000]/.test(text[nextParagraphStart] ?? "")
+        ) {
+          nextParagraphStart += 1;
+        }
+        const nextParagraphEnd = (() => {
+          for (let i = nextParagraphStart; i < text.length; i += 1) {
+            if (/[\n\r。；;！!？?]/.test(text[i] ?? "")) return i;
+          }
+          return text.length;
+        })();
+        const nextActions = actions.filter(
+          (hit) => hit.start >= nextParagraphStart && hit.end <= nextParagraphEnd,
+        );
+        const nextAction = nextActions[0];
+        const nextStock = mentionsInText.find(
+          (candidate) =>
+            candidate.code !== mention.code &&
+            candidate.start > mention.end &&
+            candidate.start < (nextAction?.start ?? nextParagraphEnd),
+        );
+        const gap = nextAction
+          ? text.slice(nextParagraphStart, nextAction.start).trim()
+          : "";
+        const bindableNextParagraph =
+          nextAction != null &&
+          nextAction.start - nextParagraphStart <= 12 &&
+          gap.length <= 8 &&
+          !/[，,。；;！!？?]/.test(gap) &&
+          !nextStock &&
+          !isQuestionClauseAt(text, mention.start) &&
+          !isConditionalTradeClause(text, nextParagraphStart, nextParagraphEnd);
+
+        if (bindableNextParagraph) {
+          clauseStart = mention.start;
+          clauseEnd = nextParagraphEnd;
+          clauseActions = nextActions;
+          uniqueActions = [...new Set(clauseActions.map((hit) => hit.action))];
+        }
+      }
+    }
 
     // A question about a stock is not a confirmed intent. Without this guard
     // a stale/manual buy verdict creates an auditable "no action" rejection
@@ -550,7 +622,7 @@ export function analyzePaperActionIntents(
       const action = uniqueActions[0];
       const key = `${mention.code}|${action}`;
       if (!executableByAction.has(key)) {
-        const clause = text.slice(start, end);
+        const clause = text.slice(clauseStart, clauseEnd);
         const limit =
           action === "sell"
             ? parseConditionalSellLimit(clause)?.percentAbovePrevClose ?? null
@@ -561,13 +633,15 @@ export function analyzePaperActionIntents(
         const atOpen =
           action === "sell" &&
           limit == null &&
-          isAtOpenSellAfter(clause, mention.start - start);
+          isAtOpenSellAfter(clause, mention.start - clauseStart);
         // A sell that names a proportion (减半/减1/3/清仓/全卖) fills only
         // that fraction of the held shares instead of all of them.
-        const ratio = action === "sell" ? sellRatioAt(text, start, end) : null;
+        const ratio =
+          action === "sell" ? sellRatioAt(text, clauseStart, clauseEnd) : null;
         // A buy that names a position size (X成/满仓) sizes the order as that
         // fraction of the account's total value.
-        const targetRatio = action === "buy" ? buyRatioAt(text, start, end) : null;
+        const targetRatio =
+          action === "buy" ? buyRatioAt(text, clauseStart, clauseEnd) : null;
         executableByAction.set(key, {
           code: mention.code,
           name: mention.name,
@@ -618,7 +692,24 @@ export function analyzePaperActionIntents(
     (intent) => !conflictedCodes.has(intent.code),
   );
 
-  return { executable, issues, etfs: targetAnalysis.etfs };
+  // OCR screenshots repeat the stock name many times. Once the real mention
+  // has produced an executable intent, a later screenshot duplicate must not
+  // leave a contradictory persisted "no action" rejection for the same code.
+  // Keep ambiguous-action/conditional issues untouched; this only removes the
+  // redundant no-action audit row when the same direction already succeeded.
+  const executableActionsByCodeFinal = new Map<string, Set<OrderSide>>();
+  for (const intent of executable) {
+    const set = executableActionsByCodeFinal.get(intent.code) ?? new Set<OrderSide>();
+    set.add(intent.action);
+    executableActionsByCodeFinal.set(intent.code, set);
+  }
+  const filteredIssues = issues.filter((issue) => {
+    if (issue.reason !== "rejected_no_action") return true;
+    const actionsForCode = executableActionsByCodeFinal.get(issue.code);
+    return !actionsForCode?.has(issue.action as OrderSide);
+  });
+
+  return { executable, issues: filteredIssues, etfs: targetAnalysis.etfs };
 }
 
 export function isEtfCode(code: string): boolean {

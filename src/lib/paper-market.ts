@@ -5,7 +5,7 @@
  * EastMoney remains an independent final fallback.
  */
 
-import { hithinkEnabled, hithinkGet } from '@/lib/hithink-finance';
+import { hithinkEnabled, hithinkGetDetailed } from '@/lib/hithink-finance';
 
 const EM_KLINE_URL = 'https://push2his.eastmoney.com/api/qt/stock/kline/get';
 const TENCENT_KLINE_URL = 'https://ifzq.gtimg.cn/appstock/app';
@@ -81,20 +81,54 @@ export function __resetQuoteSourceCircuitForTests(): void {
   providerBlockedUntil.clear();
 }
 
+/**
+ * A transport-wide failure means the provider (not one symbol) is unhealthy
+ * and may open the short circuit. Per-symbol HTTP 4xx and parser failures must
+ * only fail over to the next provider.
+ */
+class ProviderWideFailure extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProviderWideFailure';
+  }
+}
+
+function isProviderWideFailure(error: unknown): boolean {
+  return error instanceof ProviderWideFailure;
+}
+
 async function fetchJson(url: string, referer: string): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
   try {
-    const response = await fetch(url, {
-      headers: { 'User-Agent': UA, Referer: referer },
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error('HTTP ' + response.status);
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        headers: { 'User-Agent': UA, Referer: referer },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+    } catch (error) {
+      throw new ProviderWideFailure(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    if (!response.ok) {
+      const message = 'HTTP ' + response.status;
+      if (
+        response.status === 401 ||
+        response.status === 403 ||
+        response.status === 429 ||
+        response.status >= 500
+      ) {
+        throw new ProviderWideFailure(message);
+      }
+      throw new Error(message);
+    }
     try {
       return await response.json();
     } catch (error) {
-      throw new Error(
+      throw new ProviderWideFailure(
         'invalid JSON: ' + (error instanceof Error ? error.message : String(error)),
       );
     }
@@ -289,10 +323,21 @@ async function loadFirstAvailable<T>(
       sawValidEmpty = true;
     } catch (error) {
       sawFailure = true;
-      const failure =
-        isQuoteSourceUnavailableError(error) && error.source === entry.source
-          ? error
-          : providerFailure(entry.source, error);
+      // Only a provider-wide outage (network/timeout, auth/rate limit/5xx,
+      // invalid JSON) opens the circuit. A symbol-specific business error or
+      // malformed payload falls through to the next source and leaves the
+      // provider available for the next symbol.
+      if (isProviderWideFailure(error)) {
+        const failure = providerFailure(entry.source, error);
+        failures.push(entry.source + ': ' + failure.message);
+        continue;
+      }
+      const failure = isQuoteSourceUnavailableError(error)
+        ? error
+        : new QuoteSourceUnavailableError(
+            entry.source,
+            error instanceof Error ? error.message : String(error),
+          );
       failures.push(entry.source + ': ' + failure.message);
     }
   }
@@ -459,15 +504,22 @@ async function loadHithinkDaily(
 ): Promise<DailyBar[]> {
   const startMs = Date.parse(normalizeDate(startDate) + 'T00:00:00.000Z');
   const endMs = Date.parse(normalizeDate(endDate) + 'T00:00:00.000Z') + 86_400_000;
-  const data = await hithinkGet<{ item?: unknown }>('/api/a-share/prices/historical', {
-    thscode: buildThsCode(code),
-    interval: '1d',
-    start: startMs,
-    end: endMs,
-    adjust: 'none',
-  });
-  if (data == null) throw new Error('hithink empty');
-  return parseHithinkDailyRows(data).filter((row) =>
+  const result = await hithinkGetDetailed<{ item?: unknown }>(
+    '/api/a-share/prices/historical',
+    {
+      thscode: buildThsCode(code),
+      interval: '1d',
+      start: startMs,
+      end: endMs,
+      adjust: 'none',
+    },
+  );
+  if (!result.ok) {
+    if (result.error.providerWide) throw new ProviderWideFailure(result.error.message);
+    throw new Error(result.error.message);
+  }
+  if (result.data == null) throw new Error('hithink empty');
+  return parseHithinkDailyRows(result.data).filter((row) =>
     inDateRange(row.time, startDate, endDate),
   );
 }

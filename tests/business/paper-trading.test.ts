@@ -106,6 +106,38 @@ test('action extraction treats 半路0.5 as a half-position buy of 先进数通'
   assert.deepEqual(analysis.issues, []);
 });
 
+test('a standalone target line binds to the action in the next paragraph', () => {
+  const analysis = analyzePaperActionIntents('二六三\n\n冲高取关nn', null, null, 'sell');
+  assert.deepEqual(analysis.executable, [
+    { code: '002467', name: '二六三', action: 'sell' },
+  ]);
+  assert.equal(
+    analysis.issues.some((issue) => issue.code === '002467' && issue.reason === 'rejected_no_action'),
+    false,
+  );
+});
+
+test('the production 沪上皇 paragraph layout sells 二六三 without a redundant no-action rejection', () => {
+  const text = '明公\n\n二六三\n\n冲高取关nn\n二六三 002467 通信';
+  const analysis = analyzePaperActionIntents(text, null, null, 'sell');
+  assert.deepEqual(analysis.executable, [
+    { code: '002467', name: '二六三', action: 'sell' },
+  ]);
+  assert.equal(
+    analysis.issues.some((issue) => issue.code === '002467' && issue.reason === 'rejected_no_action'),
+    false,
+  );
+});
+
+test('a standalone target does not bind an action from a distant paragraph', () => {
+  const text = '二六三\n\n今天大盘表现一般\n\n很久以后才说冲高取关';
+  const analysis = analyzePaperActionIntents(text, null, null, 'sell');
+  assert.equal(analysis.executable.length, 0);
+  assert.ok(
+    analysis.issues.some((issue) => issue.code === '002467' && issue.reason === 'rejected_no_action'),
+  );
+});
+
 test('paper action extraction resolves both shorthand targets in one sell clause', () => {
   const text = '\u76db\u5251 \u4e2d\u4eac\u6e05\u4e86\u8be6\u7ec6\u5fae\u4fe1pp93658';
   const analysis = analyzePaperActionIntents(text, null, null, 'sell');

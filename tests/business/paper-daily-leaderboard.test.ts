@@ -158,3 +158,57 @@ test("a day without a trade has an empty board", () => {
   assert.deepEqual(board.rows, []);
   assert.equal(board.totalChannels, 0);
 });
+
+
+test("carried-forward ever-traded channels keep holding and history rows with zero day PnL", () => {
+  const board = buildPaperDailyLeaderboard({
+    tradingDate: "2026-12-23",
+    navRows: [
+      // Today's real row wins over any carried duplicate.
+      { channelId: "ch-a", dayPnl: 50, cumPnl: 500, totalValue: 100500, positionCount: 1 },
+      // Carried row for a holding channel: day PnL is forced to zero, while
+      // cumulative and month PnL remain available for comparison.
+      { channelId: "ch-b", dayPnl: 999, cumPnl: 900, totalValue: 100900, positionCount: 2, carriedForward: true },
+      // Carried row for a flat/closed channel.
+      { channelId: "ch-c", dayPnl: -50, cumPnl: 100, totalValue: 100100, positionCount: 0, carriedForward: true },
+    ],
+    previousMonthTotalValues: new Map([
+      ["ch-a", 99000],
+      ["ch-b", 100000],
+      ["ch-c", 100000],
+    ]),
+    tradeRows: [{ channelId: "ch-a", side: "buy", count: 1 }],
+    everTradedChannelIds: new Set(["ch-a", "ch-b", "ch-c"]),
+    channelNames,
+    limit: 20,
+  });
+
+  const byId = new Map(board.rows.map((row) => [row.channelId, row]));
+  assert.equal(byId.get("ch-a")?.dayPnl, 50);
+  assert.equal(byId.get("ch-a")?.carriedForward, undefined);
+  assert.equal(byId.get("ch-b")?.dayPnl, 0);
+  assert.equal(byId.get("ch-b")?.listedFor, "holding");
+  assert.equal(byId.get("ch-b")?.carriedForward, true);
+  assert.equal(byId.get("ch-b")?.cumPnl, 900);
+  assert.equal(byId.get("ch-b")?.monthPnl, 900);
+  assert.equal(byId.get("ch-c")?.dayPnl, 0);
+  assert.equal(byId.get("ch-c")?.listedFor, "history");
+  assert.equal(byId.get("ch-c")?.carriedForward, true);
+  assert.equal(board.totalChannels, 3);
+});
+
+test("a carried fallback is dropped when the channel never traded", () => {
+  const board = buildPaperDailyLeaderboard({
+    tradingDate: "2026-12-23",
+    navRows: [
+      { channelId: "ch-a", dayPnl: 10, cumPnl: 10, totalValue: 100010, positionCount: 0, carriedForward: true },
+    ],
+    tradeRows: [],
+    everTradedChannelIds: new Set(),
+    channelNames,
+    limit: 20,
+  });
+
+  assert.equal(board.rows.length, 0);
+  assert.equal(board.totalChannels, 0);
+});
