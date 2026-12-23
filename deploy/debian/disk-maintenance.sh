@@ -102,6 +102,144 @@ run docker builder prune -af
 # 但正在被容器使用的镜像（含 msgflowweb:latest）不会被删。
 run docker image prune -af
 
+# /opt/msgflow is the retired pre-migration tree.  systemd and nginx now run
+# from /app, but this directory still holds 3.1G of old source snapshots and
+# backup copies on the same root disk.  Keep the audit backups and its four
+# protected dumps; remove only explicitly named legacy siblings and the
+# obsolete msgFlowWeb snapshot directories inside backups.
+AUDIT_BACKUP_DIR="${AUDIT_BACKUP_DIR:-/opt/msgflow/backups}"
+PROTECTED_SIGNAL_DUMPS=(
+  msgflow-2026-12-13-0330.dump
+  msgflow-2026-12-21-0330.dump
+  msgflow-2026-12-22-0330.dump
+  msgflow-2026-12-23-0330.dump
+)
+if [[ -d "${AUDIT_BACKUP_DIR%/backups}" ]]; then
+  OPT_ROOT="${AUDIT_BACKUP_DIR%/backups}"
+  for entry in "msgFlowWeb.deploy-test" "msgflowweb.env" "shared_tmp" "disabled-cron" "msgflowtrading_old" "releases" "msgFlowWeb"; do
+    target="$OPT_ROOT/$entry"
+    [[ -e "$target" ]] || continue
+    log "删除退役的 /opt/msgflow 残留: $target"
+    run rm -rf "$target"
+  done
+  while IFS= read -r -d '' target; do
+    log "删除退役的 /opt/msgflow 历史快照: $target"
+    run rm -rf "$target"
+  done < <(
+    find "$OPT_ROOT" -mindepth 1 -maxdepth 1       -type d \( -name 'msgFlowWeb.prev*' -o -name 'msgFlowWeb.backup*' \)       -print0 2>/dev/null
+  )
+  while IFS= read -r -d '' target; do
+    log "删除退役的 /opt/msgflow 环境备份: $target"
+    run rm -rf "$target"
+  done < <(
+    find "$OPT_ROOT" -mindepth 1 -maxdepth 1       -type f -name 'msgflowweb.env.backup*'       -print0 2>/dev/null
+  )
+  while IFS= read -r -d '' target; do
+    log "删除退役的 /opt/msgflow 环境备份: $target"
+    run rm -rf "$target"
+  done < <(
+    find "$OPT_ROOT" -mindepth 1 -maxdepth 1       -type f -name 'msgflowweb.env.bak*'       -print0 2>/dev/null
+  )
+fi
+
+if [[ -d "$AUDIT_BACKUP_DIR" ]]; then
+  while IFS= read -r -d '' target; do
+    log "删除退役的旧 Web 备份: $target"
+    run rm -rf "$target"
+  done < <(
+    find "$AUDIT_BACKUP_DIR" -mindepth 1 -maxdepth 1       -type d -name 'msgFlowWeb-*' -print0 2>/dev/null
+  )
+  while IFS= read -r -d '' target; do
+    keep=0
+    for dump in "${PROTECTED_SIGNAL_DUMPS[@]}"; do
+      [[ "$(basename "$target")" == "$dump" ]] && keep=1
+    done
+    (( keep == 1 )) && continue
+    log "删除退役的旧数据库快照: $target"
+    run rm -rf "$target"
+  done < <(
+    find "$AUDIT_BACKUP_DIR" -mindepth 1 -maxdepth 1       -type f -name '*.dump*' -print0 2>/dev/null
+  )
+fi
+
+# /app/shared_tmp is a temporary corpus handoff, not a backup area.  Files
+# older than one day are safe to remove; current jobs write atomically.
+if [[ -d /app/shared_tmp ]]; then
+  log "清理 /app/shared_tmp 中超过 1 天的临时文件"
+  if (( DRY_RUN == 1 )); then
+    log "DRY-RUN: find /app/shared_tmp -mindepth 1 -maxdepth 1 -type f -mtime +0 -delete"
+  else
+    find /app/shared_tmp -mindepth 1 -maxdepth 1 -type f -mtime +0 -delete
+  fi
+fi
+
+# Stage checkouts: web-* and the bare <sha> directories are separate deploy
+# layouts.  Keep the newest web copy and never delete the Trading staging
+# whose basename matches the currently running .deployed_commit.  Any other
+# stale bare-sha directory is a completed deployment remnant and is removable.
+if [[ -d "$STAGING_ROOT" ]]; then
+  ACTIVE_TRADING_SHA=""
+  if [[ -f "$TRADING_DIR/.deployed_commit" ]]; then
+    ACTIVE_TRADING_SHA="$(tr -d '\r\n' < "$TRADING_DIR/.deployed_commit" 2>/dev/null || true)"
+  fi
+  while IFS= read -r -d '' target; do
+    if [[ -n "$ACTIVE_TRADING_SHA" && "$(basename "$target")" == "$ACTIVE_TRADING_SHA" ]]; then
+      log "保留当前 Trading staging: $target"
+      continue
+    fi
+    if ! old_enough "$target"; then log "跳过(刚创建，可能是进行中部署的回滚点): $target"; continue; fi
+    log "删除旧 Trading staging: $target"
+    run rm -rf "$target"
+  done < <(
+    find "$STAGING_ROOT" -mindepth 1 -maxdepth 1 -type d \
+      -regextype posix-extended -regex '.*/[0-9a-f]{40}' -print0 2>/dev/null
+  )
+
+  while IFS= read -r -d '' target; do
+    if ! old_enough "$target"; then log "跳过(刚创建，可能是进行中部署的回滚点): $target"; continue; fi
+    log "删除旧 web staging: $target"
+    run rm -rf "$target"
+  done < <(
+    find "$STAGING_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'web-*' -printf '%T@ %p\0' 2>/dev/null |
+      sort -z -nr |
+      tail -z -n +$((KEEP_STAGING + 1)) |
+      cut -z -d' ' -f2-
+  )
+fi
+# Trading retains per-day logs.  Current files stay open by the consumers, so
+# only closed, dated files older than the retention window are compressed or
+# removed.  Never mass-delete task_*_today files while consumers still append.
+if [[ -d "$TRADING_DIR/logs" ]]; then
+  TRADING_LOGS_KEEP_DAYS="${TRADING_LOGS_KEEP_DAYS:-7}"
+  TRADING_LOGS_COMPRESS_DAYS="${TRADING_LOGS_COMPRESS_DAYS:-2}"
+  if (( DRY_RUN == 1 )); then
+    log "DRY-RUN: gzip Trading logs older than ${TRADING_LOGS_COMPRESS_DAYS} days and prune compressed files older than ${TRADING_LOGS_KEEP_DAYS} days"
+  else
+    find "$TRADING_DIR/logs" -mindepth 1 -maxdepth 1 -type f \
+      -name '*.log' -mtime +"$TRADING_LOGS_COMPRESS_DAYS" ! -name '*.gz' \
+      -exec gzip -9 -f {} + 2>/dev/null || true
+    find "$TRADING_DIR/logs" -mindepth 1 -maxdepth 1 -type f \
+      -name '*.log.gz' -mtime +"$TRADING_LOGS_KEEP_DAYS" \
+      -delete -printf 'deleted old Trading log: %p\n' 2>/dev/null | tee -a "$LOG_FILE" || true
+    find "$TRADING_DIR/logs" -mindepth 1 -maxdepth 1 -type f \
+      \( -name '*.jsonl' -o -name '*.txt' \) -mtime +"$TRADING_LOGS_KEEP_DAYS" \
+      -delete -printf 'deleted old Trading artifact: %p\n' 2>/dev/null | tee -a "$LOG_FILE" || true
+  fi
+fi
+
+# Old cron backups are maintenance debt: cron warns about every .bak file in
+# /etc/cron.d.  Keep the live file and the explicitly disabled backup record.
+if [[ -d /etc/cron.d ]]; then
+  while IFS= read -r -d '' target; do
+    base="$(basename "$target")"
+    [[ "$base" == "msgflow-cron" || "$base" == "msgflow-backup.disabled-20261224" ]] && continue
+    log "删除旧 cron 备份: $target"
+    run rm -rf "$target"
+  done < <(
+    find /etc/cron.d -mindepth 1 -maxdepth 1 -type f       \( -name 'msgflow*.bak*' -o -name 'msgflow.disabled.*' \) -print0 2>/dev/null
+  )
+fi
+
 # 部署备份：每次部署一份完整源码快照。
 #
 # 两套备份的层级不一样，不能混在一个 ls 里 —— /app/backups/trading-deploy 是
@@ -123,18 +261,9 @@ if [[ -d "$BACKUP_ROOT" ]]; then
   done < <(ls -dt "$BACKUP_ROOT"/trading-deploy/*/ 2>/dev/null | tail -n "+$((KEEP_BACKUPS + 1))")
 fi
 
-# staging 目录：每次部署一份完整拷贝。
-if [[ -d "$STAGING_ROOT" ]]; then
-  while IFS= read -r old; do
-    [[ -n "$old" ]] || continue
-    if ! old_enough "$old"; then log "跳过(刚创建，可能是进行中部署的 staging): $old"; continue; fi
-    log "删除旧 staging: $old"
-    run rm -rf "$old"
-  done < <(ls -dt "$STAGING_ROOT"/web-* 2>/dev/null | tail -n "+$((KEEP_STAGING + 1))")
-fi
 
 # 大日志文件：cron 日志和采集侧的任务日志都是只追加、从不轮转的。
-for f in /var/log/msgflow-cron.log /var/log/msgflow-webhook.log /var/log/msgflow-docker-prune.log; do
+for f in /var/log/msgflow-cron.log /var/log/msgflow_webhook.log /var/log/msgflow-docker-prune.log; do
   [[ -f "$f" ]] || continue
   size_mb=$(( $(stat -c%s "$f" 2>/dev/null || echo 0) / 1024 / 1024 ))
   if (( size_mb > MAX_LOG_MB )); then
@@ -143,14 +272,6 @@ for f in /var/log/msgflow-cron.log /var/log/msgflow-webhook.log /var/log/msgflow
   fi
 done
 
-# 采集侧的任务日志按天一个文件，天然会越积越多。
-if [[ -d "$TRADING_DIR/logs" ]]; then
-  stale_logs="$(find "$TRADING_DIR/logs" -maxdepth 1 -type f -name '*.log' -mtime +14 2>/dev/null | wc -l)"
-  if (( stale_logs > 0 )); then
-    log "删除 14 天前的任务日志: ${stale_logs} 个"
-    run find "$TRADING_DIR/logs" -maxdepth 1 -type f -name '*.log' -mtime +14 -delete
-  fi
-fi
 
 # ------------------------------------------------------------
 # 2. 水位检查

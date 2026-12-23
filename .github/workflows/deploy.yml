@@ -333,11 +333,23 @@ jobs:
             # 变成 dangling 又是一个 1~2 GB,一直堆就是磁盘写满。
             docker image prune -af 2>&1 | tail -2
 
-            # 每次部署留下的 staging 拷贝和源码备份也一直在长。
-            # 只保留最近 3 份,够回滚就行。
+            # Each deploy leaves a staging copy and a source backup on disk.
+            # Keep the most recent three; never count the source snapshot as a
+            # rollback point here (the maintenance script applies age guards).
             rm -rf "$STAGE"
             ls -dt /app/backups/deploy-* 2>/dev/null | tail -n +4 | xargs -r rm -rf
             ls -dt /app/.deploy-staging/web-* 2>/dev/null | tail -n +4 | xargs -r rm -rf
+
+            # Install bounded host logging policies and the disk maintenance
+            # service.  Atomic renames prevent journald/logrotate from reading
+            # a half-written policy during a deploy.
+            install -m 644 -o root -g root /app/msgFlowWeb/deploy/debian/journald-msgflow.conf /etc/systemd/journald.conf.d/10-msgflow-cap.conf.new
+            mv -f /etc/systemd/journald.conf.d/10-msgflow-cap.conf.new /etc/systemd/journald.conf.d/10-msgflow-cap.conf
+            systemctl kill --signal=SIGUSR2 systemd-journald.service
+
+            install -m 644 -o root -g root /app/msgFlowWeb/deploy/debian/logrotate-msgflow.conf /etc/logrotate.d/msgflow-syslog.new
+            mv -f /etc/logrotate.d/msgflow-syslog.new /etc/logrotate.d/msgflow-syslog
+            logrotate -f /etc/logrotate.d/msgflow-syslog || true
 
             # 装上磁盘维护脚本并立刻跑一次。cron 文件已由本脚本在部署阶段
             # 从仓库原子安装并 reload;这里只负责安装配套的维护脚本。
@@ -392,6 +404,10 @@ jobs:
             test "$RUNTIME_USER" != "msgflow"
             docker exec msgflow-postgres psql -U msgflow -d msgflow -A -t -c "select rolsuper from pg_roles where rolname = '$RUNTIME_USER';" | grep -qx f
             echo ">>> the runtime role $RUNTIME_USER is not a superuser"
+
+            systemd-analyze cat-config systemd/journald.conf | grep -Fq 'SystemMaxUse=150M'
+            systemd-analyze cat-config systemd/journald.conf | grep -Fq 'SystemMaxFileSize=50M'
+            logrotate -d /etc/logrotate.d/msgflow-syslog >/dev/null
 
             # Business invariants: a release that empties a table is not healthy,
             # whatever the health endpoint says.

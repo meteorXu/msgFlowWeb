@@ -520,6 +520,161 @@ test("the migrations run with a connection that is actually defined", () => {
   assert.match(deployScript, /OWNER_PASSWORD=/);
   assert.match(deployScript, /test -n "\$OWNER_PASSWORD"/);
 });
+test("production installs bounded journald and logrotate artifacts before cleanup", () => {
+  const journald = readFileSync(
+    path.join(process.cwd(), "deploy", "debian", "journald-msgflow.conf"),
+    "utf8",
+  );
+  assert.match(journald, /SystemMaxUse=150M/, "journald retention cap is missing");
+  assert.match(journald, /SystemMaxFileSize=50M/, "journald file-size cap is missing");
+  assert.match(journald, /SystemKeepFree=1G/, "journald free-space floor is missing");
+
+  const logrotate = readFileSync(
+    path.join(process.cwd(), "deploy", "debian", "logrotate-msgflow.conf"),
+    "utf8",
+  );
+  assert.match(logrotate, /\/var\/log\/msgflow\*\.log/);
+  assert.match(logrotate, /maxsize 50M/);
+  assert.match(logrotate, /rotate 4/);
+  assert.match(logrotate, /copytruncate/);
+
+  assert.ok(
+    deployScript.includes(
+      "install -m 644 -o root -g root /app/msgFlowWeb/deploy/debian/journald-msgflow.conf /etc/systemd/journald.conf.d/10-msgflow-cap.conf.new",
+    ),
+    "journald drop-in is not installed through a temporary file",
+  );
+  assert.ok(
+    deployScript.includes(
+      "mv -f /etc/systemd/journald.conf.d/10-msgflow-cap.conf.new /etc/systemd/journald.conf.d/10-msgflow-cap.conf",
+    ),
+    "journald drop-in is not atomically promoted",
+  );
+  assert.ok(
+    deployScript.includes("systemctl kill --signal=SIGUSR2 systemd-journald.service"),
+    "journald is not asked to apply the cap",
+  );
+  assert.ok(
+    deployScript.includes(
+      "install -m 644 -o root -g root /app/msgFlowWeb/deploy/debian/logrotate-msgflow.conf /etc/logrotate.d/msgflow-syslog.new",
+    ),
+    "logrotate policy is not installed through a temporary file",
+  );
+  assert.ok(
+    deployScript.includes(
+      "mv -f /etc/logrotate.d/msgflow-syslog.new /etc/logrotate.d/msgflow-syslog",
+    ),
+    "logrotate policy is not atomically promoted",
+  );
+  assert.ok(
+    deployScript.includes("logrotate -f /etc/logrotate.d/msgflow-syslog || true"),
+    "logrotate is not applied during deployment",
+  );
+  assert.ok(
+    verifyScript.includes("systemd-analyze cat-config systemd/journald.conf"),
+    "verify does not read the effective journald configuration",
+  );
+  assert.match(
+    verifyScript,
+    /SystemMaxUse=150M[\s\S]*SystemMaxFileSize=50M/,
+    "verify does not enforce the effective journald cap",
+  );
+  assert.ok(
+    verifyScript.includes("logrotate -d /etc/logrotate.d/msgflow-syslog"),
+    "verify does not validate the installed logrotate policy",
+  );
+});
+
+test("disk maintenance protects backups and removes only explicit legacy garbage", () => {
+  const maintenance = readFileSync(
+    path.join(process.cwd(), "deploy", "debian", "disk-maintenance.sh"),
+    "utf8",
+  );
+  const normalize = maintenance.replace(/\r\n/g, "\n");
+  assert.ok(
+    normalize.includes('/var/log/msgflow_webhook.log'),
+    "memory/disk cleanup points at the wrong webhook log name",
+  );
+  assert.ok(
+    maintenance.includes("--dry-run"),
+    "maintenance script lost its dry-run mode",
+  );
+  assert.ok(
+    normalize.includes("AUDIT_BACKUP_DIR=\"${AUDIT_BACKUP_DIR:-/opt/msgflow/backups}\""),
+    "legacy backup root is not documented/overridable",
+  );
+  for (const dump of [
+    "msgflow-2026-12-13-0330.dump",
+    "msgflow-2026-12-21-0330.dump",
+    "msgflow-2026-12-22-0330.dump",
+    "msgflow-2026-12-23-0330.dump",
+  ]) {
+    assert.ok(normalize.includes(dump), `maintenance script may prune protected dump ${dump}`);
+  }
+  assert.ok(
+    normalize.includes("PROTECTED_SIGNAL_DUMPS") &&
+      normalize.includes('AUDIT_BACKUP_DIR'),
+    "maintenance script must keep the audit backup directory out of old /opt cleanup",
+  );
+  assert.ok(
+    normalize.includes('find "$AUDIT_BACKUP_DIR" -mindepth 1 -maxdepth 1'),
+    "maintenance script must clean legacy /opt backups without deleting the backups directory",
+  );
+  assert.ok(
+    normalize.includes("TRADING_LOGS_KEEP_DAYS"),
+    "maintenance script lost Trading log retention",
+  );
+});
+
+test("the production worker installs and verifies a bounded memory drop-in", () => {
+  const root = path.join(process.cwd(), "..", "msgflowtrading");
+  const fixtureRoot = path.join(process.cwd(), "tests", "fixtures", "trading-release-guard");
+  const base = existsSync(path.join(root, "deploy", "trading-deploy.sh")) ? root : fixtureRoot;
+  const dropIn = readFileSync(
+    path.join(base, "deploy", "systemd", "msgflow-dynamic-worker.service.d", "10-memory.conf"),
+    "utf8",
+  );
+  assert.match(dropIn, /^\[Service\]$/m);
+  assert.match(dropIn, /^MemoryHigh=1024M$/m);
+  assert.match(dropIn, /^MemoryMax=1280M$/m);
+
+  const deploySh = readFileSync(path.join(base, "deploy", "trading-deploy.sh"), "utf8");
+  assert.ok(
+    deploySh.includes("10-memory.conf") &&
+      deploySh.includes("/etc/systemd/system/${SERVICE}.d/10-memory.conf.new"),
+    "trading-deploy.sh does not install the memory drop-in atomically",
+  );
+  assert.ok(
+    deploySh.includes("MemoryMax"),
+    "trading-deploy.sh does not validate the effective MemoryMax",
+  );
+  assert.match(
+    deploySh,
+    /MemoryMax[\s\S]*infinity[\s\S]*die/,
+    "trading-deploy.sh accepts an unbounded memory limit",
+  );
+
+  const tradingWorkflow = readFileSync(
+    path.join(base, ".github", "workflows", "deploy.yml"),
+    "utf8",
+  );
+  assert.match(
+    tradingWorkflow,
+    /systemctl show msgflow-dynamic-worker\.service -p MemoryMax --value/,
+    "Trading verify does not read MemoryMax",
+  );
+  assert.match(
+    tradingWorkflow,
+    /systemctl show msgflow-dynamic-worker\.service -p MemoryHigh --value/,
+    "Trading verify does not read MemoryHigh",
+  );
+  assert.match(
+    tradingWorkflow,
+    /MemoryMax=1\.2G|MemoryMax=1280M|MemoryMax=1342177280/,
+    "Trading verify has no expected MemoryMax assertion",
+  );
+});
+
 test("manual deployers cannot run anymore", () => {
   // 2026-12-17 (PROJECT_TODO item 47): a hand-run `docker compose up` built
   // the image on the 1.9 GB host and started the container with a blank
@@ -595,7 +750,12 @@ test("the trading webhook cannot deploy by request anymore", () => {
   const base = sibling ? root : fixtureRoot;
   const webhook = readFileSync(path.join(base, "webhook_server.py"), "utf8");
   if (sibling) {
-    for (const rel of ["webhook_server.py", "deploy/trading-deploy.sh", ".github/workflows/deploy.yml"]) {
+    for (const rel of [
+      "webhook_server.py",
+      "deploy/trading-deploy.sh",
+      "deploy/systemd/msgflow-dynamic-worker.service.d/10-memory.conf",
+      ".github/workflows/deploy.yml",
+    ]) {
       assert.equal(
         readFileSync(path.join(fixtureRoot, rel), "utf8"),
         readFileSync(path.join(root, rel), "utf8"),
