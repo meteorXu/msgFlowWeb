@@ -1736,37 +1736,18 @@ function sellHintToken(text: string): string | null {
     // decision (#53); rows injected without it (tests, older callers) fall
     // back to the durable rule+override combination.
     const eligibility = row.eligibility;
-    const action = eligibility
+    const content = [row.content, ...row.ocrTexts].filter(Boolean).join("\n");
+    // An empty-book sell (持仓都取关 / 持仓：空仓) is an absolute liquidation
+    // directive: it must not be vetoed by the eligibility layer. Check it
+    // before the action gate, using the rule action from the ledger.
+    const ruleAction = eligibility
       ? eligibility.action
       : row.ledgerAction !== undefined
         ? row.ledgerAction
         : decisions.get(sourceDecisionKey(row)) ?? null;
-    // An ineligible row is invisible to the replay: it must neither dedupe a
-    // later eligible copy (seenLogical) nor lend its subject to the next
-    // message (recentTargets).
-    if (action !== "buy" && action !== "sell") continue;
-
-    const logicalId = [
-      row.channelId,
-      row.signalContextVersion,
-      row.originalMessageId ?? row.sourceId,
-    ].join("|");
-    if (seenLogical.has(logicalId)) continue;
-    seenLogical.add(logicalId);
-
-    const content = [row.content, ...row.ocrTexts].filter(Boolean).join("\n");
-    if (!content.trim()) {
-      reportRejection(row, action, "rejected_no_target");
-      continue;
-    }
-
-    // An empty-book sell liquidates every position the account holds at this
-    // instant, so it does not need a parsed stock. Emit one marker leg; the
-    // simulation expands it into one sell per held code at signal time, which
-    // keeps PaperPosition, PaperLot and PaperNav consistent and time-ordered.
-    if (action === "sell" && EMPTY_BOOK_RE.test(content)) {
+    if (ruleAction === "sell" && EMPTY_BOOK_RE.test(content)) {
       if (row.signalAt == null) {
-        reportRejection(row, action, "rejected_no_anchor");
+        reportRejection(row, "sell", "rejected_no_anchor");
         continue;
       }
       const key = [row.channelId, row.signalContextVersion, row.sourceTable, row.sourceId, "", "sell"].join("|");
@@ -1791,6 +1772,25 @@ function sellHintToken(text: string): string | null {
           eligibilityReason: row.eligibility?.reason ?? null,
         });
       }
+      continue;
+    }
+
+    const action = ruleAction;
+    // An ineligible row is invisible to the replay: it must neither dedupe a
+    // later eligible copy (seenLogical) nor lend its subject to the next
+    // message (recentTargets).
+    if (action !== "buy" && action !== "sell") continue;
+
+    const logicalId = [
+      row.channelId,
+      row.signalContextVersion,
+      row.originalMessageId ?? row.sourceId,
+    ].join("|");
+    if (seenLogical.has(logicalId)) continue;
+    seenLogical.add(logicalId);
+
+    if (!content.trim()) {
+      reportRejection(row, action, "rejected_no_target");
       continue;
     }
 
