@@ -153,9 +153,7 @@ export const DIGEST_MAX_CANDIDATES = 5000;
 
 /** 时间标签：同一天只显示时分，跨天补上日期。 */
 function signalTimeLabel(createdAt: Date, now: Date): string {
-  // createdAt is a DB timestamp: it already stores the Beijing wall clock,
-  // so its ISO string is the Beijing label with no +8 shift.
-  const bj = createdAt.toISOString();
+  const bj = new Date(createdAt.getTime() + 8 * 3600_000).toISOString();
   if (bj.slice(0, 10) === beijingDateLabel(now)) return bj.slice(11, 16);
   return `${bj.slice(5, 10).replace("-", "/")} ${bj.slice(11, 16)}`;
 }
@@ -582,8 +580,7 @@ export async function loadIntradaySignalsInWindow(
  * 计划/复盘消息已经在盘前页上了，盘中页不重复展示（2026-11-20 复核）。
  */
 function isBeforePlanWindowEnd(createdAt: Date): boolean {
-  // createdAt is a DB timestamp (Beijing wall clock); read it directly.
-  const bj = new Date(createdAt.getTime());
+  const bj = new Date(createdAt.getTime() + 8 * 3600_000);
   const minutes = bj.getUTCHours() * 60 + bj.getUTCMinutes();
   return minutes < 9 * 60 + 30;
 }

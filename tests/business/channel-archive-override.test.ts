@@ -47,7 +47,7 @@ function row(id: string, channelId = "ch-b", name = "乙频道") {
   return {
     id,
     content: "低吸 300750",
-    createdAt: new Date("2026-12-14T10:30:00.000Z"),
+    createdAt: new Date("2026-12-14T02:30:00.000Z"),
     channel: { id: channelId, name, kolNickname: null, icon: "B" },
     imagesList: [],
   };

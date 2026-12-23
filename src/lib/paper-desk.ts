@@ -25,8 +25,7 @@ import {
 import { persistHoldingsSnapshots } from "@/lib/paper-holdings-persist";
 import {
   beijingDateLabel,
-  dbDateLabel,
-  dbMinuteLabel,
+  beijingMinuteLabel,
   fetchDailyBars,
   fetchDailyClose,
   fetchOneMinuteBars,
@@ -104,7 +103,7 @@ function settledSharesFor(state: RunningState, code: string, tradeDate: string):
   for (const entry of state.entries) {
     if (entry.code !== code) continue;
     if (entry.side === "buy") {
-      if (dbDateLabel(entry.at) < tradeDate) settled += entry.qty;
+      if (beijingDateLabel(entry.at) < tradeDate) settled += entry.qty;
     } else {
       // Sells already applied earlier in this replay consumed settled shares.
       settled -= entry.qty;
@@ -119,11 +118,7 @@ function shiftDateLabel(label: string, days: number): string {
 }
 
 function beijingLabelToDate(label: string): Date {
-  // The label is a Beijing wall clock ("2026-12-02 09:30") from a market bar.
-  // Persisted timestamps store the Beijing wall clock labelled UTC, so this
-  // returns the same convention (label as UTC) so fill times and signal times
-  // compare on one baseline.
-  return new Date(`${label.replace(" ", "T")}:00Z`);
+  return new Date(`${label.replace(" ", "T")}:00+08:00`);
 }
 
 /** In-flight-deduplicating quote memo shared by every channel in one replay. */
@@ -242,7 +237,7 @@ export async function prefetchMarketMemo(
 
   for (const leg of legs) {
     if (leg.anchorMissing || !leg.signalAt) continue;
-    const tradeDate = dbDateLabel(leg.signalAt);
+    const tradeDate = beijingDateLabel(leg.signalAt);
     const endDate = shiftDateLabel(tradeDate, 10);
     const barsKey = `bars|${leg.code}|${tradeDate}`;
     if (!loads.has(barsKey)) {
@@ -281,7 +276,7 @@ export async function prefetchNavCloses(
   if (days.length === 0) return;
   const firstDayByCode = new Map<string, string>();
   for (const entry of entries) {
-    const day = dbDateLabel(entry.at);
+    const day = beijingDateLabel(entry.at);
     const known = firstDayByCode.get(entry.code);
     if (!known || day < known) firstDayByCode.set(entry.code, day);
   }
@@ -473,7 +468,7 @@ async function planLegOrder(
     };
   }
 
-  const tradeDate = dbDateLabel(leg.signalAt);
+  const tradeDate = beijingDateLabel(leg.signalAt);
   const endDate = shiftDateLabel(tradeDate, 10);
   const position = state.positions.get(leg.code);
   const existingPositionShares = position?.qty ?? 0;
@@ -522,7 +517,7 @@ async function planLegOrder(
     bars = [];
   }
   const oneMinuteBars = bars.filter(isTrustworthyOneMinuteBar);
-  const signalLabel = dbMinuteLabel(leg.signalAt);
+  const signalLabel = beijingMinuteLabel(leg.signalAt);
   const selectedBar = pickLatestBarAtOrBefore(oneMinuteBars, signalLabel);
 
   // Conditional limit sell (#79): "开盘五个点我就卖了" places a limit sell at
@@ -532,7 +527,7 @@ async function planLegOrder(
   // when a bar of the day reaches it, and lapses otherwise.
   const limitPercent = side === "sell" ? leg.limitPercentAbovePrevClose ?? null : null;
   if (limitPercent != null) {
-    const tradingDate = leg.signalAt ? dbDateLabel(leg.signalAt) : null;
+    const tradingDate = leg.signalAt ? beijingDateLabel(leg.signalAt) : null;
     if (tradingDate) {
       const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradingDate))) ?? 0;
       if (prevClose > 0) {
@@ -608,7 +603,7 @@ async function planLegOrder(
     // The open fill needs the day's first bar, not a bar at the signal minute;
     // a pre-open signal has no selectedBar, so key the day off the signal date.
     // The top guard already rejects a missing signalAt, so this is non-null here.
-    const tradingDate = dbDateLabel(leg.signalAt!);
+    const tradingDate = beijingDateLabel(leg.signalAt!);
     const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradingDate))) ?? 0;
     const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
     const openBar = dayBars[0];
@@ -654,7 +649,7 @@ async function planLegOrder(
   // minute price when it exists; otherwise fall back to the day's close, an
   // observable price, so a flat-book directive never dies on a missing bar.
   if (!selectedBar && leg.closeFallback && leg.signalAt) {
-    const tradingDate = dbDateLabel(leg.signalAt);
+    const tradingDate = beijingDateLabel(leg.signalAt);
     const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
     const closeBar = dayBars[dayBars.length - 1] ?? null;
     const closePrice =
@@ -897,7 +892,7 @@ async function computeNav(
 
   for (const day of days) {
     // Apply every entry that happened on or before this day before valuing it.
-    while (cursor < sorted.length && dbDateLabel(sorted[cursor]!.at) <= day) {
+    while (cursor < sorted.length && beijingDateLabel(sorted[cursor]!.at) <= day) {
       const entry = sorted[cursor]!;
       if (entry.side === "buy") {
         cash -= entry.qty * entry.price + entry.fee;

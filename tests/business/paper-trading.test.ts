@@ -326,7 +326,7 @@ function entry(overrides: Partial<LedgerEntry> = {}): LedgerEntry {
     qty: 100,
     price: 100,
     fee: 5,
-    at: new Date('2026-11-20T09:31:00.000Z'),
+    at: new Date('2026-11-20T01:31:00.000Z'),
     ...overrides,
   };
 }
@@ -452,21 +452,21 @@ function closeTo(actual: number, expected: number, epsilon = 1e-9) {
 test('FIFO closes the oldest lots first and deducts proportional buy and sell fees', () => {
   const entries: LedgerEntry[] = [
     entry({ qty: 100, price: 100, fee: 5 }),
-    entry({ qty: 100, price: 120, fee: 5, at: new Date('2026-11-20T10:31:00.000Z') }),
-    entry({ side: 'sell', qty: 150, price: 130, fee: 8, at: new Date('2026-11-20T11:31:00.000Z') }),
+    entry({ qty: 100, price: 120, fee: 5, at: new Date('2026-11-20T02:31:00.000Z') }),
+    entry({ side: 'sell', qty: 150, price: 130, fee: 8, at: new Date('2026-11-20T03:31:00.000Z') }),
   ];
   const result = buildLedger(entries);
   assert.equal(result.closed.length, 2);
   assert.equal(result.orphans.length, 0);
   assert.equal(result.closed[0]!.qty, 100);
-  assert.equal(result.closed[0]!.entryAt.toISOString(), '2026-11-20T09:31:00.000Z');
-  assert.equal(result.closed[0]!.exitAt.toISOString(), '2026-11-20T11:31:00.000Z');
+  assert.equal(result.closed[0]!.entryAt.toISOString(), '2026-11-20T01:31:00.000Z');
+  assert.equal(result.closed[0]!.exitAt.toISOString(), '2026-11-20T03:31:00.000Z');
   assert.equal(result.closed[0]!.grossPnl, 3000);
   closeTo(result.closed[0]!.buyFee, 5);
   closeTo(result.closed[0]!.sellFee, 8 * (100 / 150));
   closeTo(result.closed[0]!.pnl, 2989.6666666667);
   assert.equal(result.closed[1]!.qty, 50);
-  assert.equal(result.closed[1]!.entryAt.toISOString(), '2026-11-20T10:31:00.000Z');
+  assert.equal(result.closed[1]!.entryAt.toISOString(), '2026-11-20T02:31:00.000Z');
   assert.equal(result.closed[1]!.grossPnl, 500);
   closeTo(result.closed[1]!.buyFee, 2.5);
   closeTo(result.closed[1]!.sellFee, 8 * (50 / 150));
@@ -489,7 +489,7 @@ test('orphan sells are separated, including an oversized sell residual', () => {
 
   const oversized = buildLedger([
     entry({ qty: 100, fee: 5 }),
-    entry({ side: 'sell', qty: 150, price: 110, fee: 17, at: new Date('2026-11-20T11:31:00.000Z') }),
+    entry({ side: 'sell', qty: 150, price: 110, fee: 17, at: new Date('2026-11-20T03:31:00.000Z') }),
   ]);
   assert.equal(oversized.closed.length, 1);
   assert.equal(oversized.closed[0]!.qty, 100);
@@ -539,7 +539,7 @@ function source(overrides: Partial<PaperSourceMessage> = {}): PaperSourceMessage
     kolNickname: null,
     content: '买入贵州茅台',
     ocrTexts: [],
-    signalAt: new Date('2026-11-20T09:31:00.000Z'),
+    signalAt: new Date('2026-11-20T01:31:00.000Z'),
     anchorSource: 'ingested_at',
     anchorMissing: false,
     ...overrides,
@@ -770,7 +770,7 @@ test('an inherited target still trades when both rows carry a crawl anchor', asy
       sourceId: 'b2',
       messageId: 'b2',
       content: '减仓',
-      signalAt: new Date('2026-11-20T09:33:00.000Z'),
+      signalAt: new Date('2026-11-20T01:33:00.000Z'),
     }),
   ];
   const { deps } = depsFor(rows, ['ch_1'], async (params) =>
@@ -1051,7 +1051,7 @@ test('a total quote-source outage is rejected explicitly, not treated as a holid
     originalMessageId: null,
     channelId: 'ch-quote-outage',
     signalContextVersion: 1,
-    signalAt: new Date('2026-12-02T09:35:00.000Z'),
+    signalAt: new Date('2026-12-02T01:35:00.000Z'),
     anchorSource: 'ingested_at',
     action: 'buy',
     code: '600519',
@@ -1088,7 +1088,7 @@ function paperLeg(overrides: Partial<PaperTradeLeg>): PaperTradeLeg {
     originalMessageId: null,
     channelId: 'paper-market-semantics',
     signalContextVersion: 1,
-    signalAt: new Date('2026-12-02T09:30:00.000Z'),
+    signalAt: new Date('2026-12-02T01:30:00.000Z'),
     anchorSource: 'ingested_at',
     action: 'buy',
     code: '600519',
@@ -1169,7 +1169,7 @@ test('paper execution uses the signal-minute bar open and records the signal and
   const leg = paperLeg({
     channelId,
     sourceId: 'signal-minute-buy',
-    signalAt: new Date('2026-12-02T09:30:30.000Z'),
+    signalAt: new Date('2026-12-02T01:30:30.000Z'),
   });
   const simulation = await simulateChannelLegs(
     channelId,
@@ -1192,8 +1192,8 @@ test('paper execution uses the signal-minute bar open and records the signal and
   const buy = simulation.orders[0]!;
   assert.equal(buy.status, 'filled');
   assert.equal(buy.fillPrice, 12);
-  assert.equal(buy.fillAt?.toISOString(), '2026-12-02T09:30:30.000Z');
-  assert.equal(buy.fillBarAt?.toISOString(), '2026-12-02T09:30:00.000Z');
+  assert.equal(buy.fillAt?.toISOString(), '2026-12-02T01:30:30.000Z');
+  assert.equal(buy.fillBarAt?.toISOString(), '2026-12-02T01:30:00.000Z');
   assert.equal(buy.marketSemantics, PAPER_MARKET_SEMANTICS);
   assert.equal(buy.quoteSource, 'tencent');
   assert.equal(buy.barIntervalMinutes, 1);
@@ -1208,7 +1208,7 @@ test('a limit-down sell fills at the observable signal-minute bar, sealed or not
       code: '603324',
       name: '\u76db\u5251\u79d1\u6280',
       action: 'buy',
-      signalAt: new Date('2026-12-02T09:30:00.000Z'),
+      signalAt: new Date('2026-12-02T01:30:00.000Z'),
     }),
     paperLeg({
       channelId,
@@ -1216,7 +1216,7 @@ test('a limit-down sell fills at the observable signal-minute bar, sealed or not
       code: '603324',
       name: '\u76db\u5251\u79d1\u6280',
       action: 'sell',
-      signalAt: new Date('2026-12-03T09:48:00.000Z'),
+      signalAt: new Date('2026-12-03T01:48:00.000Z'),
     }),
   ];
   const bars = [
@@ -1259,8 +1259,8 @@ test('a limit-down sell fills at the observable signal-minute bar, sealed or not
   // at the selected bar instead of waiting for a later bar to close.
   assert.equal(sell.status, 'filled');
   assert.equal(sell.fillPrice, 35.19);
-  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T09:48:00.000Z');
-  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T09:48:00.000Z');
+  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T01:48:00.000Z');
+  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T01:48:00.000Z');
   assert.equal(simulation.positions.some((position) => position.code === '603324'), false);
 });
 
@@ -1273,7 +1273,7 @@ test('a sealed limit-down sell fills at the limit price', async () => {
       code: '603324',
       name: '\u76db\u5251\u79d1\u6280',
       action: 'buy',
-      signalAt: new Date('2026-12-02T09:30:00.000Z'),
+      signalAt: new Date('2026-12-02T01:30:00.000Z'),
     }),
     paperLeg({
       channelId,
@@ -1281,7 +1281,7 @@ test('a sealed limit-down sell fills at the limit price', async () => {
       code: '603324',
       name: '\u76db\u5251\u79d1\u6280',
       action: 'sell',
-      signalAt: new Date('2026-12-03T09:48:00.000Z'),
+      signalAt: new Date('2026-12-03T01:48:00.000Z'),
     }),
   ];
   const bars = [
@@ -1324,8 +1324,8 @@ test('a sealed limit-down sell fills at the limit price', async () => {
   // open is the execution price.
   assert.equal(sell.status, 'filled');
   assert.equal(sell.fillPrice, 35.19);
-  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T09:48:00.000Z');
-  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T09:48:00.000Z');
+  assert.equal(sell.fillAt?.toISOString(), '2026-12-03T01:48:00.000Z');
+  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-03T01:48:00.000Z');
   assert.equal(sell.nextBarOpen, 35.19);
   assert.equal(simulation.positions.some((position) => position.code === '603324'), false);
 });
@@ -1337,19 +1337,19 @@ test('same-day sells respect T+1 and a next-day sell consumes settled shares', a
       channelId,
       sourceId: 'day-one-buy',
       action: 'buy',
-      signalAt: new Date('2026-12-02T09:30:00.000Z'),
+      signalAt: new Date('2026-12-02T01:30:00.000Z'),
     }),
     paperLeg({
       channelId,
       sourceId: 'day-one-sell',
       action: 'sell',
-      signalAt: new Date('2026-12-02T09:31:00.000Z'),
+      signalAt: new Date('2026-12-02T01:31:00.000Z'),
     }),
     paperLeg({
       channelId,
       sourceId: 'day-two-sell',
       action: 'sell',
-      signalAt: new Date('2026-12-03T09:31:00.000Z'),
+      signalAt: new Date('2026-12-03T01:31:00.000Z'),
     }),
   ];
   const bars = [
@@ -1384,8 +1384,8 @@ test('same-day sells respect T+1 and a next-day sell consumes settled shares', a
   const buy = simulation.orders[0]!;
   assert.equal(buy.quoteSource, 'tencent');
   assert.equal(buy.barIntervalMinutes, 1);
-  assert.equal(buy.fillAt?.toISOString(), '2026-12-02T09:30:00.000Z');
-  assert.equal(buy.fillBarAt?.toISOString(), '2026-12-02T09:30:00.000Z');
+  assert.equal(buy.fillAt?.toISOString(), '2026-12-02T01:30:00.000Z');
+  assert.equal(buy.fillBarAt?.toISOString(), '2026-12-02T01:30:00.000Z');
   assert.equal(buy.marketSemantics, PAPER_MARKET_SEMANTICS);
 });
 
@@ -1425,7 +1425,7 @@ test('an ineligible row does not poison the logical dedupe for a later eligible 
       sourceId: 'h1',
       messageId: null,
       originalMessageId: logicalId,
-      signalAt: new Date('2026-11-20T09:31:00.000Z'),
+      signalAt: new Date('2026-11-20T01:31:00.000Z'),
       eligibility: { executable: false, action: null, source: 'digest_rejected', reason: 'digest_noise' },
     }),
     // ...the live copy of the same logical message is digest-confirmed and must still trade.
@@ -1433,7 +1433,7 @@ test('an ineligible row does not poison the logical dedupe for a later eligible 
       sourceTable: 'Message',
       sourceId: logicalId,
       messageId: logicalId,
-      signalAt: new Date('2026-11-20T09:31:30.000Z'),
+      signalAt: new Date('2026-11-20T01:31:30.000Z'),
       eligibility: { executable: true, action: 'buy', source: 'digest_confirmed', reason: 'digest_confirmed' },
     }),
   ];
@@ -1454,7 +1454,7 @@ test('an ineligible row does not lend its subject to the next message', async ()
       sourceId: 'p1',
       messageId: 'p1',
       content: '买入贵州茅台',
-      signalAt: new Date('2026-11-20T09:31:00.000Z'),
+      signalAt: new Date('2026-11-20T01:31:00.000Z'),
       eligibility: { executable: false, action: null, source: 'digest_rejected', reason: 'digest_unreviewed' },
     }),
     // A subject-less follow-up that would only trade via inheritance.
@@ -1462,7 +1462,7 @@ test('an ineligible row does not lend its subject to the next message', async ()
       sourceId: 'p2',
       messageId: 'p2',
       content: '再加点',
-      signalAt: new Date('2026-11-20T09:33:00.000Z'),
+      signalAt: new Date('2026-11-20T01:33:00.000Z'),
       eligibility: { executable: true, action: 'buy', source: 'digest_confirmed', reason: 'digest_confirmed' },
     }),
   ];
@@ -1538,7 +1538,7 @@ test("a hinted sell binds to a uniquely-held position (神州 -> 神州信息)",
     action: "buy",
     code: "000555",
     name: "神州信息",
-    signalAt: new Date("2026-12-02T09:30:00.000Z"),
+    signalAt: new Date("2026-12-02T01:30:00.000Z"),
   });
   const hintedReject = {
     sourceTable: "Message" as const,
@@ -1553,7 +1553,7 @@ test("a hinted sell binds to a uniquely-held position (神州 -> 神州信息)",
     parserVersion: PARSER_VERSION,
     reason: "rejected_no_target" as const,
     hintText: "神州",
-    createdAt: new Date("2026-12-02T10:30:00.000Z"),
+    createdAt: new Date("2026-12-02T02:30:00.000Z"),
   };
   const provider = {
     bars: async () => [
@@ -1592,7 +1592,7 @@ test("a hinted sell does not bind when multiple held stocks match the abbreviati
     parserVersion: PARSER_VERSION,
     reason: "rejected_no_target" as const,
     hintText: "神州",
-    createdAt: new Date("2026-12-02T10:30:00.000Z"),
+    createdAt: new Date("2026-12-02T02:30:00.000Z"),
   };
   const provider = {
     bars: async () => [strictOneMinuteBar("2026-12-02 09:30", { open: 10, close: 10 })],
@@ -1683,7 +1683,7 @@ test('an empty-book close liquidates every held position in the ledger, keeping 
     action: 'buy',
     code: '600519',
     name: '贵州茅台',
-    signalAt: new Date('2026-12-01T09:30:00.000Z'),
+    signalAt: new Date('2026-12-01T01:30:00.000Z'),
   });
   const buyB = paperLeg({
     channelId,
@@ -1691,7 +1691,7 @@ test('an empty-book close liquidates every held position in the ledger, keeping 
     action: 'buy',
     code: '000001',
     name: '平安银行',
-    signalAt: new Date('2026-12-01T09:31:00.000Z'),
+    signalAt: new Date('2026-12-01T01:31:00.000Z'),
   });
   // Day 2: 持仓都取关 - an empty-book close marker leg (no code of its own).
   const emptyBook = paperLeg({
@@ -1701,7 +1701,7 @@ test('an empty-book close liquidates every held position in the ledger, keeping 
     code: '',
     name: '',
     emptyBook: true,
-    signalAt: new Date('2026-12-02T09:30:00.000Z'),
+    signalAt: new Date('2026-12-02T01:30:00.000Z'),
   });
 
   const day1Bars = [
@@ -1803,7 +1803,7 @@ test('an empty-book close fills at the day close when the signal minute has no b
     action: 'buy',
     code: '600519',
     name: '贵州茅台',
-    signalAt: new Date('2026-12-01T09:30:00.000Z'),
+    signalAt: new Date('2026-12-01T01:30:00.000Z'),
   });
   // Day 2: 持仓都取关 at 01:33 (off-hours, no 1-minute bar at that minute).
   const emptyBook = paperLeg({
@@ -1813,7 +1813,7 @@ test('an empty-book close fills at the day close when the signal minute has no b
     code: '',
     name: '',
     emptyBook: true,
-    signalAt: new Date('2026-12-02T01:33:00.000Z'), // 2026-12-02 01:33 Beijing
+    signalAt: new Date('2026-12-01T17:33:00.000Z'), // 2026-12-02 01:33 Beijing
   });
 
   const simulation = await simulateChannelLegs(
@@ -1849,7 +1849,7 @@ test('an empty-book close still uses the signal-minute price when a bar covers i
     action: 'buy',
     code: '600519',
     name: '贵州茅台',
-    signalAt: new Date('2026-12-01T09:30:00.000Z'),
+    signalAt: new Date('2026-12-01T01:30:00.000Z'),
   });
   // Empty-book the next day during trading hours: the 09:31 bar covers the
   // signal minute, and the buy from the prior day is settled (T+1 satisfied).
@@ -1860,7 +1860,7 @@ test('an empty-book close still uses the signal-minute price when a bar covers i
     code: '',
     name: '',
     emptyBook: true,
-    signalAt: new Date('2026-12-02T09:31:00.000Z'),
+    signalAt: new Date('2026-12-02T01:31:00.000Z'),
   });
 
   const simulation = await simulateChannelLegs(
@@ -1896,7 +1896,7 @@ test('an empty-book close still fills at the day close when the minute-bar sourc
     action: 'buy',
     code: '600519',
     name: '贵州茅台',
-    signalAt: new Date('2026-12-01T09:30:00.000Z'),
+    signalAt: new Date('2026-12-01T01:30:00.000Z'),
   });
   const emptyBook = paperLeg({
     channelId,
@@ -1905,7 +1905,7 @@ test('an empty-book close still fills at the day close when the minute-bar sourc
     code: '',
     name: '',
     emptyBook: true,
-    signalAt: new Date('2026-12-02T09:33:00.000Z'),
+    signalAt: new Date('2026-12-02T01:33:00.000Z'),
   });
   const unavailable = new QuoteSourceUnavailableError('all', 'all providers failed');
 
