@@ -15,19 +15,41 @@ DATABASE_NAME="${DATABASE_NAME:-msgflow}"
 
 STAMP="$(date +%Y%m%d_%H%M%S)"
 TARGET="$BACKUP_DIR/identity-$STAMP.dump"
+TEMP="$TARGET.tmp"
+
+# PostgreSQL folds unquoted identifiers to lower case. The Prisma tables are
+# mixed-case ("User", "PaperSignal", ...), so every table pattern handed to
+# pg_dump must keep its double quotes; -t User silently becomes -t user and
+# matches nothing, which used to leave a zero-byte dump behind.
+cleanup() { rm -f "$TEMP"; }
+trap cleanup EXIT
 
 docker exec "$POSTGRES_CONTAINER" pg_dump -U "$OWNER_USER" -d "$DATABASE_NAME" -Fc \
-  -t User -t Admin -t Subscription -t ChannelStar -t PointsHistory \
-  -t RegistrationCode -t SystemSettings \
-  -t PaperSignal -t PaperOrder -t PaperTrade -t PaperPosition -t PaperLot \
-  > "$TARGET"
+  -t '"User"' -t '"Admin"' -t '"Subscription"' -t '"ChannelStar"' -t '"PointsHistory"' \
+  -t '"RegistrationCode"' -t '"SystemSettings"' \
+  -t '"PaperSignal"' -t '"PaperOrder"' -t '"PaperTrade"' -t '"PaperPosition"' -t '"PaperLot"' \
+  > "$TEMP"
 
-test -s "$TARGET"
-sha256sum "$TARGET" | tee "$TARGET.sha256"
+test -s "$TEMP"
+# Verify the archive is readable before publishing it as a backup. A file can
+# be non-empty yet still not be a restorable PostgreSQL custom-format dump.
+docker exec -i "$POSTGRES_CONTAINER" pg_restore --list < "$TEMP" >/dev/null
+mv -f "$TEMP" "$TARGET"
+trap - EXIT
 
-ls -dt "$BACKUP_DIR"/identity-*.dump 2>/dev/null | tail -n "+$((KEEP + 1))" | while IFS= read -r old; do
-  echo ">>> removing the older identity dump: $old"
-  rm -f "$old" "$old.sha256"
-done
+sha256sum "$TARGET" > "$TARGET.sha256"
+
+# Rotate only verified, non-empty dumps. Zero-byte files are the only surviving
+# evidence of the 12-17..12-23 dumping defect and must not be rotated away.
+count=0
+while IFS= read -r old; do
+  [[ -n "$old" ]] || continue
+  [[ -s "$old" ]] || continue
+  count=$((count + 1))
+  if (( count > KEEP )); then
+    echo ">>> removing the older identity dump: $old"
+    rm -f "$old" "$old.sha256"
+  fi
+done < <(ls -dt "$BACKUP_DIR"/identity-*.dump 2>/dev/null || true)
 
 echo ">>> identity dump written: $TARGET"
