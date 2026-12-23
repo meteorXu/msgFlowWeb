@@ -489,25 +489,32 @@ async function planLegOrder(
   const totalValue = state.cash + marketValue;
 
   const anchorPrice = sameDay ? await quoteOrNull(() => memo.latestPrice(leg.code)) : null;
+
   let bars: MinuteBar[];
   try {
     bars = await memo.bars(leg.code, tradeDate, endDate);
   } catch (error) {
     if (!isQuoteSourceUnavailableError(error)) throw error;
-    return {
-      leg,
-      side,
-      orderKey,
-      qty: 0,
-      fillPrice: null,
-      fee: 0,
-      status: "rejected_no_quote",
-      rejectReason: "quote_source_unavailable",
-      anchorPrice,
-      nextBarOpen: null,
-      tradingDate: tradeDate,
-      fillAt: null,
-    };
+    // An empty-book liquidation (持仓都取关 / 持仓：空仓) must still fill when the
+    // minute-bar source is unavailable: fall back to the day's close, an
+    // observable price, rather than rejecting a flat-book directive.
+    if (!leg.closeFallback || !leg.signalAt) {
+      return {
+        leg,
+        side,
+        orderKey,
+        qty: 0,
+        fillPrice: null,
+        fee: 0,
+        status: "rejected_no_quote",
+        rejectReason: "quote_source_unavailable",
+        anchorPrice,
+        nextBarOpen: null,
+        tradingDate: tradeDate,
+        fillAt: null,
+      };
+    }
+    bars = [];
   }
   const oneMinuteBars = bars.filter(isTrustworthyOneMinuteBar);
   const signalLabel = beijingMinuteLabel(leg.signalAt);

@@ -1888,3 +1888,49 @@ test('an empty-book close still uses the signal-minute price when a bar covers i
   assert.equal(sell?.status, 'filled');
   assert.equal(sell?.fillPrice, 102); // the signal-minute bar open, not the day close
 });
+test('an empty-book close still fills at the day close when the minute-bar source is unavailable', async () => {
+  const channelId = 'empty-book-quote-down';
+  const buy = paperLeg({
+    channelId,
+    sourceId: 'buy-z',
+    action: 'buy',
+    code: '600519',
+    name: '贵州茅台',
+    signalAt: new Date('2026-12-01T01:30:00.000Z'),
+  });
+  const emptyBook = paperLeg({
+    channelId,
+    sourceId: 'empty-z',
+    action: 'sell',
+    code: '',
+    name: '',
+    emptyBook: true,
+    signalAt: new Date('2026-12-02T01:33:00.000Z'),
+  });
+  const unavailable = new QuoteSourceUnavailableError('all', 'all providers failed');
+
+  const simulation = await simulateChannelLegs(
+    channelId,
+    [buy, emptyBook],
+    {
+      bars: async (_code, start) => {
+        if (start === '2026-12-01') {
+          return [strictOneMinuteBar('2026-12-01 09:30', { open: 100, close: 100 })];
+        }
+        throw unavailable; // the sell day's minute-bar source is down
+      },
+      prevClose: async () => 100,
+      dailyClose: async () => 105,
+      latestPrice: async () => 100,
+    },
+    {
+      asOf: new Date('2026-12-02T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const sell = simulation.orders.find((order) => order.side === 'sell');
+  assert.equal(sell?.status, 'filled');
+  assert.equal(sell?.fillPrice, 105);
+  assert.equal(simulation.positions.length, 0);
+});
