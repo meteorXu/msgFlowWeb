@@ -20,8 +20,10 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { LinkifiedText } from "@/components/linkified-text";
 import { formatRelativeZhCn, formatZhCnDateTime } from "@/lib/format-utils";
+import { OverrideMenu } from "@/components/report-kit";
 import { TRADING_ACTION_LABELS } from "@/lib/trading-signal";
 import type { TradingAction } from "@/lib/trading-signal";
+import type { OverrideKind } from "@/lib/signal-actions";
 import { cn } from "@/lib/utils";
 import type {
   ChannelBadgeInfo,
@@ -193,6 +195,84 @@ export function ChannelFeedView({
 }: ChannelFeedViewProps) {
   const trimmedSearchQuery = searchQuery.trim();
   const searchLayerRef = useRef<HTMLDivElement | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [overrides, setOverrides] = useState<Map<string, OverrideKind>>(new Map());
+  const [pendingOverride, setPendingOverride] = useState<string | null>(null);
+  const [overrideError, setOverrideError] = useState<string | null>(null);
+
+  // The override affordance depends on the session role alone, so it loads on
+  // its own and is not coupled to the message feed.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/auth/session", { cache: "no-store" });
+        if (!res.ok) return;
+        const session = await res.json();
+        if (!cancelled) setIsAdmin(session?.user?.role === "admin");
+      } catch {
+        // Not signed in or the read failed; the entry stays hidden.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const OVERRIDE_OPTIONS: { kind: OverrideKind; label: string }[] = [
+    { kind: "buy", label: "买入" },
+    { kind: "sell", label: "卖出" },
+    { kind: "watch", label: "关注" },
+    { kind: "position", label: "持仓" },
+    { kind: "board", label: "板块" },
+    { kind: "experience", label: "个人经验" },
+    { kind: "research", label: "研报" },
+    { kind: "plan", label: "盘前计划" },
+    { kind: "review", label: "复盘" },
+    { kind: "noise", label: "噪声" },
+  ];
+
+  const applyOverride = async (messageId: string, kind: OverrideKind) => {
+    setPendingOverride(messageId);
+    setOverrideError(null);
+    try {
+      const res = await fetch("/api/channel/signal-overrides", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId, kind }),
+      });
+      if (!res.ok) throw new Error(`改判失败（${res.status}）`);
+      setOverrides((prev) => {
+        const next = new Map(prev);
+        next.set(messageId, kind);
+        return next;
+      });
+    } catch (error) {
+      setOverrideError(error instanceof Error ? error.message : "改判失败");
+    } finally {
+      setPendingOverride(null);
+    }
+  };
+
+  const revertOverride = async (messageId: string) => {
+    setPendingOverride(messageId);
+    setOverrideError(null);
+    try {
+      const res = await fetch(`/api/channel/signal-overrides?messageId=${encodeURIComponent(messageId)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error(`撤销失败（${res.status}）`);
+      setOverrides((prev) => {
+        const next = new Map(prev);
+        next.delete(messageId);
+        return next;
+      });
+    } catch (error) {
+      setOverrideError(error instanceof Error ? error.message : "撤销失败");
+    } finally {
+      setPendingOverride(null);
+    }
+  };
   const searchResultsRef = useRef<HTMLDivElement | null>(null);
   const searchLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const [searchPanelOpen, setSearchPanelOpen] = useState(false);
@@ -357,6 +437,11 @@ export function ChannelFeedView({
 
   return (
     <div className="relative flex min-w-0 flex-1 flex-col">
+      {overrideError && (
+        <div className="mx-4 mt-2 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">
+          {overrideError}
+        </div>
+      )}
       {selectedMeta && (
         <div className="border-b border-gray-200 bg-white px-4 py-2 md:hidden">
           <span className="truncate text-sm font-medium text-gray-700">
@@ -587,6 +672,20 @@ export function ChannelFeedView({
                                 >
                                   {TRADING_ACTION_LABELS[msg.tradingSignal.action]}
                                 </span>
+                              )}
+                              {isAdmin && (
+                                <OverrideMenu
+                                  messageId={msg.id}
+                                  current={overrides.get(msg.id) ?? null}
+                                  options={OVERRIDE_OPTIONS}
+                                  onSet={(id, kind) => {
+                                    void applyOverride(id, kind);
+                                  }}
+                                  onClear={(id) => {
+                                    void revertOverride(id);
+                                  }}
+                                  disabled={pendingOverride === msg.id}
+                                />
                               )}
                               <Button
                                 type="button"
