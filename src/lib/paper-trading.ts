@@ -27,7 +27,7 @@ import {
   loadPaperDigestLayers,
   resolvePaperDigestCoverage,
 } from "@/lib/paper-digest-eligibility";
-import { beijingDateLabel } from "@/lib/session-window";
+import { dbDateLabel } from "@/lib/session-window";
 
 /**
  * 模拟盘成交引擎。
@@ -1292,7 +1292,7 @@ async function defaultLoadMessages(params: {
           .filter((text): text is string => Boolean(text)),
         ruleAction: liveRuleActions.get(sourceContextKey(row.channelId, row.id)) ?? null,
         overrideKind: overrideByMessageId.get(row.id) ?? null,
-        publishedDate: beijingDateLabel(row.createdAt),
+        publishedDate: dbDateLabel(row.createdAt),
         signalsEnabled: channelSignalsEnabled.get(row.channelId) ?? true,
         ...anchor,
       } satisfies PaperSourceMessage;
@@ -1347,7 +1347,7 @@ async function defaultLoadMessages(params: {
         ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
         ruleAction: historyRuleActions.get(sourceContextKey(row.channelId, row.id)) ?? null,
         overrideKind: overrideByMessageId.get(row.originalMessageId) ?? null,
-        publishedDate: beijingDateLabel(row.messageCreatedAt),
+        publishedDate: dbDateLabel(row.messageCreatedAt),
         signalsEnabled: channelSignalsEnabled.get(row.channelId) ?? true,
         ...anchor,
       } satisfies PaperSourceMessage;

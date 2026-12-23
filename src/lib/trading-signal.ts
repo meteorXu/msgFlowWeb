@@ -2225,7 +2225,8 @@ interface DateMarker {
  * 参考日一般是这条消息的发送时间。
  */
 export function isUpcomingTradingDay(marker: DateMarker, reference: Date): boolean {
-  const bj = new Date(reference.getTime() + 8 * 3600_000);
+  // reference is a message timestamp (DB wall clock, already Beijing).
+  const bj = new Date(reference.getTime());
   const year = bj.getUTCFullYear();
   const today = Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate());
 
@@ -2784,6 +2785,14 @@ export function findTradeActionHits(
   if (hasUnverifiedMultiSpeakerLog(raw, ctx.channelName, ctx.kolNickname)) return [];
   const text = prepareSignalText(raw, ctx.channelName, ctx.kolNickname);
   if (!text.trim()) return [];
+
+  // "全部/持仓都/全部持仓 + 取关/卖出/清仓" is an explicit full close: the
+  // scope word (全部/持仓都) already means all holdings, so no nearby stock is
+  // required. A bare 取关 needs a nearby stock; a scoped one does not.
+  const FULL_CLOSE_SCOPE_RE = /(?:全部|持仓都|全部持仓|全部股票|持仓)[^。；\n]{0,8}(?:取关|卖出|清仓|全部卖出|卖光|落袋)/;
+  if (FULL_CLOSE_SCOPE_RE.test(text)) {
+    return [{ start: 0, end: Math.min(text.length, 12), action: "sell", term: "取关" }];
+  }
   return findTermHits(text, ctx.reference ?? new Date(), ctx.context)
     .filter((hit): hit is TermHit & { action: "buy" | "sell" } =>
       hit.action === "buy" || hit.action === "sell",

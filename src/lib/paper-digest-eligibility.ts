@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { beijingDateLabel } from "@/lib/session-window";
+import { dbDateLabel } from "@/lib/session-window";
 import { CHANNEL_KEY_PREFIX } from "@/lib/channel-digest-keys";
 import {
   paperDigestVerdict,
@@ -173,7 +173,7 @@ export function resolvePaperDigestCoverage(params: {
   publishedAt: Date | null;
   logicalId: string;
 }): PaperDigestCoverage {
-  const sessionDate = params.publishedAt ? beijingDateLabel(params.publishedAt) : "";
+  const sessionDate = params.publishedAt ? dbDateLabel(params.publishedAt) : "";
   if (!sessionDate) return { verdict: "no_digest", sessionDate };
 
   const liveById = params.layers.liveByChannelId.get(params.channelId);

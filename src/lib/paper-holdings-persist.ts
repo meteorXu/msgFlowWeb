@@ -6,7 +6,7 @@ import {
   type DeskPositionInput,
   type HoldingsReconcilePolicy,
 } from "@/lib/paper-holdings-reconcile";
-import { beijingDateLabel } from "@/lib/session-window";
+import { dbDateLabel } from "@/lib/session-window";
 
 /**
  * Persist declared-holding snapshots for a channel and reconcile them against
@@ -191,7 +191,7 @@ export async function persistHoldingsSnapshots(params: {
         },
       },
       update: {
-        sessionDate: row.ingestedAt ? beijingDateLabel(row.ingestedAt) : "",
+        sessionDate: row.ingestedAt ? dbDateLabel(row.ingestedAt) : "",
         holdingsJson: JSON.stringify(statement.holdings),
         closedJson: JSON.stringify(statement.closed),
         unresolvedJson: JSON.stringify(statement.unresolvedNames),
@@ -207,7 +207,7 @@ export async function persistHoldingsSnapshots(params: {
         messageId: row.messageId,
         originalMessageId: row.originalMessageId,
         signalContextVersion,
-        sessionDate: row.ingestedAt ? beijingDateLabel(row.ingestedAt) : "",
+        sessionDate: row.ingestedAt ? dbDateLabel(row.ingestedAt) : "",
         holdingsJson: JSON.stringify(statement.holdings),
         closedJson: JSON.stringify(statement.closed),
         unresolvedJson: JSON.stringify(statement.unresolvedNames),

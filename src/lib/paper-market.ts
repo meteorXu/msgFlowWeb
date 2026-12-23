@@ -547,3 +547,18 @@ export function beijingMinuteLabel(at: Date): string {
 export function beijingDateLabel(at: Date): string {
   return new Date(at.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 }
+
+/**
+ * Labels for a value READ FROM THE DATABASE. TIMESTAMP columns store the
+ * Beijing wall clock, read back as that wall clock labelled UTC, so the ISO
+ * string is already the Beijing label - no +8 shift. Use for persisted
+ * timestamps (signalAt / entry.at / createdAt); keep the beijing* helpers
+ * for the live clock (new Date()).
+ */
+export function dbMinuteLabel(at: Date): string {
+  return at.toISOString().slice(0, 16).replace('T', ' ');
+}
+
+export function dbDateLabel(at: Date): string {
+  return at.toISOString().slice(0, 10);
+}

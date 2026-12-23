@@ -692,7 +692,8 @@ export async function readArchivedPlanFor(
  * is added later has to use the same shape.
  */
 function archivedIntradayTimeLabel(createdAt: Date): string {
-  return new Date(createdAt.getTime() + 8 * 3600_000).toISOString().slice(11, 16);
+  // createdAt is a DB timestamp (Beijing wall clock); read it directly.
+  return createdAt.toISOString().slice(11, 16);
 }
 
 /**

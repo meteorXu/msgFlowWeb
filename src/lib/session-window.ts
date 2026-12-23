@@ -357,6 +357,27 @@ export function beijingDateLabel(date: Date): string {
   return new Date(t + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
+/**
+ * Date label for a value READ FROM THE DATABASE. TIMESTAMP columns store the
+ * Beijing wall clock, which node-pg reads back as that wall clock labelled
+ * UTC - so the ISO string is already the Beijing label and no +8 shift is
+ * wanted. Use this (not beijingDateLabel) for persisted timestamps; keep
+ * beijingDateLabel for the live clock (new Date()), which is a real UTC
+ * instant.
+ */
+export function dbDateLabel(date: Date): string {
+  const t = date.getTime();
+  if (!Number.isFinite(t)) return "";
+  return date.toISOString().slice(0, 10);
+}
+
+/** dbDateLabel with the HH:MM minute, for one-minute bar alignment. */
+export function dbMinuteLabel(date: Date): string {
+  const t = date.getTime();
+  if (!Number.isFinite(t)) return "";
+  return date.toISOString().slice(0, 16).replace("T", " ");
+}
+
 /** 人类可读的北京时间标签。 */
 export function beijingTimeLabel(date: Date): string {
   const t = date.getTime();
