@@ -539,6 +539,10 @@ test("production installs bounded journald and logrotate artifacts before cleanu
   assert.match(logrotate, /copytruncate/);
 
   assert.ok(
+    deployScript.includes("install -d -m 755 -o root -g root /etc/systemd/journald.conf.d"),
+    "journald drop-in directory is not created before install",
+  );
+  assert.ok(
     deployScript.includes(
       "install -m 644 -o root -g root /app/msgFlowWeb/deploy/debian/journald-msgflow.conf /etc/systemd/journald.conf.d/10-msgflow-cap.conf.new",
     ),

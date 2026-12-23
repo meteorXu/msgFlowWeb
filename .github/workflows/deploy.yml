@@ -343,6 +343,7 @@ jobs:
             # Install bounded host logging policies and the disk maintenance
             # service.  Atomic renames prevent journald/logrotate from reading
             # a half-written policy during a deploy.
+            install -d -m 755 -o root -g root /etc/systemd/journald.conf.d
             install -m 644 -o root -g root /app/msgFlowWeb/deploy/debian/journald-msgflow.conf /etc/systemd/journald.conf.d/10-msgflow-cap.conf.new
             mv -f /etc/systemd/journald.conf.d/10-msgflow-cap.conf.new /etc/systemd/journald.conf.d/10-msgflow-cap.conf
             systemctl kill --signal=SIGUSR2 systemd-journald.service
