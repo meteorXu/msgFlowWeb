@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { collectTradeLegs, paperLedgerDecisionKey, PARSER_VERSION, type PaperSourceMessage, type PaperRejectedIntent } from "@/lib/paper-trading";
+
+type DecisionMap = Map<string, "buy" | "sell">;
+
+function source(overrides: Partial<PaperSourceMessage> = {}): PaperSourceMessage {
+  return {
+    sourceTable: "Message",
+    sourceId: "m1",
+    messageId: "m1",
+    originalMessageId: null,
+    channelId: "ch_1",
+    signalContextVersion: 1,
+    channelName: "测试频道",
+    kolNickname: null,
+    content: "电科网安，我减半了",
+    ocrTexts: [],
+    signalAt: new Date("2026-12-21T03:01:00.000Z"),
+    anchorSource: "ingested_at",
+    anchorMissing: false,
+    ...overrides,
+  };
+}
+
+const SELL_ALL = (_p: { rows: readonly PaperSourceMessage[] }) =>
+  Promise.resolve<DecisionMap>(new Map(_p.rows.map((row) => [
+    paperLedgerDecisionKey({
+      channelId: row.channelId,
+      sourceTable: row.sourceTable,
+      sourceId: row.sourceId,
+      parserVersion: PARSER_VERSION,
+      signalContextVersion: row.signalContextVersion,
+    }),
+    "sell" as const,
+  ])));
+
+function depsFor(rows: PaperSourceMessage[], onRejected?: (r: PaperRejectedIntent) => void) {
+  return {
+    loadActiveChannelIds: async () => ["ch_1"],
+    loadMessages: async () => rows,
+    resolveDecisions: SELL_ALL,
+    ...(onRejected ? { onRejected } : {}),
+  };
+}
+
+test("a 减半 text produces a sell leg with quantityRatio 0.5, not a full liquidation", async () => {
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-12-20T00:00:00Z"), end: new Date("2026-12-23T00:00:00Z") },
+    depsFor([source({ content: "电科网安，我减半了" })]),
+  );
+  const sell = legs.find((leg) => leg.action === "sell");
+  assert.ok(sell, "expected a sell leg");
+  assert.equal(sell.quantityRatio, 0.5, "减半 must carry a 0.5 ratio, not full");
+  assert.notEqual(sell.quantityRatio, 1, "减半 must not be a full sell");
+});
+
+test("a 减三分之一 text produces quantityRatio 1/3", async () => {
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-12-20T00:00:00Z"), end: new Date("2026-12-23T00:00:00Z") },
+    depsFor([source({ content: "电科网安减三分之一" })]),
+  );
+  const sell = legs.find((leg) => leg.action === "sell");
+  assert.ok(sell, "expected a sell leg");
+  assert.ok(Math.abs((sell.quantityRatio ?? 0) - 1 / 3) < 1e-9, "减三分之一 must be 1/3");
+});
+
+test("a bare 清仓 text produces quantityRatio 1 (full)", async () => {
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-12-20T00:00:00Z"), end: new Date("2026-12-23T00:00:00Z") },
+    depsFor([source({ content: "电科网安清仓" })]),
+  );
+  const sell = legs.find((leg) => leg.action === "sell");
+  assert.ok(sell, "expected a sell leg");
+  assert.equal(sell.quantityRatio, 1, "清仓 must be a full sell");
+});
