@@ -108,3 +108,28 @@ test("inherited target recomputes the sell ratio from the current message", asyn
   assert.equal(legs[1].action, "sell");
   assert.equal(legs[1].quantityRatio, 0.5);
 });
+
+test("an add-back message produces a buy leg with quantityRatio 1/3", async () => {
+  const rows = [
+    source({ sourceId: "b1", messageId: "b1", content: "均线少量接回电科网安，大概早上卖出的三分之一" }),
+  ];
+  const decisions = (_p: { rows: readonly PaperSourceMessage[] }) =>
+    Promise.resolve<DecisionMap>(new Map(_p.rows.map((row) => [
+      paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      }),
+      "buy" as const,
+    ])));
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-12-20T00:00:00Z"), end: new Date("2026-12-23T00:00:00Z") },
+    { ...depsFor(rows), resolveDecisions: decisions },
+  );
+  const buy = legs.find((leg) => leg.action === "buy" && leg.code === "002268");
+  assert.ok(buy, "expected 电科网安 buy leg");
+  assert.ok(Math.abs((buy.quantityRatio ?? 0) - 1 / 3) < 1e-9, "接回三分之一 must carry 1/3");
+  assert.equal(buy.targetNotionalRatio ?? null, null, "add-back must not use account notional sizing");
+});

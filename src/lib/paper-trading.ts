@@ -200,7 +200,12 @@ export function planFill(params: {
   openPriceFallback?: number | null;
   /** Observable execution price. Defaults to bar.open for legacy callers. */
   executionPrice?: number | null;
-  /** Sell proportion from the text (减半/减1/3/清仓/全卖); default full quantity. */
+  /**
+   * Quantity proportion from the text. On a sell it is the fraction of held
+   * shares to sell (减半/减1/3/清仓/全卖); on a buy it is the fraction of the
+   * currently held shares to add back (接回三分之一 = 1/3). Absent means the
+   * ordinary full sell or fixed-notional buy.
+   */
   quantityRatio?: number | null;
   /** Buy position size as a fraction of account totalValue (一成=0.1, 满仓=1). */
   targetNotionalRatio?: number | null;
@@ -244,14 +249,22 @@ export function planFill(params: {
   }
 
   // 风险上限已移除（#75）：单笔名义金额即上限，不再按总资产比例封顶。
-  // A position-size directive (一成/两成/三成/五成/七成/满仓) sizes the buy
-  // as that fraction of the account's total value instead of the fixed
-  // nominal order.
+  // A proportional add-back (e.g. 接回三分之一) sizes the buy from the
+  // currently held shares, not from account totalValue. A position-size
+  // directive (一成/两成/三成/五成/七成/满仓) still uses totalValue instead.
   const targetNotional =
-    params.targetNotionalRatio != null
+    params.quantityRatio == null && params.targetNotionalRatio != null
       ? totalValue * Math.min(1, Math.max(0, params.targetNotionalRatio))
       : ORDER_NOTIONAL;
-  const targetShares = roundLotShares("buy", targetNotional / executionPrice);
+  const positionShares =
+    params.existingPositionShares ?? params.availableShares ?? 0;
+  const targetShares =
+    params.quantityRatio != null
+      ? roundLotShares(
+          "buy",
+          Math.floor(positionShares * Math.min(1, Math.max(0, params.quantityRatio))),
+        )
+      : roundLotShares("buy", targetNotional / executionPrice);
   let qty = targetShares;
 
   if (qty <= 0) {
@@ -299,10 +312,11 @@ export interface PaperActionIntent extends PaperStockIntent {
    */
   atOpen?: boolean;
   /**
-   * Sell proportion parsed from the text: 减半/减一半/减1/2/减二分之一 -> 0.5,
-   * 减1/3/减三分之一 -> 1/3, 减2/3/减三分之二 -> 2/3, 清仓/全卖/全部卖出/清空 -> 1.
-   * Absent means the ordinary full-quantity sell. A 统一减/各减 directive is
-   * channel-level and handled in the execution layer.
+   * Quantity proportion parsed from the text. On a sell: 减半/减一半/减1/2/
+   * 减二分之一 -> 0.5, 减1/3/减三分之一 -> 1/3, 减2/3/减三分之二 -> 2/3,
+   * 清仓/全卖/全部卖出/清空 -> 1. On a buy: 接回三分之一/接回一半 -> that
+   * fraction of the currently held shares. Absent means the ordinary full sell
+   * or fixed-notional buy.
    */
   quantityRatio?: number | null;
   /**
@@ -445,6 +459,13 @@ const SELL_RATIO_TERMS: ReadonlyArray<readonly [string, number]> = [
  * fraction or a full liquidation.
  */
 const BUY_RATIO_TERMS: ReadonlyArray<readonly [string, number]> = [
+  ["接回三分之一", 1 / 3],
+  ["接回1/3", 1 / 3],
+  ["接回一半", 0.5],
+  ["接回半仓", 0.5],
+  ["接回二分之一", 0.5],
+  ["接回2/3", 2 / 3],
+  ["接回三分之二", 2 / 3],
   ["满仓", 1],
   ["七成", 0.7],
   ["五成", 0.5],
@@ -468,7 +489,26 @@ function buyRatioAt(
   for (const [term, ratio] of BUY_RATIO_TERMS) {
     if (clause.includes(term)) return ratio;
   }
+  // Add-back wording can put the target between the verb and the fraction:
+  // "接回电科网安，大概早上卖出的三分之一". It must stay tied to a buy verb.
+  const addBack = clause.match(
+    /(?:接回|回补|补回|低吸)[^。；;\n\r]{0,40}(三分之一|二分之一|三分之二|一半|1\/3|1\/2|2\/3)/,
+  );
+  if (addBack) {
+    if (addBack[1] === "三分之一" || addBack[1] === "1/3") return 1 / 3;
+    if (addBack[1] === "二分之一" || addBack[1] === "一半" || addBack[1] === "1/2") return 0.5;
+    if (addBack[1] === "三分之二" || addBack[1] === "2/3") return 2 / 3;
+  }
   return null;
+}
+
+function isHeldShareBuyRatio(text: string, start: number, end: number): boolean {
+  const lo = Math.max(0, start - 30);
+  const hi = Math.min(text.length, end + 30);
+  const clause = text.slice(lo, hi);
+  return /(?:接回|回补|补回|低吸|买回)[^。；;\n\r]{0,40}(?:三分之一|二分之一|三分之二|一半|1\/3|1\/2|2\/3)/.test(
+    clause,
+  );
 }
 
 function sellRatioAt(
@@ -816,11 +856,16 @@ export function analyzePaperActionIntents(
           action === "sell"
             ? sellRatioAt(text, clauseStart, clauseEnd, sectionBounds(mentionSection))
             : null;
-        // A buy that names a position size (X成/满仓) sizes the order as that
-        // fraction of the account's total value.
-        const targetRatio =
+        const buyRatio =
           action === "buy"
             ? buyRatioAt(text, clauseStart, clauseEnd, sectionBounds(mentionSection))
+            : null;
+        // A buy position-size directive (X成/满仓) uses totalValue; an add-back
+        // phrase (接回三分之一) uses the currently held shares. Represent the
+        // latter as quantityRatio and leave targetNotionalRatio unset.
+        const targetRatio =
+          action === "buy" && buyRatio != null && !isHeldShareBuyRatio(text, clauseStart, clauseEnd)
+            ? buyRatio
             : null;
         executableByAction.set(key, {
           code: mention.code,
@@ -829,6 +874,9 @@ export function analyzePaperActionIntents(
           ...(limit != null ? { limitPercentAbovePrevClose: limit } : {}),
           ...(atOpen ? { atOpen: true } : {}),
           ...(ratio != null ? { quantityRatio: ratio } : {}),
+          ...(buyRatio != null && targetRatio == null
+            ? { quantityRatio: buyRatio }
+            : {}),
           ...(targetRatio != null ? { targetNotionalRatio: targetRatio } : {}),
         });
       }
@@ -1045,7 +1093,7 @@ export interface PaperTradeLeg {
   limitPercentAbovePrevClose?: number | null;
   /** Open-market sell (#80): fills at the day's open price. */
   atOpen?: boolean;
-  /** Sell proportion from the text (减半/减1/3/清仓/全卖); null = full quantity. */
+  /** Quantity proportion (sell ratio or buy add-back ratio); null = default. */
   quantityRatio?: number | null;
   /** Buy position size as a fraction of account totalValue (一成=0.1, 满仓=1). */
   targetNotionalRatio?: number | null;
@@ -2105,7 +2153,17 @@ function sellHintToken(text: string): string | null {
         const normalized = normalizeHtmlWhitespace(content ?? "");
         const prepared = prepareSignalText(normalized, row.channelName, row.kolNickname);
         const ratio = action === "sell" ? sellRatioAt(prepared, 0, prepared.length) : null;
-        const targetRatio = action === "buy" ? buyRatioAt(prepared, 0, prepared.length) : null;
+        const buyRatio = action === "buy" ? buyRatioAt(prepared, 0, prepared.length) : null;
+        const heldShareRatio =
+          action === "buy" &&
+          buyRatio != null &&
+          isHeldShareBuyRatio(prepared, 0, prepared.length)
+            ? buyRatio
+            : null;
+        const targetRatio =
+          action === "buy" && buyRatio != null && heldShareRatio == null
+            ? buyRatio
+            : null;
         // An inherited target must not smuggle an anchorless row past the
         // anchor gate: without a crawl instant there is no tradeable price, so
         // the same rejection as an explicit target applies here.
@@ -2124,6 +2182,7 @@ function sellHintToken(text: string): string | null {
             name: inherited.name,
             action,
             ...(ratio != null ? { quantityRatio: ratio } : {}),
+            ...(heldShareRatio != null ? { quantityRatio: heldShareRatio } : {}),
             ...(targetRatio != null ? { targetNotionalRatio: targetRatio } : {}),
           },
         ]);

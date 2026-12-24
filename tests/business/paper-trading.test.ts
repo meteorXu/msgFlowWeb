@@ -1689,6 +1689,37 @@ test("a 减半 sell fills half the held shares, 清仓 fills all", () => {
   assert.equal(third.qty, 4466);
 });
 
+test("接回三分之一 uses the currently held shares, not a fixed notional", () => {
+  const addBack = planFill({
+    side: "buy",
+    bar: bar({ time: "2026-12-21 14:16", open: 29.21, close: 29.21, volume: 1000 }),
+    prevClose: 29.0,
+    code: "002268",
+    name: "电科网安",
+    availableShares: 0,
+    existingPositionShares: 2100,
+    totalValue: 1000000,
+    availableCash: 1000000,
+    quantityRatio: 1 / 3,
+  });
+  assert.equal(addBack.status, "filled");
+  assert.equal(addBack.qty, 700, "2100 * 1/3 = 700 shares");
+
+  const half = planFill({
+    side: "buy",
+    bar: bar({ time: "2026-12-21 14:16", open: 10, close: 10, volume: 1000 }),
+    prevClose: 10,
+    code: "600519",
+    name: "Test",
+    availableShares: 0,
+    existingPositionShares: 2100,
+    totalValue: 1000000,
+    availableCash: 1000000,
+    quantityRatio: 0.5,
+  });
+  assert.equal(half.qty, 1000, "half is rounded down to board lots for a buy");
+});
+
 test("a 三成 buy sizes the order as 30% of account total value", () => {
   const plan = planFill({
     side: "buy",
