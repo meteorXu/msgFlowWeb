@@ -17,6 +17,7 @@ const HOLDINGS_MARKERS = [
   "当前持仓",
   "今日持仓",
   "持仓情况",
+  "【持仓】",
   "持仓：",
   "持仓:",
 ] as const;
@@ -47,7 +48,14 @@ export interface PaperHoldingsStatement {
 function splitNames(body: string): string[] {
   return body
     .split(/[，,、；;／\/\s]+/)
-    .map((name) => name.replace(/[【】\[\]()（）]/g, "").trim())
+    .map((name) =>
+      name
+        .replace(/[【】\[\]()（）]/g, "")
+        // "西安饮食20%-止盈" carries a cumulative profit label; the name is
+        // before it. Strip only a numeric-percent suffix, never arbitrary text.
+        .replace(/\d+(?:\.\d+)?\s*%\s*[-—~～]?\s*(?:止盈|卖出|清仓|取关)?$/g, "")
+        .trim(),
+    )
     .filter((name) => name.length >= 2 && name.length <= 6);
 }
 
@@ -73,7 +81,7 @@ function resolveNames(names: readonly string[]): {
   return { hits, unresolved };
 }
 
-/** Extract the body that follows a marker, up to the next block or the end. */
+/** Extract the body that follows a marker, up to the next block or a sentence/paired-space break. */
 function bodyAfter(text: string, marker: string, stopMarkers: readonly string[]): string {
   const at = text.indexOf(marker);
   if (at < 0) return "";
@@ -83,6 +91,11 @@ function bodyAfter(text: string, marker: string, stopMarkers: readonly string[])
     const stopAt = body.indexOf(stop);
     if (stopAt >= 0 && stopAt < end) end = stopAt;
   }
+  // A bracket section in a long post ends at the next sentence or at the
+  // author's paired-space separator. Without this, everything after
+  // 【今日止盈】西安饮食20%-止盈 became "closed" prose.
+  const sectionBreak = body.match(/[。；;\n\r]|\s{2,}/);
+  if (sectionBreak?.index !== undefined) end = Math.min(end, sectionBreak.index);
   return body.slice(0, end);
 }
 

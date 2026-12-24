@@ -326,6 +326,14 @@ export interface PaperActionAnalysis {
   executable: PaperActionIntent[];
   issues: PaperIntentIssue[];
   etfs: PaperStockIntent[];
+  /**
+   * Target-less trade directives that must be audited and must never inherit a
+   * previous target (for example "分批买入了" after a stock-specific message).
+   */
+  blockedTargetless?: {
+    reason: PaperIntentIssueReason;
+    action: TradingAction;
+  };
 }
 
 function findEtfCodesInText(content: string): PaperStockIntent[] {
@@ -448,20 +456,114 @@ const BUY_RATIO_TERMS: ReadonlyArray<readonly [string, number]> = [
 ];
 
 /** The buy position size named near a stock mention (X成/满仓). */
-function buyRatioAt(text: string, start: number, end: number): number | null {
-  const clause = text.slice(Math.max(0, start - 30), Math.min(text.length, end + 30));
+function buyRatioAt(
+  text: string,
+  start: number,
+  end: number,
+  bounds?: readonly [number, number],
+): number | null {
+  const lo = bounds ? Math.max(0, bounds[0]) : Math.max(0, start - 30);
+  const hi = bounds ? Math.min(text.length, bounds[1]) : Math.min(text.length, end + 30);
+  const clause = text.slice(lo, hi);
   for (const [term, ratio] of BUY_RATIO_TERMS) {
     if (clause.includes(term)) return ratio;
   }
   return null;
 }
 
-function sellRatioAt(text: string, start: number, end: number): number | null {
-  const clause = text.slice(Math.max(0, start - 30), Math.min(text.length, end + 30));
+function sellRatioAt(
+  text: string,
+  start: number,
+  end: number,
+  bounds?: readonly [number, number],
+): number | null {
+  const lo = bounds ? Math.max(0, bounds[0]) : Math.max(0, start - 30);
+  const hi = bounds ? Math.min(text.length, bounds[1]) : Math.min(text.length, end + 30);
+  const clause = text.slice(lo, hi);
   for (const [term, ratio] of SELL_RATIO_TERMS) {
     if (clause.includes(term)) return ratio;
   }
   return null;
+}
+
+interface BracketSection {
+  start: number;
+  end: number;
+  label: string;
+}
+
+/**
+ * Paper-only section boundaries for structured posts such as
+ * "【持仓】思特奇、二六三 【今日止盈】西安饮食20%-止盈".
+ *
+ * The shared classifier deliberately works without these sections. The paper
+ * desk, however, must not copy the 止盈 label onto every stock in a holdings
+ * list. A section ends at the next bracket header or at a sentence/paired-space
+ * boundary, whichever comes first.
+ */
+function bracketSectionsAt(text: string): BracketSection[] {
+  const sections: BracketSection[] = [];
+  const headerRe = /【([^】\r\n]{1,20})】/g;
+  const headers = [...text.matchAll(headerRe)].map((match) => ({
+    start: match.index ?? 0,
+    contentStart: (match.index ?? 0) + match[0].length,
+    label: match[1] ?? "",
+    end: (match.index ?? 0) + match[0].length,
+  }));
+  for (let i = 0; i < headers.length; i += 1) {
+    const header = headers[i]!;
+    const nextHeader = headers[i + 1]?.start ?? text.length;
+    const tail = text.slice(header.contentStart, nextHeader);
+    const stopMatch = tail.match(/[。；;\n\r]|\s{2,}/);
+    const end = header.contentStart + (stopMatch?.index ?? tail.length);
+    sections.push({ start: header.start, end, label: header.label });
+  }
+  return sections;
+}
+
+function sectionAt(sections: readonly BracketSection[], index: number): BracketSection | null {
+  return sections.find((section) => index >= section.start && index < section.end) ?? null;
+}
+
+/**
+ * Conditional sections that are common in KOL prose but are not in the shared
+ * global marker list. Keep this local to paper trading: promoting 冲高 into
+ * the global classifier would change classification counts and force a
+ * derived-data backfill.
+ */
+function isPaperConditionalClause(text: string, start: number, end: number): boolean {
+  if (isConditionalTradeClause(text, start, end)) return true;
+  const clause = text.slice(Math.max(0, start), Math.min(text.length, end));
+  if (/如果|假如|要是|万一|倘若|除非|的话/.test(clause)) return true;
+  if (
+    /(?:站稳|突破|跌破|回踩|站上|冲高|拉高|反弹)[^。；;\n\r]{0,16}(?:就|才)[^。；;\n\r]{0,12}(?:卖|减|清|取关|止盈|止损)/.test(
+      clause,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * A retrospective sentence ("二六三减仓后利润垫在30%") explains what already
+ * happened; it is not a fresh sell instruction when it sits outside a trade
+ * section. Do not filter "我减仓了" (past tense with 了, which is a live trade).
+ */
+function isRetrospectiveAction(text: string, hitEnd: number): boolean {
+  const tail = text.slice(hitEnd, hitEnd + 4);
+  return /^(?:后|之后|以后|完了)/.test(tail);
+}
+
+/**
+ * A "分批" instruction without a precise fraction is not an executable full
+ * liquidation. 分批清仓 is the one bare form that still explicitly means all.
+ */
+function isBatchWithoutFraction(text: string, start: number, end: number): boolean {
+  const clause = text.slice(Math.max(0, start), Math.min(text.length, end));
+  if (!clause.includes("分批")) return false;
+  if (/(?:分批|分批式)?(?:清仓|清空|全部卖出|全部卖完|卖完|全卖)/.test(clause)) return false;
+  return true;
 }
 
 export function analyzePaperActionIntents(
@@ -505,23 +607,66 @@ export function analyzePaperActionIntents(
     }
   }
 
-  const actions = findTradeActionHits(normalized, { channelName, kolNickname });
+  const allActions = findTradeActionHits(normalized, { channelName, kolNickname });
+  // A retrospective summary ("二六三减仓后利润垫在30%") is not a fresh
+  // instruction. Keep the original action scan untouched for audit/classification
+  // while the paper binder ignores the action when it is explicitly in the past.
+  const actions = allActions.filter((hit) => !isRetrospectiveAction(text, hit.end));
   const executableByAction = new Map<string, PaperActionIntent>();
   const executableActionsByCode = new Map<string, Set<OrderSide>>();
   const conflictedCodes = new Set<string>();
   const issues: PaperIntentIssue[] = [];
   const seenIssue = new Set<string>();
+  let blockedTargetless: PaperActionAnalysis["blockedTargetless"];
 
   if (poolIntents.length > 0) {
     return { executable: poolIntents, issues: [], etfs: targetAnalysis.etfs };
   }
 
+  const sections = bracketSectionsAt(text);
   const mentionsInText = findStockMentionsInText(text);
+
+  // A target-less "分批买入/分批卖出" must not inherit the previous message's
+  // stock. It has no precise fraction and no subject, so trade nothing and
+  // leave an explicit audit row instead.
+  if (
+    mentionsInText.length === 0 &&
+    isBatchWithoutFraction(text, 0, text.length) &&
+    /(?:买|卖|减|加)/.test(text)
+  ) {
+    blockedTargetless = {
+      reason: "rejected_ambiguous_action",
+      action: ledgerAction,
+    };
+  }
+
+  const sectionBounds = (section: BracketSection | null): readonly [number, number] | undefined =>
+    section ? [section.start, section.end] : undefined;
+
   for (const mention of mentionsInText) {
     if (isEtfCode(mention.code)) continue;
-    const [start, end] = stockClauseRangeAt(text, mention.start);
-    let clauseStart = start;
-    let clauseEnd = end;
+    const [baseStart, baseEnd] = stockClauseRangeAt(text, mention.start);
+    let clauseStart = baseStart;
+    let clauseEnd = baseEnd;
+
+    // Structured KOL posts use headers such as 【持仓】 and 【今日止盈】. A
+    // section label is scoped to the stocks inside that section: the 止盈 in
+    // 【今日止盈】 must never become an action for the 持仓 list next to it.
+    const mentionSection = sectionAt(sections, mention.start);
+    if (mentionSection) {
+      clauseStart = Math.max(0, mentionSection.start);
+      clauseEnd = Math.min(text.length, mentionSection.end);
+    } else {
+      const nextSection = sections.find(
+        (section) => section.start > mention.end && section.start < clauseEnd,
+      );
+      if (nextSection) clauseEnd = nextSection.start;
+      const previousSection = [...sections]
+        .reverse()
+        .find((section) => section.end > clauseStart && section.end <= mention.start);
+      if (previousSection) clauseStart = Math.max(clauseStart, previousSection.end);
+    }
+
     let clauseActions = actions.filter(
       (hit) => hit.start >= clauseStart && hit.end <= clauseEnd,
     );
@@ -537,9 +682,9 @@ export function analyzePaperActionIntents(
     // The ordinary clause range stops at the newline, so the target looks
     // action-less. Bind only this narrow shape: the mention must be the only
     // content on its line, and the next non-empty paragraph must start with
-    // an action within a short modifier window. Do not cross another stock,
-    // a terminal clause break, a question or a conditional phrase.
-    if (clauseActions.length === 0) {
+    // an action or a conditional trade clause. The bound condition must still
+    // reach the conditional rejection below rather than becoming a trade.
+    if (clauseActions.length === 0 && !mentionSection) {
       const lineStart = Math.max(
         text.lastIndexOf("\n", mention.start - 1) + 1,
         text.lastIndexOf("\r", mention.start - 1) + 1,
@@ -565,6 +710,7 @@ export function analyzePaperActionIntents(
           }
           return text.length;
         })();
+        const nextParagraph = text.slice(nextParagraphStart, nextParagraphEnd);
         const nextActions = actions.filter(
           (hit) => hit.start >= nextParagraphStart && hit.end <= nextParagraphEnd,
         );
@@ -578,14 +724,26 @@ export function analyzePaperActionIntents(
         const gap = nextAction
           ? text.slice(nextParagraphStart, nextAction.start).trim()
           : "";
-        const bindableNextParagraph =
+        const nextHasTradeVerb = /(?:卖|减|清|取关|止盈|止损)/.test(nextParagraph);
+        const nextIsConditional = isPaperConditionalClause(
+          text,
+          nextParagraphStart,
+          nextParagraphEnd,
+        );
+        const nextIsActionParagraph =
           nextAction != null &&
           nextAction.start - nextParagraphStart <= 12 &&
           gap.length <= 8 &&
-          !/[，,。；;！!？?]/.test(gap) &&
+          !/[，,。；;！!？?]/.test(gap);
+        const nextIsConditionalParagraph =
+          nextAction == null &&
+          nextHasTradeVerb &&
+          nextIsConditional &&
+          nextParagraphStart - mention.end <= 12;
+        const bindableNextParagraph =
+          (nextIsActionParagraph || nextIsConditionalParagraph) &&
           !nextStock &&
-          !isQuestionClauseAt(text, mention.start) &&
-          !isConditionalTradeClause(text, nextParagraphStart, nextParagraphEnd);
+          !isQuestionClauseAt(text, mention.start);
 
         if (bindableNextParagraph) {
           clauseStart = mention.start;
@@ -603,8 +761,26 @@ export function analyzePaperActionIntents(
       continue;
     }
 
-    if (isConditionalTradeClause(text, start, end)) {
+    if (isPaperConditionalClause(text, clauseStart, clauseEnd)) {
       const reason = "rejected_conditional" as const;
+      const issueKey = `${mention.code}|${reason}`;
+      if (!seenIssue.has(issueKey)) {
+        seenIssue.add(issueKey);
+        issues.push({
+          code: mention.code,
+          name: mention.name,
+          reason,
+          action: clauseActions[0]?.action ?? ledgerAction,
+        });
+      }
+      continue;
+    }
+
+    // "分批卖/分批减/分批买" without a numeric fraction is not a full
+    // liquidation or a full-position buy. 分批清仓/分批卖完 remain explicit
+    // full closes and fall through to the normal ratio parser.
+    if (isBatchWithoutFraction(text, clauseStart, clauseEnd)) {
+      const reason = "rejected_ambiguous_action" as const;
       const issueKey = `${mention.code}|${reason}`;
       if (!seenIssue.has(issueKey)) {
         seenIssue.add(issueKey);
@@ -637,11 +813,15 @@ export function analyzePaperActionIntents(
         // A sell that names a proportion (减半/减1/3/清仓/全卖) fills only
         // that fraction of the held shares instead of all of them.
         const ratio =
-          action === "sell" ? sellRatioAt(text, clauseStart, clauseEnd) : null;
+          action === "sell"
+            ? sellRatioAt(text, clauseStart, clauseEnd, sectionBounds(mentionSection))
+            : null;
         // A buy that names a position size (X成/满仓) sizes the order as that
         // fraction of the account's total value.
         const targetRatio =
-          action === "buy" ? buyRatioAt(text, clauseStart, clauseEnd) : null;
+          action === "buy"
+            ? buyRatioAt(text, clauseStart, clauseEnd, sectionBounds(mentionSection))
+            : null;
         executableByAction.set(key, {
           code: mention.code,
           name: mention.name,
@@ -709,7 +889,12 @@ export function analyzePaperActionIntents(
     return !actionsForCode?.has(issue.action as OrderSide);
   });
 
-  return { executable, issues: filteredIssues, etfs: targetAnalysis.etfs };
+  return {
+    executable,
+    issues: filteredIssues,
+    etfs: targetAnalysis.etfs,
+    ...(blockedTargetless ? { blockedTargetless } : {}),
+  };
 }
 
 export function isEtfCode(code: string): boolean {
@@ -1902,6 +2087,10 @@ function sellHintToken(text: string): string | null {
     for (const issue of intents.issues) {
       reportRejection(row, issue.action, issue.reason, issue.code, issue.name);
     }
+    if (intents.blockedTargetless) {
+      reportRejection(row, action, intents.blockedTargetless.reason);
+      continue;
+    }
     if (intents.executable.length === 0 && intents.issues.length === 0) {
       // The message names no stock: the subject is the one of the message
       // before it ("东方海洋减仓" / "减三分之一").
@@ -1910,8 +2099,13 @@ function sellHintToken(text: string): string | null {
         row.signalAt?.getTime() ?? 0,
       );
       if (inherited) {
-        // Only the target is inherited. The direction is the one of the message
-        // that carries the action: "减三分之一" says 减, and only 减.
+        // Only the target is inherited. The direction and the ratio must come
+        // from the current message: "买入贵州茅台" then "减半" is a half sell,
+        // never a replay of the buy's direction/size.
+        const normalized = normalizeHtmlWhitespace(content ?? "");
+        const prepared = prepareSignalText(normalized, row.channelName, row.kolNickname);
+        const ratio = action === "sell" ? sellRatioAt(prepared, 0, prepared.length) : null;
+        const targetRatio = action === "buy" ? buyRatioAt(prepared, 0, prepared.length) : null;
         // An inherited target must not smuggle an anchorless row past the
         // anchor gate: without a crawl instant there is no tradeable price, so
         // the same rejection as an explicit target applies here.
@@ -1925,7 +2119,13 @@ function sellHintToken(text: string): string | null {
             `action=${action} from=${history?.sourceId ?? "?"}`,
         );
         pushLegs(row, row.signalAt, [
-          { code: inherited.code, name: inherited.name, action },
+          {
+            code: inherited.code,
+            name: inherited.name,
+            action,
+            ...(ratio != null ? { quantityRatio: ratio } : {}),
+            ...(targetRatio != null ? { targetNotionalRatio: targetRatio } : {}),
+          },
         ]);
         continue;
       }

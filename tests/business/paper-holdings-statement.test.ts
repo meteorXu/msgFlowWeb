@@ -121,3 +121,12 @@ test("持仓都取关 / 持仓全部取关 / 全部取关 is an empty-book close
   assert.equal(single.isStatement, false);
 });
 
+test("parses 财经安妮 structured 持仓 / 今日止盈 sections and strips the 20% suffix", () => {
+  const text =
+    "👑 全英格尔 12-18 10:30 今天这个20cm的负反馈主要来自康力源了。我们下午再看看思特奇今天还是明天低吸另外一笔，盘前+昨晚都跟大家说过思特奇是竞价一笔低吸一笔的节奏，竞价不能一笔买满了  【持仓】思特奇、一半二六三、常山北明 【今日止盈】西安饮食20%-止盈  二六三减仓后利润垫在30%左右，大家悉知。常山北明今天不要跌破开盘价还算今天止跌。";
+  const stmt = parsePaperHoldingsStatement(text);
+  assert.equal(stmt.isStatement, true);
+  assert.deepEqual(stmt.holdings.map((h) => h.code).sort(), ["002467", "000158", "300608"].sort());
+  assert.deepEqual(stmt.closed.map((h) => h.code), ["000721"]);
+  assert.deepEqual(stmt.unresolvedNames, []);
+});

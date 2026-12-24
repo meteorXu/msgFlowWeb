@@ -74,3 +74,37 @@ test("a bare 清仓 text produces quantityRatio 1 (full)", async () => {
   assert.ok(sell, "expected a sell leg");
   assert.equal(sell.quantityRatio, 1, "清仓 must be a full sell");
 });
+
+test("inherited target recomputes the sell ratio from the current message", async () => {
+  const rows = [
+    source({ sourceId: "i1", messageId: "i1", content: "买入贵州茅台" }),
+    source({
+      sourceId: "i2",
+      messageId: "i2",
+      content: "减半",
+      signalAt: new Date("2026-12-21T03:02:00.000Z"),
+    }),
+  ];
+  const decisions = (_p: { rows: readonly PaperSourceMessage[] }) =>
+    Promise.resolve<DecisionMap>(new Map(_p.rows.map((row) => [
+      paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      }),
+      row.sourceId === "i2" ? ("sell" as const) : ("buy" as const),
+    ])));
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-12-20T00:00:00Z"), end: new Date("2026-12-23T00:00:00Z") },
+    {
+      ...depsFor(rows),
+      resolveDecisions: decisions,
+    },
+  );
+  assert.equal(legs.length, 2);
+  assert.equal(legs[1].code, "600519");
+  assert.equal(legs[1].action, "sell");
+  assert.equal(legs[1].quantityRatio, 0.5);
+});

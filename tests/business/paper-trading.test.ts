@@ -1966,3 +1966,111 @@ test('an empty-book close still fills at the day close when the minute-bar sourc
   assert.equal(sell?.fillPrice, 105);
   assert.equal(simulation.positions.length, 0);
 });
+
+test('财经安妮 12-18 full post sells only 西安饮食 and never the holdings list', () => {
+  const text =
+    '👑 全英格尔 12-18 10:30 今天这个20cm的负反馈主要来自康力源了。我们下午再看看思特奇今天还是明天低吸另外一笔，盘前+昨晚都跟大家说过思特奇是竞价一笔低吸一笔的节奏，竞价不能一笔买满了  【持仓】思特奇、一半二六三、常山北明 【今日止盈】西安饮食20%-止盈  二六三减仓后利润垫在30%左右，大家悉知。常山北明今天不要跌破开盘价还算今天止跌。';
+  const analysis = analyzePaperActionIntents(text, '财经安妮', '全英格尔', 'sell');
+  assert.deepEqual(analysis.executable, [
+    { code: '000721', name: '西安饮食', action: 'sell', quantityRatio: 1 },
+  ]);
+  // The holdings list is an audit-only mention here: it may leave
+  // rejected_no_action rows, but no non-000721 executable intent.
+  assert.equal(
+    analysis.executable.some((intent) => ['300608', '002467', '000158'].includes(intent.code)),
+    false,
+  );
+});
+
+test('西安饮食20%-止盈 is a full sell, not a future 20% condition', () => {
+  const analysis = analyzePaperActionIntents(
+    '【今日止盈】西安饮食20%-止盈',
+    null,
+    null,
+    'sell',
+  );
+  assert.deepEqual(analysis.executable, [
+    { code: '000721', name: '西安饮食', action: 'sell', quantityRatio: 1 },
+  ]);
+});
+
+test('a retrospective 减仓后 phrase does not create a fresh sell', () => {
+  const analysis = analyzePaperActionIntents(
+    '二六三减仓后利润垫在30%左右，大家悉知。',
+    null,
+    null,
+    'sell',
+  );
+  assert.deepEqual(analysis.executable, []);
+});
+
+test('a standalone target binds a next-paragraph conditional and rejects it', () => {
+  for (const phrase of ['如果冲高就卖', '冲高就减半']) {
+    const analysis = analyzePaperActionIntents(`二六三\n\n${phrase}`, null, null, 'sell');
+    assert.deepEqual(analysis.executable, [], phrase);
+    assert.ok(
+      analysis.issues.some((issue) => issue.code === '002467' && issue.reason === 'rejected_conditional'),
+      phrase,
+    );
+  }
+  const ordinary = analyzePaperActionIntents('二六三\n\n冲高取关nn', null, null, 'sell');
+  assert.deepEqual(ordinary.executable, [
+    { code: '002467', name: '二六三', action: 'sell' },
+  ]);
+});
+
+test('分批 without a fraction is rejected instead of becoming a full liquidation or buy', () => {
+  const huibo = analyzePaperActionIntents(
+    '慧博分批减，一次不要减太多',
+    null,
+    null,
+    'sell',
+  );
+  assert.deepEqual(huibo.executable, []);
+  assert.ok(
+    huibo.issues.some((issue) => issue.code === '301316' && issue.reason === 'rejected_ambiguous_action'),
+  );
+
+  const batchBuy = analyzePaperActionIntents('西安饮食分批买入', null, null, 'buy');
+  assert.deepEqual(batchBuy.executable, []);
+  assert.ok(
+    batchBuy.issues.some((issue) => issue.code === '000721' && issue.reason === 'rejected_ambiguous_action'),
+  );
+
+  const batchClear = analyzePaperActionIntents('西安饮食分批清仓', null, null, 'sell');
+  assert.deepEqual(batchClear.executable, [
+    { code: '000721', name: '西安饮食', action: 'sell', quantityRatio: 1 },
+  ]);
+});
+
+test('a target-less 分批 buy does not inherit the previous target', async () => {
+  const rows = [
+    source({ sourceId: 'batch-a1', messageId: 'batch-a1', content: '买入贵州茅台' }),
+    source({
+      sourceId: 'batch-a2',
+      messageId: 'batch-a2',
+      content: '指数也涨起来了，前两天跌的时候都说的是分批买入了。',
+      signalAt: new Date('2026-11-20T01:33:00.000Z'),
+    }),
+  ];
+  const { deps } = depsFor(rows, ['ch_1'], async (params) =>
+    new Map(params.rows.map((row) => [
+      paperLedgerDecisionKey({
+        channelId: row.channelId,
+        sourceTable: row.sourceTable,
+        sourceId: row.sourceId,
+        parserVersion: PARSER_VERSION,
+        signalContextVersion: row.signalContextVersion,
+      }),
+      'buy' as const,
+    ])),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.deepEqual(
+    legs.map((leg) => [leg.sourceId, leg.code, leg.action]),
+    [['batch-a1', '600519', 'buy']],
+  );
+});
