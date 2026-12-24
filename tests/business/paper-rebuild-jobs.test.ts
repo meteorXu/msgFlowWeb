@@ -16,6 +16,7 @@ import {
   type PaperRebuildJobRecord,
 } from "@/lib/paper-rebuild-jobs";
 import { SIGNAL_CLASSIFICATION_CHANNEL_WHERE } from "@/lib/signal-classification-scope";
+import { planDigestReplay } from "@/lib/channel-digest";
 
 type QueryResolver = (query: Prisma.Sql) => unknown | Promise<unknown>;
 
@@ -796,5 +797,79 @@ test("an in-session removal keeps its anchor and replays bounded", () => {
   const removed = [...previous].filter((id) => !nextConfirmed.has(id));
   const removedInSession = removed.filter((id) => anchorById.has(id));
   assert.deepEqual(removedInSession, ["b"], "a same-session removal is a real revocation");
+});
+
+// ---------------------------------------------------------------------------
+// Regression: digest replay must compare verdicts, not only union membership.
+// An ID that flips from noise to confirmed (or vice versa) is present in both
+// unions. The old diff skipped it and left confirmed signals without a paper
+// replay (???? 2026-12-24 message cmy0wtocm0c3qjfsz8678556q).
+// ---------------------------------------------------------------------------
+
+test("a noise -> confirmed verdict flip changes the replay plan", () => {
+  const previous = { confirmedIds: ["already-confirmed"], noiseIds: ["flip"] };
+  const next = { confirmedIds: ["already-confirmed", "flip"], noiseIds: [] };
+  const anchorById = new Map<string, string>([
+    ["already-confirmed", "2026-12-24T01:30:00.000Z"],
+    ["flip", "2026-12-24T01:55:22.000Z"],
+  ]);
+
+  const plan = planDigestReplay(previous, next, anchorById);
+  assert.deepEqual(plan.changed, ["flip"]);
+  assert.deepEqual(plan.removedInSession, []);
+  assert.equal(plan.affectedFrom?.toISOString(), "2026-12-24T01:55:22.000Z");
+});
+
+test("a confirmed -> noise verdict flip changes the replay plan", () => {
+  const previous = { confirmedIds: ["flip"], noiseIds: [] };
+  const next = { confirmedIds: [], noiseIds: ["flip"] };
+  const anchorById = new Map<string, string>([
+    ["flip", "2026-12-24T02:05:00.000Z"],
+  ]);
+
+  const plan = planDigestReplay(previous, next, anchorById);
+  assert.deepEqual(plan.changed, ["flip"]);
+  assert.equal(plan.affectedFrom?.toISOString(), "2026-12-24T02:05:00.000Z");
+});
+
+test("genuinely new IDs still change and removed in-session IDs still replay", () => {
+  const previous = { confirmedIds: ["old-confirmed"], noiseIds: ["old-noise"] };
+  const next = { confirmedIds: ["new-confirmed"], noiseIds: [] };
+  const anchorById = new Map<string, string>([
+    ["old-confirmed", "2026-12-24T03:00:00.000Z"],
+    ["new-confirmed", "2026-12-24T03:10:00.000Z"],
+  ]);
+
+  const plan = planDigestReplay(previous, next, anchorById);
+  assert.deepEqual(new Set(plan.changed), new Set(["new-confirmed"]));
+  assert.deepEqual(plan.removedInSession, ["old-confirmed"]);
+  assert.equal(plan.affectedFrom?.toISOString(), "2026-12-24T03:00:00.000Z");
+});
+
+test("cross-day rollover removals do not trigger a digest replay", () => {
+  const previous = { confirmedIds: ["yesterday-1"], noiseIds: ["yesterday-2"] };
+  const next = { confirmedIds: ["today-1"], noiseIds: [] };
+  const anchorById = new Map<string, string>([
+    ["today-1", "2026-12-24T03:10:00.000Z"],
+  ]);
+
+  const plan = planDigestReplay(previous, next, anchorById);
+  assert.deepEqual(plan.changed, ["today-1"]);
+  assert.deepEqual(plan.removedInSession, []);
+  // The genuinely new today-1 still replay; vanished yesterday IDs are ignored.
+  assert.equal(plan.affectedFrom?.toISOString(), "2026-12-24T03:10:00.000Z");
+});
+
+test("vanished prior verdicts alone do not trigger a replay", () => {
+  const previous = { confirmedIds: ["yesterday-1"], noiseIds: ["yesterday-2"] };
+  const next = { confirmedIds: [], noiseIds: [] };
+  const anchorById = new Map<string, string>([
+    ["today-1", "2026-12-24T03:10:00.000Z"],
+  ]);
+
+  const plan = planDigestReplay(previous, next, anchorById);
+  assert.deepEqual(plan.changed, []);
+  assert.deepEqual(plan.removedInSession, []);
+  assert.equal(plan.affectedFrom, null);
 });
 

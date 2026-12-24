@@ -540,17 +540,105 @@ async function refreshDigest(
   return { digest };
 }
 
+export interface DigestVerdictSnapshot {
+  confirmedIds: readonly string[];
+  noiseIds: readonly string[];
+}
+
+export interface DigestVerdictDiff {
+  /**
+   * IDs that were newly added to either verdict set, or whose verdict moved
+   * between confirmed and noise. A membership-only diff misses the latter:
+   * the ID exists in both old and new unions, so it looks unchanged.
+   */
+  changed: string[];
+  /** IDs that disappeared from both verdict sets entirely. */
+  removed: string[];
+}
+
+/**
+ * Compare two channel digests by verdict, not by union membership.
+ *
+ * `changed` contains both genuinely new IDs and noise <-> confirmed flips.
+ * `removed` only contains IDs that are absent from both next verdict sets.
+ * The two result sets are disjoint.
+ */
+export function diffDigestVerdicts(
+  previous: DigestVerdictSnapshot | null | undefined,
+  next: DigestVerdictSnapshot,
+): DigestVerdictDiff {
+  const prevConfirmed = new Set(previous?.confirmedIds ?? []);
+  const prevNoise = new Set(previous?.noiseIds ?? []);
+  const nextConfirmed = new Set(next.confirmedIds);
+  const nextNoise = new Set(next.noiseIds);
+
+  const changed = new Set<string>();
+  for (const id of nextConfirmed) {
+    if (!prevConfirmed.has(id)) changed.add(id);
+  }
+  for (const id of nextNoise) {
+    if (!prevNoise.has(id)) changed.add(id);
+  }
+
+  const removed = new Set<string>();
+  for (const id of prevConfirmed) {
+    if (!nextConfirmed.has(id) && !nextNoise.has(id)) removed.add(id);
+  }
+  for (const id of prevNoise) {
+    if (!nextConfirmed.has(id) && !nextNoise.has(id)) removed.add(id);
+  }
+
+  return { changed: [...changed], removed: [...removed] };
+}
+
+export interface DigestReplayPlan {
+  changed: string[];
+  removedInSession: string[];
+  /** Earliest changed in-session anchor, or null when no bounded replay is needed. */
+  affectedFrom: Date | null;
+}
+
+/**
+ * Turn a verdict diff into a bounded replay boundary.
+ *
+ * A removed verdict only counts when the message is still part of the current
+ * session's candidates. A message that dropped out merely because the digest
+ * rolled over to a new trading day is not a revoked verdict and must not
+ * enqueue a replay or force a full rebuild.
+ */
+export function planDigestReplay(
+  previous: DigestVerdictSnapshot | null | undefined,
+  next: DigestVerdictSnapshot,
+  anchorById: ReadonlyMap<string, string>,
+): DigestReplayPlan {
+  const diff = diffDigestVerdicts(previous, next);
+  const removedInSession = diff.removed.filter((id) => anchorById.has(id));
+  const relevant = [...diff.changed, ...removedInSession];
+  const anchors = relevant
+    .map((id) => anchorById.get(id))
+    .filter((iso): iso is string => Boolean(iso))
+    .map((iso) => new Date(iso))
+    .filter((date) => !Number.isNaN(date.getTime()))
+    .sort((a, b) => a.getTime() - b.getTime());
+
+  return {
+    changed: diff.changed,
+    removedInSession,
+    affectedFrom: anchors[0] ?? null,
+  };
+}
+
 interface DigestReplayInput {
   summaries: ChannelSummary[];
-  previousByChannel: Map<string, { confirmedIds: readonly string[]; noiseIds: readonly string[] }>;
+  previousByChannel: Map<string, DigestVerdictSnapshot>;
   candidates: DigestCandidate[];
 }
 
 /**
  * Queue one bounded suffix replay per channel whose digest verdict moved.
- * `affectedFrom` is the ingest anchor of the oldest changed candidate; when a
- * channel has no trustworthy anchor the job falls back to a full rebuild, so
- * a changed confirmation can never be left un-applied.
+ * `affectedFrom` is the ingest anchor of the oldest changed candidate; an
+ * unanchorable ID can only be a cross-day rollover, which does not touch the
+ * desk.
  */
 async function enqueuePaperReplayForDigestChanges(input: DigestReplayInput): Promise<void> {
   if (input.summaries.length === 0) return;
@@ -567,51 +655,18 @@ async function enqueuePaperReplayForDigestChanges(input: DigestReplayInput): Pro
 
   for (const summary of input.summaries) {
     const previous = input.previousByChannel.get(summary.channelId);
-    const prevConfirmed = new Set(previous?.confirmedIds ?? []);
-    const prevNoise = new Set(previous?.noiseIds ?? []);
-    const nextConfirmed = new Set(summary.confirmedIds);
-    const nextNoise = new Set(summary.noiseIds);
-    const changed = [...nextConfirmed, ...nextNoise].filter(
-      (id) => !prevConfirmed.has(id) && !prevNoise.has(id),
-    );
-    // Confirmations that disappeared are equally affected: they remove fills.
-    const removed = [...prevConfirmed, ...prevNoise].filter(
-      (id) => !nextConfirmed.has(id) && !nextNoise.has(id),
-    );
-    const moved = [...changed, ...removed];
-    if (moved.length === 0) continue;
+    const replay = planDigestReplay(previous, summary, anchorById);
+    if (!replay.affectedFrom) continue;
 
     const channel = channelById.get(summary.channelId);
     if (!channel || !channel.signalsEnabled) continue;
 
-    // A removed confirmation only counts as a human revocation when the
-    // message is still part of the current session's candidates. A message
-    // that dropped out merely because the digest rolled over to a new trading
-    // day is NOT a revoked verdict - it is the day boundary, and treating it
-    // as a removal used to enqueue a full rebuild (affectedFrom = null) that
-    // wiped the channel's legitimate historical fills.
-    const removedInSession = removed.filter((id) => anchorById.has(id));
-    const relevant = [...changed, ...removedInSession];
-
-    const anchors = relevant
-      .map((id) => anchorById.get(id))
-      .filter((iso): iso is string => Boolean(iso))
-      .map((iso) => new Date(iso))
-      .filter((date) => !Number.isNaN(date.getTime()))
-      .sort((a, b) => a.getTime() - b.getTime());
-
-    // Only a verdict that actually moved inside the live session replays, and
-    // always as a bounded suffix from the earliest moved anchor. There is no
-    // path to a full rebuild here anymore: an unanchorable id can only be a
-    // cross-day rollover, which must not touch the desk at all.
-    if (anchors.length === 0) continue;
-    const affectedFrom = anchors[0] ?? null;
     await enqueuePaperRebuild(prisma, {
       channelId: channel.id,
       signalContextVersion: channel.signalContextVersion,
       needsClassification: false,
       reason: `digest-confirmation:${summary.channelId}`,
-      affectedFrom,
+      affectedFrom: replay.affectedFrom,
     });
   }
 }
