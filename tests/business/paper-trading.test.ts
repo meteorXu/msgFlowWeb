@@ -2105,3 +2105,123 @@ test('a target-less 分批 buy does not inherit the previous target', async () =
     [['batch-a1', '600519', 'buy']],
   );
 });
+
+test('colon + two-char shorthand resolves the stock and keeps the action', () => {
+  const mingzhi = analyzePaperActionIntents(
+    '【2026年度精英群】清北 · 12-21 10:39:31 鸣志：64以上出掉底仓',
+    null,
+    null,
+    'sell',
+  );
+  assert.deepEqual(mingzhi.executable, [
+    { code: '603728', name: '鸣志电器', action: 'sell' },
+  ]);
+  assert.deepEqual(mingzhi.issues, []);
+
+  const qiyier = analyzePaperActionIntents(
+    '【2026年度精英群】清北 · 12-21 10:39:35 七一二：加自选，开板换手买一笔',
+    null,
+    null,
+    'buy',
+  );
+  assert.deepEqual(qiyier.executable, [
+    { code: '603712', name: '七一二', action: 'buy' },
+  ]);
+  assert.deepEqual(qiyier.issues, []);
+});
+
+test('adjacent comma clause binds a genuine execution and does not cross stocks', () => {
+  const positives: Array<[
+    string,
+    'buy' | 'sell',
+    string,
+    string,
+    ({ quantityRatio?: number })?,
+  ]> = [
+    ['浙大网新，8.77低吸，', 'buy', '600797', '浙大网新'],
+    ['浙大网新，8.18 s', 'sell', '600797', '浙大网新'],
+    ['荣联科技，12.62低吸，', 'buy', '002642', '荣联科技'],
+    ['乐鑫科技，端侧芯片加到30%', 'buy', '688018', '乐鑫科技'],
+    ['电科网安，尾盘减掉刚跌停加的', 'sell', '002268', '电科网安'],
+    ['电科芯片，减仓 指数好像有点绷不住了', 'sell', '600877', '电科芯片'],
+    ['九阳股份，清仓nn', 'sell', '002242', '九阳股份', { quantityRatio: 1 }],
+    ['七一二：加自选，开板换手买一笔', 'buy', '603712', '七一二'],
+    ['李娟 操作建议 九阳股份，清仓nn', 'sell', '002242', '九阳股份', { quantityRatio: 1 }],
+    ['李娟 操作建议 电科芯片，减仓 指数好像有点绷不住了', 'sell', '600877', '电科芯片'],
+  ];
+  for (const [text, action, code, name, extra] of positives) {
+    const analysis = analyzePaperActionIntents(text, null, null, action);
+    assert.deepEqual(analysis.executable, [{ code, name, action, ...extra }], text);
+    assert.deepEqual(analysis.issues, [], text);
+  }
+
+  const crossed = analyzePaperActionIntents(
+    '双环传动，茂莱光学进10%',
+    null,
+    null,
+    'buy',
+  );
+  assert.deepEqual(crossed.executable, [
+    { code: '688502', name: '茂莱光学', action: 'buy' },
+  ]);
+  assert.ok(
+    crossed.issues.some((issue) => issue.code === '002472' && issue.reason === 'rejected_no_action'),
+  );
+});
+
+test('comma-bridged conditionals and questions do not execute', () => {
+  for (const [text, action] of [
+    ['浙大网新，如果冲高就减仓', 'sell'],
+    ['浙大网新，等跌到10元再低吸', 'buy'],
+  ] as const) {
+    const analysis = analyzePaperActionIntents(text, null, null, action);
+    assert.deepEqual(analysis.executable, [], text);
+    assert.ok(
+      analysis.issues.some((issue) => issue.code === '600797' && issue.reason === 'rejected_conditional'),
+      text,
+    );
+  }
+
+  const question = analyzePaperActionIntents('浙大网新，低吸吗？', null, null, 'buy');
+  assert.deepEqual(question.executable, []);
+  assert.deepEqual(question.issues, []);
+
+  const maotaiQuestion = analyzePaperActionIntents(
+    '买入贵州茅台，宁德时代怎么看',
+    null,
+    null,
+    'buy',
+  );
+  assert.deepEqual(maotaiQuestion.executable, [
+    { code: '600519', name: '贵州茅台', action: 'buy' },
+  ]);
+  assert.deepEqual(maotaiQuestion.issues, [
+    { code: '300750', name: '宁德时代', reason: 'rejected_no_action', action: 'buy' },
+  ]);
+});
+
+test('suggestion and hedging language after the stock is not executed', () => {
+  for (const text of [
+    '九安医疗这个位置可考虑完成取关了，市场没量，上板概率不大',
+    '首开拉升，适当减仓',
+    '九安医疗适当减仓',
+    '九安医疗可以适当减仓',
+    '九安医疗小拉小减，大拉大减',
+    '九安医疗本人今天适当减仓了',
+    '英洛华有点弱，今天能挣钱出去，适当减仓做利润垫',
+    '英洛华盘口转强，利润垫做出来了可以等等高点，小拉小减，大拉大减',
+  ]) {
+    const analysis = analyzePaperActionIntents(text, null, null, 'sell');
+    assert.deepEqual(analysis.executable, [], text);
+  }
+
+  const headingWithClearAction = analyzePaperActionIntents(
+    '李娟 操作建议 九阳股份，清仓nn',
+    null,
+    null,
+    'sell',
+  );
+  assert.deepEqual(headingWithClearAction.executable, [
+    { code: '002242', name: '九阳股份', action: 'sell', quantityRatio: 1 },
+  ]);
+});

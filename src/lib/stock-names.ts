@@ -176,7 +176,7 @@ export function findStockInText(text: string): StockHit | null {
   if (!text) return null;
   // 先按标点切段（「新华 cm」「新华,cm」这种段内匹配）
   // 注意：**不按空格切** ——「新华 cm」这种写法要求中文和字母在同一段里。
-  const segments = text.split(/[，,。；;！!？?、（）()【】\[\]「」"'`\n\r]+/);
+  const segments = text.split(/[，,。；;！!？?、：:（）()【】\[\]「」"'`\n\r]+/);
   for (const segment of segments) {
     const hit = findStockInSegment(segment);
     if (hit) return hit;
@@ -185,7 +185,7 @@ export function findStockInText(text: string): StockHit | null {
   // 中文没有词边界，只能把所有子串都试一遍。
   // 只认 3 字以上：2 字的太容易撞上常用词
   // （「今天就 s 了」里的「今天」会撞上「今天国际」）。
-  for (const run of text.match(/[一-龥]{3,}/g) ?? []) {
+  for (const run of text.match(/[一-龥]{2,}/g) ?? []) {
     for (let len = Math.min(4, run.length); len >= 3; len -= 1) {
       for (let i = 0; i + len <= run.length; i += 1) {
         const token = run.slice(i, i + len);
@@ -316,7 +316,7 @@ export function findStocksInText(text: string): StockHit[] {
   const out: StockHit[] = [];
   const seen = new Set<string>();
   // 注意：**不按空格切** ——「新华 cm」这种写法要求中文和字母在同一段里。
-  const segments = text.split(/[，,。；;！!？?、（）()【】\[\]「」"'`\n\r]+/);
+  const segments = text.split(/[，,。；;！!？?、：:（）()【】\[\]「」"'`\n\r]+/);
   for (const segment of segments) {
     // 整段先试（「新华 cm」「三维tx」这种带字母的写法）
     const direct = findStockInSegment(segment);

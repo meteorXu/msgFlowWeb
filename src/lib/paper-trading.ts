@@ -606,6 +606,11 @@ function isBatchWithoutFraction(text: string, start: number, end: number): boole
   return true;
 }
 
+
+/** Advice/hedging wording is not a confirmed execution. */
+const PAPER_SUGGESTION_REGISTER_RE =
+  /(?:建议|可以考虑|考虑|可考虑|适当|适度|酌情|稳妥(?:的)?可以|小拉小减|大拉大减)/;
+
 export function analyzePaperActionIntents(
   content: string,
   channelName: string | null | undefined,
@@ -794,6 +799,57 @@ export function analyzePaperActionIntents(
       }
     }
 
+    // KOLs often put the target before a comma and put the instruction in the
+    // clause that follows, but the clause splitter stops at the comma. Bind
+    // only that adjacent segment, never crossing a sentence boundary, a second
+    // comma, or another stock.
+    if (
+      clauseActions.length === 0 &&
+      !mentionSection &&
+      (text[clauseEnd] === "，" || text[clauseEnd] === ",")
+    ) {
+      let nextStart = clauseEnd + 1;
+      while (
+        nextStart < text.length &&
+        /[ \t　]/.test(text[nextStart] ?? "")
+      ) {
+        nextStart += 1;
+      }
+      let nextEnd = nextStart;
+      while (
+        nextEnd < text.length &&
+        !/[，,。；;！!？?\n\r]/.test(text[nextEnd] ?? "")
+      ) {
+        nextEnd += 1;
+      }
+      if (nextStart < nextEnd) {
+        const nextSegment = text.slice(nextStart, nextEnd);
+        const nextStock = mentionsInText.find(
+          (candidate) =>
+            candidate.code !== mention.code &&
+            candidate.start >= nextStart &&
+            candidate.start < nextEnd,
+        );
+        const nextIsQuestion = isQuestionClauseAt(text, nextStart);
+        if (
+          nextIsQuestion &&
+          /(?:买|卖|减|加|清|低吸|取关|止盈|止损)/.test(nextSegment)
+        ) {
+          continue;
+        }
+        const nextActions = actions.filter(
+          (hit) => hit.start >= nextStart && hit.end <= nextEnd,
+        );
+        const nextIsConditional = isPaperConditionalClause(text, nextStart, nextEnd);
+        if (!nextStock && (nextActions.length > 0 || nextIsConditional)) {
+          clauseStart = mention.start;
+          clauseEnd = nextEnd;
+          clauseActions = nextActions;
+          uniqueActions = [...new Set(clauseActions.map((hit) => hit.action))];
+        }
+      }
+    }
+
     // A question about a stock is not a confirmed intent. Without this guard
     // a stale/manual buy verdict creates an auditable "no action" rejection
     // for an ordinary question such as "襄阳能加点不".
@@ -832,6 +888,16 @@ export function analyzePaperActionIntents(
         });
       }
       continue;
+    }
+
+
+    // Suggestion and hedging language ("适当减仓", "可考虑取关", "小拉小减")
+    // is advice, not a confirmed fill. Check only the part after this stock
+    // mention so a column title such as "操作建议" before the stock does not
+    // suppress a clear instruction that follows it.
+    if (PAPER_SUGGESTION_REGISTER_RE.test(text.slice(mention.end, clauseEnd))) {
+      clauseActions = [];
+      uniqueActions = [];
     }
 
     if (uniqueActions.length === 1) {
