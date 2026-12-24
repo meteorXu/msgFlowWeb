@@ -112,6 +112,14 @@ function settledSharesFor(state: RunningState, code: string, tradeDate: string):
   return Math.max(0, Math.floor(settled));
 }
 
+export function fullRebuildHasPriorFills(
+  priorSignals: readonly { id: string }[],
+  priorFills: number,
+  orders: number,
+): boolean {
+  return orders === 0 && priorSignals.length > 0 && priorFills > 0;
+}
+
 function shiftDateLabel(label: string, days: number): string {
   const base = Date.parse(`${label}T00:00:00.000Z`);
   return new Date(base + days * 86_400_000).toISOString().slice(0, 10);
@@ -1300,13 +1308,14 @@ function paperSignalIdentity(leg: PaperTradeLeg): string {
   ].join("|");
 }
 
-async function persistChannel(
+export async function persistChannel(
   simulation: ChannelSimulation,
   asOf: Date,
   windowStart: Date,
   rejections: readonly PaperRejectedIntent[],
   fullRebuild = false,
   assertPersistAllowed?: RunPaperDeskOptions["assertPersistAllowed"],
+  db: typeof prisma = prisma,
 ): Promise<{
   signals: number;
   orders: number;
@@ -1322,11 +1331,38 @@ async function persistChannel(
     rejections.map((rejection) => [paperRejectionKey(rejection), rejection]),
   );
 
-  await prisma.$transaction(async (tx) => {
+  await db.$transaction(async (tx) => {
     if (assertPersistAllowed) {
       await assertPersistAllowed(channelId, tx);
     }
     if (fullRebuild) {
+      // Safety net: a replay that derives zero executable legs must not wipe a
+      // channel that already has fills in this window. This check MUST run
+      // before the full-rebuild deletes below; checking afterwards sees zero
+      // fills because the channel's signal/order rows have already been
+      // removed, making the guard a no-op. The transaction rolls back on throw.
+      const priorWindowSignals = await tx.paperSignal.findMany({
+        where: {
+          channelId,
+          signalAt: { gte: windowStart, lte: asOf },
+        },
+        select: { id: true },
+      });
+      const priorFillsInWindow = priorWindowSignals.length > 0
+        ? await tx.paperOrder.count({
+            where: {
+              channelId,
+              status: "filled",
+              signalId: { in: priorWindowSignals.map((row) => row.id) },
+            },
+          })
+        : 0;
+      if (fullRebuildHasPriorFills(priorWindowSignals, priorFillsInWindow, simulation.orders.length)) {
+        throw new Error(
+          `paper full rebuild produced 0 legs over ${priorFillsInWindow} existing fills; refusing to commit empty wipe`,
+        );
+      }
+
       // All deletion predicates are channel-scoped. The order is the inverse
       // dependency order: derived trades/lots first, orders and signal audit
       // rows last, so a failed rebuild is retried from a coherent boundary.
@@ -1340,6 +1376,7 @@ async function persistChannel(
       await tx.paperScore.deleteMany({ where: { channelId } });
     }
 
+    let rejectionInsertCount = 0;
     if (fullRebuild) {
       const rejectionRows = [...uniqueRejections].map(([rejectionKey, rejection]) => ({
         rejectionKey,
@@ -1357,9 +1394,10 @@ async function persistChannel(
         ...(rejection.hintText ? { hintText: rejection.hintText } : {}),
       }));
       for (const batch of chunked(rejectionRows, PAPER_REBUILD_INSERT_BATCH_SIZE)) {
-        await tx.paperRejectedSignal.createMany({ data: batch });
+        const inserted = await tx.paperRejectedSignal.createMany({ data: batch });
+        rejectionInsertCount += inserted.count;
       }
-      rejectedSignals = rejectionRows.length;
+      rejectedSignals = rejectionInsertCount;
     } else {
       for (const [rejectionKey, rejection] of uniqueRejections) {
         await tx.paperRejectedSignal.upsert({
@@ -1415,84 +1453,119 @@ async function persistChannel(
     }
 
     const signalIds = new Map<string, string>();
-    for (const [identity, group] of signalGroups) {
+    const signalRows = [...signalGroups.values()].map((group) => {
       const leg = group.leg;
       const signalAt = leg.signalAt;
-      if (signalAt == null) continue;
-      const action = summarizePaperSignalAction(group.actions);
-      const signal = await tx.paperSignal.upsert({
-        where: {
-          channelId_sourceTable_sourceId_parserVersion_signalContextVersion: {
-            channelId: leg.channelId,
+      if (signalAt == null) throw new Error("signalGroups contains an anchorless leg");
+      return {
+        sourceTable: leg.sourceTable,
+        sourceId: leg.sourceId,
+        messageId: leg.messageId,
+        originalMessageId: leg.originalMessageId,
+        channelId: leg.channelId,
+        signalContextVersion: leg.signalContextVersion,
+        action: summarizePaperSignalAction(group.actions),
+        parserVersion: leg.parserVersion,
+        signalAt,
+        anchorSource: leg.anchorSource,
+        anchorAt: signalAt,
+        eligibilitySource: leg.eligibilitySource ?? null,
+        eligibilityReason: leg.eligibilityReason ?? null,
+      };
+    });
+    const signalData = signalRows;
+    if (fullRebuild) {
+      for (const batch of chunked(signalData, PAPER_REBUILD_INSERT_BATCH_SIZE)) {
+        await tx.paperSignal.createMany({ data: batch, skipDuplicates: true });
+      }
+      // Resolve ids in bounded batches. A single OR with every signal in a
+      // channel-sized replay can exceed PostgreSQL's bind-parameter limit.
+      for (const batch of chunked(signalData, PAPER_REBUILD_INSERT_BATCH_SIZE)) {
+        const persistedSignals = await tx.paperSignal.findMany({
+          where: {
+            channelId,
+            OR: batch.map((row) => ({
+              sourceTable: row.sourceTable,
+              sourceId: row.sourceId,
+              parserVersion: row.parserVersion,
+              signalContextVersion: row.signalContextVersion,
+            })),
+          },
+          select: {
+            id: true,
+            sourceTable: true,
+            sourceId: true,
+            parserVersion: true,
+            signalContextVersion: true,
+          },
+        });
+        for (const row of persistedSignals) {
+          signalIds.set(
+            [channelId, row.signalContextVersion, row.sourceTable, row.sourceId, row.parserVersion].join("|"),
+            row.id,
+          );
+        }
+      }
+      signals = signalIds.size;
+    } else {
+      // Incremental replays may revisit existing rows. Keep the original
+      // upsert semantics there so metadata and eligibility stay current.
+      for (const [identity, group] of signalGroups) {
+        const leg = group.leg;
+        const signalAt = leg.signalAt;
+        if (signalAt == null) continue;
+        const action = summarizePaperSignalAction(group.actions);
+        const signal = await tx.paperSignal.upsert({
+          where: {
+            channelId_sourceTable_sourceId_parserVersion_signalContextVersion: {
+              channelId: leg.channelId,
+              sourceTable: leg.sourceTable,
+              sourceId: leg.sourceId,
+              parserVersion: leg.parserVersion,
+              signalContextVersion: leg.signalContextVersion,
+            },
+          },
+          update: {
+            messageId: leg.messageId,
+            originalMessageId: leg.originalMessageId,
+            action,
+            matched: null,
+            signalAt,
+            anchorSource: leg.anchorSource,
+            anchorAt: signalAt,
+            eligibilitySource: leg.eligibilitySource ?? null,
+            eligibilityReason: leg.eligibilityReason ?? null,
+          },
+          create: {
             sourceTable: leg.sourceTable,
             sourceId: leg.sourceId,
-            parserVersion: leg.parserVersion,
+            messageId: leg.messageId,
+            originalMessageId: leg.originalMessageId,
+            channelId: leg.channelId,
             signalContextVersion: leg.signalContextVersion,
+            action,
+            parserVersion: leg.parserVersion,
+            signalAt,
+            anchorSource: leg.anchorSource,
+            anchorAt: signalAt,
+            eligibilitySource: leg.eligibilitySource ?? null,
+            eligibilityReason: leg.eligibilityReason ?? null,
           },
-        },
-        update: {
-          action,
-          channelId: leg.channelId,
-          messageId: leg.messageId,
-          originalMessageId: leg.originalMessageId,
-          signalAt,
-          anchorSource: leg.anchorSource,
-          anchorAt: signalAt,
-          matched: null,
-          eligibilitySource: leg.eligibilitySource ?? null,
-          eligibilityReason: leg.eligibilityReason ?? null,
-        },
-        create: {
-          sourceTable: leg.sourceTable,
-          sourceId: leg.sourceId,
-          messageId: leg.messageId,
-          originalMessageId: leg.originalMessageId,
-          channelId: leg.channelId,
-          signalContextVersion: leg.signalContextVersion,
-          action,
-          parserVersion: leg.parserVersion,
-          signalAt,
-          anchorSource: leg.anchorSource,
-          anchorAt: signalAt,
-          eligibilitySource: leg.eligibilitySource ?? null,
-          eligibilityReason: leg.eligibilityReason ?? null,
-        },
-        select: { id: true },
-      });
-      signalIds.set(identity, signal.id);
-      signals += 1;
+          select: { id: true },
+        });
+        signalIds.set(identity, signal.id);
+        signals += 1;
+      }
     }
 
-    for (const order of simulation.orders) {
-      const leg = order.leg;
-      const signalAt = leg.signalAt;
-      if (signalAt == null) continue;
-      const signalId = signalIds.get(paperSignalIdentity(leg));
-      if (!signalId) continue;
-      await tx.paperOrder.upsert({
-        where: { signalId_code_side: { signalId, code: leg.code, side: order.side } },
-        update: {
-          orderKey: order.orderKey,
-          channelId,
-          name: leg.name,
-          qty: order.qty,
-          anchorPrice: order.anchorPrice,
-          fetchPrice: order.fillPrice,
-          nextBarOpen: order.nextBarOpen,
-          fillPrice: order.fillPrice,
-          fee: order.fee,
-          status: order.status,
-          rejectReason: order.rejectReason,
-          fillAt: order.fillAt,
-          tradingDate: order.tradingDate,
-          anchorSource: leg.anchorSource,
-          anchorAt: signalAt,
-          quoteSource: order.quoteSource ?? null,
-          barIntervalMinutes: order.barIntervalMinutes ?? null,
-          fillBarAt: order.fillBarAt ?? null,
-          marketSemantics: order.marketSemantics ?? null,
-        },
-        create: {
+    const orderRows = simulation.orders
+      .map((order) => {
+        const leg = order.leg;
+        const signalAt = leg.signalAt;
+        if (signalAt == null) return null;
+        const signalId = signalIds.get(paperSignalIdentity(leg));
+        if (!signalId) return null;
+        return {
           signalId,
           orderKey: order.orderKey,
           channelId,
@@ -1515,9 +1588,31 @@ async function persistChannel(
           barIntervalMinutes: order.barIntervalMinutes ?? null,
           fillBarAt: order.fillBarAt ?? null,
           marketSemantics: order.marketSemantics ?? null,
-        },
-      });
-      orders += 1;
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+    if (fullRebuild) {
+      for (const batch of chunked(orderRows, PAPER_REBUILD_INSERT_BATCH_SIZE)) {
+        await tx.paperOrder.createMany({ data: batch, skipDuplicates: true });
+      }
+      orders = orderRows.length;
+    } else {
+      // Keep upsert semantics for incremental replays so a re-derived leg can
+      // update its existing order instead of silently keeping stale fields.
+      for (const row of orderRows) {
+        await tx.paperOrder.upsert({
+          where: {
+            signalId_code_side: {
+              signalId: row.signalId,
+              code: row.code,
+              side: row.side,
+            },
+          },
+          update: row,
+          create: row,
+        });
+        orders += 1;
+      }
     }
 
     // Reconcile derived rows: a parser change or a re-classification can make
@@ -1537,20 +1632,16 @@ async function persistChannel(
     // one: an order written under an older rule keeps an outdated fillPrice even
     // after the desk re-derives the leg. Delete by channel+window regardless of
     // the parser version that produced the row.
-    // Safety net: a replay that derives zero executable legs must not wipe a
-    // channel that already has fills in this window. An empty result over a
-    // non-empty prior state is far more likely to be a load/eligibility
-    // regression (as on 2026-12-21, when a digest-rollover full rebuild
-    // produced legs:0 and erased 2026-12-18's real fills) than a genuine
-    // "everything was un-confirmed". Refuse to commit the empty wipe.
-    const inWindowSignals = await tx.paperSignal.findMany({
-      where: {
-        channelId,
-        signalAt: { gte: replayStart, lte: asOf },
-      },
-      select: { id: true },
-    });
-    if (simulation.orders.length === 0 && inWindowSignals.length > 0) {
+    const inWindowSignals = fullRebuild
+      ? []
+      : await tx.paperSignal.findMany({
+          where: {
+            channelId,
+            signalAt: { gte: replayStart, lte: asOf },
+          },
+          select: { id: true },
+        });
+    if (!fullRebuild && simulation.orders.length === 0 && inWindowSignals.length > 0) {
       const priorFills = await tx.paperOrder.count({
         where: {
           channelId,

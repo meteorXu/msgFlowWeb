@@ -405,7 +405,7 @@ async function loadSinaMinute(
 ): Promise<MinuteBar[]> {
   const url =
     SINA_KLINE_URL + '?symbol=' + sinaSymbol(code) +
-    '&scale=1&ma=5&datalen=1023';
+    '&scale=1&ma=5&datalen=1970';
   const payload = await fetchJson(url, 'https://finance.sina.com.cn/');
   return parseSinaKlineRows(payload)
     .filter((row) => inDateRange(row.time, startDate, endDate))
@@ -546,18 +546,85 @@ export async function fetchDailyBars(
   return loadFirstAvailable('daily bars', scraped);
 }
 
+/**
+ * A provider response can be non-empty and still miss the requested start
+ * date. Tencent currently retains only the most recent ~800 minute bars,
+ * which is enough for live trading but not for a 2026-12-15 historical
+ * replay. Treat that partial window as unusable for the requested range so
+ * the next provider (Sina retains 1,970 bars) is tried instead of accepting
+ * bars that cannot price the signal.
+ */
+function coversRequestedStart(
+  rows: readonly MinuteBar[],
+  startDate: string,
+): boolean {
+  if (rows.length === 0) return false;
+  const requested = normalizeDate(startDate);
+  const firstDay = rows[0]?.time.slice(0, 10) ?? '';
+  return firstDay <= requested;
+}
+
+async function loadFirstMinuteWithCoverage(
+  loaders: readonly QuoteLoader<MinuteBar>[],
+  startDate: string,
+): Promise<MinuteBar[]> {
+  const failures: string[] = [];
+  let sawEmpty = false;
+  let sawFailure = false;
+  for (const entry of loaders) {
+    try {
+      assertProviderAvailable(entry.source);
+      const rows = await entry.load();
+      if (rows.length === 0) {
+        sawEmpty = true;
+        continue;
+      }
+      if (coversRequestedStart(rows, startDate)) return rows;
+      // A provider returning only later dates is not a valid answer for this
+      // historical query. Remember that we had data and continue to the next
+      // provider; do not open the shared provider circuit for coverage gaps.
+      sawEmpty = true;
+    } catch (error) {
+      sawFailure = true;
+      if (isProviderWideFailure(error)) {
+        const failure = providerFailure(entry.source, error);
+        failures.push(entry.source + ': ' + failure.message);
+        continue;
+      }
+      const failure = isQuoteSourceUnavailableError(error)
+        ? error
+        : new QuoteSourceUnavailableError(
+            entry.source,
+            error instanceof Error ? error.message : String(error),
+          );
+      failures.push(entry.source + ': ' + failure.message);
+    }
+  }
+  if (!sawFailure && sawEmpty) return [];
+  throw new QuoteSourceUnavailableError(
+    'all',
+    'one-minute bars unavailable' +
+      (failures.length > 0 ? ': ' + failures.join('; ') : ''),
+  );
+}
+
 export async function fetchOneMinuteBars(
   code: string,
   startDate: string,
   endDate: string,
 ): Promise<MinuteBar[]> {
-  // Tencent and Sina currently have the longest unauthenticated 1-minute
-  // coverage from the production network. EastMoney remains a final fallback.
-  return loadFirstAvailable('one-minute bars', [
-    { source: 'tencent', load: () => loadTencentMinute(code, startDate, endDate) },
-    { source: 'sina', load: () => loadSinaMinute(code, startDate, endDate) },
-    { source: 'eastmoney', load: () => loadEastmoneyMinute(code, startDate, endDate) },
-  ]);
+  // Tencent is fastest for the live window, but its ~800-bar retention does
+  // not cover a two-week historical replay. Require coverage of startDate so
+  // an early partial Tencent response falls through to Sina (1,970 bars) and
+  // EastMoney remains the final fallback.
+  return loadFirstMinuteWithCoverage(
+    [
+      { source: 'tencent', load: () => loadTencentMinute(code, startDate, endDate) },
+      { source: 'sina', load: () => loadSinaMinute(code, startDate, endDate) },
+      { source: 'eastmoney', load: () => loadEastmoneyMinute(code, startDate, endDate) },
+    ],
+    startDate,
+  );
 }
 
 export async function fetchLatestIntradayPrice(code: string): Promise<number | null> {

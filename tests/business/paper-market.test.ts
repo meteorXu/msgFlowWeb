@@ -12,6 +12,7 @@ import {
   parseTencentMinuteRows,
   toEastmoneySecid,
 } from '@/lib/paper-market';
+import { fullRebuildHasPriorFills, persistChannel } from '@/lib/paper-desk';
 
 function response(payload: unknown): Response {
   return {
@@ -115,6 +116,45 @@ test('Tencent is the primary one-minute source and reports provenance', async ()
     assert.equal(bars[0]?.barIntervalMinutes, 1);
   });
   assert.match(tencentUrl, /param=sh600519,m1,,800/);
+});
+
+test('Tencent partial history falls through to Sina when the requested start date is uncovered', async () => {
+  let sinaUrl = '';
+  await withMockFetch(async (url) => {
+    if (url.includes('ifzq.gtimg.cn')) {
+      // Tencent's ~800-bar retention currently begins on 2026-12-18. This is
+      // non-empty but cannot price a 2026-12-15 signal.
+      return response({
+        data: {
+          sh600519: {
+            m1: [
+              ['202612181344', '10', '10.2', '10.3', '9.9', '1000'],
+              ['202612231500', '10', '10.2', '10.3', '9.9', '1000'],
+            ],
+          },
+        },
+      });
+    }
+    if (url.includes('quotes.sina.cn')) {
+      sinaUrl = url;
+      return response([{
+        day: '2026-12-15 09:31:00',
+        open: '10',
+        high: '10.3',
+        low: '9.9',
+        close: '10.2',
+        volume: '1000',
+      }]);
+    }
+    throw new Error('unexpected URL ' + url);
+  }, async () => {
+    const bars = await fetchOneMinuteBars('600519', '2026-12-15', '2026-12-15');
+    assert.equal(bars.length, 1);
+    assert.equal(bars[0]?.time, '2026-12-15 09:31');
+    assert.equal(bars[0]?.quoteSource, 'sina');
+  });
+  assert.match(sinaUrl, /scale=1/);
+  assert.match(sinaUrl, /datalen=1970/);
 });
 
 test('valid empty Tencent response continues to Sina', async () => {
@@ -409,4 +449,70 @@ test('the scraped daily source is the fallback when the official call returns no
     if (previous === undefined) delete process.env.HITHINK_FINANCE_API_KEY;
     else process.env.HITHINK_FINANCE_API_KEY = previous;
   }
+});
+
+test('fullRebuild guard requires a zero-leg replay with prior fills in the rebuild window', () => {
+  assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 1, 0), true);
+  assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 1, 2), false);
+  assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 0, 0), false);
+  assert.equal(fullRebuildHasPriorFills([], 3, 0), false);
+});
+
+test('fullRebuild guard rejects an empty wipe before deleting any derived rows', async () => {
+  const events: string[] = [];
+  const tx = {
+    paperSignal: {
+      findMany: async () => {
+        events.push('findMany');
+        return [{ id: 'signal-1' }];
+      },
+      deleteMany: async () => {
+        events.push('deleteMany');
+      },
+    },
+    paperOrder: {
+      count: async (args: { where: { status?: string; signalId?: { in?: string[] } } }) => {
+        events.push('count');
+        assert.equal(args.where.status, 'filled');
+        assert.deepEqual(args.where.signalId?.in, ['signal-1']);
+        return 1;
+      },
+      deleteMany: async () => {
+        events.push('deleteMany');
+      },
+    },
+    paperRejectedSignal: { deleteMany: async () => { events.push('deleteMany'); } },
+    paperLot: { deleteMany: async () => { events.push('deleteMany'); } },
+    paperTrade: { deleteMany: async () => { events.push('deleteMany'); } },
+    paperPosition: { deleteMany: async () => { events.push('deleteMany'); } },
+    paperNav: { deleteMany: async () => { events.push('deleteMany'); } },
+    paperScore: { deleteMany: async () => { events.push('deleteMany'); } },
+  };
+  const db = {
+    $transaction: async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+  };
+
+  await assert.rejects(
+    () => persistChannel(
+      {
+        channelId: 'ch-1',
+        orders: [],
+        closed: [],
+        orphans: [],
+        openLots: [],
+        nav: [],
+        positions: [],
+        orphanSellCount: 0,
+        scores: [],
+      },
+      new Date('2026-12-24T00:00:00.000Z'),
+      new Date('2026-12-14T16:00:00.000Z'),
+      [],
+      true,
+      undefined,
+      db as never,
+    ),
+    /refusing to commit empty wipe/,
+  );
+  assert.deepEqual(events, ['findMany', 'count']);
 });
