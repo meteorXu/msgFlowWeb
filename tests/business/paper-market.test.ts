@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import {
   QuoteSourceUnavailableError,
   __resetQuoteSourceCircuitForTests,
@@ -240,19 +240,159 @@ test('all unavailable providers raise an explicit quote source error', async () 
   });
 });
 
-test('provider failure opens a circuit for subsequent calls', async () => {
+test('one transient provider-wide failure does not open the circuit', async () => {
   let calls = 0;
-  await withMockFetch(async () => {
+  let healthy = false;
+  await withMockFetch(async (url) => {
     calls += 1;
+    if (healthy && url.includes('ifzq.gtimg.cn')) {
+      return response({
+        data: {
+          sh600519: {
+            m1: [['202612020931', '10', '10.2', '10.3', '9.9', '1000']],
+          },
+        },
+      });
+    }
     throw new Error('network down');
   }, async () => {
     await assert.rejects(fetchOneMinuteBars('600519', '2026-12-02', '2026-12-02'));
     assert.equal(calls, 3);
-    // A second lookup inside the same circuit window must not touch any
-    // provider. Resetting the circuit between calls would hide a regression.
-    await assert.rejects(fetchOneMinuteBars('600519', '2026-12-02', '2026-12-02'));
-    assert.equal(calls, 3);
+    // A short hiccup is not enough to disable the provider for the rest of a
+    // long replay. The next symbol must try the primary source again.
+    healthy = true;
+    const bars = await fetchOneMinuteBars('600519', '2026-12-02', '2026-12-02');
+    assert.equal(bars[0]?.quoteSource, 'tencent');
+    assert.equal(calls, 4);
   });
+});
+
+test('consecutive provider-wide failures open a short circuit and recover through one half-open probe', async () => {
+  let calls = 0;
+  let healthy = false;
+  mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  try {
+    await withMockFetch(async (url) => {
+      calls += 1;
+      if (healthy && url.includes('ifzq.gtimg.cn')) {
+        return response({
+          data: {
+            sh600519: {
+              m1: [['202612020931', '10', '10.2', '10.3', '9.9', '1000']],
+            },
+          },
+        });
+      }
+      throw new Error('network down');
+    }, async () => {
+      await assert.rejects(fetchOneMinuteBars('600519', '2026-12-02', '2026-12-02'));
+      assert.equal(calls, 3);
+      // The second consecutive failure opens the 15s circuit.
+      await assert.rejects(fetchOneMinuteBars('600519', '2026-12-02', '2026-12-02'));
+      assert.equal(calls, 6);
+      // Inside the cooldown no provider is contacted.
+      await assert.rejects(fetchOneMinuteBars('600519', '2026-12-02', '2026-12-02'));
+      assert.equal(calls, 6);
+
+      healthy = true;
+      mock.timers.tick(15_000);
+      // Cooldown expired: exactly one provider gets the half-open probe, and
+      // a valid response closes the circuit again.
+      const recovered = await fetchOneMinuteBars('600519', '2026-12-02', '2026-12-02');
+      assert.equal(recovered[0]?.quoteSource, 'tencent');
+      assert.equal(calls, 7);
+      const normal = await fetchOneMinuteBars('600519', '2026-12-02', '2026-12-02');
+      assert.equal(normal[0]?.quoteSource, 'tencent');
+      assert.equal(calls, 8);
+    });
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a provider whose response misses the requested start date is still healthy', async () => {
+  let calls = 0;
+  await withMockFetch(async (url) => {
+    calls += 1;
+    if (url.includes('ifzq.gtimg.cn')) {
+      return response({
+        data: {
+          sh600519: {
+            m1: [
+              ['202612181344', '10', '10.2', '10.3', '9.9', '1000'],
+              ['202612231500', '10', '10.2', '10.3', '9.9', '1000'],
+            ],
+          },
+        },
+      });
+    }
+    if (url.includes('quotes.sina.cn')) {
+      return response([{
+        day: '2026-12-15 09:31:00',
+        open: '10',
+        high: '10.3',
+        low: '9.9',
+        close: '10.2',
+        volume: '1000',
+      }]);
+    }
+    throw new Error('unexpected URL ' + url);
+  }, async () => {
+    for (let index = 0; index < 4; index += 1) {
+      const bars = await fetchOneMinuteBars('600519', '2026-12-15', '2026-12-15');
+      assert.equal(bars[0]?.quoteSource, 'sina');
+    }
+  });
+  // Four lookups prove Tencent was never circuit-blocked by a coverage gap:
+  // Tencent + Sina were each contacted on every lookup.
+  assert.equal(calls, 8);
+});
+
+test('a same-day Tencent window beginning after the open falls through to Sina', async () => {
+  let sinaUrl = '';
+  await withMockFetch(async (url) => {
+    if (url.includes('ifzq.gtimg.cn')) {
+      // ~800 bars on 2026-12-24 begin at 2026-12-21 13:44, too late to price
+      // a 10:51 signal on 2026-12-21 even though the date itself matches.
+      return response({
+        data: {
+          sz000721: {
+            m1: [
+              ['202612211344', '10', '10.2', '10.3', '9.9', '1000'],
+              ['202612241500', '10', '10.2', '10.3', '9.9', '1000'],
+            ],
+          },
+        },
+      });
+    }
+    if (url.includes('quotes.sina.cn')) {
+      sinaUrl = url;
+      return response([
+        {
+          day: '2026-12-21 09:31:00',
+          open: '10',
+          high: '10.3',
+          low: '9.9',
+          close: '10.2',
+          volume: '1000',
+        },
+        {
+          day: '2026-12-21 10:51:00',
+          open: '10.2',
+          high: '10.5',
+          low: '10.1',
+          close: '10.4',
+          volume: '1200',
+        },
+      ]);
+    }
+    throw new Error('unexpected URL ' + url);
+  }, async () => {
+    const bars = await fetchOneMinuteBars('000721', '2026-12-21', '2026-12-24');
+    assert.equal(bars[0]?.quoteSource, 'sina');
+    assert.equal(bars[0]?.time, '2026-12-21 09:31');
+  });
+  assert.match(sinaUrl, /sz000721/);
 });
 test('official Tonghuashun daily rows parse the Shanghai calendar day and unadjusted OHLC', () => {
   // date_ms is a UTC midnight of the Shanghai calendar day (2026-12-02).
@@ -390,7 +530,7 @@ test('a malformed Hithink payload does not open the provider circuit', async () 
   }
 });
 
-test('a Hithink network outage still opens the provider circuit', async () => {
+test('consecutive Hithink network failures open its circuit while scraped fallback continues', async () => {
   const previous = process.env.HITHINK_FINANCE_API_KEY;
   process.env.HITHINK_FINANCE_API_KEY = 'test-key';
   let hithinkCalls = 0;
@@ -408,9 +548,15 @@ test('a Hithink network outage still opens the provider circuit', async () => {
       throw new Error('unexpected URL ' + url);
     }, async () => {
       await fetchDailyBars('600519', '2026-12-01', '2026-12-03');
+      // One failure is tolerated so the next symbol retries Hithink. The
+      // second consecutive failure opens the circuit.
       await fetchDailyBars('600519', '2026-12-01', '2026-12-03');
+      assert.equal(hithinkCalls, 2);
+      const fallback = await fetchDailyBars('600519', '2026-12-01', '2026-12-03');
+      assert.equal(fallback[0]?.close, 10.2);
+      // While Hithink is open, the independent EastMoney fallback still runs.
+      assert.equal(hithinkCalls, 2);
     });
-    assert.equal(hithinkCalls, 1);
   } finally {
     if (previous === undefined) delete process.env.HITHINK_FINANCE_API_KEY;
     else process.env.HITHINK_FINANCE_API_KEY = previous;
@@ -451,14 +597,15 @@ test('the scraped daily source is the fallback when the official call returns no
   }
 });
 
-test('fullRebuild guard requires a zero-leg replay with prior fills in the rebuild window', () => {
+test('fullRebuild guard requires zero current fills when prior fills exist in the rebuild window', () => {
   assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 1, 0), true);
+  assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 1, 1), false);
   assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 1, 2), false);
   assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 0, 0), false);
   assert.equal(fullRebuildHasPriorFills([], 3, 0), false);
 });
 
-test('fullRebuild guard rejects an empty wipe before deleting any derived rows', async () => {
+test('fullRebuild guard rejects a replay containing only rejected orders before deleting any derived rows', async () => {
   const events: string[] = [];
   const tx = {
     paperSignal: {
@@ -496,7 +643,10 @@ test('fullRebuild guard rejects an empty wipe before deleting any derived rows',
     () => persistChannel(
       {
         channelId: 'ch-1',
-        orders: [],
+        // A prior rebuild had fills, while this one produced only a rejected
+        // order (e.g. rejected_no_quote). Counting orders.length here used to
+        // bypass the guard and delete the channel's real paper history.
+        orders: [{ status: 'rejected_no_quote' } as never],
         closed: [],
         orphans: [],
         openLots: [],

@@ -6,12 +6,14 @@
  */
 
 import { hithinkEnabled, hithinkGetDetailed } from '@/lib/hithink-finance';
+import { logInfo, logWarn } from '@/lib/server-log';
 
 const EM_KLINE_URL = 'https://push2his.eastmoney.com/api/qt/stock/kline/get';
 const TENCENT_KLINE_URL = 'https://ifzq.gtimg.cn/appstock/app';
 const SINA_KLINE_URL = 'https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketData.getKLineData';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
-const PROVIDER_BLOCK_MS = 60_000;
+const PROVIDER_FAILURE_THRESHOLD = 2;
+const PROVIDER_BLOCK_MS = 15_000;
 
 export type QuoteSource = 'hithink' | 'eastmoney' | 'tencent' | 'sina';
 
@@ -56,21 +58,75 @@ export function isQuoteSourceUnavailableError(
   return error instanceof QuoteSourceUnavailableError;
 }
 
-const providerBlockedUntil = new Map<QuoteSource, number>();
+interface ProviderCircuitState {
+  consecutiveFailures: number;
+  blockedUntil: number;
+  probeInFlight: boolean;
+}
+
+const providerCircuits = new Map<QuoteSource, ProviderCircuitState>();
+
+function providerCircuit(source: QuoteSource): ProviderCircuitState {
+  let state = providerCircuits.get(source);
+  if (!state) {
+    state = { consecutiveFailures: 0, blockedUntil: 0, probeInFlight: false };
+    providerCircuits.set(source, state);
+  }
+  return state;
+}
 
 function assertProviderAvailable(source: QuoteSource): void {
-  const blockedUntil = providerBlockedUntil.get(source) ?? 0;
-  if (blockedUntil > Date.now()) {
+  const state = providerCircuit(source);
+  const now = Date.now();
+  if (state.blockedUntil > now) {
     throw new QuoteSourceUnavailableError(source, 'circuit_open');
+  }
+  if (state.blockedUntil > 0) {
+    // The cooldown elapsed. Allow exactly one half-open probe through; every
+    // other caller continues on the remaining providers until the probe proves
+    // the source is healthy again.
+    if (state.probeInFlight) {
+      throw new QuoteSourceUnavailableError(source, 'circuit_open');
+    }
+    state.probeInFlight = true;
   }
 }
 
-function markProviderFailure(source: QuoteSource): void {
-  providerBlockedUntil.set(source, Date.now() + PROVIDER_BLOCK_MS);
+function markProviderSuccess(source: QuoteSource): void {
+  const state = providerCircuits.get(source);
+  if (!state) return;
+  const wasBlocked = state.blockedUntil > 0 || state.probeInFlight;
+  state.consecutiveFailures = 0;
+  state.blockedUntil = 0;
+  state.probeInFlight = false;
+  if (wasBlocked) {
+    logInfo('paper-market', 'quote_source_circuit_recovered', { source });
+  }
+}
+
+function markProviderFailure(source: QuoteSource, error: unknown): void {
+  const state = providerCircuit(source);
+  const now = Date.now();
+  const wasOpen = state.blockedUntil > now;
+  state.consecutiveFailures += 1;
+  const shouldOpen =
+    state.probeInFlight || state.consecutiveFailures >= PROVIDER_FAILURE_THRESHOLD;
+  state.probeInFlight = false;
+  if (shouldOpen) {
+    state.blockedUntil = now + PROVIDER_BLOCK_MS;
+    if (!wasOpen) {
+      logWarn('paper-market', 'quote_source_circuit_open', {
+        source,
+        consecutiveFailures: state.consecutiveFailures,
+        cooldownMs: PROVIDER_BLOCK_MS,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 }
 
 function providerFailure(source: QuoteSource, error: unknown): QuoteSourceUnavailableError {
-  markProviderFailure(source);
+  markProviderFailure(source, error);
   return new QuoteSourceUnavailableError(
     source,
     error instanceof Error ? error.message : String(error),
@@ -78,7 +134,7 @@ function providerFailure(source: QuoteSource, error: unknown): QuoteSourceUnavai
 }
 
 export function __resetQuoteSourceCircuitForTests(): void {
-  providerBlockedUntil.clear();
+  providerCircuits.clear();
 }
 
 /**
@@ -319,18 +375,22 @@ async function loadFirstAvailable<T>(
     try {
       assertProviderAvailable(entry.source);
       const rows = await entry.load();
+      markProviderSuccess(entry.source);
       if (rows.length > 0) return rows;
       sawValidEmpty = true;
     } catch (error) {
       sawFailure = true;
       // Only a provider-wide outage (network/timeout, auth/rate limit/5xx,
-      // invalid JSON) opens the circuit. A symbol-specific business error or
-      // malformed payload falls through to the next source and leaves the
-      // provider available for the next symbol.
+      // invalid JSON) counts toward the circuit. A symbol-specific business
+      // error or malformed payload falls through to the next source and shows
+      // the provider itself is reachable.
       if (isProviderWideFailure(error)) {
         const failure = providerFailure(entry.source, error);
         failures.push(entry.source + ': ' + failure.message);
         continue;
+      }
+      if (!isQuoteSourceUnavailableError(error)) {
+        markProviderSuccess(entry.source);
       }
       const failure = isQuoteSourceUnavailableError(error)
         ? error
@@ -560,8 +620,25 @@ function coversRequestedStart(
 ): boolean {
   if (rows.length === 0) return false;
   const requested = normalizeDate(startDate);
-  const firstDay = rows[0]?.time.slice(0, 10) ?? '';
-  return firstDay <= requested;
+  // Providers are not guaranteed to return chronological rows. Use the true
+  // earliest bar so an unsorted partial response cannot masquerade as full
+  // coverage.
+  let earliest = '';
+  for (const row of rows) {
+    if (!row.time) continue;
+    if (!earliest || row.time < earliest) earliest = row.time;
+  }
+  if (!earliest) return false;
+  const firstDay = earliest.slice(0, 10);
+  if (firstDay < requested) return true;
+  if (firstDay > requested) return false;
+  // Tencent retains only the most recent ~800 bars. When the requested day is
+  // the first day in that rolling window, the response may start at 13:44 and
+  // still look like it "covers" the date by day alone. Require the requested
+  // day to start at the market open (09:31 is the first complete 1-minute bar)
+  // before accepting it; otherwise fall through to Sina's longer history.
+  const firstMinute = earliest.slice(11, 16);
+  return firstMinute <= '09:31';
 }
 
 async function loadFirstMinuteWithCoverage(
@@ -575,14 +652,15 @@ async function loadFirstMinuteWithCoverage(
     try {
       assertProviderAvailable(entry.source);
       const rows = await entry.load();
+      markProviderSuccess(entry.source);
       if (rows.length === 0) {
         sawEmpty = true;
         continue;
       }
       if (coversRequestedStart(rows, startDate)) return rows;
-      // A provider returning only later dates is not a valid answer for this
-      // historical query. Remember that we had data and continue to the next
-      // provider; do not open the shared provider circuit for coverage gaps.
+      // A valid response that does not cover the requested range is a
+      // provider-capability gap, not an outage. It still proves the provider
+      // is reachable, so the half-open probe closes successfully.
       sawEmpty = true;
     } catch (error) {
       sawFailure = true;
@@ -590,6 +668,9 @@ async function loadFirstMinuteWithCoverage(
         const failure = providerFailure(entry.source, error);
         failures.push(entry.source + ': ' + failure.message);
         continue;
+      }
+      if (!isQuoteSourceUnavailableError(error)) {
+        markProviderSuccess(entry.source);
       }
       const failure = isQuoteSourceUnavailableError(error)
         ? error

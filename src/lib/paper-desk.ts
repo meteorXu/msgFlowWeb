@@ -115,9 +115,9 @@ function settledSharesFor(state: RunningState, code: string, tradeDate: string):
 export function fullRebuildHasPriorFills(
   priorSignals: readonly { id: string }[],
   priorFills: number,
-  orders: number,
+  currentFills: number,
 ): boolean {
-  return orders === 0 && priorSignals.length > 0 && priorFills > 0;
+  return currentFills === 0 && priorSignals.length > 0 && priorFills > 0;
 }
 
 function shiftDateLabel(label: string, days: number): string {
@@ -1357,9 +1357,12 @@ export async function persistChannel(
             },
           })
         : 0;
-      if (fullRebuildHasPriorFills(priorWindowSignals, priorFillsInWindow, simulation.orders.length)) {
+      const currentFills = simulation.orders.filter(
+        (order) => order.status === "filled",
+      ).length;
+      if (fullRebuildHasPriorFills(priorWindowSignals, priorFillsInWindow, currentFills)) {
         throw new Error(
-          `paper full rebuild produced 0 legs over ${priorFillsInWindow} existing fills; refusing to commit empty wipe`,
+          `paper full rebuild produced 0 fills over ${priorFillsInWindow} existing fills; refusing to commit empty wipe`,
         );
       }
 
