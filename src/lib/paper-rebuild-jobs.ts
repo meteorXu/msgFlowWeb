@@ -18,6 +18,30 @@ export const PAPER_REBUILD_JOB_LEASE_MS = 15 * 60_000;
 export const PAPER_REBUILD_JOB_RETRY_DELAY_MS = 60_000;
 export const PAPER_REBUILD_JOB_HEARTBEAT_MS = 60_000;
 
+/**
+ * Optional fixed lower boundary for every durable full paper rebuild.
+ *
+ * Full rebuilds replace a channel's entire derived paper history. When the
+ * operator sets PAPER_REBUILD_FLOOR_ISO, every job (classification, digest,
+ * override, admin, or full backfill) is bounded by max(asOf - 90d, floor)
+ * so an event-driven job cannot silently re-expand the rebuild to 90 days and
+ * erase data outside the intended recovery window.
+ */
+export function paperRebuildFloor(env: Record<string, string | undefined> = process.env): Date | null {
+  const raw = env.PAPER_REBUILD_FLOOR_ISO?.trim();
+  if (!raw) return null;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(`PAPER_REBUILD_FLOOR_ISO is not a valid ISO timestamp: ${raw}`);
+  }
+  return parsed;
+}
+
+export function paperRebuildStart(asOf: Date, floor: Date | null = paperRebuildFloor()): Date {
+  const rollingStart = new Date(asOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000);
+  return floor && floor.getTime() > rollingStart.getTime() ? floor : rollingStart;
+}
+
 export interface PaperRebuildJobRecord {
   id: string;
   channelId: string;
@@ -468,6 +492,7 @@ export async function drainPaperRebuildJobs(
   );
   const classify = options.classify ?? runSignalClassification;
   const rebuild = options.rebuild ?? runPaperDesk;
+  const rebuildFloor = paperRebuildFloor();
   const loadChannel = options.loadChannel ?? (async (channelId: string) =>
     db.channel.findUnique({
       where: { id: channelId },
@@ -557,9 +582,7 @@ export async function drainPaperRebuildJobs(
         await rebuild({
           channelIds: [claim.channelId],
           asOf: rebuildAsOf,
-          paperStart: new Date(
-            rebuildAsOf.getTime() - PAPER_BACKFILL_DAYS * 86_400_000,
-          ),
+          paperStart: paperRebuildStart(rebuildAsOf, rebuildFloor),
           fullRebuild: true,
           deps: { loadActiveChannelIds: async () => [claim.channelId] },
           assertPersistAllowed: async (channelId, tx) => {

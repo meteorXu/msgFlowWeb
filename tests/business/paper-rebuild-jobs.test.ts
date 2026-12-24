@@ -8,6 +8,8 @@ import {
   completePaperRebuild,
   drainPaperRebuildJobs,
   enqueueAllPaperRebuilds,
+  paperRebuildFloor,
+  paperRebuildStart,
   enqueuePaperRebuild,
   recoverExpiredPaperRebuildLeases,
   renewPaperRebuildLease,
@@ -16,6 +18,25 @@ import {
 import { SIGNAL_CLASSIFICATION_CHANNEL_WHERE } from "@/lib/signal-classification-scope";
 
 type QueryResolver = (query: Prisma.Sql) => unknown | Promise<unknown>;
+
+test("paperRebuildStart bounds durable jobs by the fixed production floor", () => {
+  const asOf = new Date("2026-12-24T02:00:00.000Z");
+  const floor = new Date("2026-12-14T16:00:00.000Z");
+  assert.equal(paperRebuildStart(asOf, floor).getTime(), floor.getTime());
+  assert.equal(
+    paperRebuildStart(new Date("2027-04-01T00:00:00.000Z"), floor).getTime(),
+    new Date("2027-04-01T00:00:00.000Z").getTime() - 90 * 86_400_000,
+  );
+  assert.equal(
+    paperRebuildFloor({ PAPER_REBUILD_FLOOR_ISO: "2026-12-14T16:00:00.000Z" })?.getTime(),
+    floor.getTime(),
+  );
+  assert.equal(paperRebuildFloor({}), null);
+  assert.throws(
+    () => paperRebuildFloor({ PAPER_REBUILD_FLOOR_ISO: "not-a-date" }),
+    /not a valid ISO timestamp/,
+  );
+});
 
 function fakeDb(resolver: QueryResolver) {
   const calls: string[] = [];
@@ -354,6 +375,42 @@ test("drain replays a bounded suffix when affectedFrom is set, full window when 
     (rebuilds[1]?.paperStart as Date).getTime(),
     rebuildAsOf.getTime() - 90 * 86_400_000,
   );
+});
+
+test("drain honors the fixed rebuild floor across every durable trigger", async () => {
+  const rebuildAsOf = new Date("2026-12-24T02:00:00.000Z");
+  const floor = new Date("2026-12-14T16:00:00.000Z");
+  const previous = process.env.PAPER_REBUILD_FLOOR_ISO;
+  process.env.PAPER_REBUILD_FLOOR_ISO = floor.toISOString();
+  try {
+    const claims = [job({ needsClassification: false, requestVersion: 1 })];
+    const rebuilds: Array<Record<string, unknown>> = [];
+    const { db } = fakeDb((query) => {
+      const sql = query.sql;
+      if (sql.includes("WITH candidate AS")) return claims.length ? [claims.shift()] : [];
+      if (sql.includes('SET "status" = \'pending\'') && sql.includes('"claimedAt" IS NOT NULL')) return [];
+      if (sql.includes('SET "claimedAt" =') && sql.includes('AND "claimToken" =')) return [{ id: "job-1" }];
+      if (sql.includes('SELECT "id"') && sql.includes("FOR UPDATE")) return [{ id: "job-1" }];
+      if (sql.includes('SET "status" = \'completed\'')) return [job({ status: "completed", requestVersion: 2 })];
+      throw new Error(`unexpected query in floor drain test: ${sql.slice(0, 120)}`);
+    });
+    const result = await drainPaperRebuildJobs({
+      db,
+      limit: 1,
+      now: rebuildAsOf,
+      loadChannel: async () => ({ isActive: true, isListed: true, category: null, signalsEnabled: true }),
+      rebuild: (async (options: Record<string, unknown>) => {
+        rebuilds.push(options);
+        return { channels: [], errors: [] };
+      }) as never,
+    });
+    assert.equal(result.completed, 1);
+    assert.equal(rebuilds.length, 1);
+    assert.equal((rebuilds[0]?.paperStart as Date).getTime(), floor.getTime());
+  } finally {
+    if (previous === undefined) delete process.env.PAPER_REBUILD_FLOOR_ISO;
+    else process.env.PAPER_REBUILD_FLOOR_ISO = previous;
+  }
 });
 
 test("drain classifies only requested jobs and always performs a full rebuild", async () => {
