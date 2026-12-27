@@ -1253,6 +1253,37 @@ test('the daily-close fallback never applies to a same-day signal', async () => 
   assert.equal(buy.fillPrice, null);
 });
 
+test('a historical signal still fills at the daily close when the minute-bar provider throws', async () => {
+  const channelId = 'historical-close-fallback-error';
+  const leg = paperLeg({
+    channelId,
+    sourceId: 'historical-buy-provider-error',
+    signalAt: new Date('2026-12-02T01:30:00.000Z'),
+  });
+  const unavailable = new QuoteSourceUnavailableError('all', 'all providers failed');
+  const simulation = await simulateChannelLegs(
+    channelId,
+    [leg],
+    {
+      bars: async () => {
+        throw unavailable;
+      },
+      prevClose: async () => 100,
+      dailyClose: async () => 118,
+      latestPrice: async () => 100,
+    },
+    {
+      asOf: new Date('2026-12-26T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const buy = simulation.orders[0]!;
+  assert.equal(buy.status, 'filled');
+  assert.equal(buy.fillPrice, 118);
+  assert.equal(buy.quoteSource, 'eastmoney');
+});
+
 test('paper execution uses the signal-minute bar open and records the signal and bar times separately', async () => {
   const channelId = 'paper-signal-minute';
   const leg = paperLeg({

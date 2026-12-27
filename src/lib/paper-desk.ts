@@ -488,6 +488,7 @@ async function planLegOrder(
 
   const tradeDate = beijingDateLabel(leg.signalAt);
   const endDate = shiftDateLabel(tradeDate, 10);
+  const isHistoricalSignal = tradeDate < todayLabel;
   const position = state.positions.get(leg.code);
   const existingPositionShares = position?.qty ?? 0;
   const availableShares =
@@ -515,8 +516,10 @@ async function planLegOrder(
     if (!isQuoteSourceUnavailableError(error)) throw error;
     // An empty-book liquidation (持仓都取关 / 持仓：空仓) must still fill when the
     // minute-bar source is unavailable: fall back to the day's close, an
-    // observable price, rather than rejecting a flat-book directive.
-    if (!leg.closeFallback || !leg.signalAt) {
+    // observable price, rather than rejecting a flat-book directive. The same
+    // fallback applies to historical signals whose bars have rolled out of the
+    // provider retention window, so a full rebuild cannot erase prior fills.
+    if (!(leg.closeFallback || isHistoricalSignal) || !leg.signalAt) {
       return {
         leg,
         side,
@@ -667,7 +670,6 @@ async function planLegOrder(
   // would otherwise turn past fills into rejections and delete real history.
   // The user-approved fallback is that day's close, an observable price.
   // Same-day live signals keep the strict minute-bar semantics.
-  const isHistoricalSignal = Boolean(leg.signalAt && tradeDate < todayLabel);
   const closeFallbackEligible =
     Boolean(leg.signalAt) &&
     !selectedBar &&
