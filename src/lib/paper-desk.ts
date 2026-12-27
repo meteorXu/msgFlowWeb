@@ -116,8 +116,18 @@ export function fullRebuildHasPriorFills(
   priorSignals: readonly { id: string }[],
   priorFills: number,
   currentFills: number,
+  rejectedNoQuote = 0,
 ): boolean {
-  return currentFills === 0 && priorSignals.length > 0 && priorFills > 0;
+  // A replay that loses quote coverage turns previously filled orders into
+  // rejected_no_quote rows. If the same replay also happens to fill a newer
+  // order, the old "currentFills === 0" check alone is bypassed and the
+  // full-rebuild delete wipes the channel's whole position/NAV history.
+  // Treat any no-quote rejection over existing fills as an incomplete replay.
+  return (
+    priorSignals.length > 0 &&
+    priorFills > 0 &&
+    (currentFills === 0 || rejectedNoQuote > 0)
+  );
 }
 
 function shiftDateLabel(label: string, days: number): string {
@@ -652,18 +662,24 @@ async function planLegOrder(
     }
   }
 
-  // An empty-book liquidation must fill even when no one-minute bar covers
-  // the signal (a pre-open or off-hours 持仓都取关 / 持仓：空仓). Use the signal
-  // minute price when it exists; otherwise fall back to the day's close, an
-  // observable price, so a flat-book directive never dies on a missing bar.
-  if (!selectedBar && leg.closeFallback && leg.signalAt) {
+  // A historical replay must survive rolling minute-bar retention. Once the
+  // quote sources no longer carry that day's bars, a whole-channel rebuild
+  // would otherwise turn past fills into rejections and delete real history.
+  // The user-approved fallback is that day's close, an observable price.
+  // Same-day live signals keep the strict minute-bar semantics.
+  const isHistoricalSignal = Boolean(leg.signalAt && tradeDate < todayLabel);
+  const closeFallbackEligible =
+    Boolean(leg.signalAt) &&
+    !selectedBar &&
+    (leg.closeFallback || isHistoricalSignal);
+  if (closeFallbackEligible && leg.signalAt) {
     const tradingDate = beijingDateLabel(leg.signalAt);
     const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
     const closeBar = dayBars[dayBars.length - 1] ?? null;
     let closePrice =
       closeBar?.close ?? (await quoteOrNull(() => memo.dailyClose(leg.code, tradingDate))) ?? null;
-    // An empty-book close must fill even when the shared quote chain is
-    // circuit-broken: fall back to a direct Tencent daily close.
+  // Historical and flat-book closes must fill even when the shared quote
+  // chain is circuit-broken: fall back to a direct Tencent daily close.
     if (closePrice == null || !Number.isFinite(closePrice) || closePrice <= 0) {
       try {
         const symbol = leg.code.startsWith("6") ? "sh" + leg.code : leg.code.startsWith("0") || leg.code.startsWith("3") ? "sz" + leg.code : "bj" + leg.code;
@@ -1360,9 +1376,19 @@ export async function persistChannel(
       const currentFills = simulation.orders.filter(
         (order) => order.status === "filled",
       ).length;
-      if (fullRebuildHasPriorFills(priorWindowSignals, priorFillsInWindow, currentFills)) {
+      const rejectedNoQuote = simulation.orders.filter(
+        (order) => order.status === "rejected_no_quote",
+      ).length;
+      if (
+        fullRebuildHasPriorFills(
+          priorWindowSignals,
+          priorFillsInWindow,
+          currentFills,
+          rejectedNoQuote,
+        )
+      ) {
         throw new Error(
-          `paper full rebuild produced 0 fills over ${priorFillsInWindow} existing fills; refusing to commit empty wipe`,
+          `paper full rebuild has incomplete quote coverage (${rejectedNoQuote} rejected_no_quote) over ${priorFillsInWindow} existing fills; refusing to overwrite paper history`,
         );
       }
 

@@ -597,10 +597,13 @@ test('the scraped daily source is the fallback when the official call returns no
   }
 });
 
-test('fullRebuild guard requires zero current fills when prior fills exist in the rebuild window', () => {
+test('fullRebuild guard rejects empty and incomplete-quote replays when prior fills exist', () => {
   assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 1, 0), true);
   assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 1, 1), false);
   assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 1, 2), false);
+  assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 1, 1, 1), true);
+  assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 1, 1, 0), false);
+  assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 0, 0, 1), false);
   assert.equal(fullRebuildHasPriorFills([{ id: 's1' }], 0, 0), false);
   assert.equal(fullRebuildHasPriorFills([], 3, 0), false);
 });
@@ -662,7 +665,70 @@ test('fullRebuild guard rejects a replay containing only rejected orders before 
       undefined,
       db as never,
     ),
-    /refusing to commit empty wipe/,
+    /refusing to overwrite paper history/,
+  );
+  assert.deepEqual(events, ['findMany', 'count']);
+});
+
+test('fullRebuild guard rejects a partial replay when a new fill coexists with rejected_no_quote rows', async () => {
+  const events: string[] = [];
+  const tx = {
+    paperSignal: {
+      findMany: async () => {
+        events.push('findMany');
+        return [{ id: 'signal-1' }];
+      },
+      deleteMany: async () => {
+        events.push('deleteMany');
+      },
+    },
+    paperOrder: {
+      count: async () => {
+        events.push('count');
+        return 12;
+      },
+      deleteMany: async () => {
+        events.push('deleteMany');
+      },
+    },
+    paperRejectedSignal: { deleteMany: async () => { events.push('deleteMany'); } },
+    paperLot: { deleteMany: async () => { events.push('deleteMany'); } },
+    paperTrade: { deleteMany: async () => { events.push('deleteMany'); } },
+    paperPosition: { deleteMany: async () => { events.push('deleteMany'); } },
+    paperNav: { deleteMany: async () => { events.push('deleteMany'); } },
+    paperScore: { deleteMany: async () => { events.push('deleteMany'); } },
+  };
+  const db = {
+    $transaction: async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+  };
+
+  await assert.rejects(
+    () => persistChannel(
+      {
+        channelId: 'ch-1',
+        // Incident shape: one new order still filled, but historical fills
+        // degraded to no-quote rejections because the market source was down.
+        orders: [
+          { status: 'filled' } as never,
+          { status: 'rejected_no_quote' } as never,
+          { status: 'rejected_no_quote' } as never,
+        ],
+        closed: [],
+        orphans: [],
+        openLots: [],
+        nav: [],
+        positions: [],
+        orphanSellCount: 0,
+        scores: [],
+      },
+      new Date('2026-12-26T00:00:00.000Z'),
+      new Date('2026-12-14T16:00:00.000Z'),
+      [],
+      true,
+      undefined,
+      db as never,
+    ),
+    /incomplete quote coverage \(2 rejected_no_quote\) over 12 existing fills/,
   );
   assert.deepEqual(events, ['findMany', 'count']);
 });

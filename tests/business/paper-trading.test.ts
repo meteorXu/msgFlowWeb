@@ -1196,6 +1196,63 @@ test('paper execution never invents a fill when no bar exists at or before the s
   assert.equal(simulation.orders[0]?.fillPrice, null);
 });
 
+test('a historical replay falls back to the daily close when minute bars have rolled out of retention', async () => {
+  const channelId = 'historical-close-fallback';
+  const leg = paperLeg({
+    channelId,
+    sourceId: 'historical-buy',
+    signalAt: new Date('2026-12-02T01:30:00.000Z'),
+  });
+  const simulation = await simulateChannelLegs(
+    channelId,
+    [leg],
+    {
+      bars: async () => [],
+      prevClose: async () => 100,
+      dailyClose: async () => 120,
+      latestPrice: async () => 100,
+    },
+    {
+      asOf: new Date('2026-12-26T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const buy = simulation.orders[0]!;
+  assert.equal(buy.status, 'filled');
+  assert.equal(buy.fillPrice, 120);
+  assert.equal(buy.quoteSource, 'eastmoney');
+  assert.equal(buy.fillBarAt?.toISOString(), '2026-12-02T07:00:00.000Z');
+});
+
+test('the daily-close fallback never applies to a same-day signal', async () => {
+  const channelId = 'same-day-no-fallback';
+  const leg = paperLeg({
+    channelId,
+    sourceId: 'same-day-buy',
+    signalAt: new Date('2026-12-02T01:30:00.000Z'),
+  });
+  const simulation = await simulateChannelLegs(
+    channelId,
+    [leg],
+    {
+      bars: async () => [],
+      prevClose: async () => 100,
+      dailyClose: async () => 120,
+      latestPrice: async () => 100,
+    },
+    {
+      asOf: new Date('2026-12-02T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const buy = simulation.orders[0]!;
+  assert.equal(buy.status, 'rejected_unverifiable_market');
+  assert.equal(buy.rejectReason, 'empty_one_minute_bars');
+  assert.equal(buy.fillPrice, null);
+});
+
 test('paper execution uses the signal-minute bar open and records the signal and bar times separately', async () => {
   const channelId = 'paper-signal-minute';
   const leg = paperLeg({
