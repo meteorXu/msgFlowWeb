@@ -7,7 +7,7 @@ import { isVisionModel } from "@/lib/llm-vision";
 import { cleanOcrText } from "./ocr-text-cleaner";
 import { getMinimaxApiKey, getMinimaxOcrEndpoint } from "./runtime-secrets";
 
-type OCRProvider = "siliconflow" | "minimax";
+type OCRProvider = "siliconflow" | "minimax" | "anytokens";
 
 type OCRError = {
   provider: string;
@@ -29,6 +29,7 @@ type ProviderConfig = {
   endpoint: string;
   model: string;
   maxRetries: number;
+  timeoutMs: number;
 };
 
 // Load configuration from environment variables
@@ -38,6 +39,7 @@ const PROVIDERS: Record<OCRProvider, ProviderConfig> = {
     endpoint: process.env.SILICONFLOW_OCR_ENDPOINT || "https://api.siliconflow.cn/v1/ocr",
     model: process.env.SILICONFLOW_OCR_MODEL || "Pro/Qwen/Qwen2-VL-72B-Instruct",
     maxRetries: 2,
+    timeoutMs: 30000,
   },
   minimax: {
     // key 与端点从 runtime-secrets 取：后台改完立刻生效，
@@ -46,8 +48,53 @@ const PROVIDERS: Record<OCRProvider, ProviderConfig> = {
     endpoint: "",
     model: process.env.MINIMAX_OCR_MODEL || "MiniMax-M3",
     maxRetries: 2,
+    timeoutMs: 120000,
+  },
+  anytokens: {
+    // AnyTokens is the final OCR fallback. Configuration is resolved on each
+    // call so an env change or a test stub does not require a module reload.
+    apiKey: "",
+    endpoint: "https://anytokens.cc/v1/chat/completions",
+    model: "MiniMax-M3.1-Flash",
+    maxRetries: 1,
+    timeoutMs: 60000,
   },
 };
+
+function resolveAnyTokensConfig(): ProviderConfig {
+  const apiKey = (process.env.ANYTOKENS_OCR_API_KEY || process.env.LLM_FIRST_FALLBACK_API_KEY || "").trim();
+  const endpoint = (process.env.ANYTOKENS_OCR_ENDPOINT || PROVIDERS.anytokens.endpoint).trim();
+  const model = (process.env.ANYTOKENS_OCR_MODEL || PROVIDERS.anytokens.model).trim();
+  const timeoutMs = Number(process.env.ANYTOKENS_OCR_TIMEOUT_SEC || 60) * 1000;
+  return {
+    ...PROVIDERS.anytokens,
+    apiKey,
+    endpoint,
+    model,
+    timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : PROVIDERS.anytokens.timeoutMs,
+  };
+}
+
+function extractOpenAiMessageText(data: unknown): string {
+  const record = data as {
+    choices?: Array<{ message?: { content?: unknown } }>;
+    data?: { text?: unknown };
+  } | null;
+  const content = record?.choices?.[0]?.message?.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((block) => {
+        if (typeof block === "string") return block;
+        if (!block || typeof block !== "object") return "";
+        const item = block as { type?: string; text?: string };
+        return item.type === "text" || typeof item.text === "string" ? item.text ?? "" : "";
+      })
+      .join("");
+  }
+  const legacy = record?.data?.text;
+  return typeof legacy === "string" ? legacy : "";
+}
 
 /** MiniMax 的 key/端点是异步取的（可能在数据库里），用之前先补齐。 */
 async function resolveMiniMaxConfig(): Promise<ProviderConfig> {
@@ -84,7 +131,7 @@ async function callSiliconFlow(imageBase64: string): Promise<OCRResult> {
         image: `data:image/jpeg;base64,${imageBase64}`,
         prompt: "请识别图片中的所有文字内容，保持原有格式和排版。",
       }),
-      signal: AbortSignal.timeout(30000), // 30s timeout
+      signal: AbortSignal.timeout(config.timeoutMs), // default 30s timeout
     });
 
     const latency = Date.now() - startTime;
@@ -260,6 +307,96 @@ async function callMiniMax(imageBase64: string): Promise<OCRResult> {
  * Perform OCR with fallback chain: SiliconFlow → MiniMax
  * Returns first successful result, or all errors if all providers fail
  */
+/**
+ * Call AnyTokens OpenAI-compatible OCR API as the final fallback.
+ */
+async function callAnyTokens(imageBase64: string): Promise<OCRResult> {
+  const config = resolveAnyTokensConfig();
+  if (!isVisionModel(config.model)) {
+    return {
+      success: false,
+      errors: [{
+        provider: "anytokens",
+        error: `OCR model ${config.model} is not vision-capable; refusing to send an image`,
+      }],
+    };
+  }
+  if (!config.apiKey) {
+    return {
+      success: false,
+      errors: [{ provider: "anytokens", error: "API key not configured" }],
+    };
+  }
+
+  const startTime = Date.now();
+  try {
+    const response = await fetch(config.endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: config.model,
+        temperature: 0,
+        max_tokens: 4096,
+        messages: [{
+          role: "user",
+          content: [
+            {
+              type: "image_url",
+              image_url: { url: `data:image/jpeg;base64,${imageBase64}` },
+            },
+            {
+              type: "text",
+              text: "??????????????????????????????",
+            },
+          ],
+        }],
+      }),
+      signal: AbortSignal.timeout(config.timeoutMs),
+    });
+
+    const latency = Date.now() - startTime;
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => "Unknown error");
+      return {
+        success: false,
+        errors: [{
+          provider: "anytokens",
+          error: `HTTP ${response.status}: ${errorText}`,
+          statusCode: response.status,
+        }],
+      };
+    }
+
+    const data = await response.json();
+    const rawText = extractOpenAiMessageText(data).trim();
+    if (!rawText) {
+      return {
+        success: false,
+        errors: [{ provider: "anytokens", error: "Empty OCR result" }],
+      };
+    }
+    return {
+      success: true,
+      text: cleanOcrText(rawText),
+      provider: "anytokens",
+      model: config.model,
+      latency,
+      errors: [],
+    };
+  } catch (error) {
+    return {
+      success: false,
+      errors: [{
+        provider: "anytokens",
+        error: error instanceof Error ? error.message : String(error),
+      }],
+    };
+  }
+}
+
 export async function performOCR(imageBase64: string): Promise<OCRResult> {
   const allErrors: OCRError[] = [];
 
@@ -276,6 +413,13 @@ export async function performOCR(imageBase64: string): Promise<OCRResult> {
     return { ...mmResult, errors: allErrors }; // Include SF errors for logging
   }
   allErrors.push(...mmResult.errors);
+
+  // Final fallback to AnyTokens
+  const anyTokensResult = await callAnyTokens(imageBase64);
+  if (anyTokensResult.success) {
+    return { ...anyTokensResult, errors: allErrors };
+  }
+  allErrors.push(...anyTokensResult.errors);
 
   // All providers failed
   return {

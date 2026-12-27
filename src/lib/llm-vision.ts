@@ -11,24 +11,34 @@
  * Conservative rule: a model is vision-capable only when we have verified it
  * accepts image input. Names match the pool strings used in production.
  */
-const VISION_MODELS: ReadonlyArray<RegExp> = [
-  // MiniMax multimodal M3 family (used by the OCR chain).
-  /^MiniMax-M3(\.\d+)?(-Flash)?$/i,
-  // GLM vision: only variants explicitly marked for vision. A bare "glm-5.3"
-  // without a vision suffix is treated as text-only until verified - we never
-  // assume an unverified model can see.
+const VERIFIED_VISION_MODELS = new Set<string>([
+  "minimax-m3",
+  "minimax-m3.1-flash",
+  "minimax-m4",
+  "deepseek-v4-flash",
+  "deepseek-v4.1-flash",
+  "deepseek-v4.1-flash-1017",
+  "glm-5.3-flash",
+  "glm-5.4",
+  "kimi-k3",
+  "kimi-k3.1-pro",
+  "qwen3.8-max",
+  "qwen4-max",
+  "hy4std",
+]);
+
+const LEGACY_VISION_PATTERNS: ReadonlyArray<RegExp> = [
   /^glm-.*(vl|vision|4v)/i,
-  // Qwen vision-language models (SiliconFlow OCR).
   /qwen.*-?vl/i,
   /qwen2-vl/i,
-  // DeepSeek vision variants.
   /deepseek.*(vl|vision)/i,
 ];
 
 /** True when the model is known to accept image input. */
 export function isVisionModel(model: string): boolean {
-  const normalized = model.trim();
-  return VISION_MODELS.some((pattern) => pattern.test(normalized));
+  const normalized = model.trim().toLowerCase();
+  if (VERIFIED_VISION_MODELS.has(normalized)) return true;
+  return LEGACY_VISION_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
 /** Keep only the vision-capable models of a pool, preserving order. */

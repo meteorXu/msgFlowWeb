@@ -29,6 +29,7 @@ For higher concurrency, keep Postgres as the write source of truth and add press
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`: email delivery.
 - `LLM_PROVIDER`, `LLM_ENDPOINT`, `LLM_MODEL`, `LLM_API_KEY`: primary LLM settings. `LLM_ENDPOINT` is required.
 - `LLM_FIRST_FALLBACK_PROVIDER`, `LLM_FIRST_FALLBACK_ENDPOINT`, `LLM_FIRST_FALLBACK_MODEL`, `LLM_FIRST_FALLBACK_API_KEY`: the only supported backup chain, used by brief, intraday, and recap generation.
+- `ANYTOKENS_OCR_API_KEY`, `ANYTOKENS_OCR_ENDPOINT`, `ANYTOKENS_OCR_MODEL`, `ANYTOKENS_OCR_TIMEOUT_SEC`: final OCR fallback after SiliconFlow and MiniMax. `ANYTOKENS_OCR_API_KEY` may fall back to `LLM_FIRST_FALLBACK_API_KEY`. Image calls are guarded by the verified vision-capability registry in `src/lib/llm-vision.ts`; text-only models such as `deepseek-v4-pro`, `glm-5.3`, and `deepseek-flash` are never sent images.
 
 The legacy `CRON_CURRENT_CONVERSATION_LLM_*`, `LLM_FALLBACK_*`, and `LLM_THIRD_FALLBACK_*` settings are no longer read.
 
