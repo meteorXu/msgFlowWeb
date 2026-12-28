@@ -148,6 +148,124 @@ test('paper action extraction resolves both shorthand targets in one sell clause
   assert.deepEqual(analysis.issues, []);
 });
 
+test('paper binding separates adjacent actions and keeps each ratio local', () => {
+  const cases: Array<[string, 'buy' | 'sell', Array<Record<string, unknown>>]> = [
+    [
+      '光洋撤了加慧博',
+      'sell',
+      [
+        { code: '002708', name: '光洋股份', action: 'sell' },
+        { code: '301316', name: '慧博云通', action: 'buy' },
+      ],
+    ],
+    [
+      '天创也撤了加荣联',
+      'sell',
+      [
+        { code: '603608', name: '天创股份', action: 'sell' },
+        { code: '002642', name: '荣联科技', action: 'buy' },
+      ],
+    ],
+    [
+      '盛合晶微进20%乐鑫不留',
+      'buy',
+      [
+        { code: '688820', name: '盛合晶微', action: 'buy' },
+        { code: '688018', name: '乐鑫科技', action: 'sell' },
+      ],
+    ],
+    [
+      '慧博减半，盛和走完',
+      'sell',
+      [
+        { code: '301316', name: '慧博云通', action: 'sell', quantityRatio: 0.5 },
+        { code: '600392', name: '盛和资源', action: 'sell' },
+      ],
+    ],
+  ];
+  for (const [text, action, expected] of cases) {
+    const analysis = analyzePaperActionIntents(text, null, null, action);
+    assert.deepEqual(analysis.executable, expected, text);
+    assert.deepEqual(analysis.issues, [], text);
+  }
+});
+
+test('paper-only sell verbs ignore portfolio wording and quoted reply tails', () => {
+  const cases: Array<[string, string | null, string | null]> = [
+    ['三未卖掉了', '688489', null],
+    ['撤了绿盟', '300369', null],
+    ['海能达撤了', '002583', null],
+    ['思特奇拉升先撤', '300608', null],
+    ['证通电子拉升撤了', '002197', null],
+    ['新易盛不留', '300502', null],
+    ['浙江荣泰不留', '603119', null],
+  ];
+  for (const [text, code] of cases) {
+    const analysis = analyzePaperActionIntents(text, null, null, 'sell');
+    assert.ok(
+      analysis.executable.some((intent) => intent.code === code),
+      text,
+    );
+  }
+
+  const theme = analyzePaperActionIntents(
+    '苏三: 我切了些机器人啊，三未卖掉了',
+    null,
+    null,
+    'sell',
+  );
+  assert.deepEqual(
+    theme.executable.map((intent) => intent.code),
+    ['688489'],
+  );
+  assert.equal(
+    analyzePaperActionIntents('机器人组合今天做T', null, null, 'buy').executable.length,
+    0,
+  );
+  assert.equal(
+    analyzePaperActionIntents('机器人基本上全清了', null, null, 'sell').executable.length,
+    0,
+  );
+
+  const replyTail = analyzePaperActionIntents(
+    '九阳股份，清仓nn\n-------- 回复@张三：北特科技可以买',
+    null,
+    null,
+    'buy',
+  );
+  assert.equal(
+    replyTail.executable.some((intent) => intent.name === '北特科技'),
+    false,
+  );
+});
+
+test('paper action extraction rejects multi-account chatter and keeps conditional plans out', () => {
+  for (const text of [
+    '这个账号买入贵州茅台',
+    '另一个账号卖出贵州茅台',
+    '其他账号买入贵州茅台',
+    '小号买入贵州茅台',
+    '别的账号卖出贵州茅台',
+  ]) {
+    const analysis = analyzePaperActionIntents(text, null, null, 'buy');
+    assert.deepEqual(analysis.executable, [], text);
+    assert.deepEqual(analysis.issues, [], text);
+  }
+
+  const conditional = analyzePaperActionIntents(
+    '浙大网新，等跌到10元再低吸',
+    null,
+    null,
+    'buy',
+  );
+  assert.deepEqual(conditional.executable, []);
+  assert.ok(
+    conditional.issues.some(
+      (issue) => issue.code === '600797' && issue.reason === 'rejected_conditional',
+    ),
+  );
+});
+
 test('a conditional limit sell carries its limit percent; an unconditional sell does not', () => {
   const conditional = analyzePaperActionIntents(
     '德马科技开盘五个点我就卖了',
@@ -196,17 +314,18 @@ test('a stock in a separate clause never inherits the preceding trade action', (
   ]);
 });
 
-test('conflicting executable directions for the same stock are not traded', () => {
+test('conflicting executable directions in separate clauses keep both ordered legs', () => {
   const analysis = analyzePaperActionIntents(
     '买入贵州茅台，贵州茅台卖出',
     null,
     null,
     'buy',
   );
-  assert.deepEqual(analysis.executable, []);
-  assert.deepEqual(analysis.issues, [
-    { code: '600519', name: '贵州茅台', reason: 'rejected_ambiguous_action', action: 'buy' },
+  assert.deepEqual(analysis.executable, [
+    { code: '600519', name: '贵州茅台', action: 'buy' },
+    { code: '600519', name: '贵州茅台', action: 'sell' },
   ]);
+  assert.deepEqual(analysis.issues, []);
 });
 
 test('paper signal summaries preserve mixed-direction source messages', () => {
@@ -760,6 +879,84 @@ test('a message without ingestedAt is rejected and never reaches the price engin
   assert.equal(rejections.length, 1);
   assert.equal(rejections[0]!.reason, 'rejected_no_anchor');
   assert.equal(rejections[0]!.code, '600519');
+});
+
+test('same-channel same-Beijing-day duplicate content produces one trade leg', async () => {
+  const rows = [
+    source({
+      sourceId: 'same-day-a',
+      messageId: 'same-day-a',
+      content: '买入贵州茅台',
+      signalAt: new Date('2026-12-02T01:30:00.000Z'),
+    }),
+    source({
+      sourceId: 'same-day-b',
+      messageId: 'same-day-b',
+      content: '  买入贵州茅台  ',
+      signalAt: new Date('2026-12-02T01:31:00.000Z'),
+    }),
+  ];
+  const { deps } = depsFor(rows);
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-05T00:00:00Z') },
+    deps,
+  );
+  assert.deepEqual(legs.map((leg) => leg.sourceId), ['same-day-a']);
+});
+
+test('identical content on different Beijing days is not deduped', async () => {
+  const rows = [
+    source({
+      sourceId: 'day-one',
+      messageId: 'day-one',
+      content: '买入贵州茅台',
+      signalAt: new Date('2026-12-01T17:30:00.000Z'), // 12-02 01:30 Beijing
+    }),
+    source({
+      sourceId: 'day-two',
+      messageId: 'day-two',
+      content: '买入贵州茅台',
+      signalAt: new Date('2026-12-02T17:30:00.000Z'), // 12-03 01:30 Beijing
+    }),
+  ];
+  const { deps } = depsFor(rows);
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-05T00:00:00Z') },
+    deps,
+  );
+  assert.deepEqual(legs.map((leg) => leg.sourceId), ['day-one', 'day-two']);
+});
+
+test('anchorless duplicate rows are each audited as rejected_no_anchor', async () => {
+  const rejections: PaperRejectedIntent[] = [];
+  const anchorless = { signalAt: null, anchorSource: null, anchorMissing: true } as const;
+  const rows = [
+    source({
+      sourceId: 'no-anchor-1',
+      messageId: 'no-anchor-1',
+      content: '买入贵州茅台',
+      ...anchorless,
+    }),
+    source({
+      sourceId: 'no-anchor-2',
+      messageId: 'no-anchor-2',
+      content: '  买入贵州茅台  ',
+      ...anchorless,
+    }),
+  ];
+  const { deps } = depsFor(rows, ['ch_1'], undefined, (rejection) => rejections.push(rejection));
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    deps,
+  );
+  assert.deepEqual(legs, []);
+  assert.deepEqual(
+    rejections.map((rejection) => [rejection.sourceId, rejection.reason]),
+    [
+      ['no-anchor-1', 'rejected_no_anchor'],
+      ['no-anchor-2', 'rejected_no_anchor'],
+    ],
+  );
 });
 
 test('an inherited target never smuggles an anchorless row past the anchor gate', async () => {
@@ -2138,17 +2335,17 @@ test('a standalone target binds a next-paragraph conditional and rejects it', ()
   ]);
 });
 
-test('分批 without a fraction is rejected instead of becoming a full liquidation or buy', () => {
+test('bare sell-side 分批 is a half sell while bare buy-side 分批 stays ambiguous', () => {
   const huibo = analyzePaperActionIntents(
     '慧博分批减，一次不要减太多',
     null,
     null,
     'sell',
   );
-  assert.deepEqual(huibo.executable, []);
-  assert.ok(
-    huibo.issues.some((issue) => issue.code === '301316' && issue.reason === 'rejected_ambiguous_action'),
-  );
+  assert.deepEqual(huibo.executable, [
+    { code: '301316', name: '慧博云通', action: 'sell', quantityRatio: 0.5 },
+  ]);
+  assert.deepEqual(huibo.issues, []);
 
   const batchBuy = analyzePaperActionIntents('西安饮食分批买入', null, null, 'buy');
   assert.deepEqual(batchBuy.executable, []);

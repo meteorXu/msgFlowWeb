@@ -9,6 +9,7 @@ import {
   isConditionalTradeClause,
   isQuestionClauseAt,
   prepareSignalText,
+  type TradeActionHit,
   type TradingAction,
   parseConditionalSellLimit,
   isAtOpenSellAfter,
@@ -483,15 +484,21 @@ function buyRatioAt(
   end: number,
   bounds?: readonly [number, number],
 ): number | null {
-  const lo = bounds ? Math.max(0, bounds[0]) : Math.max(0, start - 30);
-  const hi = bounds ? Math.min(text.length, bounds[1]) : Math.min(text.length, end + 30);
+  // The caller already supplies the exact clause when there is no bracket
+  // section. Never widen that clause by 30 characters: doing so lets a ratio
+  // from the previous stock leak across a comma into the next stock.
+  const lo = bounds ? Math.max(0, bounds[0]) : Math.max(0, start);
+  const hi = bounds ? Math.min(text.length, bounds[1]) : Math.min(text.length, end);
   const clause = text.slice(lo, hi);
   for (const [term, ratio] of BUY_RATIO_TERMS) {
     if (clause.includes(term)) return ratio;
   }
   // Add-back wording can put the target between the verb and the fraction:
   // "接回电科网安，大概早上卖出的三分之一". It must stay tied to a buy verb.
-  const addBack = clause.match(
+  const addBackScope = bounds
+    ? clause
+    : text.slice(Math.max(0, start - 8), Math.min(text.length, end + 24));
+  const addBack = addBackScope.match(
     /(?:接回|回补|补回|低吸)[^。；;\n\r]{0,40}(三分之一|二分之一|三分之二|一半|1\/3|1\/2|2\/3)/,
   );
   if (addBack) {
@@ -503,8 +510,10 @@ function buyRatioAt(
 }
 
 function isHeldShareBuyRatio(text: string, start: number, end: number): boolean {
-  const lo = Math.max(0, start - 30);
-  const hi = Math.min(text.length, end + 30);
+  // The add-back verb and its fraction may sit on opposite sides of a comma.
+  // Keep the window local to this phrase so another stock cannot borrow it.
+  const lo = Math.max(0, start - 8);
+  const hi = Math.min(text.length, end + 24);
   const clause = text.slice(lo, hi);
   return /(?:接回|回补|补回|低吸|买回)[^。；;\n\r]{0,40}(?:三分之一|二分之一|三分之二|一半|1\/3|1\/2|2\/3)/.test(
     clause,
@@ -517,13 +526,144 @@ function sellRatioAt(
   end: number,
   bounds?: readonly [number, number],
 ): number | null {
-  const lo = bounds ? Math.max(0, bounds[0]) : Math.max(0, start - 30);
-  const hi = bounds ? Math.min(text.length, bounds[1]) : Math.min(text.length, end + 30);
+  // The caller already supplies the exact clause when there is no bracket
+  // section. Never widen that clause by 30 characters: doing so lets a ratio
+  // from the previous stock leak across a comma into the next stock.
+  const lo = bounds ? Math.max(0, bounds[0]) : Math.max(0, start);
+  const hi = bounds ? Math.min(text.length, bounds[1]) : Math.min(text.length, end);
   const clause = text.slice(lo, hi);
   for (const [term, ratio] of SELL_RATIO_TERMS) {
     if (clause.includes(term)) return ratio;
   }
+  // A bare “分批减/分批卖” is an explicit partial sell in the paper desk. It
+  // must not silently become a full liquidation; explicit full-close phrases
+  // above (清仓/清空/卖完) still win with ratio 1.
+  if (clause.includes("分批") && /(?:减仓|减|卖|止盈|取关)/.test(clause)) {
+    return 0.5;
+  }
   return null;
+}
+
+const PAPER_MULTI_ACCOUNT_RE =
+  /(?:这个|该|另一个|其他|别的)?(?:账号|账户|帐号|帐户|小号)/;
+
+function maskPaperRange(text: string, start: number, end: number): string {
+  const middle = text.slice(start, end).replace(/[^\r\n]/g, " ");
+  return text.slice(0, start) + middle + text.slice(end);
+}
+
+/**
+ * Paper-desk exclusions for portfolio/theme wording. Keep these local so the
+ * shared classifier and its persisted rule version do not change.
+ */
+function maskPaperThemePhrases(text: string): string {
+  let out = text;
+  const phrases = [
+    "机器人产业链",
+    "机器人组合",
+    "机器人板块",
+    "机器人方向",
+    "机器人题材",
+    "机器人概念",
+    "机器人赛道",
+    "机器人行业",
+    "机器人基本上全清了",
+    "切了些机器人",
+  ].sort((a, b) => b.length - a.length);
+  for (const phrase of phrases) {
+    let at = out.indexOf(phrase);
+    while (at >= 0) {
+      out = maskPaperRange(out, at, at + phrase.length);
+      at = out.indexOf(phrase, at + phrase.length);
+    }
+  }
+  return out;
+}
+
+/**
+ * Ignore another speaker's quoted reply tail. Offsets stay identical because
+ * every masked character is replaced, never removed.
+ */
+function maskPaperReplyTail(text: string): string {
+  let out = text;
+  for (const match of text.matchAll(/-{2,}[ \t]*回复\s*[@＠][^\n\r]*/g)) {
+    const start = match.index ?? 0;
+    out = maskPaperRange(out, start, start + match[0].length);
+  }
+  for (const match of out.matchAll(/(^|\r?\n)[ \t]*@[^\n\r：:]{2,24}[：:][^\n\r]*/g)) {
+    const lead = match[1]?.length ?? 0;
+    const start = (match.index ?? 0) + lead;
+    out = maskPaperRange(out, start, start + match[0].length - lead);
+  }
+  return out;
+}
+
+/**
+ * Paper-only trade verbs. Shared classification stays untouched; these are
+ * verbs that proved unambiguous in the paper-trading audit corpus.
+ */
+function findPaperOnlyActionHits(text: string): TradeActionHit[] {
+  const terms: ReadonlyArray<
+    readonly [string, "buy" | "sell", readonly string[] | undefined]
+  > = [
+    ["卖掉了", "sell", undefined],
+    ["卖完", "sell", undefined],
+    ["走完", "sell", undefined],
+    ["不留", "sell", undefined],
+    ["先撤", "sell", undefined],
+    ["撤了", "sell", undefined],
+    ["撤", "sell", ["撤单", "撤销"]],
+    ["加了", "buy", undefined],
+    ["进了", "buy", undefined],
+    ["切了", "buy", undefined],
+    ["进", "buy", ["进来", "进步"]],
+    ["加", "buy", ["加速", "增加", "加的", "加过"]],
+  ];
+  const hits: TradeActionHit[] = [];
+  for (const [term, action, excluded] of terms) {
+    let from = 0;
+    while (from < text.length) {
+      const at = text.indexOf(term, from);
+      if (at < 0) break;
+      const end = at + term.length;
+      const window = text.slice(at, Math.min(text.length, at + 6));
+      const excludedByComposite = excluded?.some((word) => window.startsWith(word));
+      const duplicate = hits.some(
+        (hit) => hit.action === action && hit.start <= at && hit.end >= end,
+      );
+      if (!excludedByComposite && !duplicate) {
+        hits.push({ start: at, end, action, term });
+      }
+      from = end;
+    }
+  }
+  return hits;
+}
+
+/** Paper-specific action hits: shared verbs plus the bounded audit vocabulary. */
+function findPaperActionHits(
+  text: string,
+  ctx: { channelName?: string | null; kolNickname?: string | null },
+): TradeActionHit[] {
+  const combined = [
+    ...findTradeActionHits(text, ctx),
+    ...findPaperOnlyActionHits(text),
+  ].sort((a, b) => a.start - b.start || a.end - b.end);
+  const deduped: TradeActionHit[] = [];
+  for (const hit of combined) {
+    const overlapIndex = deduped.findIndex(
+      (kept) => kept.action === hit.action && hit.start < kept.end && kept.start < hit.end,
+    );
+    if (overlapIndex < 0) {
+      deduped.push(hit);
+      continue;
+    }
+    const kept = deduped[overlapIndex]!;
+    if (hit.end - hit.start > kept.end - kept.start) {
+      deduped[overlapIndex] = hit;
+    }
+  }
+  return deduped.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
 interface BracketSection {
@@ -575,6 +715,23 @@ function isPaperConditionalClause(text: string, start: number, end: number): boo
   if (isConditionalTradeClause(text, start, end)) return true;
   const clause = text.slice(Math.max(0, start), Math.min(text.length, end));
   if (/如果|假如|要是|万一|倘若|除非|的话/.test(clause)) return true;
+  // Future/hedging words are conditional only when they are tied to the
+  // action. A clause such as “尾盘减掉刚跌停加的” contains no future marker,
+  // while “明天低吸” or “等回调再买” must stay out of execution.
+  if (
+    /(?:明天|明日|下周|下周[一二三四五六日天]?|到时候|等(?:回调|跌|修复|回踩)|等着|应该(?:还)?会|可能会)[^，,。；;\n\r]{0,16}(?:买|卖|减|加|清|取关|低吸|止盈|止损)/.test(
+      clause,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /(?:计划|打算|准备)[^，,。；;\n\r]{0,16}(?:买|卖|减|加|清|取关|低吸|止盈|止损)/.test(
+      clause,
+    )
+  ) {
+    return true;
+  }
   if (
     /(?:站稳|突破|跌破|回踩|站上|冲高|拉高|反弹)[^。；;\n\r]{0,16}(?:就|才)[^。；;\n\r]{0,12}(?:卖|减|清|取关|止盈|止损)/.test(
       clause,
@@ -603,7 +760,9 @@ function isBatchWithoutFraction(text: string, start: number, end: number): boole
   const clause = text.slice(Math.max(0, start), Math.min(text.length, end));
   if (!clause.includes("分批")) return false;
   if (/(?:分批|分批式)?(?:清仓|清空|全部卖出|全部卖完|卖完|全卖)/.test(clause)) return false;
-  return true;
+  // A bare sell-side 分批 is handled as a half sell by sellRatioAt. Only
+  // buy-side 分批 without a size remains ambiguous.
+  return /(?:分批买入|分批买|分批加仓|分批加)/.test(clause);
 }
 
 
@@ -652,14 +811,16 @@ export function analyzePaperActionIntents(
     }
   }
 
-  const allActions = findTradeActionHits(normalized, { channelName, kolNickname });
+  const paperText = maskPaperThemePhrases(maskPaperReplyTail(text));
+  if (PAPER_MULTI_ACCOUNT_RE.test(paperText)) {
+    return { executable: [], issues: [], etfs: targetAnalysis.etfs };
+  }
+  const allActions = findPaperActionHits(paperText, { channelName, kolNickname });
   // A retrospective summary ("二六三减仓后利润垫在30%") is not a fresh
   // instruction. Keep the original action scan untouched for audit/classification
   // while the paper binder ignores the action when it is explicitly in the past.
-  const actions = allActions.filter((hit) => !isRetrospectiveAction(text, hit.end));
+  const actions = allActions.filter((hit) => !isRetrospectiveAction(paperText, hit.end));
   const executableByAction = new Map<string, PaperActionIntent>();
-  const executableActionsByCode = new Map<string, Set<OrderSide>>();
-  const conflictedCodes = new Set<string>();
   const issues: PaperIntentIssue[] = [];
   const seenIssue = new Set<string>();
   let blockedTargetless: PaperActionAnalysis["blockedTargetless"];
@@ -668,16 +829,16 @@ export function analyzePaperActionIntents(
     return { executable: poolIntents, issues: [], etfs: targetAnalysis.etfs };
   }
 
-  const sections = bracketSectionsAt(text);
-  const mentionsInText = findStockMentionsInText(text);
+  const sections = bracketSectionsAt(paperText);
+  const mentionsInText = findStockMentionsInText(paperText);
 
   // A target-less "分批买入/分批卖出" must not inherit the previous message's
   // stock. It has no precise fraction and no subject, so trade nothing and
   // leave an explicit audit row instead.
   if (
     mentionsInText.length === 0 &&
-    isBatchWithoutFraction(text, 0, text.length) &&
-    /(?:买|卖|减|加)/.test(text)
+    isBatchWithoutFraction(paperText, 0, paperText.length) &&
+    /(?:买|卖|减|加)/.test(paperText)
   ) {
     blockedTargetless = {
       reason: "rejected_ambiguous_action",
@@ -690,7 +851,7 @@ export function analyzePaperActionIntents(
 
   for (const mention of mentionsInText) {
     if (isEtfCode(mention.code)) continue;
-    const [baseStart, baseEnd] = stockClauseRangeAt(text, mention.start);
+    const [baseStart, baseEnd] = stockClauseRangeAt(paperText, mention.start);
     let clauseStart = baseStart;
     let clauseEnd = baseEnd;
 
@@ -700,7 +861,7 @@ export function analyzePaperActionIntents(
     const mentionSection = sectionAt(sections, mention.start);
     if (mentionSection) {
       clauseStart = Math.max(0, mentionSection.start);
-      clauseEnd = Math.min(text.length, mentionSection.end);
+      clauseEnd = Math.min(paperText.length, mentionSection.end);
     } else {
       const nextSection = sections.find(
         (section) => section.start > mention.end && section.start < clauseEnd,
@@ -715,7 +876,6 @@ export function analyzePaperActionIntents(
     let clauseActions = actions.filter(
       (hit) => hit.start >= clauseStart && hit.end <= clauseEnd,
     );
-    let uniqueActions = [...new Set(clauseActions.map((hit) => hit.action))];
 
     // KOLs often put a single target on its own line and put the instruction
     // in the next paragraph:
@@ -731,31 +891,31 @@ export function analyzePaperActionIntents(
     // reach the conditional rejection below rather than becoming a trade.
     if (clauseActions.length === 0 && !mentionSection) {
       const lineStart = Math.max(
-        text.lastIndexOf("\n", mention.start - 1) + 1,
-        text.lastIndexOf("\r", mention.start - 1) + 1,
+        paperText.lastIndexOf("\n", mention.start - 1) + 1,
+        paperText.lastIndexOf("\r", mention.start - 1) + 1,
       );
-      const nextLf = text.indexOf("\n", mention.end);
-      const lineEnd = nextLf < 0 ? text.length : nextLf;
-      const beforeOnLine = text.slice(lineStart, mention.start);
-      const afterOnLine = text.slice(mention.end, lineEnd);
+      const nextLf = paperText.indexOf("\n", mention.end);
+      const lineEnd = nextLf < 0 ? paperText.length : nextLf;
+      const beforeOnLine = paperText.slice(lineStart, mention.start);
+      const afterOnLine = paperText.slice(mention.end, lineEnd);
       const isExclusiveTargetLine =
         !beforeOnLine.trim() && !afterOnLine.trim();
 
       if (isExclusiveTargetLine) {
         let nextParagraphStart = lineEnd;
         while (
-          nextParagraphStart < text.length &&
-          /[\s\u3000]/.test(text[nextParagraphStart] ?? "")
+          nextParagraphStart < paperText.length &&
+          /[\s\u3000]/.test(paperText[nextParagraphStart] ?? "")
         ) {
           nextParagraphStart += 1;
         }
         const nextParagraphEnd = (() => {
-          for (let i = nextParagraphStart; i < text.length; i += 1) {
-            if (/[\n\r。；;！!？?]/.test(text[i] ?? "")) return i;
+          for (let i = nextParagraphStart; i < paperText.length; i += 1) {
+            if (/[\n\r。；;！!？?]/.test(paperText[i] ?? "")) return i;
           }
-          return text.length;
+          return paperText.length;
         })();
-        const nextParagraph = text.slice(nextParagraphStart, nextParagraphEnd);
+        const nextParagraph = paperText.slice(nextParagraphStart, nextParagraphEnd);
         const nextActions = actions.filter(
           (hit) => hit.start >= nextParagraphStart && hit.end <= nextParagraphEnd,
         );
@@ -767,11 +927,11 @@ export function analyzePaperActionIntents(
             candidate.start < (nextAction?.start ?? nextParagraphEnd),
         );
         const gap = nextAction
-          ? text.slice(nextParagraphStart, nextAction.start).trim()
+          ? paperText.slice(nextParagraphStart, nextAction.start).trim()
           : "";
         const nextHasTradeVerb = /(?:卖|减|清|取关|止盈|止损)/.test(nextParagraph);
         const nextIsConditional = isPaperConditionalClause(
-          text,
+          paperText,
           nextParagraphStart,
           nextParagraphEnd,
         );
@@ -788,13 +948,12 @@ export function analyzePaperActionIntents(
         const bindableNextParagraph =
           (nextIsActionParagraph || nextIsConditionalParagraph) &&
           !nextStock &&
-          !isQuestionClauseAt(text, mention.start);
+          !isQuestionClauseAt(paperText, mention.start);
 
         if (bindableNextParagraph) {
           clauseStart = mention.start;
           clauseEnd = nextParagraphEnd;
           clauseActions = nextActions;
-          uniqueActions = [...new Set(clauseActions.map((hit) => hit.action))];
         }
       }
     }
@@ -806,31 +965,31 @@ export function analyzePaperActionIntents(
     if (
       clauseActions.length === 0 &&
       !mentionSection &&
-      (text[clauseEnd] === "，" || text[clauseEnd] === ",")
+      (paperText[clauseEnd] === "，" || paperText[clauseEnd] === ",")
     ) {
       let nextStart = clauseEnd + 1;
       while (
-        nextStart < text.length &&
-        /[ \t　]/.test(text[nextStart] ?? "")
+        nextStart < paperText.length &&
+        /[ \t　]/.test(paperText[nextStart] ?? "")
       ) {
         nextStart += 1;
       }
       let nextEnd = nextStart;
       while (
-        nextEnd < text.length &&
-        !/[，,。；;！!？?\n\r]/.test(text[nextEnd] ?? "")
+        nextEnd < paperText.length &&
+        !/[，,。；;！!？?\n\r]/.test(paperText[nextEnd] ?? "")
       ) {
         nextEnd += 1;
       }
       if (nextStart < nextEnd) {
-        const nextSegment = text.slice(nextStart, nextEnd);
+        const nextSegment = paperText.slice(nextStart, nextEnd);
         const nextStock = mentionsInText.find(
           (candidate) =>
             candidate.code !== mention.code &&
             candidate.start >= nextStart &&
             candidate.start < nextEnd,
         );
-        const nextIsQuestion = isQuestionClauseAt(text, nextStart);
+        const nextIsQuestion = isQuestionClauseAt(paperText, nextStart);
         if (
           nextIsQuestion &&
           /(?:买|卖|减|加|清|低吸|取关|止盈|止损)/.test(nextSegment)
@@ -840,12 +999,11 @@ export function analyzePaperActionIntents(
         const nextActions = actions.filter(
           (hit) => hit.start >= nextStart && hit.end <= nextEnd,
         );
-        const nextIsConditional = isPaperConditionalClause(text, nextStart, nextEnd);
+        const nextIsConditional = isPaperConditionalClause(paperText, nextStart, nextEnd);
         if (!nextStock && (nextActions.length > 0 || nextIsConditional)) {
           clauseStart = mention.start;
           clauseEnd = nextEnd;
           clauseActions = nextActions;
-          uniqueActions = [...new Set(clauseActions.map((hit) => hit.action))];
         }
       }
     }
@@ -853,11 +1011,11 @@ export function analyzePaperActionIntents(
     // A question about a stock is not a confirmed intent. Without this guard
     // a stale/manual buy verdict creates an auditable "no action" rejection
     // for an ordinary question such as "襄阳能加点不".
-    if (clauseActions.length === 0 && isQuestionClauseAt(text, mention.start)) {
+    if (isQuestionClauseAt(paperText, mention.start)) {
       continue;
     }
 
-    if (isPaperConditionalClause(text, clauseStart, clauseEnd)) {
+    if (isPaperConditionalClause(paperText, clauseStart, clauseEnd)) {
       const reason = "rejected_conditional" as const;
       const issueKey = `${mention.code}|${reason}`;
       if (!seenIssue.has(issueKey)) {
@@ -875,7 +1033,7 @@ export function analyzePaperActionIntents(
     // "分批卖/分批减/分批买" without a numeric fraction is not a full
     // liquidation or a full-position buy. 分批清仓/分批卖完 remain explicit
     // full closes and fall through to the normal ratio parser.
-    if (isBatchWithoutFraction(text, clauseStart, clauseEnd)) {
+    if (isBatchWithoutFraction(paperText, clauseStart, clauseEnd)) {
       const reason = "rejected_ambiguous_action" as const;
       const issueKey = `${mention.code}|${reason}`;
       if (!seenIssue.has(issueKey)) {
@@ -895,16 +1053,62 @@ export function analyzePaperActionIntents(
     // is advice, not a confirmed fill. Check only the part after this stock
     // mention so a column title such as "操作建议" before the stock does not
     // suppress a clear instruction that follows it.
-    if (PAPER_SUGGESTION_REGISTER_RE.test(text.slice(mention.end, clauseEnd))) {
+    if (PAPER_SUGGESTION_REGISTER_RE.test(paperText.slice(mention.end, clauseEnd))) {
       clauseActions = [];
-      uniqueActions = [];
     }
+
+    // Bind actions to their owner stock inside this clause. A single trailing
+    // action after a co-ordinated list ("盛剑 中京清了") owns every target in
+    // the list. Otherwise each action chooses the nearest target, with a
+    // same-distance tie favoring the target that precedes the verb (the
+    // normal Chinese "股票 + 动作" order).
+    if (clauseActions.length > 0) {
+      const clauseMentions = mentionsInText.filter(
+        (candidate) =>
+          candidate.start >= clauseStart && candidate.end <= clauseEnd,
+      );
+      const onlyAction = clauseActions[0];
+      const distinctActions = new Set(clauseActions.map((hit) => hit.action));
+      const ownsTargetGroup =
+        distinctActions.size === 1 &&
+        clauseActions.length === 1 &&
+        onlyAction != null &&
+        clauseMentions.length > 1 &&
+        clauseMentions.every((candidate) => candidate.end <= onlyAction.start);
+      if (!ownsTargetGroup) {
+        const ownerFor = (hit: TradeActionHit): string | null => {
+          let bestCode: string | null = null;
+          let bestDistance = Number.POSITIVE_INFINITY;
+          let bestBefore = false;
+          for (const candidate of clauseMentions) {
+            const distance =
+              hit.start >= candidate.end
+                ? hit.start - candidate.end
+                : candidate.start >= hit.end
+                  ? candidate.start - hit.end
+                  : 0;
+            const before = candidate.end <= hit.start;
+            if (
+              distance < bestDistance ||
+              (distance === bestDistance && before && !bestBefore)
+            ) {
+              bestCode = candidate.code;
+              bestDistance = distance;
+              bestBefore = before;
+            }
+          }
+          return bestCode;
+        };
+        clauseActions = clauseActions.filter((hit) => ownerFor(hit) === mention.code);
+      }
+    }
+    const uniqueActions = [...new Set(clauseActions.map((hit) => hit.action))];
 
     if (uniqueActions.length === 1) {
       const action = uniqueActions[0];
       const key = `${mention.code}|${action}`;
       if (!executableByAction.has(key)) {
-        const clause = text.slice(clauseStart, clauseEnd);
+        const clause = paperText.slice(clauseStart, clauseEnd);
         const limit =
           action === "sell"
             ? parseConditionalSellLimit(clause)?.percentAbovePrevClose ?? null
@@ -920,17 +1124,17 @@ export function analyzePaperActionIntents(
         // that fraction of the held shares instead of all of them.
         const ratio =
           action === "sell"
-            ? sellRatioAt(text, clauseStart, clauseEnd, sectionBounds(mentionSection))
+            ? sellRatioAt(paperText, clauseStart, clauseEnd, sectionBounds(mentionSection))
             : null;
         const buyRatio =
           action === "buy"
-            ? buyRatioAt(text, clauseStart, clauseEnd, sectionBounds(mentionSection))
+            ? buyRatioAt(paperText, clauseStart, clauseEnd, sectionBounds(mentionSection))
             : null;
         // A buy position-size directive (X成/满仓) uses totalValue; an add-back
         // phrase (接回三分之一) uses the currently held shares. Represent the
         // latter as quantityRatio and leave targetNotionalRatio unset.
         const targetRatio =
-          action === "buy" && buyRatio != null && !isHeldShareBuyRatio(text, clauseStart, clauseEnd)
+          action === "buy" && buyRatio != null && !isHeldShareBuyRatio(paperText, clauseStart, clauseEnd)
             ? buyRatio
             : null;
         executableByAction.set(key, {
@@ -946,10 +1150,6 @@ export function analyzePaperActionIntents(
           ...(targetRatio != null ? { targetNotionalRatio: targetRatio } : {}),
         });
       }
-      const seenActions = executableActionsByCode.get(mention.code) ?? new Set<OrderSide>();
-      seenActions.add(action);
-      executableActionsByCode.set(mention.code, seenActions);
-      if (seenActions.size > 1) conflictedCodes.add(mention.code);
       continue;
     }
 
@@ -967,24 +1167,7 @@ export function analyzePaperActionIntents(
     });
   }
 
-  for (const code of conflictedCodes) {
-    const reason = "rejected_ambiguous_action" as const;
-    const issueKey = `${code}|${reason}`;
-    if (!seenIssue.has(issueKey)) {
-      const stock = [...executableByAction.values()].find((intent) => intent.code === code);
-      seenIssue.add(issueKey);
-      issues.push({
-        code,
-        name: stock?.name ?? code,
-        reason,
-        action: ledgerAction,
-      });
-    }
-  }
-
-  const executable = [...executableByAction.values()].filter(
-    (intent) => !conflictedCodes.has(intent.code),
-  );
+  const executable = [...executableByAction.values()];
 
   // OCR screenshots repeat the stock name many times. Once the real mention
   // has produced an executable intent, a later screenshot duplicate must not
@@ -2011,6 +2194,7 @@ export async function collectTradeLegs(
   // Content fingerprinting was wrong here: a KOL re-posts identical wording
   // on different days and those are two real trades, not a duplicate ingest.
   const seenLogical = new Set<string>();
+  const seenSameDayContent = new Set<string>();
 
 
 /**
@@ -2182,6 +2366,22 @@ function sellHintToken(text: string): string | null {
     if (!content.trim()) {
       reportRejection(row, action, "rejected_no_target");
       continue;
+    }
+
+    const normalizedForDedupe = normalizeHtmlWhitespace(content)
+      .replace(/^[#＃]+/, "")
+      .replace(/\s+/g, "");
+    // Only dedupe rows that have a real Beijing-day anchor. An anchorless row
+    // must still reach the anchor gate and produce its own audit rejection;
+    // grouping all anchorless copies under an empty date would hide them.
+    if (row.signalAt) {
+      const sameDayKey = [
+        row.channelId,
+        beijingDateLabel(row.signalAt),
+        normalizedForDedupe,
+      ].join("|");
+      if (seenSameDayContent.has(sameDayKey)) continue;
+      seenSameDayContent.add(sameDayKey);
     }
 
     const intents = analyzePaperActionIntents(
