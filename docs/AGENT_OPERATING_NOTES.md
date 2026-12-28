@@ -365,3 +365,43 @@ straddle the boundary. The daily-rollover cron now refreshes the calendar at
 needs it. When a "today is missing" symptom appears, first check what the
 cached calendar actually contains and whether the long-lived process is holding
 a stale copy in memory, not just Redis.
+
+## Production one-off rebuilds and remote process handling (2026-12-29)
+
+### Do not launch the next one-off rebuild from a nested remote quoting exercise
+
+Several small failures during #125 were caused by mixing shells and quoting layers:
+PowerShell parsed a here-string before Python saw it, a `shell: bash` override ran
+Windows PowerShell syntax, and a nested `docker exec ... sh -c "..."` command lost
+its quotes. Use `python E:\msgflow\_diag\ssh_run.py` only with a command that has
+already passed as one argument, or put the remote command in a script file. On
+Windows, test the exact string only after the local shell has parsed it.
+
+### `docker top` PIDs are host PIDs
+
+`docker top msgflow-web` prints the host PID namespace. A PID from that output is
+not addressable from `docker exec ... kill` and the image may not ship `ps` or a
+`kill` applet either. Resolve the matching host PID first, verify the command
+line is the intended one-off `paper-rebuild-one-125.js` process, then run
+`kill -TERM <pid>` on the host. Never kill `npm start`, `next-server`, or an
+unrelated PostgreSQL session.
+
+### A completed one-off Node process can stay alive with open quote sockets
+
+A full paper rebuild can print its final `PAPER_REBUILD_ONE=...` result and
+commit all database rows while still keeping the process alive because an
+external quote request did not release its handle. Treat the emitted final
+record plus a successful database readback as the completion boundary; do not
+rerun the channel because the shell session is still open. Check `/tmp` logs
+for the final record, verify the database counts, then terminate only the PID
+whose command line contains the one-off rebuild script. `docker top` is the
+right place to prove that no rebuild process remains.
+
+### `$?` in a remote `nohup` one-liner is expanded locally
+
+A double-quoted PowerShell command containing `$?` expands the local PowerShell
+automatic variable before the remote shell sees it. The `/tmp/*.exit` file can
+therefore contain `True` instead of the process exit code. Use `sh -c` with
+explicit single quotes or, better, write a small wrapper script on the remote
+side; otherwise rely on the final structured log record and read back database
+rows instead of trusting the exit file.
