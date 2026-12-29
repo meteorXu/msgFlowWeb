@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { callLLM } from "@/lib/llm";
+import type { CallLLMOptions, LLMResult } from "@/lib/llm";
 import { extractJsonObject } from "@/lib/json-extract";
 import {
   DIGEST_MAX_CANDIDATES as INTRADAY_DIGEST_MAX,
@@ -21,6 +22,7 @@ import {
 } from "@/lib/channel-digest-keys";
 import { enqueuePaperRebuild } from "@/lib/paper-rebuild-jobs";
 import { logInfo } from "@/lib/server-log";
+import { recordChannelDigestFailures } from "@/lib/channel-digest-gaps";
 import { beijingDateLabel, beijingTimeLabel, inIntradayWindow, inPlanWindow } from "@/lib/session-window";
 
 /**
@@ -148,6 +150,40 @@ const CHANNEL_CONCURRENCY = 4;
 const CHANNEL_MAX_OUTPUT_TOKENS = 16000;
 /** 合并摘要的输出预算。 */
 const MERGE_MAX_OUTPUT_TOKENS = 4000;
+/** 单次频道汇总调用的超时（毫秒）。 */
+const CHANNEL_CALL_TIMEOUT_MS = 90_000;
+/** 补问调用的超时（毫秒）：补问只判 id，不写要点，输出短得多。 */
+const FOLLOWUP_CALL_TIMEOUT_MS = 60_000;
+/**
+ * 单频道一次汇总最多分几批（每批 PER_CHANNEL_CHAR_BUDGET 字符）。
+ *
+ * 旧逻辑超预算时只保留最新的一段，早盘候选被静默截断。现在按预算分批、每批都判定，
+ * 分批数必须封顶 —— 否则一个刷屏频道能把一次汇总变成几十次 LLM 调用。
+ * 6 批 = 36 万字符，单条按 2000 字封顶算约等于 180 条满长消息，远超任何真实频道。
+ * 超出的部分进 overflow，不会被静默丢掉：调用方把它记成可见的失败。
+ */
+export const MAX_BATCHES_PER_CHANNEL = 6;
+/**
+ * 单频道一批判定的最多尝试次数（= 1 次首调 + 最多 2 次重试）。
+ *
+ * LLM 报错、输出截断、JSON 解析失败都算一次失败；重试沿用 callLLM 自身的备用模型机制。
+ */
+export const CHANNEL_SUMMARY_MAX_ATTEMPTS = 3;
+/** 补问一批最多送多少条 id。 */
+export const FOLLOWUP_BATCH_SIZE = 30;
+/** 每频道最多补问几次（只补一轮）。 */
+export const FOLLOWUP_MAX_CALLS = 3;
+/** 补问不重试：补问失败就保持 unreviewed（队列里可见），不再堆调用量。 */
+export const FOLLOWUP_MAX_ATTEMPTS = 1;
+/** 单频道要点上限（提示词里就是 5 条）。 */
+const CHANNEL_POINTS_LIMIT = 5;
+/**
+ * 一次汇总（refreshDigest / computeIntradayDigestRecords）的时间预算。
+ *
+ * 路由 maxDuration 是 300 秒；预算必须留出在途调用的余量（单次最长 90 秒），
+ * 到点之后不再发起新调用，剩下的频道记成 deadline_exceeded 失败，而不是让整个请求超时。
+ */
+export const DIGEST_RUN_BUDGET_MS = 200_000;
 
 export interface DigestCandidate {
   id: string;
@@ -184,6 +220,157 @@ export function selectDigestItemsByBudget(
   return picked.reverse();
 }
 
+/** 一条消息进 prompt 后占多少字符：正文按 ITEM_CLIP 截断 + id/时间/频道名的固定开销。 */
+export function estimateDigestItemCost(item: DigestCandidate): number {
+  return Math.min(item.content.length, ITEM_CLIP) + 64;
+}
+
+export interface DigestBatches {
+  batches: DigestCandidate[][];
+  /** 超过 maxBatches 上限、没能送进模型的消息（保持时间正序）。 */
+  overflow: DigestCandidate[];
+}
+
+/**
+ * 按字符预算把一个频道的候选切成若干批，**一条都不丢**。
+ *
+ * 旧的 selectDigestItemsByBudget 超预算时只保留最新的一段（早盘候选被静默截断）；
+ * 现在按预算顺序分批，每批单独判定，最后由 mergeChannelVerdicts 合并判定集合。
+ * 批数封顶（默认 MAX_BATCHES_PER_CHANNEL），超出的进 overflow —— 调用方必须把它
+ * 记成可见的未评审/失败，而不是当成「没发生」。
+ */
+export function splitDigestItemsIntoBatches(
+  items: readonly DigestCandidate[],
+  charBudget: number = PER_CHANNEL_CHAR_BUDGET,
+  maxBatches: number = MAX_BATCHES_PER_CHANNEL,
+): DigestBatches {
+  const batches: DigestCandidate[][] = [];
+  let current: DigestCandidate[] = [];
+  let used = 0;
+  for (const item of items) {
+    const cost = estimateDigestItemCost(item);
+    // 至少留一条：单条就超预算时也要送进去，不能整批为空。
+    if (current.length > 0 && used + cost > charBudget) {
+      batches.push(current);
+      current = [];
+      used = 0;
+    }
+    current.push(item);
+    used += cost;
+  }
+  if (current.length > 0) batches.push(current);
+
+  const limit = Math.max(1, Math.floor(maxBatches));
+  if (batches.length <= limit) return { batches, overflow: [] };
+  return {
+    batches: batches.slice(0, limit),
+    overflow: batches.slice(limit).flat(),
+  };
+}
+
+/** 补问的分块：条数和字符预算同时封顶（单条 2000 字封顶，30 条就可能超 6 万字符）。 */
+export function chunkItemsForFollowup(
+  items: readonly DigestCandidate[],
+  maxItems: number = FOLLOWUP_BATCH_SIZE,
+  charBudget: number = PER_CHANNEL_CHAR_BUDGET,
+): DigestCandidate[][] {
+  const chunks: DigestCandidate[][] = [];
+  let current: DigestCandidate[] = [];
+  let used = 0;
+  const itemLimit = Math.max(1, Math.floor(maxItems));
+  for (const item of items) {
+    const cost = estimateDigestItemCost(item);
+    if (current.length > 0 && (current.length >= itemLimit || used + cost > charBudget)) {
+      chunks.push(current);
+      current = [];
+      used = 0;
+    }
+    current.push(item);
+    used += cost;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+export interface DigestVerdictSets {
+  confirmedIds: string[];
+  noiseIds: string[];
+  /**
+   * 模型明确表态「判断不了」的 id。
+   *
+   * 它们既不进 confirmed 也不进 noise —— 在模拟盘眼里就是 unreviewed，
+   * 会出现在 /admin/paper-candidates 的待确认队列里由人判断。
+   * 加这个数组是为了让「必须逐条表态」和「不许瞎猜」同时成立：
+   * 模型不能因为要凑覆盖率就把含糊的消息判成 confirmed。
+   */
+  unsureIds: string[];
+}
+
+/**
+ * 合并多批判定（并集去重）。
+ *
+ * 冲突规则（唯一一条，全链路一致）：**confirmed > noise > unsure**。
+ * 同一个 id 被不同批次给出不同结论时，按这个优先级取一个：
+ *   - 任何一批判成 confirmed，最终就是 confirmed（分批/补问不会把已确认的信号翻成噪音）；
+ *   - 没有任何一批判成 confirmed、但有批次判成 noise，最终是 noise；
+ *   - 只有 unsure 的，最终留在 unsure（= unreviewed，进待确认队列）。
+ * 模拟盘仍然只认 confirmedIds，decidePaperEligibility 的语义没有变化。
+ */
+export function mergeChannelVerdicts(
+  parts: readonly DigestVerdictSets[],
+  allowedIds?: ReadonlySet<string>,
+): DigestVerdictSets {
+  const confirmed = new Set<string>();
+  const noise = new Set<string>();
+  const unsure = new Set<string>();
+  for (const part of parts) {
+    for (const id of part.confirmedIds) {
+      if (allowedIds && !allowedIds.has(id)) continue;
+      confirmed.add(id);
+    }
+    for (const id of part.noiseIds) {
+      if (allowedIds && !allowedIds.has(id)) continue;
+      noise.add(id);
+    }
+    for (const id of part.unsureIds ?? []) {
+      if (allowedIds && !allowedIds.has(id)) continue;
+      unsure.add(id);
+    }
+  }
+  for (const id of confirmed) {
+    noise.delete(id);
+    unsure.delete(id);
+  }
+  for (const id of noise) unsure.delete(id);
+  return { confirmedIds: [...confirmed], noiseIds: [...noise], unsureIds: [...unsure] };
+}
+
+/** 模型完全没表态的 id（三个数组里都没有）—— 这些才值得补问，保持输入顺序。 */
+export function missingVerdictIds(
+  ids: readonly string[],
+  verdict: DigestVerdictSets,
+): string[] {
+  const declared = new Set([
+    ...verdict.confirmedIds,
+    ...verdict.noiseIds,
+    ...verdict.unsureIds ?? [],
+  ]);
+  return ids.filter((id) => !declared.has(id));
+}
+
+/**
+ * 最终仍然没有任何结论的 id（模型说 unsure，或者补问后仍没表态）。
+ *
+ * 它们在模拟盘眼里就是 unreviewed —— 不伪造结论，只保证「看得见」。
+ */
+export function unreviewedVerdictIds(
+  ids: readonly string[],
+  verdict: DigestVerdictSets,
+): string[] {
+  const judged = new Set([...verdict.confirmedIds, ...verdict.noiseIds]);
+  return ids.filter((id) => !judged.has(id));
+}
+
 const PLAN_CHANNEL_PROMPT = [
   "你在整理一个 A 股内容平台的「盘前计划」摘要。",
   "下面这些消息**全部来自同一个频道**，是收盘后到次日开盘前发的计划类内容。",
@@ -194,8 +381,13 @@ const PLAN_CHANNEL_PROMPT = [
   "4. 要点里**不要写频道名**（合并的时候统一加）。",
   "严禁编造材料里没有的股票、价位或结论。",
   "只输出一个 JSON 对象：",
-  '{"summary":"这个频道的一句话基调","points":["要点1","要点2"],"confirmedIds":["确实是计划的消息id"],"noiseIds":["不算计划的消息id"]}',
-  "points 最多 5 条，每条不超过 40 字。confirmedIds 和 noiseIds 只能来自输入里给出的 id，两者不要重叠。",
+  '{"summary":"这个频道的一句话基调","points":["要点1","要点2"],"confirmedIds":["确实是计划的消息id"],"noiseIds":["不算计划的消息id"],"unsureIds":["无法判断的消息id"]}',
+  "points 最多 5 条，每条不超过 40 字。confirmedIds / noiseIds / unsureIds 只能来自输入里给出的 id，三者不要重叠。",
+  "**判定标准从严**：只有明确说了打算买/卖/加/减/清仓、并且指向具体标的的消息才算 confirmedIds；",
+  "讨论、寒暄、复述行情、假设、反驳、提问、引用或转述他人、纯情绪表达 —— 一律 noiseIds。",
+  "**全覆盖硬性要求**：输入里的每一条 id 都必须出现在 confirmedIds、noiseIds、unsureIds 之一，一个都不能漏。",
+  "实在判断不了是否构成明确计划的，放 unsureIds —— 不要猜，更不要为了凑覆盖率把含糊的消息判成 confirmedIds。",
+  "**没有具体标的就不算计划**：消息里没有出现明确的股票名称或代码时，即使语气像是在说买卖，也一律放 noiseIds 或 unsureIds，绝不能进 confirmedIds。",
 ].join("\n");
 
 const INTRADAY_CHANNEL_PROMPT = [
@@ -208,8 +400,13 @@ const INTRADAY_CHANNEL_PROMPT = [
   "4. 要点里**不要写频道名**（合并的时候统一加）。",
   "严禁编造材料里没有的股票或方向。",
   "只输出一个 JSON 对象：",
-  '{"summary":"这个频道的一句话基调","points":["要点1","要点2"],"confirmedIds":["确实是交易动作的消息id"],"noiseIds":["不算交易动作的消息id"]}',
-  "points 最多 5 条，每条不超过 40 字。confirmedIds 和 noiseIds 只能来自输入里给出的 id，两者不要重叠。",
+  '{"summary":"这个频道的一句话基调","points":["要点1","要点2"],"confirmedIds":["确实是交易动作的消息id"],"noiseIds":["不算交易动作的消息id"],"unsureIds":["无法判断的消息id"]}',
+  "points 最多 5 条，每条不超过 40 字。confirmedIds / noiseIds / unsureIds 只能来自输入里给出的 id，三者不要重叠。",
+  "**判定标准从严**：只有明确说了买/卖/加/减/清仓、并且指向某个具体标的的消息才算 confirmedIds；",
+  "只是复述、讨论、假设、反驳、提问、引用或转述他人、纯情绪表达 —— 一律 noiseIds。",
+  "**全覆盖硬性要求**：输入里的每一条 id 都必须出现在 confirmedIds、noiseIds、unsureIds 之一，一个都不能漏。",
+  "实在判断不了是否构成明确交易动作的，放 unsureIds —— 不要猜，更不要为了凑覆盖率把含糊的消息判成 confirmedIds。",
+  "**没有具体标的就不算交易动作**：消息里没有出现明确的股票名称或代码时，即使语气像是在说买卖（比如「走了」「减一减」「落袋」），也一律放 noiseIds 或 unsureIds，绝不能进 confirmedIds。",
 ].join("\n");
 
 const MERGE_PROMPT = [
@@ -222,6 +419,35 @@ const MERGE_PROMPT = [
   "只输出一个 JSON 对象：",
   '{"headline":"一句话概括","points":["频道名｜要点1","要点2"]}',
   "points 最多 12 条，每条不超过 44 字（频道名前缀另算）。",
+].join("\n");
+
+/**
+ * 补问提示词：只送被遗漏的 id，要求逐条表态。
+ *
+ * 补问不写要点、不写 summary —— 它唯一的任务是把上一轮没表态的 id 判成 confirmed 或 noise。
+ */
+const PLAN_FOLLOWUP_PROMPT = [
+  "你在补判一个 A 股内容平台「盘前计划」摘要里**上一轮完全没表态**的消息。",
+  "下面这些消息全部来自同一个频道。",
+  "判定标准和主流程**完全一样，不许放宽**：只有明确说了打算买/卖/加/减/清仓、并且指向具体标的的才算 confirmedIds；",
+  "讨论、寒暄、复述行情、假设、反驳、提问、引用或转述他人、纯情绪表达一律 noiseIds。",
+  "硬性要求：输入里的每一个 id 都必须出现在 confirmedIds、noiseIds、unsureIds 之一，不许遗漏，也不许输出输入里没有的 id。",
+  "实在判断不了的放 unsureIds —— 不要猜，不要为了凑覆盖率把含糊的消息判成 confirmedIds。",
+  "**没有具体标的就不算交易动作**：消息里没有出现明确的股票名称或代码时，即使语气像是在说买卖，也一律放 noiseIds 或 unsureIds，绝不能进 confirmedIds。",
+  "只输出一个 JSON 对象：",
+  '{"confirmedIds":["确实是计划的消息id"],"noiseIds":["不算计划的消息id"],"unsureIds":["无法判断的消息id"]}',
+].join("\n");
+
+const INTRADAY_FOLLOWUP_PROMPT = [
+  "你在补判一个 A 股内容平台「盘中交易」摘要里**上一轮完全没表态**的消息。",
+  "下面这些消息全部来自同一个频道，是交易时段内发出的、规则判定为买入/卖出的消息。",
+  "判定标准和主流程**完全一样，不许放宽**：只有明确说了买/卖/加/减/清仓、并且指向某个具体标的的消息才算 confirmedIds；",
+  "只是复述、讨论、假设、反驳、提问、引用或转述他人、纯情绪表达一律 noiseIds。",
+  "硬性要求：输入里的每一个 id 都必须出现在 confirmedIds、noiseIds、unsureIds 之一，不许遗漏，也不许输出输入里没有的 id。",
+  "实在判断不了的放 unsureIds —— 不要猜，不要为了凑覆盖率把含糊的消息判成 confirmedIds。",
+  "**没有具体标的就不算交易动作**：消息里没有出现明确的股票名称或代码时，即使语气像是在说买卖，也一律放 noiseIds 或 unsureIds，绝不能进 confirmedIds。",
+  "只输出一个 JSON 对象：",
+  '{"confirmedIds":["确实是交易动作的消息id"],"noiseIds":["不算交易动作的消息id"],"unsureIds":["无法判断的消息id"]}',
 ].join("\n");
 
 function buildItems(items: DigestCandidate[]): string {
@@ -241,13 +467,20 @@ function asStringArray(value: unknown): string[] {
     .filter(Boolean);
 }
 
-interface ChannelSummary {
+export interface ChannelSummary {
   channelId: string;
   channel: string;
   summary: string;
   points: string[];
   confirmedIds: string[];
   noiseIds: string[];
+  /**
+   * 这一轮最终仍然没有任何结论的 id（模型明说 unsure，或补问后仍没表态）。
+   *
+   * 它们在模拟盘眼里就是 unreviewed —— 不伪造结论，只保证「看得见」：
+   * 记录里留着，/admin/paper-candidates 里能查。
+   */
+  unreviewedIds?: string[];
   /** 这一档用的模型 */
   model: string;
   /** 实际送入模型的原始消息条数 */
@@ -270,6 +503,7 @@ export function buildChannelDigestRecords(
     points: summary.points,
     confirmedIds: summary.confirmedIds,
     noiseIds: summary.noiseIds,
+    unreviewedIds: summary.unreviewedIds ?? [],
     model: summary.model,
     sourceCount: summary.sourceCount,
     updatedAt,
@@ -277,50 +511,321 @@ export function buildChannelDigestRecords(
   }));
 }
 
-/** 总结一个频道。返回 null 表示这个频道没总结出来。 */
-async function summarizeChannel(
+/** 汇总用的 LLM 调用签名（单测可以换掉它，不打真实模型）。 */
+export type DigestLlmCaller = (options: CallLLMOptions) => Promise<LLMResult>;
+
+export type ChannelDigestFailureReason =
+  | "llm_failed"
+  | "unparsable"
+  | "deadline_exceeded"
+  | "over_channel_limit";
+
+export interface ChannelDigestFailure {
+  channelId: string;
+  channel: string;
+  sessionDate?: string | null;
+  reason: ChannelDigestFailureReason;
+  detail: string;
+  /** 这个频道这一轮一共尝试了几次 LLM 调用（含重试）。 */
+  attempts: number;
+  /** 实际发出的 LLM 调用次数。 */
+  llmCalls: number;
+  /** 本轮候选条数。 */
+  candidateCount: number;
+  /** 仍然没有任何结论的 id 数。 */
+  unreviewedCount: number;
+}
+
+export interface ChannelSummaryDeps {
+  /** 注入的 LLM 调用（默认走真实的 callLLM，含备用模型机制）。 */
+  callLLM?: DigestLlmCaller;
+  /** 一批判定的最多尝试次数（含重试）。 */
+  maxAttempts?: number;
+  /** 补问最多几次（每频道只补一轮）。 */
+  followupMaxCalls?: number;
+  /** 补问一批最多送多少条。 */
+  followupBatchSize?: number;
+  charBudget?: number;
+  maxBatches?: number;
+  /** 绝对时间戳；到点之后不再发起新的 LLM 调用。 */
+  deadlineAt?: number | null;
+}
+
+export interface ChannelSummaryOutcome {
+  summary: ChannelSummary | null;
+  /** 这个频道本轮没总结出来的原因；成功时为 null。 */
+  failure: ChannelDigestFailure | null;
+  /** 成功但有瑕疵时的说明（部分批次失败、超预算溢出、补问后仍有遗漏）。 */
+  warnings: string[];
+  llmCalls: number;
+  attempts: number;
+  followupCalls: number;
+  batchCount: number;
+}
+
+interface JsonAttemptResult {
+  ok: boolean;
+  obj: Record<string, unknown> | null;
+  model: string;
+  attempts: number;
+  calls: number;
+  reason: "llm_failed" | "unparsable" | "deadline_exceeded" | null;
+  detail: string;
+}
+
+/**
+ * 发一次判定请求，失败（LLM 报错 / 输出解析不出 JSON）就重试。
+ *
+ * 重试沿用 callLLM 自身的备用模型机制 —— 同一个请求再走一遍，模型池会跳过刚失败的模型。
+ * 到点（deadlineAt）之后不再发起新的调用，剩下的一律记 deadline_exceeded。
+ */
+async function requestJsonWithRetry(params: {
+  caller: DigestLlmCaller;
+  options: CallLLMOptions;
+  maxAttempts: number;
+  deadlineAt: number | null;
+}): Promise<JsonAttemptResult> {
+  const maxAttempts = Math.max(1, Math.floor(params.maxAttempts));
+  let calls = 0;
+  let lastReason: JsonAttemptResult["reason"] = null;
+  let lastDetail = "";
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (params.deadlineAt !== null && Date.now() >= params.deadlineAt) {
+      return {
+        ok: false,
+        obj: null,
+        model: "",
+        attempts: calls,
+        calls,
+        reason: "deadline_exceeded",
+        detail: "汇总时间预算已用尽，本轮不再发起新的 LLM 调用",
+      };
+    }
+    calls += 1;
+    const llm = await params.caller(params.options);
+    if (!llm.ok) {
+      lastReason = "llm_failed";
+      lastDetail = llm.error;
+      continue;
+    }
+    const obj = extractJsonObject(llm.content);
+    if (!obj) {
+      lastReason = "unparsable";
+      lastDetail = "模型输出里解析不出 JSON 对象（多半是思考吃光了输出预算，或输出被截断）";
+      continue;
+    }
+    return { ok: true, obj, model: llm.model, attempts: calls, calls, reason: null, detail: "" };
+  }
+
+  return {
+    ok: false,
+    obj: null,
+    model: "",
+    attempts: calls,
+    calls,
+    reason: lastReason ?? "llm_failed",
+    detail: lastDetail,
+  };
+}
+
+function readVerdictSets(obj: Record<string, unknown>): DigestVerdictSets {
+  return {
+    confirmedIds: asStringArray(obj.confirmedIds),
+    noiseIds: asStringArray(obj.noiseIds),
+    unsureIds: asStringArray(obj.unsureIds),
+  };
+}
+
+/**
+ * 总结一个频道，并且保证「每条输入 id 都被表态过」。
+ *
+ * 流程：
+ *   1. 按字符预算分批（不截断），每批单独判定；
+ *   2. 合并各批判定（confirmed > noise > unsure）；
+ *   3. 校验覆盖率：三个数组里都没出现的 id 用小批量**补问一轮**（只送遗漏的 id）；
+ *   4. 补问后仍然没有结论的保持 unreviewed —— 不伪造结论。
+ *
+ * 返回 null summary 表示这个频道这一轮没总结出来（失败原因在 failure 里）。
+ */
+export async function summarizeChannelWithCoverage(
   kind: DigestKind,
   channelId: string,
   channel: string,
-  items: DigestCandidate[],
-): Promise<ChannelSummary | null> {
-  const llm = await callLLM({
-    messages: [
-      {
-        role: "system",
-        content:
-          kind === "plan" ? PLAN_CHANNEL_PROMPT : INTRADAY_CHANNEL_PROMPT,
-      },
-      {
-        role: "user",
-        content: `以下是 ${items.length} 条消息，每行开头方括号里是消息 id：\n\n${buildItems(items)}`,
-      },
-    ],
-    purpose: `channel_digest_${kind}_channel`,
-    maxTokens: CHANNEL_MAX_OUTPUT_TOKENS,
-    temperature: 0.2,
-    timeoutMs: 90_000,
-  });
-  if (!llm.ok) return null;
+  items: readonly DigestCandidate[],
+  deps: ChannelSummaryDeps = {},
+): Promise<ChannelSummaryOutcome> {
+  const caller: DigestLlmCaller = deps.callLLM ?? ((options) => callLLM(options));
+  const maxAttempts = deps.maxAttempts ?? CHANNEL_SUMMARY_MAX_ATTEMPTS;
+  const followupMaxCalls = deps.followupMaxCalls ?? FOLLOWUP_MAX_CALLS;
+  const followupBatchSize = deps.followupBatchSize ?? FOLLOWUP_BATCH_SIZE;
+  const charBudget = deps.charBudget ?? PER_CHANNEL_CHAR_BUDGET;
+  const deadlineAt = deps.deadlineAt ?? null;
 
-  const obj = extractJsonObject(llm.content);
-  if (!obj) return null;
-
-  const realIds = new Set(items.map((i) => i.id));
-  const noiseIds = asStringArray(obj.noiseIds).filter((id) => realIds.has(id));
-  const confirmedIds = asStringArray(obj.confirmedIds).filter(
-    (id) => realIds.has(id) && !noiseIds.includes(id),
+  const allIds = items.map((item) => item.id);
+  const allIdSet = new Set(allIds);
+  const { batches, overflow } = splitDigestItemsIntoBatches(
+    items,
+    charBudget,
+    deps.maxBatches ?? MAX_BATCHES_PER_CHANNEL,
   );
 
+  const systemPrompt = kind === "plan" ? PLAN_CHANNEL_PROMPT : INTRADAY_CHANNEL_PROMPT;
+  const followupPrompt = kind === "plan" ? PLAN_FOLLOWUP_PROMPT : INTRADAY_FOLLOWUP_PROMPT;
+
+  const verdictParts: DigestVerdictSets[] = [];
+  const points: string[] = [];
+  const warnings: string[] = [];
+  let summaryText = "";
+  let model = "";
+  let llmCalls = 0;
+  let attempts = 0;
+  let batchFailures = 0;
+  let lastReason: ChannelDigestFailureReason = "llm_failed";
+  let lastDetail = "";
+
+  for (const batch of batches) {
+    const result = await requestJsonWithRetry({
+      caller,
+      options: {
+        messages: [
+          { role: "system", content: systemPrompt },
+          {
+            role: "user",
+            content: `以下是 ${batch.length} 条消息，每行开头方括号里是消息 id：\n\n${buildItems(batch)}`,
+          },
+        ],
+        purpose: `channel_digest_${kind}_channel`,
+        maxTokens: CHANNEL_MAX_OUTPUT_TOKENS,
+        temperature: 0.2,
+        timeoutMs: CHANNEL_CALL_TIMEOUT_MS,
+      },
+      maxAttempts,
+      deadlineAt,
+    });
+    llmCalls += result.calls;
+    attempts += result.attempts;
+    if (!result.ok || !result.obj) {
+      batchFailures += 1;
+      lastReason = result.reason ?? "llm_failed";
+      lastDetail = result.detail;
+      warnings.push(`批次失败（${batch.length} 条）：${result.reason} ${result.detail}`);
+      continue;
+    }
+    verdictParts.push(readVerdictSets(result.obj));
+    if (!model) model = result.model;
+    if (!summaryText && typeof result.obj.summary === "string") {
+      summaryText = result.obj.summary.trim();
+    }
+    for (const point of asStringArray(result.obj.points)) {
+      if (points.length >= CHANNEL_POINTS_LIMIT) break;
+      if (!points.includes(point)) points.push(point);
+    }
+  }
+
+  let verdict = mergeChannelVerdicts(verdictParts, allIdSet);
+
+  // 补问：只送完全没表态的 id（模型遗漏 + 整批失败 + 超预算溢出），每频道最多一轮、调用数封顶。
+  const pendingIds = missingVerdictIds(allIds, verdict);
+  let followupCalls = 0;
+  if (pendingIds.length > 0 && followupMaxCalls > 0) {
+    const itemById = new Map(items.map((item) => [item.id, item]));
+    const pendingItems = pendingIds
+      .map((id) => itemById.get(id))
+      .filter((item): item is DigestCandidate => Boolean(item));
+    const chunks = chunkItemsForFollowup(pendingItems, followupBatchSize, charBudget).slice(
+      0,
+      Math.max(0, Math.floor(followupMaxCalls)),
+    );
+    for (const chunk of chunks) {
+      const result = await requestJsonWithRetry({
+        caller,
+        options: {
+          messages: [
+            { role: "system", content: followupPrompt },
+            {
+              role: "user",
+              content: `以下是 ${chunk.length} 条上一轮没有表态的消息，每行开头方括号里是消息 id：\n\n${buildItems(chunk)}`,
+            },
+          ],
+          purpose: `channel_digest_${kind}_coverage_followup`,
+          maxTokens: CHANNEL_MAX_OUTPUT_TOKENS,
+          temperature: 0.2,
+          timeoutMs: FOLLOWUP_CALL_TIMEOUT_MS,
+        },
+        maxAttempts: FOLLOWUP_MAX_ATTEMPTS,
+        deadlineAt,
+      });
+      llmCalls += result.calls;
+      attempts += result.attempts;
+      followupCalls += 1;
+      if (!result.ok || !result.obj) {
+        warnings.push(`补问失败（${chunk.length} 条）：${result.reason} ${result.detail}`);
+        continue;
+      }
+      verdictParts.push(readVerdictSets(result.obj));
+      if (!model) model = result.model;
+    }
+    verdict = mergeChannelVerdicts(verdictParts, allIdSet);
+  }
+
+  const unreviewedIds = unreviewedVerdictIds(allIds, verdict);
+  const sentCount = items.length - overflow.length;
+  if (overflow.length > 0) {
+    warnings.push(
+      `超出分批上限（${MAX_BATCHES_PER_CHANNEL} 批 × ${charBudget} 字符），${overflow.length} 条候选没能送进模型，保持未评审`,
+    );
+  }
+  const stillMissing = missingVerdictIds(allIds, verdict);
+  if (stillMissing.length > 0) {
+    warnings.push(`${stillMissing.length} 条候选补问后仍然没有表态，保持未评审（进待确认队列）`);
+  }
+  if (verdict.unsureIds.length > 0) {
+    warnings.push(
+      `${verdict.unsureIds.length} 条候选模型明说判断不了（unsure），保持未评审（进待确认队列）`,
+    );
+  }
+
+  const judgedCount = verdict.confirmedIds.length + verdict.noiseIds.length;
+  if (judgedCount === 0) {
+    return {
+      summary: null,
+      failure: {
+        channelId,
+        channel,
+        reason: batchFailures > 0 ? lastReason : "llm_failed",
+        detail: warnings.join("；") || lastDetail || "这个频道本轮没有拿到任何结论",
+        attempts,
+        llmCalls,
+        candidateCount: items.length,
+        unreviewedCount: unreviewedIds.length,
+      },
+      warnings,
+      llmCalls,
+      attempts,
+      followupCalls,
+      batchCount: batches.length,
+    };
+  }
+
   return {
-    channelId,
-    channel,
-    summary: typeof obj.summary === "string" ? obj.summary.trim() : "",
-    points: asStringArray(obj.points).slice(0, 5),
-    confirmedIds,
-    noiseIds,
-    model: llm.model,
-    sourceCount: items.length,
+    summary: {
+      channelId,
+      channel,
+      summary: summaryText,
+      points: points.slice(0, CHANNEL_POINTS_LIMIT),
+      confirmedIds: verdict.confirmedIds,
+      noiseIds: verdict.noiseIds,
+      unreviewedIds,
+      model,
+      sourceCount: sentCount,
+    },
+    failure: null,
+    warnings,
+    llmCalls,
+    attempts,
+    followupCalls,
+    batchCount: batches.length,
   };
 }
 
@@ -390,12 +895,15 @@ export interface DigestResult {
   /** 没做成的话，原因是什么 —— cron 日志里要能一眼看出来是哪一种 */
   reason?: DigestSkipReason;
   detail?: string;
+  /** 这一轮每个失败频道的原因（成功的频道不在里面）。 */
+  failures?: ChannelDigestFailure[];
 }
 
 async function refreshDigest(
   kind: DigestKind,
   candidates: DigestCandidate[],
   sessionDate: string | null = null,
+  opts: { deadlineMs?: number } = {},
 ): Promise<DigestResult> {
   if (candidates.length === 0) return { digest: null, reason: "no_source" };
 
@@ -406,24 +914,60 @@ async function refreshDigest(
     list.push(item);
     byChannel.set(item.channelId, list);
   }
-  const groups = Array.from(byChannel.entries())
-    .slice(0, MAX_CHANNELS)
-    .map(
-      ([channelId, items]) =>
-        [channelId, items[0]?.channel ?? "", selectDigestItemsByBudget(items)] as const,
-    );
+  const allGroups = Array.from(byChannel.entries());
+  const groups = allGroups.slice(0, MAX_CHANNELS);
+  // 超过 MAX_CHANNELS 的频道以前是静默丢掉的；现在至少记成一条可见的失败。
+  const overLimit = allGroups.slice(MAX_CHANNELS);
 
-  const summaries = (
-    await mapWithConcurrency(
-      groups,
-      CHANNEL_CONCURRENCY,
-      async ([channelId, channel, items]) =>
-        summarizeChannel(kind, channelId, channel, items),
-    )
-  ).filter((s): s is ChannelSummary => s !== null);
+  const deadlineAt = Date.now() + (opts.deadlineMs ?? DIGEST_RUN_BUDGET_MS);
+  const outcomes = await mapWithConcurrency(
+    groups,
+    CHANNEL_CONCURRENCY,
+    async ([channelId, items]) =>
+      summarizeChannelWithCoverage(kind, channelId, items[0]?.channel ?? "", items, {
+        deadlineAt,
+      }),
+  );
+
+  const summaries = outcomes
+    .map((outcome) => outcome.summary)
+    .filter((summary): summary is ChannelSummary => summary !== null);
+  const failures: ChannelDigestFailure[] = outcomes
+    .map((outcome) => outcome.failure)
+    .filter((failure): failure is ChannelDigestFailure => failure !== null);
+  for (const [channelId, items] of overLimit) {
+    failures.push({
+      channelId,
+      channel: items[0]?.channel ?? "",
+      sessionDate,
+      reason: "over_channel_limit",
+      detail: `一次最多总结 ${MAX_CHANNELS} 个频道，这个频道本轮被跳过`,
+      attempts: 0,
+      llmCalls: 0,
+      candidateCount: items.length,
+      unreviewedCount: items.length,
+    });
+  }
+  for (const failure of failures) failure.sessionDate = sessionDate;
+  for (const outcome of outcomes) {
+    for (const warning of outcome.warnings) {
+      logInfo("research_digest", "channel_summary_warning", {
+        kind,
+        sessionDate,
+        warning,
+      });
+    }
+  }
+  // 失败原因落库：管理端要能查到「哪个频道这一轮没总结出来、为什么」。
+  await recordChannelDigestFailures({ kind, sessionDate, failures }).catch(() => null);
 
   if (summaries.length === 0) {
-    return { digest: null, reason: "llm_failed", detail: "所有频道的摘要都失败了" };
+    return {
+      digest: null,
+      reason: "llm_failed",
+      detail: "所有频道的摘要都失败了",
+      failures,
+    };
   }
 
   // 每个频道单独存一份 —— 页面按用户的订阅组装。
@@ -537,7 +1081,7 @@ async function refreshDigest(
       candidates,
     });
   }
-  return { digest };
+  return { digest, failures };
 }
 
 export interface DigestVerdictSnapshot {
@@ -751,6 +1295,8 @@ export interface SessionDigestRecords {
   sessionDate: string;
   records: ChannelDigestRecord[];
   headline: string | null;
+  /** 这一轮没总结出来的频道及原因。 */
+  failures: ChannelDigestFailure[];
 }
 
 /**
@@ -765,6 +1311,7 @@ export interface SessionDigestRecords {
  */
 export async function computeIntradayDigestRecords(
   tradingDate: string,
+  opts: { channelIds?: readonly string[]; deadlineMs?: number } = {},
 ): Promise<SessionDigestRecords | null> {
   const result = await getIntradaySignalsForTradingDate(tradingDate, {
     perChannelLimit: INTRADAY_DIGEST_LIMIT,
@@ -790,27 +1337,52 @@ export async function computeIntradayDigestRecords(
     list.push(item);
     byChannel.set(item.channelId, list);
   }
-  const groups = Array.from(byChannel.entries())
-    .slice(0, MAX_CHANNELS)
-    .map(
-      ([channelId, items]) =>
-        [channelId, items[0]?.channel ?? "", selectDigestItemsByBudget(items)] as const,
-    );
+  const wanted = opts.channelIds ? new Set(opts.channelIds) : null;
+  const allGroups = Array.from(byChannel.entries()).filter(
+    ([channelId]) => !wanted || wanted.has(channelId),
+  );
+  const groups = allGroups.slice(0, MAX_CHANNELS);
+  const overLimit = allGroups.slice(MAX_CHANNELS);
 
-  const summaries = (
-    await mapWithConcurrency(
-      groups,
-      CHANNEL_CONCURRENCY,
-      async ([channelId, channel, items]) =>
-        summarizeChannel("intraday", channelId, channel, items),
-    )
-  ).filter((summary): summary is ChannelSummary => summary !== null);
+  const deadlineAt = Date.now() + (opts.deadlineMs ?? DIGEST_RUN_BUDGET_MS);
+  const outcomes = await mapWithConcurrency(
+    groups,
+    CHANNEL_CONCURRENCY,
+    async ([channelId, items]) =>
+      summarizeChannelWithCoverage("intraday", channelId, items[0]?.channel ?? "", items, {
+        deadlineAt,
+      }),
+  );
+
+  const summaries = outcomes
+    .map((outcome) => outcome.summary)
+    .filter((summary): summary is ChannelSummary => summary !== null);
+  const failures: ChannelDigestFailure[] = outcomes
+    .map((outcome) => outcome.failure)
+    .filter((failure): failure is ChannelDigestFailure => failure !== null);
+  for (const [channelId, items] of overLimit) {
+    failures.push({
+      channelId,
+      channel: items[0]?.channel ?? "",
+      sessionDate: tradingDate,
+      reason: "over_channel_limit",
+      detail: `一次最多总结 ${MAX_CHANNELS} 个频道，这个频道本轮被跳过`,
+      attempts: 0,
+      llmCalls: 0,
+      candidateCount: items.length,
+      unreviewedCount: items.length,
+    });
+  }
+  for (const failure of failures) failure.sessionDate = tradingDate;
+  await recordChannelDigestFailures({ kind: "intraday", sessionDate: tradingDate, failures }).catch(
+    () => null,
+  );
   if (summaries.length === 0) return null;
 
   const merged = await mergeSummaries("intraday", summaries);
   const updatedAt = new Date().toISOString();
   const records = buildChannelDigestRecords(summaries, updatedAt, tradingDate);
-  return { sessionDate: tradingDate, records, headline: merged.headline || null };
+  return { sessionDate: tradingDate, records, headline: merged.headline || null, failures };
 }
 
 export async function readDigest(kind: DigestKind): Promise<ChannelDigest | null> {
@@ -828,10 +1400,17 @@ export async function readDigest(kind: DigestKind): Promise<ChannelDigest | null
 
 export interface ChannelDigestRecord {
   channel: string;
+  /** 稳定频道 id（payload 里一直都有，只是以前类型里没声明）。 */
+  channelId?: string | null;
   summary: string;
   points: string[];
   confirmedIds: string[];
   noiseIds: string[];
+  /**
+   * 这一轮最终仍然没有任何结论的 id（模型 unsure / 补问后仍没表态）。
+   * 模拟盘眼里就是 unreviewed；这里只是留痕，方便管理端查。
+   */
+  unreviewedIds?: string[];
   model: string;
   /** 实际送入模型的原始消息条数；旧记录缺失时为 null（未统计） */
   sourceCount?: number | null;

@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { resolveAdminRequestActor } from "@/lib/admin-request-auth";
 import { listPaperSignalCandidates } from "@/lib/paper-signal-candidates";
+import {
+  readChannelDigestFailures,
+  readIntradayDigestGaps,
+} from "@/lib/channel-digest-gaps";
 
 export const dynamic = "force-dynamic";
 
@@ -35,5 +39,11 @@ export async function GET(req: NextRequest) {
     .map((row) => ({ channelId: row.channelId, channelName: row.channelName }))
     .sort((a, b) => (a.channelName ?? a.channelId).localeCompare(b.channelName ?? b.channelId, "zh-CN"));
 
-  return NextResponse.json({ ...result, channels });
+  // 汇总缺口与失败原因（#136）：管理端要能直接看到「哪些频道当日没有汇总、为什么」。
+  const [digestGaps, digestFailures] = await Promise.all([
+    readIntradayDigestGaps().catch(() => null),
+    readChannelDigestFailures("intraday").catch(() => null),
+  ]);
+
+  return NextResponse.json({ ...result, channels, digestGaps, digestFailures });
 }

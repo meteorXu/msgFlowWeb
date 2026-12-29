@@ -6,7 +6,13 @@ import {
   readChannelDigestSnapshot,
   refreshIntradayDigest,
   type ChannelDigest,
+  type ChannelDigestRecord,
 } from "@/lib/channel-digest";
+import {
+  detectMissingDigestChannels,
+  recordIntradayDigestGaps,
+  type IntradayDigestGapRecord,
+} from "@/lib/channel-digest-gaps";
 import {
   getIntradaySignalsForTradingDate,
   loadOverriddenIntradayMessages,
@@ -194,6 +200,95 @@ export async function archivePlanSession(now = new Date()): Promise<{
 }
 
 /**
+ * 归档补跑的 LLM 时间预算。
+ *
+ * channel-archive 路由的 maxDuration 也是 300 秒，而且归档前后还要各读一次账本；
+ * 补跑只跑缺的频道，预算给 120 秒，到点就不再发起新的调用（剩下的记成缺口）。
+ */
+export const ARCHIVE_DIGEST_RETRY_BUDGET_MS = 120_000;
+
+/** 归档里的每频道汇总快照（读路径和写路径共用一个形状）。 */
+type IntradayDigestSnapshot = {
+  updatedAt: string;
+  headline: string | null;
+  channels: Record<string, ChannelDigestRecord>;
+};
+
+/**
+ * 收盘归档的覆盖率校验（#136）：
+ * 「当日有买卖候选的频道是否都有汇总记录」。
+ *
+ * 缺的那些自动补跑一次（只跑缺的频道，不重算整场）；补跑后仍然没有汇总的，
+ * 由调用方落成可查状态（recordIntradayDigestGaps），管理端能看到「哪些频道当日无汇总」。
+ *
+ * 只补汇总，不碰任何模拟盘判定：decidePaperEligibility 的语义没有变化，
+ * 补回来的 confirmed 仍然走既有的归档读取路径。
+ */
+export async function ensureIntradayDigestCoverage(params: {
+  tradingDate: string;
+  intraday: IntradayResult;
+  digest: IntradayDigestSnapshot | null;
+}): Promise<{ digest: IntradayDigestSnapshot | null; gap: IntradayDigestGapRecord }> {
+  const candidates = params.intraday.channels
+    .filter((channel) => channel.buys.length + channel.sells.length > 0)
+    .map((channel) => ({
+      channelId: channel.channelId,
+      channel: channel.name,
+      count: channel.buys.length + channel.sells.length,
+    }));
+
+  let digest = params.digest;
+  const before = detectMissingDigestChannels({
+    candidates,
+    digestRecords: digest ? Object.values(digest.channels) : [],
+  });
+
+  let retried = false;
+  if (before.length > 0) {
+    retried = true;
+    const computed = await computeIntradayDigestRecords(params.tradingDate, {
+      channelIds: before.map((channel) => channel.channelId),
+      deadlineMs: ARCHIVE_DIGEST_RETRY_BUDGET_MS,
+    }).catch(() => null);
+    if (computed && computed.records.length > 0) {
+      const channels: Record<string, ChannelDigestRecord> = { ...(digest?.channels ?? {}) };
+      for (const record of computed.records) channels[record.channel] = record;
+      digest = {
+        updatedAt: new Date().toISOString(),
+        headline: digest?.headline ?? computed.headline ?? null,
+        channels,
+      };
+    }
+  }
+
+  const after = detectMissingDigestChannels({
+    candidates,
+    digestRecords: digest ? Object.values(digest.channels) : [],
+  });
+  const gap: IntradayDigestGapRecord = {
+    tradingDate: params.tradingDate,
+    checkedAt: new Date().toISOString(),
+    retried,
+    recovered: before.length - after.length,
+    missing: after,
+  };
+  if (after.length > 0) {
+    logWarn("channel_archive", "intraday_digest_gap", {
+      tradingDate: params.tradingDate,
+      retried,
+      missing: after,
+    });
+  } else {
+    logInfo("channel_archive", "intraday_digest_coverage_ok", {
+      tradingDate: params.tradingDate,
+      retried,
+      recovered: gap.recovered,
+    });
+  }
+  return { digest, gap };
+}
+
+/**
  * 归档「刚结束那一场」的盘中交易。
  *
  * 由 cron 在每个交易日 15:05 调用 —— 收盘后马上落库，
@@ -302,6 +397,15 @@ export async function archiveIntradaySession(
       };
     }
   }
+  // 归档前校验覆盖率：当日有买卖候选的频道必须都有汇总记录，
+  // 缺的自动补跑一次，仍缺的落成可查状态。
+  const coverage = await ensureIntradayDigestCoverage({
+    tradingDate,
+    intraday,
+    digest: digest ?? null,
+  });
+  digest = coverage.digest;
+
   const finalIntraday = await getIntradaySignalsForTradingDate(tradingDate, { includeCoverage: true });
   const intradayFingerprint = archiveLedgerStateFingerprint(intraday);
   const finalIntradayFingerprint = archiveLedgerStateFingerprint(finalIntraday);
@@ -316,6 +420,14 @@ export async function archiveIntradaySession(
     return null;
   }
   await upsertArchive("intraday", tradingDate, { ...finalIntraday, digest });
+
+  // 缺口落成可查状态：/admin/paper-candidates 会把「哪些频道当日无汇总」列出来。
+  await recordIntradayDigestGaps(coverage.gap).catch((error) => {
+    logWarn("channel_archive", "intraday_digest_gap_persist_failed", {
+      tradingDate,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  });
 
   // 归档完就把**实时快照**清掉。
   //

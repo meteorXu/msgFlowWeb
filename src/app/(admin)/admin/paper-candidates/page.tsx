@@ -42,6 +42,35 @@ type Candidate = {
 
 type ChannelOption = { channelId: string; channelName: string | null };
 
+/** 收盘归档后的汇总缺口（#136）。 */
+type DigestGapChannel = { channelId: string; channel: string; candidateCount: number };
+type DigestGapSession = {
+  tradingDate: string;
+  checkedAt: string;
+  retried: boolean;
+  recovered: number;
+  missing: DigestGapChannel[];
+};
+type DigestGapState = { updatedAt: string; sessions: DigestGapSession[] };
+
+/** 最近一轮汇总里每个失败频道的原因（#136）。 */
+type DigestFailure = {
+  channelId: string;
+  channel: string;
+  sessionDate?: string | null;
+  reason: string;
+  detail: string;
+  attempts: number;
+  llmCalls: number;
+  candidateCount: number;
+  unreviewedCount: number;
+};
+type DigestFailureState = {
+  sessionDate: string | null;
+  updatedAt: string;
+  failures: DigestFailure[];
+};
+
 type Filters = {
   channelId: string;
   from: string;
@@ -109,6 +138,8 @@ export default function AdminPaperCandidatesPage() {
   });
   const [items, setItems] = useState<Candidate[]>([]);
   const [channels, setChannels] = useState<ChannelOption[]>([]);
+  const [digestGaps, setDigestGaps] = useState<DigestGapState | null>(null);
+  const [digestFailures, setDigestFailures] = useState<DigestFailureState | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingMessageId, setPendingMessageId] = useState<string | null>(null);
@@ -139,12 +170,16 @@ export default function AdminPaperCandidatesPage() {
         const data = (await response.json().catch(() => ({}))) as {
           items?: Candidate[];
           channels?: ChannelOption[];
+          digestGaps?: DigestGapState | null;
+          digestFailures?: DigestFailureState | null;
           error?: string;
         };
         if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
         if (cancelled) return;
         setItems(data.items ?? []);
         setChannels(data.channels ?? []);
+        setDigestGaps(data.digestGaps ?? null);
+        setDigestFailures(data.digestFailures ?? null);
         setError(null);
       } catch (loadError) {
         if (cancelled) return;
@@ -204,6 +239,51 @@ export default function AdminPaperCandidatesPage() {
           刷新
         </Button>
       </div>
+
+      {digestGaps && digestGaps.sessions.some((session) => session.missing.length > 0) ? (
+        <div className="border border-ft-red/40 p-4 text-sm">
+          <div className="font-semibold">当日无汇总的频道（收盘归档校验）</div>
+          <p className="text-xs text-ink-soft">
+            这些频道当日有规则买卖候选，但归档时没有任何汇总记录 —— 它们的候选会落成 digest_missing。
+            归档已经自动补跑过一次，仍缺的列在这里。
+          </p>
+          {digestGaps.sessions
+            .filter((session) => session.missing.length > 0)
+            .slice(0, 5)
+            .map((session) => (
+              <div key={session.tradingDate} className="mt-2">
+                <div>
+                  {session.tradingDate}（{session.retried ? "已自动补跑一次" : "未补跑"}，补回{" "}
+                  {session.recovered} 个频道，仍缺 {session.missing.length} 个）
+                </div>
+                <ul className="list-inside list-disc text-xs text-ink-soft">
+                  {session.missing.map((channel) => (
+                    <li key={channel.channelId}>
+                      {channel.channel}（候选 {channel.candidateCount} 条）
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+        </div>
+      ) : null}
+
+      {digestFailures && digestFailures.failures.length > 0 ? (
+        <div className="border border-ink/20 p-4 text-sm">
+          <div className="font-semibold">
+            最近一轮汇总失败的频道（{digestFailures.sessionDate ?? "未知场次"}）
+          </div>
+          <ul className="mt-2 space-y-1 text-xs text-ink-soft">
+            {digestFailures.failures.slice(0, 20).map((failure) => (
+              <li key={`${failure.channelId}-${failure.reason}`}>
+                {failure.channel || failure.channelId}：{failure.reason}（尝试 {failure.attempts} 次 / 调用{" "}
+                {failure.llmCalls} 次，候选 {failure.candidateCount} 条，未评审 {failure.unreviewedCount} 条）—{" "}
+                {failure.detail}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="grid gap-3 border border-ink/20 p-4 sm:grid-cols-2 lg:grid-cols-6">
         <div className="space-y-1">
