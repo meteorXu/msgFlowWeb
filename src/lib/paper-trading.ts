@@ -780,7 +780,7 @@ export function analyzePaperActionIntents(
   content: string,
   channelName: string | null | undefined,
   kolNickname: string | null | undefined,
-  ledgerAction: TradingAction,
+  ledgerAction: LedgerAction,
 ): PaperActionAnalysis {
   // The paper desk consumes confirmed trades only. Research, plans, reviews,
   // watch/position notes and experience must not create rejection rows for
@@ -1173,7 +1173,36 @@ export function analyzePaperActionIntents(
     });
   }
 
-  const executable = [...executableByAction.values()];
+  let executable = [...executableByAction.values()];
+
+  // The durable ledger verdict is the authority for the message direction.
+  // A mixed rebalance (for example, selling one holding to buy another)
+  // legitimately carries both legs, so retain both whenever at least one
+  // executable leg agrees with the ledger. A pure inverse parse (for example,
+  // an added-position phrase on a sell verdict) must never create a trade;
+  // reject the whole parse and leave an auditable no-action row.
+  if (
+    (ledgerAction === 'buy' || ledgerAction === 'sell') &&
+    executable.length > 0 &&
+    !executable.some((intent) => intent.action === ledgerAction)
+  ) {
+    const executableCodes = new Map<string, PaperIntentIssue>();
+    for (const intent of executable) {
+      const issue: PaperIntentIssue = {
+        code: intent.code,
+        name: intent.name,
+        reason: "rejected_no_action",
+        action: intent.action === "buy" || intent.action === "sell" ? intent.action : ledgerAction,
+      };
+      executableCodes.set(intent.code, issue);
+    }
+    for (const issue of executableCodes.values()) {
+      if (seenIssue.has(`${issue.code}|${issue.reason}`)) continue;
+      seenIssue.add(`${issue.code}|${issue.reason}`);
+      issues.push(issue);
+    }
+    executable = [];
+  }
 
   // OCR screenshots repeat the stock name many times. Once the real mention
   // has produced an executable intent, a later screenshot duplicate must not

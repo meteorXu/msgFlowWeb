@@ -148,6 +148,35 @@ test('paper action extraction resolves both shorthand targets in one sell clause
   assert.deepEqual(analysis.issues, []);
 });
 
+test('a ledger sell never executes a pure inverse buy parse', () => {
+  const text = '平凡人（可私聊）\n\n惠博早上都加了\n\n等拉升下午减掉底仓\n\n\n\n明天再去翘常山';
+  const analysis = analyzePaperActionIntents(text, '平凡之路', null, 'sell');
+  assert.deepEqual(analysis.executable, []);
+  assert.ok(
+    analysis.issues.some(
+      (issue) =>
+        issue.code === '002554' &&
+        issue.reason === 'rejected_no_action' &&
+        issue.action === 'buy',
+    ),
+  );
+});
+
+test('a null ledger action never activates a parsed executable intent', () => {
+  const analysis = analyzePaperActionIntents('买入贵州茅台', null, null, null);
+  assert.deepEqual(analysis.executable, []);
+  assert.deepEqual(analysis.issues, []);
+});
+
+test('mixed rebalance keeps both directions when the ledger direction is present', () => {
+  const analysis = analyzePaperActionIntents('光洋撤了加慧博', null, null, 'sell');
+  assert.deepEqual(analysis.executable, [
+    { code: '002708', name: '光洋股份', action: 'sell' },
+    { code: '301316', name: '慧博云通', action: 'buy' },
+  ]);
+  assert.deepEqual(analysis.issues, []);
+});
+
 test('paper binding separates adjacent actions and keeps each ratio local', () => {
   const cases: Array<[string, 'buy' | 'sell', Array<Record<string, unknown>>]> = [
     [
