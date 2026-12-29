@@ -1895,6 +1895,8 @@ export async function runPaperDesk(options: RunPaperDeskOptions = {}): Promise<P
   const rejectedSignals: PaperRejectedIntent[] = [];
   const deps: PaperTradeLegDependencies = {
     ...(options.deps ?? {}),
+    // 候选旁路表（#130）与模拟盘写入同开关：write=false 时只计算不落库。
+    recordCandidates: options.deps?.recordCandidates ?? write,
     onRejected: (rejection) => {
       rejectedSignals.push(rejection);
       options.deps?.onRejected?.(rejection);

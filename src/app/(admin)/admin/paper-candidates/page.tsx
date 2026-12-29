@@ -1,0 +1,390 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { toast } from "sonner";
+
+/**
+ * 待确认队列（#130）：规则判出的买卖候选里，被静默丢弃的那些。
+ *
+ * 默认只看「未评审 / 无汇总 / 被拒」的候选；每行可一键改判，
+ * 改判走既有的 SignalOverride + 模拟盘重放路径。
+ */
+
+type Candidate = {
+  id: string;
+  channelId: string;
+  channelName: string | null;
+  messageId: string;
+  sourceTable: string;
+  sourceId: string;
+  signalContextVersion: number;
+  ruleAction: string;
+  publishedDate: string | null;
+  signalAt: string | null;
+  digestVerdict: string;
+  eligibilitySource: string;
+  eligibilityReason: string;
+  executable: boolean;
+  dropReason: string | null;
+  subjectResolved: boolean;
+  subjectCode: string | null;
+  subjectName: string | null;
+  subjectNote: string | null;
+  content: string | null;
+  ruleVersion: string | null;
+  updatedAt: string;
+  overrideKind: string | null;
+};
+
+type ChannelOption = { channelId: string; channelName: string | null };
+
+type Filters = {
+  channelId: string;
+  from: string;
+  to: string;
+  dropReason: string;
+  digestVerdict: string;
+  onlyDropped: boolean;
+};
+
+const DROP_REASON_OPTIONS = [
+  { value: "", label: "全部丢弃原因" },
+  { value: "digest_unreviewed", label: "LLM 未评审" },
+  { value: "digest_noise", label: "LLM 判为噪音" },
+  { value: "digest_missing", label: "当日无汇总" },
+  { value: "missing_published_date", label: "缺少发布日期" },
+  { value: "manual_override_veto", label: "人工改判否决" },
+  { value: "channel_disabled", label: "频道已关闭信号" },
+  { value: "other", label: "其他" },
+];
+
+const DIGEST_OPTIONS = [
+  { value: "", label: "全部 digest 判定" },
+  { value: "unreviewed", label: "未评审" },
+  { value: "no_digest", label: "当日无汇总" },
+  { value: "noise", label: "噪音" },
+  { value: "confirmed", label: "已确认" },
+];
+
+const OVERRIDE_ACTIONS = [
+  { kind: "buy", label: "改判买入" },
+  { kind: "sell", label: "改判卖出" },
+  { kind: "noise", label: "改判噪音" },
+] as const;
+
+const DROP_REASON_LABELS: Record<string, string> = Object.fromEntries(
+  DROP_REASON_OPTIONS.filter((option) => option.value).map((option) => [option.value, option.label]),
+);
+
+const DIGEST_LABELS: Record<string, string> = Object.fromEntries(
+  DIGEST_OPTIONS.filter((option) => option.value).map((option) => [option.value, option.label]),
+);
+
+function formatBeijingTime(value: string | null): string {
+  if (!value) return "无锚点";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+export default function AdminPaperCandidatesPage() {
+  const [filters, setFilters] = useState<Filters>({
+    channelId: "",
+    from: "",
+    to: "",
+    dropReason: "",
+    digestVerdict: "",
+    onlyDropped: true,
+  });
+  const [items, setItems] = useState<Candidate[]>([]);
+  const [channels, setChannels] = useState<ChannelOption[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [pendingMessageId, setPendingMessageId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  const [reloadToken, setReloadToken] = useState(0);
+
+  const reload = useCallback(() => {
+    setLoading(true);
+    setReloadToken((token) => token + 1);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams();
+    if (filters.channelId) params.set("channelId", filters.channelId);
+    if (filters.from) params.set("from", filters.from);
+    if (filters.to) params.set("to", filters.to);
+    if (filters.dropReason) params.set("dropReason", filters.dropReason);
+    if (filters.digestVerdict) params.set("digestVerdict", filters.digestVerdict);
+    params.set("onlyDropped", filters.onlyDropped ? "true" : "false");
+
+    void (async () => {
+      try {
+        const response = await fetch(`/api/admin/paper-signal-candidates?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const data = (await response.json().catch(() => ({}))) as {
+          items?: Candidate[];
+          channels?: ChannelOption[];
+          error?: string;
+        };
+        if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
+        if (cancelled) return;
+        setItems(data.items ?? []);
+        setChannels(data.channels ?? []);
+        setError(null);
+      } catch (loadError) {
+        if (cancelled) return;
+        setError(loadError instanceof Error ? loadError.message : "加载失败");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [filters, reloadToken]);
+
+  const applyOverride = useCallback(
+    async (messageId: string, kind: string | null) => {
+      setPendingMessageId(messageId);
+      try {
+        const response = kind
+          ? await fetch("/api/admin/paper-signal-candidates/override", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ messageId, kind }),
+            })
+          : await fetch(
+              `/api/admin/paper-signal-candidates/override?messageId=${encodeURIComponent(messageId)}`,
+              { method: "DELETE" },
+            );
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
+        toast.success(
+          kind
+            ? `已改判为「${kind}」，模拟盘重放任务已入队`
+            : "已撤销改判，模拟盘重放任务已入队",
+        );
+        reload();
+      } catch (overrideError) {
+        toast.error(overrideError instanceof Error ? overrideError.message : "改判失败");
+      } finally {
+        setPendingMessageId(null);
+      }
+    },
+    [reload],
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-serif-cn text-2xl font-black">待确认队列</h1>
+          <p className="text-sm text-ink-soft">
+            规则判出的买卖候选中，未评审 / 无汇总 / 被拒的条目。改判后走既有的 SignalOverride + 模拟盘重放路径。
+          </p>
+        </div>
+        <Button variant="outline" size="sm" onClick={reload} disabled={loading}>
+          <RefreshCw className={loading ? "animate-spin" : undefined} />
+          刷新
+        </Button>
+      </div>
+
+      <div className="grid gap-3 border border-ink/20 p-4 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="space-y-1">
+          <Label htmlFor="channelId">频道</Label>
+          <select
+            id="channelId"
+            className="h-8 w-full border border-ink/20 bg-transparent px-2 text-sm"
+            value={filters.channelId}
+            onChange={(event) => setFilters((prev) => ({ ...prev, channelId: event.target.value }))}
+          >
+            <option value="">全部频道</option>
+            {channels.map((channel) => (
+              <option key={channel.channelId} value={channel.channelId}>
+                {channel.channelName ?? channel.channelId}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="from">起始日期</Label>
+          <Input
+            id="from"
+            type="date"
+            value={filters.from}
+            onChange={(event) => setFilters((prev) => ({ ...prev, from: event.target.value }))}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="to">结束日期</Label>
+          <Input
+            id="to"
+            type="date"
+            value={filters.to}
+            onChange={(event) => setFilters((prev) => ({ ...prev, to: event.target.value }))}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="dropReason">丢弃原因</Label>
+          <select
+            id="dropReason"
+            className="h-8 w-full border border-ink/20 bg-transparent px-2 text-sm"
+            value={filters.dropReason}
+            onChange={(event) => setFilters((prev) => ({ ...prev, dropReason: event.target.value }))}
+          >
+            {DROP_REASON_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="digestVerdict">digest 判定</Label>
+          <select
+            id="digestVerdict"
+            className="h-8 w-full border border-ink/20 bg-transparent px-2 text-sm"
+            value={filters.digestVerdict}
+            onChange={(event) => setFilters((prev) => ({ ...prev, digestVerdict: event.target.value }))}
+          >
+            {DIGEST_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex items-end">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={filters.onlyDropped}
+              onChange={(event) => setFilters((prev) => ({ ...prev, onlyDropped: event.target.checked }))}
+            />
+            只看被丢弃的候选
+          </label>
+        </div>
+      </div>
+
+      {error ? <p className="text-sm text-ft-red">加载失败：{error}</p> : null}
+
+      <div className="overflow-x-auto border border-ink/20">
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-ink/20 bg-paper-tint text-left">
+              <th className="p-2">时间</th>
+              <th className="p-2">频道</th>
+              <th className="p-2">消息正文</th>
+              <th className="p-2">规则动作</th>
+              <th className="p-2">丢弃原因</th>
+              <th className="p-2">标的解析</th>
+              <th className="p-2">改判</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.length === 0 && !loading ? (
+              <tr>
+                <td className="p-4 text-ink-soft" colSpan={7}>
+                  没有符合条件的候选。
+                </td>
+              </tr>
+            ) : null}
+            {items.map((item) => {
+              const isExpanded = expanded[item.id] === true;
+              const content = item.content ?? "";
+              const busy = pendingMessageId === item.messageId;
+              return (
+                <tr key={item.id} className="border-b border-ink/10 align-top">
+                  <td className="whitespace-nowrap p-2">
+                    <div>{formatBeijingTime(item.signalAt)}</div>
+                    <div className="text-xs text-ink-soft">{item.publishedDate ?? "无发布日"}</div>
+                  </td>
+                  <td className="p-2">{item.channelName ?? item.channelId}</td>
+                  <td className="max-w-xl p-2">
+                    <div className={isExpanded ? "whitespace-pre-wrap break-words" : "line-clamp-3 break-words"}>
+                      {content || "（空）"}
+                    </div>
+                    {content.length > 120 ? (
+                      <button
+                        type="button"
+                        className="mt-1 text-xs underline"
+                        onClick={() =>
+                          setExpanded((prev) => ({ ...prev, [item.id]: !isExpanded }))
+                        }
+                      >
+                        {isExpanded ? "收起" : "展开"}
+                      </button>
+                    ) : null}
+                  </td>
+                  <td className="p-2">
+                    <span className="font-mono text-xs uppercase">{item.ruleAction}</span>
+                    <div className="text-xs text-ink-soft">digest：{DIGEST_LABELS[item.digestVerdict] ?? item.digestVerdict}</div>
+                  </td>
+                  <td className="p-2">
+                    <div>{item.dropReason ? (DROP_REASON_LABELS[item.dropReason] ?? item.dropReason) : "可执行"}</div>
+                    <div className="text-xs text-ink-soft">
+                      {item.eligibilitySource} / {item.eligibilityReason}
+                    </div>
+                  </td>
+                  <td className="p-2">
+                    <div>{item.subjectResolved ? "已解析" : "未解析"}</div>
+                    <div className="text-xs text-ink-soft">
+                      {item.subjectCode ? `${item.subjectName ?? ""} ${item.subjectCode}` : item.subjectNote ?? "—"}
+                    </div>
+                  </td>
+                  <td className="p-2">
+                    <div className="flex flex-wrap gap-1">
+                      {OVERRIDE_ACTIONS.map((action) => (
+                        <Button
+                          key={action.kind}
+                          size="xs"
+                          variant={item.overrideKind === action.kind ? "default" : "outline"}
+                          disabled={busy}
+                          onClick={() => void applyOverride(item.messageId, action.kind)}
+                        >
+                          {action.label}
+                        </Button>
+                      ))}
+                      {item.overrideKind ? (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => void applyOverride(item.messageId, null)}
+                        >
+                          撤销改判
+                        </Button>
+                      ) : null}
+                    </div>
+                    {item.overrideKind ? (
+                      <div className="mt-1 text-xs text-ink-soft">当前改判：{item.overrideKind}</div>
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-ink-soft">
+        共 {items.length} 条（上限 500）。数据来自 PaperSignalCandidate 旁路表；改判后由既有的模拟盘重放任务刷新。
+      </p>
+    </div>
+  );
+}

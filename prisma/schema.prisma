@@ -694,6 +694,54 @@ model PaperHoldingsSnapshot {
   @@index([channelId, sessionDate])
 }
 
+/// 规则判出的买卖候选旁路记录（#130 待确认队列）。
+///
+/// 模拟盘只对「规则买卖候选 + digest 确认」的消息成交；未评审（unreviewed）、
+/// 当日无汇总（no_digest）、被判噪音（noise）的候选过去被静默丢弃，界面上看不到。
+/// 这张表在 eligibility 判定之后把**每一条**规则买卖候选都记一行，无论是否
+/// 可执行，只做旁路记录：不参与成交、不改变任何既有判定。
+model PaperSignalCandidate {
+  id                   String   @id @default(cuid())
+  channelId            String
+  channelName          String?
+  /// 逻辑消息 id：Message.id 或 MessageHistory.originalMessageId（改判接口用的就是这个 id）。
+  messageId            String
+  sourceTable          String // "Message" | "MessageHistory"
+  sourceId             String
+  signalContextVersion Int      @default(1)
+  /// 规则动作：buy | sell（只记录规则层判出的买卖候选）。
+  ruleAction           String
+  /// 北京时间发布日 YYYY-MM-DD；无法判定时为 null。
+  publishedDate        String?
+  /// 抓取锚点（Message.ingestedAt / MessageHistory.ingestedAt），无锚点为 null。
+  signalAt             DateTime?
+  /// 盘中 LLM 汇总判定：confirmed | noise | unreviewed | no_digest。
+  digestVerdict        String
+  /// decidePaperEligibility 的 source / reason，原样留痕。
+  eligibilitySource    String
+  eligibilityReason    String
+  /// 是否可执行（进入模拟盘成交判定）。
+  executable           Boolean  @default(false)
+  /// 丢弃原因分类；可执行时为 null。取值见 PAPER_CANDIDATE_DROP_REASONS。
+  dropReason           String?
+  /// 标的是否解析出来（analyzePaperActionIntents 命中可执行标的）。
+  subjectResolved      Boolean  @default(false)
+  subjectCode          String?
+  subjectName          String?
+  /// 解析结果说明：无标的 / ETF / 阻断型无标的 等。
+  subjectNote          String?
+  /// 消息正文快照（含成功 OCR 文本），供队列页面直接展示。
+  content              String?
+  ruleVersion          String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([channelId, messageId, signalContextVersion], map: "PaperSignalCandidate_channel_message_context_key")
+  @@index([channelId, publishedDate])
+  @@index([dropReason, publishedDate])
+  @@index([digestVerdict, publishedDate])
+  @@index([executable, publishedDate])
+}
 /// Durable, per-channel request to rebuild derived signal/paper state.
 /// `requestVersion` makes repeated requests monotonic; a worker completion is
 /// accepted only when the version it claimed is still current.

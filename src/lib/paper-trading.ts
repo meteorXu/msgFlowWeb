@@ -22,8 +22,14 @@ import {
 } from "@/lib/signal-overrides";
 import {
   decidePaperEligibility,
+  type PaperDigestVerdict,
   type PaperEligibility,
 } from "@/lib/paper-eligibility";
+import {
+  paperCandidateSubject,
+  recordPaperSignalCandidates,
+  type PaperCandidateAnalysisLike,
+} from "@/lib/paper-signal-candidates";
 import {
   loadPaperDigestLayers,
   resolvePaperDigestCoverage,
@@ -1577,6 +1583,8 @@ export interface PaperSourceMessage {
    * injected without the loader) the legacy rule/override combination is used.
    */
   eligibility?: PaperEligibility;
+  /** 盘中 LLM 汇总对该消息的判定（#130 候选旁路落库用）。 */
+  digestVerdict?: PaperDigestVerdict;
 }
 
 /** Ledger action as it appears in SignalClassification.action (null = none). */
@@ -1600,7 +1608,14 @@ export interface PaperTradeLegDependencies {
     end: Date;
     channelIds: readonly string[];
     onLoadStats?: (stats: PaperLoadStats) => void;
+    /** false: 只读重放，不写候选旁路表（write=false 时使用）。 */
+    recordCandidates?: boolean;
   }) => Promise<PaperSourceMessage[]>;
+  /**
+   * false: 只计算不落库。候选旁路表（PaperSignalCandidate）与模拟盘写入
+   * 同开关，默认 true。
+   */
+  recordCandidates?: boolean;
   /** Coverage counters for the bounded anchorless scan. */
   onLoadStats?: (stats: PaperLoadStats) => void;
   /** Every ledger-approved message that cannot be executed is reported here. */
@@ -1682,6 +1697,7 @@ async function defaultLoadMessages(params: {
   end: Date;
   channelIds: readonly string[];
   onLoadStats?: (stats: PaperLoadStats) => void;
+  recordCandidates?: boolean;
 }): Promise<PaperSourceMessage[]> {
   if (params.channelIds.length === 0) return [];
   const channelFilter = [...params.channelIds];
@@ -1957,7 +1973,7 @@ async function defaultLoadMessages(params: {
     ),
   ];
   const digestLayers = await loadPaperDigestLayers({ sessionDates });
-  return inContext.map((row) => {
+  const resolved = inContext.map((row) => {
     const logicalId = row.originalMessageId ?? row.sourceId;
     const coverage = resolvePaperDigestCoverage({
       layers: digestLayers,
@@ -1973,8 +1989,57 @@ async function defaultLoadMessages(params: {
       digest: coverage.verdict,
       publishedDate: row.publishedDate ?? null,
     });
-    return { ...row, ledgerAction: eligibility.action, eligibility };
+    return { ...row, ledgerAction: eligibility.action, eligibility, digestVerdict: coverage.verdict };
   });
+
+  // #130 旁路落库：每一条规则买卖候选都记一行，无论是否可执行。
+  // 纯旁路：失败绝不能影响模拟盘重放，所以这里吞掉异常并只记日志。
+  if (params.recordCandidates !== false) {
+    try {
+      await recordPaperSignalCandidates({
+        rows: resolved
+          .filter((row) => row.eligibility != null)
+          .map((row) => ({
+            channelId: row.channelId,
+            channelName: row.channelName,
+            kolNickname: row.kolNickname,
+            messageId: row.originalMessageId ?? row.sourceId,
+            sourceTable: row.sourceTable,
+            sourceId: row.sourceId,
+            signalContextVersion: row.signalContextVersion,
+            ruleAction: row.ruleAction ?? null,
+            publishedDate: row.publishedDate ?? null,
+            signalAt: row.signalAt,
+            digestVerdict: row.digestVerdict ?? "no_digest",
+            eligibility: row.eligibility!,
+            content: [row.content, ...row.ocrTexts].filter(Boolean).join("\n"),
+          })),
+        resolveSubject: (row) => {
+          const action = row.ruleAction === "buy" || row.ruleAction === "sell" ? row.ruleAction : null;
+          if (!action) {
+            return {
+              subjectResolved: false,
+              subjectCode: null,
+              subjectName: null,
+              subjectNote: "no_rule_action",
+            };
+          }
+          const analysis = analyzePaperActionIntents(
+            row.content ?? "",
+            row.channelName ?? null,
+            row.kolNickname ?? null,
+            action,
+          );
+          return paperCandidateSubject(analysis as PaperCandidateAnalysisLike);
+        },
+        ruleVersion: PARSER_VERSION,
+      });
+    } catch (error) {
+      console.error("[paper-signal-candidates] record failed", error);
+    }
+  }
+
+  return resolved;
 }
 
 /**
@@ -2159,6 +2224,7 @@ export async function collectTradeLegs(
     end: params.end,
     channelIds: activeChannelIds,
     ...(deps.onLoadStats ? { onLoadStats: deps.onLoadStats } : {}),
+    ...(deps.recordCandidates === false ? { recordCandidates: false } : {}),
   });
   const activeSet = new Set(activeChannelIds);
   const filtered = rows.filter((row) => activeSet.has(row.channelId));
