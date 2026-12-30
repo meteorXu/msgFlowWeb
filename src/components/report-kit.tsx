@@ -224,6 +224,20 @@ const CLEAR_OVERRIDE = "__clear__";
  * 一个原生下拉：选一个类别就是改判，选「撤销改判」就回到规则判定。
  * 只有管理员会拿到这个组件 —— 普通用户根本看不到。
  */
+export interface OverrideTargetChoicePayload {
+  sourceHash: string;
+  targets: Array<{ start: number; end: number; code: string }>;
+}
+
+interface AmbiguousOccurrence {
+  start: number;
+  end: number;
+  hintText: string;
+  action: "buy" | "sell";
+  candidates: Array<{ code: string; name: string }>;
+  quantityRatio?: number;
+}
+
 export function OverrideMenu({
   messageId,
   current,
@@ -238,53 +252,180 @@ export function OverrideMenu({
   current?: OverrideKind | null;
   /** 可选的类别 */
   options: { kind: OverrideKind; label: string }[];
-  onSet: (messageId: string, kind: OverrideKind) => void;
+  /**
+   * targets 只在消息里有歧义简称（常山 -> 常山北明/常山药业）时携带：
+   * 管理员必须逐个确认具体标的，服务端再按 offsets 校验后落库。
+   */
+  onSet: (
+    messageId: string,
+    kind: OverrideKind,
+    targets?: OverrideTargetChoicePayload,
+  ) => void;
   onClear: (messageId: string) => void;
   disabled?: boolean;
   className?: string;
 }) {
   const [busy, setBusy] = useState(false);
+  const [pendingKind, setPendingKind] = useState<OverrideKind | null>(null);
+  const [sourceHash, setSourceHash] = useState("");
+  const [occurrences, setOccurrences] = useState<AmbiguousOccurrence[]>([]);
+  const [selection, setSelection] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  const reset = () => {
+    setPendingKind(null);
+    setSourceHash("");
+    setOccurrences([]);
+    setSelection({});
+    setError(null);
+  };
 
   const run = async (value: string) => {
     setBusy(true);
+    setError(null);
     try {
-      if (value === CLEAR_OVERRIDE) onClear(messageId);
-      else onSet(messageId, value as OverrideKind);
+      if (value === CLEAR_OVERRIDE) {
+        reset();
+        onClear(messageId);
+        return;
+      }
+      const kind = value as OverrideKind;
+      // Only buy/sell can carry a stock target. Everything else takes the
+      // plain path and clears any previously stored selection server-side.
+      if (kind === "buy" || kind === "sell") {
+        const res = await fetch(
+          `/api/channel/signal-overrides?messageId=${encodeURIComponent(messageId)}&kind=${kind}`,
+        );
+        if (res.ok) {
+          const body = (await res.json()) as {
+            sourceHash?: string;
+            occurrences?: AmbiguousOccurrence[];
+          };
+          const found = body.occurrences ?? [];
+          if (found.length > 0) {
+            setPendingKind(kind);
+            setSourceHash(body.sourceHash ?? "");
+            setOccurrences(found);
+            setSelection({});
+            return;
+          }
+        }
+        // 404/403 或没有歧义：退回普通改判，由服务端再判一次。
+      }
+      reset();
+      onSet(messageId, kind);
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "改判失败");
     } finally {
       setBusy(false);
     }
   };
 
+  const confirmAmbiguous = () => {
+    if (!pendingKind) return;
+    const targets = occurrences
+      .map((occurrence) => ({
+        start: occurrence.start,
+        end: occurrence.end,
+        code: selection[`${occurrence.start}|${occurrence.end}`] ?? "",
+      }))
+      .filter((target) => target.code.length > 0);
+    if (targets.length !== occurrences.length) {
+      setError("每个歧义简称都要选择一个标的");
+      return;
+    }
+    const kind = pendingKind;
+    reset();
+    onSet(messageId, kind, { sourceHash, targets });
+  };
+
+  const allChosen = occurrences.every(
+    (occurrence) => (selection[`${occurrence.start}|${occurrence.end}`] ?? "").length > 0,
+  );
+
   return (
-    <select
-      value={current ?? ""}
-      disabled={disabled || busy}
-      aria-label="改判分类"
-      // 证据行整行可点（跳到原消息）—— 下拉里的操作不能冒泡上去，
-      // 否则点一下「改判」会顺带把整行跳走。
+    <span
+      className={cn("inline-flex flex-col items-end gap-1", className)}
       onClick={(event) => event.stopPropagation()}
       onMouseDown={(event) => event.stopPropagation()}
-      onChange={(event) => {
-        event.stopPropagation();
-        const value = event.target.value;
-        if (!value) return;
-        void run(value);
-      }}
-      className={cn(
-        "whitespace-nowrap rounded-md border border-ink/15 bg-white px-1.5 py-1 text-[11px] text-ink-mute outline-none transition hover:border-ink/30 focus:border-teal-900 disabled:opacity-50",
-        className,
-      )}
     >
-      <option value="" disabled>
-        改判…
-      </option>
-      {options.map((option) => (
-        <option key={option.kind} value={option.kind}>
-          {option.label}
+      <select
+        value={current ?? ""}
+        disabled={disabled || busy}
+        aria-label="改判分类"
+        // 证据行整行可点（跳到原消息）—— 下拉里的操作不能冒泡上去，
+        // 否则点一下「改判」会顺带把整行跳走。
+        onClick={(event) => event.stopPropagation()}
+        onMouseDown={(event) => event.stopPropagation()}
+        onChange={(event) => {
+          event.stopPropagation();
+          const value = event.target.value;
+          if (!value) return;
+          void run(value);
+        }}
+        className={cn(
+          "whitespace-nowrap rounded-md border border-ink/15 bg-white px-1.5 py-1 text-[11px] text-ink-mute outline-none transition hover:border-ink/30 focus:border-teal-900 disabled:opacity-50",
+        )}
+      >
+        <option value="" disabled>
+          改判…
         </option>
-      ))}
-      {current ? <option value={CLEAR_OVERRIDE}>撤销改判</option> : null}
-    </select>
+        {options.map((option) => (
+          <option key={option.kind} value={option.kind}>
+            {option.label}
+          </option>
+        ))}
+        {current ? <option value={CLEAR_OVERRIDE}>撤销改判</option> : null}
+      </select>
+      {pendingKind && occurrences.length > 0 ? (
+        <div className="w-56 rounded-md border border-amber-500/40 bg-amber-50/60 p-2 text-left">
+          <p className="mb-1 text-[10px] font-medium text-amber-800">
+            这条消息里的简称对应多只股票，请确认
+          </p>
+          {occurrences.map((occurrence) => {
+            const key = `${occurrence.start}|${occurrence.end}`;
+            return (
+              <label key={key} className="mb-1 flex items-center gap-1 text-[11px] text-ink-soft">
+                <span className="w-10 shrink-0 font-medium text-ink">{occurrence.hintText}</span>
+                <select
+                  value={selection[key] ?? ""}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setSelection((prev) => ({ ...prev, [key]: value }));
+                  }}
+                  className="min-w-0 flex-1 rounded border border-ink/15 bg-white px-1 py-0.5 text-[11px] text-ink-mute outline-none focus:border-teal-900"
+                >
+                  <option value="">选择标的…</option>
+                  {occurrence.candidates.map((candidate) => (
+                    <option key={candidate.code} value={candidate.code}>
+                      {candidate.name} {candidate.code}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            );
+          })}
+          <div className="mt-1 flex items-center justify-end gap-1">
+            <button
+              type="button"
+              onClick={reset}
+              className="rounded border border-ink/10 bg-white px-1.5 py-0.5 text-[10px] text-ink-mute"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={!allChosen || busy}
+              onClick={confirmAmbiguous}
+              className="rounded bg-teal-900 px-2 py-0.5 text-[10px] font-medium text-white disabled:opacity-40"
+            >
+              确认改判
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {error ? <span className="text-[10px] text-red-600">{error}</span> : null}
+    </span>
   );
 }
 
@@ -318,7 +459,7 @@ export function clipText(text: string, max = 60): string {
 export interface EvidenceOverride {
   /** 可选的类别 */
   options: { kind: OverrideKind; label: string }[];
-  onSet: (row: EvidenceRow, kind: OverrideKind) => void;
+  onSet: (row: EvidenceRow, kind: OverrideKind, targets?: OverrideTargetChoicePayload) => void;
   onClear: (row: EvidenceRow) => void;
   /** 正在改判的消息 id */
   pendingId?: string | null;
@@ -447,7 +588,9 @@ export function EvidenceTable({
                         messageId={row.id}
                         current={row.override ?? null}
                         options={override.options}
-                        onSet={(messageId, kind) => override.onSet({ ...row, id: messageId }, kind)}
+                        onSet={(messageId, kind, targets) =>
+                          override.onSet({ ...row, id: messageId }, kind, targets)
+                        }
                         onClear={(messageId) => override.onClear({ ...row, id: messageId })}
                         disabled={override.pendingId === row.id}
                       />

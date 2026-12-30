@@ -39,6 +39,7 @@ import {
   valuesMarketValue,
 } from '@/lib/paper-desk';
 import { QuoteSourceUnavailableError } from '@/lib/paper-market';
+import { buildOverrideSourceHash } from '@/lib/signal-override-source';
 import {
   SIGNAL_RULE_VERSION,
   findTradeActionHits,
@@ -1840,6 +1841,510 @@ test('ambiguous 2-char alias never resolves by guess, but context full-name disa
   ]);
 });
 
+
+test("ambiguous short-name sell keeps a bindable hint and its proportion", () => {
+  const toT = analyzePaperActionIntents(
+    "常山做T卖了三分之一",
+    null,
+    null,
+    "sell",
+  );
+  assert.deepEqual(toT.executable, []);
+  assert.deepEqual(toT.ambiguousTargets, [
+    { hintText: "常山", action: "sell" },
+  ]);
+
+  const future = analyzePaperActionIntents(
+    "常山等回落到10元再低吸",
+    null,
+    null,
+    "buy",
+  );
+  assert.deepEqual(future.executable, []);
+  assert.equal(future.ambiguousTargets?.length ?? 0, 0);
+  assert.equal(future.executable.length, 0);
+
+  const ratio = analyzePaperActionIntents(
+    "常山继续减三分之一",
+    null,
+    null,
+    "sell",
+  );
+  assert.deepEqual(ratio.executable, []);
+  assert.deepEqual(ratio.ambiguousTargets, [
+    { hintText: "常山", action: "sell", quantityRatio: 1 / 3 },
+  ]);
+});
+
+test("a unique short name with an adjacent ratio stays executable", () => {
+  const analysis = analyzePaperActionIntents(
+    "绿盟减仓，减半",
+    null,
+    null,
+    "sell",
+  );
+  assert.deepEqual(analysis.executable, [
+    { code: "300369", name: "绿盟科技", action: "sell", quantityRatio: 0.5 },
+  ]);
+  assert.equal(analysis.ambiguousTargets?.length ?? 0, 0);
+});
+
+test("an ambiguous sell target blocks inheritance from the previous message", async () => {
+  const rows = [
+    source({ sourceId: "a1", messageId: "a1", content: "买入贵州茅台" }),
+    source({
+      sourceId: "a2",
+      messageId: "a2",
+      content: "常山继续减三分之一",
+      signalAt: new Date("2026-11-20T01:33:00.000Z"),
+    }),
+    source({
+      sourceId: "a3",
+      messageId: "a3",
+      content: "继续减",
+      signalAt: new Date("2026-11-20T01:34:00.000Z"),
+    }),
+  ];
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(
+    rows,
+    ["ch_1"],
+    async (params) =>
+      new Map(
+        params.rows.map((row) => [
+          paperLedgerDecisionKey({
+            channelId: row.channelId,
+            sourceTable: row.sourceTable,
+            sourceId: row.sourceId,
+            parserVersion: PARSER_VERSION,
+            signalContextVersion: row.signalContextVersion,
+          }),
+          row.sourceId === "a1" ? ("buy" as const) : ("sell" as const),
+        ]),
+      ),
+    (rejection) => rejections.push(rejection),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-11-01T00:00:00Z"), end: new Date("2026-12-01T00:00:00Z") },
+    deps,
+  );
+  assert.deepEqual(
+    legs.map((leg) => [leg.sourceId, leg.code, leg.action]),
+    [["a1", "600519", "buy"]],
+  );
+  assert.equal(
+    legs.some((leg) => leg.sourceId === "a3" && leg.code === "600519"),
+    false,
+  );
+  assert.ok(
+    rejections.some(
+      (rejection) =>
+        rejection.sourceId === "a2" &&
+        rejection.reason === "rejected_no_target" &&
+        rejection.hintText === "常山" &&
+        rejection.quantityRatio === 1 / 3,
+    ),
+  );
+});
+
+test("collectTradeLegs emits an ambiguous target rejection with its ratio", async () => {
+  const rows = [
+    source({
+      sourceId: "amb-ratio",
+      messageId: "amb-ratio",
+      content: "常山继续减三分之一",
+    }),
+  ];
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(
+    rows,
+    ["ch_1"],
+    async (params) =>
+      new Map(
+        params.rows.map((row) => [
+          paperLedgerDecisionKey({
+            channelId: row.channelId,
+            sourceTable: row.sourceTable,
+            sourceId: row.sourceId,
+            parserVersion: PARSER_VERSION,
+            signalContextVersion: row.signalContextVersion,
+          }),
+          "sell" as const,
+        ]),
+      ),
+    (rejection) => rejections.push(rejection),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-11-01T00:00:00Z"), end: new Date("2026-12-01T00:00:00Z") },
+    deps,
+  );
+  assert.deepEqual(legs, []);
+  assert.ok(
+    rejections.some(
+      (rejection) =>
+        rejection.reason === "rejected_no_target" &&
+        rejection.hintText === "常山" &&
+        rejection.quantityRatio === 1 / 3,
+    ),
+  );
+});
+
+test("executable legs and ambiguous targets can coexist in one message", () => {
+  const analysis = analyzePaperActionIntents(
+    "绿盟减半，常山继续减",
+    null,
+    null,
+    "sell",
+  );
+  assert.deepEqual(analysis.executable, [
+    { code: "300369", name: "绿盟科技", action: "sell", quantityRatio: 0.5 },
+  ]);
+  assert.deepEqual(analysis.ambiguousTargets, [
+    { hintText: "常山", action: "sell" },
+  ]);
+});
+
+test("a confirmed ambiguous target becomes an executable leg with server ratios", async () => {
+  const content = "常山继续减三分之一";
+  const hash = buildOverrideSourceHash({
+    content,
+    ocrTexts: [],
+    channelName: source().channelName,
+    kolNickname: null,
+  });
+  const rows = [
+    source({
+      sourceId: "ov-1",
+      messageId: "ov-1",
+      content,
+      overrideTargets: {
+        sourceHash: hash,
+        targets: [
+          {
+            start: 0,
+            end: 2,
+            hintText: "常山",
+            code: "300255",
+            name: "常山药业",
+            action: "sell",
+            quantityRatio: 1 / 3,
+          },
+        ],
+      },
+    }),
+  ];
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(
+    rows,
+    ["ch_1"],
+    async (params) =>
+      new Map(
+        params.rows.map((row) => [
+          paperLedgerDecisionKey({
+            channelId: row.channelId,
+            sourceTable: row.sourceTable,
+            sourceId: row.sourceId,
+            parserVersion: PARSER_VERSION,
+            signalContextVersion: row.signalContextVersion,
+          }),
+          "sell" as const,
+        ]),
+      ),
+    (rejection) => rejections.push(rejection),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-11-01T00:00:00Z"), end: new Date("2026-12-01T00:00:00Z") },
+    deps,
+  );
+  assert.deepEqual(
+    legs.map((leg) => [leg.sourceId, leg.code, leg.name, leg.action, leg.quantityRatio]),
+    [["ov-1", "300255", "常山药业", "sell", 1 / 3]],
+  );
+  assert.equal(
+    rejections.some((rejection) => rejection.reason === "rejected_no_target"),
+    false,
+  );
+});
+
+test("a stale stored target never trades and keeps its rejection + warning", async () => {
+  const content = "常山继续减三分之一";
+  const hash = buildOverrideSourceHash({
+    content,
+    ocrTexts: [],
+    channelName: source().channelName,
+    kolNickname: null,
+  });
+  const rows = [
+    source({
+      sourceId: "ov-stale",
+      messageId: "ov-stale",
+      content,
+      overrideTargets: {
+        sourceHash: hash,
+        // Same offsets, different hint: the text moved under the selection.
+        targets: [
+          {
+            start: 0,
+            end: 2,
+            hintText: "常山北明",
+            code: "000158",
+            name: "常山北明",
+            action: "sell",
+          },
+        ],
+      },
+    }),
+  ];
+  const rejections: PaperRejectedIntent[] = [];
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (message?: unknown) => {
+    warnings.push(String(message));
+  };
+  try {
+    const { deps } = depsFor(
+      rows,
+      ["ch_1"],
+      async (params) =>
+        new Map(
+          params.rows.map((row) => [
+            paperLedgerDecisionKey({
+              channelId: row.channelId,
+              sourceTable: row.sourceTable,
+              sourceId: row.sourceId,
+              parserVersion: PARSER_VERSION,
+              signalContextVersion: row.signalContextVersion,
+            }),
+            "sell" as const,
+          ]),
+        ),
+      (rejection) => rejections.push(rejection),
+    );
+    const legs = await collectTradeLegs(
+      { start: new Date("2026-11-01T00:00:00Z"), end: new Date("2026-12-01T00:00:00Z") },
+      deps,
+    );
+    assert.deepEqual(legs, []);
+    assert.ok(rejections.some((rejection) => rejection.reason === "rejected_no_target"));
+    assert.ok(warnings.some((line) => line.includes("[PAPER][override-target-stale]")));
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test("editing the message invalidates a stored target even when offsets still match", async () => {
+  const rows = [
+    source({
+      sourceId: "ov-hash",
+      messageId: "ov-hash",
+      content: "常山继续减三分之一",
+      overrideTargets: {
+        sourceHash: "stale-hash-from-an-older-text",
+        targets: [
+          {
+            start: 0,
+            end: 2,
+            hintText: "常山",
+            code: "000158",
+            name: "常山北明",
+            action: "sell",
+          },
+        ],
+      },
+    }),
+  ];
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(
+    rows,
+    ["ch_1"],
+    async (params) =>
+      new Map(
+        params.rows.map((row) => [
+          paperLedgerDecisionKey({
+            channelId: row.channelId,
+            sourceTable: row.sourceTable,
+            sourceId: row.sourceId,
+            parserVersion: PARSER_VERSION,
+            signalContextVersion: row.signalContextVersion,
+          }),
+          "sell" as const,
+        ]),
+      ),
+    (rejection) => rejections.push(rejection),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-11-01T00:00:00Z"), end: new Date("2026-12-01T00:00:00Z") },
+    deps,
+  );
+  assert.deepEqual(legs, []);
+  assert.ok(rejections.some((rejection) => rejection.reason === "rejected_no_target"));
+});
+
+test("two ambiguous occurrences each need a stored choice; a confirmed one suppresses only its own rejection", async () => {
+  const content = "常山减半，常山再减一半";
+  const hash = buildOverrideSourceHash({
+    content,
+    ocrTexts: [],
+    channelName: source().channelName,
+    kolNickname: null,
+  });
+  const rows = [
+    source({
+      sourceId: "ov-two",
+      messageId: "ov-two",
+      content,
+      overrideTargets: {
+        sourceHash: hash,
+        targets: [
+          {
+            start: 0,
+            end: 2,
+            hintText: "常山",
+            code: "000158",
+            name: "常山北明",
+            action: "sell",
+            quantityRatio: 0.5,
+          },
+        ],
+      },
+    }),
+  ];
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(
+    rows,
+    ["ch_1"],
+    async (params) =>
+      new Map(
+        params.rows.map((row) => [
+          paperLedgerDecisionKey({
+            channelId: row.channelId,
+            sourceTable: row.sourceTable,
+            sourceId: row.sourceId,
+            parserVersion: PARSER_VERSION,
+            signalContextVersion: row.signalContextVersion,
+          }),
+          "sell" as const,
+        ]),
+      ),
+    (rejection) => rejections.push(rejection),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-11-01T00:00:00Z"), end: new Date("2026-12-01T00:00:00Z") },
+    deps,
+  );
+  assert.deepEqual(
+    legs.map((leg) => [leg.code, leg.quantityRatio]),
+    [["000158", 0.5]],
+  );
+  assert.deepEqual(
+    rejections
+      .filter((rejection) => rejection.reason === "rejected_no_target")
+      .map((rejection) => rejection.hintText),
+    ["常山"],
+  );
+});
+
+test("a confirmed buy target keeps its notional ratio and direction", async () => {
+  const content = "常山买入一成";
+  const hash = buildOverrideSourceHash({
+    content,
+    ocrTexts: [],
+    channelName: source().channelName,
+    kolNickname: null,
+  });
+  const rows = [
+    source({
+      sourceId: "ov-buy",
+      messageId: "ov-buy",
+      content,
+      overrideTargets: {
+        sourceHash: hash,
+        targets: [
+          {
+            start: 0,
+            end: 2,
+            hintText: "常山",
+            code: "000158",
+            name: "常山北明",
+            action: "buy",
+            targetNotionalRatio: 0.1,
+          },
+        ],
+      },
+    }),
+  ];
+  const { deps } = depsFor(rows, ["ch_1"], async (params) =>
+    new Map(
+      params.rows.map((row) => [
+        paperLedgerDecisionKey({
+          channelId: row.channelId,
+          sourceTable: row.sourceTable,
+          sourceId: row.sourceId,
+          parserVersion: PARSER_VERSION,
+          signalContextVersion: row.signalContextVersion,
+        }),
+        "buy" as const,
+      ]),
+    ),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-11-01T00:00:00Z"), end: new Date("2026-12-01T00:00:00Z") },
+    deps,
+  );
+  assert.deepEqual(
+    legs.map((leg) => [leg.code, leg.action, leg.targetNotionalRatio]),
+    [["000158", "buy", 0.1]],
+  );
+});
+
+test("a non-trade override ignores stored targets entirely", async () => {
+  const content = "常山继续减三分之一";
+  const rows = [
+    source({
+      sourceId: "ov-noise",
+      messageId: "ov-noise",
+      content,
+      overrideTargets: {
+        sourceHash: "whatever",
+        targets: [
+          {
+            start: 0,
+            end: 2,
+            hintText: "常山",
+            code: "000158",
+            name: "常山北明",
+            action: "sell",
+          },
+        ],
+      },
+    }),
+  ];
+  const rejections: PaperRejectedIntent[] = [];
+  const { deps } = depsFor(
+    rows,
+    ["ch_1"],
+    async (params) =>
+      new Map(
+        params.rows.map((row) => [
+          paperLedgerDecisionKey({
+            channelId: row.channelId,
+            sourceTable: row.sourceTable,
+            sourceId: row.sourceId,
+            parserVersion: PARSER_VERSION,
+            signalContextVersion: row.signalContextVersion,
+          }),
+          null,
+        ]),
+      ),
+    (rejection) => rejections.push(rejection),
+  );
+  const legs = await collectTradeLegs(
+    { start: new Date("2026-11-01T00:00:00Z"), end: new Date("2026-12-01T00:00:00Z") },
+    deps,
+  );
+  assert.deepEqual(legs, []);
+  assert.deepEqual(rejections, []);
+});
 
 test("structured stock-pool line yields an executable intent for the durable verdict", () => {
   const add = analyzePaperActionIntents(

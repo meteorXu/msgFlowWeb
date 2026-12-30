@@ -7,7 +7,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LinkifiedText } from "@/components/linkified-text";
 import { PaperPerformancePanel } from "@/components/paper-performance-panel";
-import { OverrideMenu } from "@/components/report-kit";
+import {
+  OverrideMenu,
+  type OverrideTargetChoicePayload,
+} from "@/components/report-kit";
 import type { OverrideKind } from "@/lib/signal-actions";
 import Link from "next/link";
 import { ExternalLink, MessageSquare, ArrowLeft, TrendingUp, Loader2, LineChart, CheckCircle2, Lock } from "lucide-react";
@@ -130,16 +133,23 @@ export default function ContentPage() {
     { kind: "noise", label: "噪音" },
   ];
 
-  const applyOverride = async (messageId: string, kind: OverrideKind) => {
+  const applyOverride = async (
+    messageId: string,
+    kind: OverrideKind,
+    targets?: OverrideTargetChoicePayload,
+  ) => {
     setPendingOverride(messageId);
     setOverrideError(null);
     try {
       const res = await fetch("/api/channel/signal-overrides", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messageId, kind }),
+        body: JSON.stringify({ messageId, kind, ...targets }),
       });
-      if (!res.ok) throw new Error(`改判失败（${res.status}）`);
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? `改判失败（${res.status}）`);
+      }
       setOverrides((prev) => {
         const next = new Map(prev);
         next.set(messageId, kind);
@@ -332,8 +342,8 @@ export default function ContentPage() {
                           messageId={msg.id}
                           current={overrides.get(msg.id) ?? null}
                           options={OVERRIDE_OPTIONS}
-                          onSet={(id, kind) => {
-                            void applyOverride(id, kind);
+                          onSet={(id, kind, targets) => {
+                            void applyOverride(id, kind, targets);
                           }}
                           onClear={(id) => {
                             void revertOverride(id);

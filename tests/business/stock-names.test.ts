@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   allStockNames,
+  findAmbiguousStockMentions,
   findStockInSegment,
   findStockInText,
   findStockMentionsInText,
@@ -119,6 +120,32 @@ test("candidate lookup returns the complete ambiguity set for callers", () => {
     stockCandidatesByPrefix("双环").map((hit) => hit.code).sort(),
     ["000707", "002472"].sort(),
   );
+});
+
+test("bare ambiguous abbreviations expose their complete candidate set", () => {
+  const changshan = findAmbiguousStockMentions("常山");
+  assert.equal(changshan.length, 1);
+  assert.equal(changshan[0]!.hintText, "常山");
+  assert.deepEqual(
+    changshan[0]!.candidates.map((candidate) => candidate.code).sort(),
+    ["000158", "300255"],
+  );
+
+  const taiji = findAmbiguousStockMentions("太极");
+  assert.equal(taiji.length, 1);
+  assert.deepEqual(
+    taiji[0]!.candidates.map((candidate) => candidate.code).sort(),
+    ["002368", "600129", "600667"],
+  );
+
+  // A unique abbreviation must never be reported as ambiguous.
+  assert.deepEqual(findAmbiguousStockMentions("绿盟"), []);
+  assert.deepEqual(codes("绿盟"), ["300369"]);
+
+  // Context and resolved full-name spans disambiguate without a duplicate.
+  assert.deepEqual(findAmbiguousStockMentions("常山", "常山北明"), []);
+  assert.deepEqual(findAmbiguousStockMentions("常山", "300255"), []);
+  assert.deepEqual(findAmbiguousStockMentions("常山北明今天减半"), []);
 });
 
 test("the extra stock is indexed without changing the public word-cloud list", () => {

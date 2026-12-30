@@ -105,6 +105,27 @@ const OVERRIDE_ACTIONS = [
   { kind: "noise", label: "改判噪音" },
 ] as const;
 
+/** 一条消息里需要管理员确认的歧义简称（#137）。 */
+type AmbiguousOccurrence = {
+  start: number;
+  end: number;
+  hintText: string;
+  action: string;
+  candidates: Array<{ code: string; name: string }>;
+  quantityRatio?: number;
+};
+
+type OverrideKindValue = "buy" | "sell" | "noise";
+
+/** 正在等待选择标的的改判。 */
+type PendingAmbiguous = {
+  messageId: string;
+  kind: OverrideKindValue;
+  sourceHash: string;
+  occurrences: AmbiguousOccurrence[];
+  selection: Record<string, string>;
+};
+
 const DROP_REASON_LABELS: Record<string, string> = Object.fromEntries(
   DROP_REASON_OPTIONS.filter((option) => option.value).map((option) => [option.value, option.label]),
 );
@@ -143,6 +164,7 @@ export default function AdminPaperCandidatesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingMessageId, setPendingMessageId] = useState<string | null>(null);
+  const [ambiguous, setAmbiguous] = useState<PendingAmbiguous | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const [reloadToken, setReloadToken] = useState(0);
@@ -195,26 +217,49 @@ export default function AdminPaperCandidatesPage() {
   }, [filters, reloadToken]);
 
   const applyOverride = useCallback(
-    async (messageId: string, kind: string | null) => {
+    async (
+      messageId: string,
+      kind: string | null,
+      targets?: { sourceHash: string; targets: Array<{ start: number; end: number; code: string }> },
+    ) => {
       setPendingMessageId(messageId);
       try {
         const response = kind
           ? await fetch("/api/admin/paper-signal-candidates/override", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ messageId, kind }),
+              body: JSON.stringify({
+                messageId,
+                kind,
+                ...(targets ? { sourceHash: targets.sourceHash, targets: targets.targets } : {}),
+              }),
             })
           : await fetch(
               `/api/admin/paper-signal-candidates/override?messageId=${encodeURIComponent(messageId)}`,
               { method: "DELETE" },
             );
-        const data = (await response.json().catch(() => ({}))) as { error?: string };
-        if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
+        const data = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          occurrences?: Array<{ hintText: string; candidates: Array<{ code: string; name: string }> }>;
+        };
+        if (!response.ok) {
+          if (data.error && data.occurrences?.length) {
+            const choices = data.occurrences
+              .map((occurrence) => {
+                const labels = occurrence.candidates.map((candidate) => candidate.code).join(" / ");
+                return `${occurrence.hintText}: ${labels}`;
+              })
+              .join("；");
+            throw new Error(`${data.error}（${choices}）`);
+          }
+          throw new Error(data.error ?? `HTTP ${response.status}`);
+        }
         toast.success(
           kind
-            ? `已改判为「${kind}」，模拟盘重放任务已入队`
+            ? `已改判为「${kind}」${targets ? `（${targets.targets.length} 个标的）` : ""}，模拟盘重放任务已入队`
             : "已撤销改判，模拟盘重放任务已入队",
         );
+        setAmbiguous(null);
         reload();
       } catch (overrideError) {
         toast.error(overrideError instanceof Error ? overrideError.message : "改判失败");
@@ -224,6 +269,69 @@ export default function AdminPaperCandidatesPage() {
     },
     [reload],
   );
+
+  /**
+   * 只有 buy/sell 才可能带标的：先问服务端这条消息有没有歧义简称。
+   * 有就展开候选下拉，没有就直接按原路径改判。
+   */
+  const beginOverride = useCallback(
+    async (messageId: string, kind: OverrideKindValue) => {
+      if (kind !== "buy" && kind !== "sell") {
+        setAmbiguous(null);
+        await applyOverride(messageId, kind);
+        return;
+      }
+      setPendingMessageId(messageId);
+      try {
+        const params = new URLSearchParams({ messageId, kind });
+        const response = await fetch(
+          `/api/admin/paper-signal-candidates/override?${params.toString()}`,
+          { cache: "no-store" },
+        );
+        const data = (await response.json().catch(() => ({}))) as {
+          sourceHash?: string;
+          occurrences?: AmbiguousOccurrence[];
+          error?: string;
+        };
+        if (!response.ok) {
+          throw new Error(data.error ?? `HTTP ${response.status}`);
+        }
+        const occurrences = data.occurrences ?? [];
+        if (occurrences.length > 0) {
+          setAmbiguous({
+            messageId,
+            kind,
+            sourceHash: data.sourceHash ?? "",
+            occurrences,
+            selection: {},
+          });
+          return;
+        }
+      } catch (probeError) {
+        setPendingMessageId(null);
+        toast.error(probeError instanceof Error ? probeError.message : "读取标的信息失败");
+        return;
+      }
+      setPendingMessageId(null);
+      await applyOverride(messageId, kind);
+    },
+    [applyOverride],
+  );
+
+  const confirmAmbiguous = useCallback(async () => {
+    if (!ambiguous) return;
+    const targets = ambiguous.occurrences.map((occurrence) => ({
+      start: occurrence.start,
+      end: occurrence.end,
+      code: ambiguous.selection[`${occurrence.start}|${occurrence.end}`] ?? "",
+    }));
+    if (targets.some((target) => target.code.length === 0)) {
+      toast.error("每个歧义简称都要选择一个标的");
+      return;
+    }
+    const { messageId, kind, sourceHash } = ambiguous;
+    await applyOverride(messageId, kind, { sourceHash, targets });
+  }, [ambiguous, applyOverride]);
 
   return (
     <div className="space-y-6">
@@ -436,7 +544,7 @@ export default function AdminPaperCandidatesPage() {
                           size="xs"
                           variant={item.overrideKind === action.kind ? "default" : "outline"}
                           disabled={busy}
-                          onClick={() => void applyOverride(item.messageId, action.kind)}
+                          onClick={() => void beginOverride(item.messageId, action.kind)}
                         >
                           {action.label}
                         </Button>
@@ -446,7 +554,10 @@ export default function AdminPaperCandidatesPage() {
                           size="xs"
                           variant="ghost"
                           disabled={busy}
-                          onClick={() => void applyOverride(item.messageId, null)}
+                          onClick={() => {
+                            setAmbiguous(null);
+                            void applyOverride(item.messageId, null);
+                          }}
                         >
                           撤销改判
                         </Button>
@@ -454,6 +565,67 @@ export default function AdminPaperCandidatesPage() {
                     </div>
                     {item.overrideKind ? (
                       <div className="mt-1 text-xs text-ink-soft">当前改判：{item.overrideKind}</div>
+                    ) : null}
+                    {ambiguous?.messageId === item.messageId ? (
+                      <div className="mt-2 w-64 rounded border border-amber-500/40 bg-amber-50/60 p-2 text-left">
+                        <p className="mb-1 text-[10px] font-medium text-amber-800">
+                          这条消息的简称对应多只股票，请逐个确认
+                        </p>
+                        {ambiguous.occurrences.map((occurrence) => {
+                          const key = `${occurrence.start}|${occurrence.end}`;
+                          return (
+                            <label
+                              key={key}
+                              className="mb-1 flex items-center gap-1 text-[11px] text-ink-soft"
+                            >
+                              <span className="w-14 shrink-0 font-medium text-ink">
+                                {occurrence.hintText}
+                              </span>
+                              <select
+                                value={ambiguous.selection[key] ?? ""}
+                                onChange={(event) => {
+                                  const value = event.target.value;
+                                  setAmbiguous((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          selection: { ...prev.selection, [key]: value },
+                                        }
+                                      : prev,
+                                  );
+                                }}
+                                className="min-w-0 flex-1 rounded border border-ink/15 bg-white px-1 py-0.5 text-[11px] text-ink-mute outline-none focus:border-teal-900"
+                              >
+                                <option value="">选择标的…</option>
+                                {occurrence.candidates.map((candidate) => (
+                                  <option key={candidate.code} value={candidate.code}>
+                                    {candidate.name} {candidate.code}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          );
+                        })}
+                        <div className="mt-1 flex items-center justify-end gap-1">
+                          <Button size="xs" variant="ghost" onClick={() => setAmbiguous(null)}>
+                            取消
+                          </Button>
+                          <Button
+                            size="xs"
+                            disabled={
+                              busy ||
+                              ambiguous.occurrences.some(
+                                (occurrence) =>
+                                  (ambiguous.selection[`${occurrence.start}|${occurrence.end}`] ?? "")
+                                    .length === 0,
+                              )
+                            }
+                            onClick={() => void confirmAmbiguous()}
+                          >
+                            确认改判
+                          </Button>
+                        </div>
+                      </div>
                     ) : null}
                   </td>
                 </tr>

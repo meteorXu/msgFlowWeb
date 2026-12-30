@@ -283,12 +283,14 @@ model ChannelSessionArchive {
 // 或者一条明显是交易的消息没被规则抓到。管理员可以手工改判，
 // 改判结果优先于规则 —— 页面读到的就是改判后的类别。
 model SignalOverride {
-  id        String   @id @default(cuid())
-  messageId String
+  id         String   @id @default(cuid())
+  messageId  String
   // "plan" | "review" | "buy" | "sell" | "noise"
-  kind      String
-  createdBy String // 管理员的用户 id
-  createdAt DateTime @default(now())
+  kind       String
+  // Confirmed ambiguous stock occurrences, stored as a JSON array.
+  targetsJson String?
+  createdBy  String // 管理员的用户 id
+  createdAt  DateTime @default(now())
 
   @@unique([messageId])
   @@index([kind])

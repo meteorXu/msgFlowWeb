@@ -1,7 +1,14 @@
 import { prisma } from "@/lib/db";
 import { SIGNAL_TRADING_CHANNEL_WHERE } from "@/lib/signal-classification-scope";
-import { findStockMentionsInText, findStocksInText, stockCandidatesByPrefix } from "@/lib/stock-names";
+import {
+  findAmbiguousStockMentions,
+  findStockMentionsInText,
+  findStocksInText,
+  stockCandidatesByPrefix,
+} from "@/lib/stock-names";
 import { extractSuccessfulOcrFromJson, normalizeHtmlWhitespace } from "@/lib/text-normalize";
+import { buildPaperSignalText } from "@/lib/paper-signal-text";
+import { buildOverrideSourceFingerprint } from "@/lib/override-source-fingerprint";
 import {
   SIGNAL_RULE_VERSION,
   findTradeActionHits,
@@ -348,6 +355,17 @@ export interface PaperActionAnalysis {
   issues: PaperIntentIssue[];
   etfs: PaperStockIntent[];
   /**
+   * Short-name mentions that match several listed stocks. They stay out of the
+   * executable legs, but the execution layer may bind them to a uniquely-held
+   * position at the signal instant. Persisting the hint keeps that decision
+   * auditable instead of silently dropping the message.
+   */
+  ambiguousTargets?: Array<{
+    hintText: string;
+    action: "buy" | "sell";
+    quantityRatio?: number | null;
+  }>;
+  /**
    * Target-less trade directives that must be audited and must never inherit a
    * previous target (for example "分批买入了" after a stock-specific message).
    */
@@ -550,59 +568,42 @@ function sellRatioAt(
   return null;
 }
 
+const ADJACENT_SELL_RATIO_START_RE =
+  /^(?:减仓?\s*)?(?:减半|减一半|减三分之一|减1\/3|减1\/2|减二分之一|减三分之二|减2\/3|清仓|清空|全卖|全部卖|全部卖出|卖完|止盈)/;
+
+/**
+ * A sell instruction may put its proportion in the immediately adjacent
+ * comma-separated segment: 绿盟减仓，减半. The look-ahead is deliberately one
+ * segment only and requires the next segment to open with a ratio phrase, so a
+ * later stock or a second comma cannot leak a fraction into this target.
+ */
+function sellRatioAtWithAdjacent(
+  text: string,
+  start: number,
+  end: number,
+  bounds?: readonly [number, number],
+): number | null {
+  const direct = sellRatioAt(text, start, end, bounds);
+  if (direct != null) return direct;
+  if (bounds) return null;
+  const comma = text[end];
+  if (comma !== "，" && comma !== ",") return null;
+  let nextStart = end + 1;
+  while (nextStart < text.length && /[ \t\u3000]/.test(text[nextStart] ?? "")) {
+    nextStart += 1;
+  }
+  let nextEnd = nextStart;
+  while (nextEnd < text.length && !/[，,。；;！!？?\n\r]/.test(text[nextEnd] ?? "")) {
+    nextEnd += 1;
+  }
+  if (nextStart >= nextEnd) return null;
+  const next = text.slice(nextStart, nextEnd).trim();
+  if (!ADJACENT_SELL_RATIO_START_RE.test(next)) return null;
+  return sellRatioAt(next, 0, next.length);
+}
+
 const PAPER_MULTI_ACCOUNT_RE =
   /(?:这个|该|另一个|其他|别的)?(?:账号|账户|帐号|帐户|小号)/;
-
-function maskPaperRange(text: string, start: number, end: number): string {
-  const middle = text.slice(start, end).replace(/[^\r\n]/g, " ");
-  return text.slice(0, start) + middle + text.slice(end);
-}
-
-/**
- * Paper-desk exclusions for portfolio/theme wording. Keep these local so the
- * shared classifier and its persisted rule version do not change.
- */
-function maskPaperThemePhrases(text: string): string {
-  let out = text;
-  const phrases = [
-    "机器人产业链",
-    "机器人组合",
-    "机器人板块",
-    "机器人方向",
-    "机器人题材",
-    "机器人概念",
-    "机器人赛道",
-    "机器人行业",
-    "机器人基本上全清了",
-    "切了些机器人",
-  ].sort((a, b) => b.length - a.length);
-  for (const phrase of phrases) {
-    let at = out.indexOf(phrase);
-    while (at >= 0) {
-      out = maskPaperRange(out, at, at + phrase.length);
-      at = out.indexOf(phrase, at + phrase.length);
-    }
-  }
-  return out;
-}
-
-/**
- * Ignore another speaker's quoted reply tail. Offsets stay identical because
- * every masked character is replaced, never removed.
- */
-function maskPaperReplyTail(text: string): string {
-  let out = text;
-  for (const match of text.matchAll(/-{2,}[ \t]*回复\s*[@＠][^\n\r]*/g)) {
-    const start = match.index ?? 0;
-    out = maskPaperRange(out, start, start + match[0].length);
-  }
-  for (const match of out.matchAll(/(^|\r?\n)[ \t]*@[^\n\r：:]{2,24}[：:][^\n\r]*/g)) {
-    const lead = match[1]?.length ?? 0;
-    const start = (match.index ?? 0) + lead;
-    out = maskPaperRange(out, start, start + match[0].length - lead);
-  }
-  return out;
-}
 
 /**
  * Paper-only trade verbs. Shared classification stays untouched; these are
@@ -776,6 +777,95 @@ function isBatchWithoutFraction(text: string, start: number, end: number): boole
 const PAPER_SUGGESTION_REGISTER_RE =
   /(?:建议|可以考虑|考虑|可考虑|适当|适度|酌情|稳妥(?:的)?可以|小拉小减|大拉大减)/;
 
+/** Actions that cannot be executed yet, even when they contain sell wording. */
+const PAPER_FUTURE_ACTION_RE =
+  /(?:等(?:一下|会|着|待|到)|回落|反弹|回踩|第二天|明天|明日|下周|等尾盘|盘后再|到时候|计划|打算|准备|计划再|如果|假如|要是|万一|除非|冲高|拉高|站稳|突破|跌破)[^。；;\n\r]{0,20}(?:买|卖|减|加|清|取关|低吸|止盈|止损|再接|再加)/u;
+
+export interface AmbiguousTargetOccurrence {
+  start: number;
+  end: number;
+  hintText: string;
+  candidates: Array<{ code: string; name: string }>;
+  action: "buy" | "sell";
+  quantityRatio?: number | null;
+  atOpen?: boolean;
+  limitPercentAbovePrevClose?: number | null;
+  targetNotionalRatio?: number | null;
+}
+
+/**
+ * Evaluate every ambiguous short-name occurrence with the same clause,
+ * condition, suggestion and proportion rules the executable path uses.
+ * The admin UI reads this to offer candidate choices; the replay uses the
+ * offsets to verify a stored selection still points at the same token.
+ */
+export function analyzeAmbiguousTargetOccurrences(
+  content: string,
+  channelName: string | null | undefined,
+  kolNickname: string | null | undefined,
+  ledgerAction: LedgerAction,
+): AmbiguousTargetOccurrence[] {
+  if (ledgerAction !== "buy" && ledgerAction !== "sell") return [];
+  if (isForeignSignalSpeaker(content, channelName, kolNickname)) return [];
+  const { paperText } = buildPaperSignalText(content ?? "", channelName, kolNickname);
+  if (!paperText.trim()) return [];
+  const mentions = findAmbiguousStockMentions(paperText);
+  if (mentions.length === 0) return [];
+  const allActions = findPaperActionHits(paperText, { channelName, kolNickname });
+  const actions = allActions.filter((hit) => !isRetrospectiveAction(paperText, hit.end));
+  const out: AmbiguousTargetOccurrence[] = [];
+  for (const mention of mentions) {
+    if (isQuestionClauseAt(paperText, mention.start)) continue;
+    const [clauseStart, clauseEnd] = stockClauseRangeAt(paperText, mention.start);
+    if (PAPER_FUTURE_ACTION_RE.test(paperText.slice(clauseStart, clauseEnd))) continue;
+    if (isPaperConditionalClause(paperText, clauseStart, clauseEnd)) continue;
+    const clause = paperText.slice(clauseStart, clauseEnd);
+    const clauseActions = actions.filter(
+      (hit) => hit.start >= clauseStart && hit.end <= clauseEnd,
+    );
+    const uniqueActions = [...new Set(clauseActions.map((hit) => hit.action))];
+    let action: "buy" | "sell" | null = null;
+    if (uniqueActions.length === 1 && (uniqueActions[0] === "buy" || uniqueActions[0] === "sell")) {
+      action = uniqueActions[0];
+    } else if (uniqueActions.length === 0) {
+      // A verb the paper-only table does not carry can still be the ledger's
+      // own direction. Keep the ledger verdict only when the clause shows a
+      // matching verb, so a bare mention never becomes a trade.
+      if (ledgerAction === "sell" && /(?:卖|减|清|走|撤|止盈|止损|取关)/.test(clause)) {
+        action = "sell";
+      } else if (ledgerAction === "buy" && /(?:买|加|进|补|接回|低吸)/.test(clause)) {
+        action = "buy";
+      }
+    }
+    if (!action || action !== ledgerAction) continue;
+    // Advice after the mention is not an executed instruction.
+    if (PAPER_SUGGESTION_REGISTER_RE.test(paperText.slice(mention.end, clauseEnd))) continue;
+    if (isBatchWithoutFraction(paperText, clauseStart, clauseEnd)) continue;
+    const occurrence: AmbiguousTargetOccurrence = {
+      start: mention.start,
+      end: mention.end,
+      hintText: mention.hintText,
+      candidates: mention.candidates,
+      action,
+    };
+    if (action === "sell") {
+      const limit = parseConditionalSellLimit(clause)?.percentAbovePrevClose ?? null;
+      if (limit != null) occurrence.limitPercentAbovePrevClose = limit;
+      else if (isAtOpenSellAfter(clause, mention.start - clauseStart)) occurrence.atOpen = true;
+      const ratio = sellRatioAtWithAdjacent(paperText, clauseStart, clauseEnd);
+      if (ratio != null) occurrence.quantityRatio = ratio;
+    } else {
+      const buyRatio = buyRatioAt(paperText, clauseStart, clauseEnd);
+      if (buyRatio != null) {
+        if (isHeldShareBuyRatio(paperText, clauseStart, clauseEnd)) occurrence.quantityRatio = buyRatio;
+        else occurrence.targetNotionalRatio = buyRatio;
+      }
+    }
+    out.push(occurrence);
+  }
+  return out;
+}
+
 export function analyzePaperActionIntents(
   content: string,
   channelName: string | null | undefined,
@@ -792,8 +882,8 @@ export function analyzePaperActionIntents(
     return { executable: [], issues: [], etfs: [] };
   }
 
-  const normalized = normalizeHtmlWhitespace(content ?? "");
-  const text = prepareSignalText(normalized, channelName, kolNickname);
+  const signalText = buildPaperSignalText(content ?? "", channelName, kolNickname);
+  const { normalized, text, paperText } = signalText;
   const targetAnalysis = analyzePaperIntents(normalized, channelName, kolNickname, ledgerAction);
   if (!text.trim()) return { executable: [], issues: [], etfs: targetAnalysis.etfs };
 
@@ -817,7 +907,6 @@ export function analyzePaperActionIntents(
     }
   }
 
-  const paperText = maskPaperThemePhrases(maskPaperReplyTail(text));
   if (PAPER_MULTI_ACCOUNT_RE.test(paperText)) {
     return { executable: [], issues: [], etfs: targetAnalysis.etfs };
   }
@@ -837,6 +926,16 @@ export function analyzePaperActionIntents(
 
   const sections = bracketSectionsAt(paperText);
   const mentionsInText = findStockMentionsInText(paperText);
+  const ambiguousTargets = analyzeAmbiguousTargetOccurrences(
+    content,
+    channelName,
+    kolNickname,
+    ledgerAction,
+  ).map((occurrence) => ({
+    hintText: occurrence.hintText,
+    action: occurrence.action,
+    ...(occurrence.quantityRatio != null ? { quantityRatio: occurrence.quantityRatio } : {}),
+  }));
 
   // A target-less "分批买入/分批卖出" must not inherit the previous message's
   // stock. It has no precise fraction and no subject, so trade nothing and
@@ -1130,7 +1229,7 @@ export function analyzePaperActionIntents(
         // that fraction of the held shares instead of all of them.
         const ratio =
           action === "sell"
-            ? sellRatioAt(paperText, clauseStart, clauseEnd, sectionBounds(mentionSection))
+            ? sellRatioAtWithAdjacent(paperText, clauseStart, clauseEnd, sectionBounds(mentionSection))
             : null;
         const buyRatio =
           action === "buy"
@@ -1225,6 +1324,7 @@ export function analyzePaperActionIntents(
     executable,
     issues: filteredIssues,
     etfs: targetAnalysis.etfs,
+    ...(ambiguousTargets.length > 0 ? { ambiguousTargets } : {}),
     ...(blockedTargetless ? { blockedTargetless } : {}),
   };
 }
@@ -1283,7 +1383,7 @@ export interface PaperRejectedIntent {
 }
 
 export function paperRejectionKey(rejection: PaperRejectedIntent): string {
-  return [
+  const parts = [
     rejection.channelId,
     rejection.sourceTable,
     rejection.sourceId,
@@ -1292,7 +1392,11 @@ export function paperRejectionKey(rejection: PaperRejectedIntent): string {
     rejection.action,
     rejection.code ?? "-",
     rejection.reason,
-  ].join("|");
+  ];
+  if (rejection.reason === "rejected_no_target" && rejection.hintText) {
+    parts.push(rejection.hintText);
+  }
+  return parts.join("|");
 }
 
 /**
@@ -1326,6 +1430,8 @@ export interface RecentTargetEntry {
   at: number;
   sourceId: string;
   intents: readonly PaperActionIntent[];
+  /** An ambiguous target owns this turn and must not lend an older subject. */
+  blocksInheritance?: boolean;
 }
 
 /**
@@ -1350,6 +1456,7 @@ export function findInheritedTarget(
     const entry = history[i]!;
     if (currentAt - entry.at > windowMs) break;
     if (entry.at > currentAt) continue;
+    if (entry.blocksInheritance) return null;
     if (entry.intents.length !== 1) continue;
     return entry.intents[0]!;
   }
@@ -1602,6 +1709,22 @@ export interface PaperSourceMessage {
   ruleAction?: LedgerAction;
   /** Human override layer decision for this logical message, when present. */
   overrideKind?: OverrideKind | null;
+  /** Confirmed ambiguous-target selections attached to that override. */
+  overrideTargets?: {
+    sourceHash: string;
+    targets: ReadonlyArray<{
+      start: number;
+      end: number;
+      hintText: string;
+      code: string;
+      name: string;
+      action: "buy" | "sell";
+      quantityRatio?: number;
+      atOpen?: boolean;
+      limitPercentAbovePrevClose?: number;
+      targetNotionalRatio?: number;
+    }>;
+  } | null;
   /** Publication date in Beijing time (YYYY-MM-DD); null when unknown. */
   publishedDate?: string | null;
   /** Whether the channel is allowed to trade at all (#58 gate). */
@@ -1805,15 +1928,23 @@ async function defaultLoadMessages(params: {
   // SignalOverride carries only a messageId (no relation), so the channel
   // filter has to come from a join against the message table. Filtering in
   // JS after the fact would load every override on the platform per rebuild.
-  const overrideRows = await prisma.$queryRaw<Array<{ messageId: string; kind: string }>>`
-    SELECT o."messageId", o.kind
+  const overrideRows = await prisma.$queryRaw<
+    Array<{ messageId: string; kind: string; targetsJson: string | null }>
+  >`
+    SELECT o."messageId", o.kind, o."targetsJson"
     FROM "SignalOverride" AS o
     JOIN "Message" AS m ON m.id = o."messageId"
     WHERE m."channelId" = ANY(${channelFilter}::text[])
   `;
   const overrideByMessageId = new Map<string, OverrideKind>();
+  const overrideTargetsByMessageId = new Map<
+    string,
+    NonNullable<PaperSourceMessage["overrideTargets"]>
+  >();
   for (const row of overrideRows) {
     if (isOverrideKind(row.kind)) overrideByMessageId.set(row.messageId, row.kind);
+    const parsed = parseStoredOverrideTargets(row.targetsJson);
+    if (parsed) overrideTargetsByMessageId.set(row.messageId, parsed);
   }
   const overrideIds = [
     ...new Set(
@@ -1910,6 +2041,7 @@ async function defaultLoadMessages(params: {
           .filter((text): text is string => Boolean(text)),
         ruleAction: liveRuleActions.get(sourceContextKey(row.channelId, row.id)) ?? null,
         overrideKind: overrideByMessageId.get(row.id) ?? null,
+        overrideTargets: overrideTargetsByMessageId.get(row.id) ?? null,
         publishedDate: beijingDateLabel(row.createdAt),
         signalsEnabled: channelSignalsEnabled.get(row.channelId) ?? true,
         ...anchor,
@@ -1965,6 +2097,7 @@ async function defaultLoadMessages(params: {
         ocrTexts: extractSuccessfulOcrFromJson(row.imagesJson),
         ruleAction: historyRuleActions.get(sourceContextKey(row.channelId, row.id)) ?? null,
         overrideKind: overrideByMessageId.get(row.originalMessageId) ?? null,
+        overrideTargets: overrideTargetsByMessageId.get(row.originalMessageId) ?? null,
         publishedDate: beijingDateLabel(row.messageCreatedAt),
         signalsEnabled: channelSignalsEnabled.get(row.channelId) ?? true,
         ...anchor,
@@ -2490,17 +2623,59 @@ function sellHintToken(text: string): string | null {
       at: row.signalAt?.getTime() ?? 0,
       sourceId: row.sourceId,
       intents: intents.executable,
+      blocksInheritance: (intents.ambiguousTargets?.length ?? 0) > 0,
     });
     while (channelHistory.length > 5) channelHistory.shift();
     recentTargets.set(row.channelId, channelHistory);
     for (const issue of intents.issues) {
       reportRejection(row, issue.action, issue.reason, issue.code, issue.name);
     }
+    // The admin may have already confirmed one or more ambiguous targets for
+    // this exact message. Verified selections are executable; every remaining
+    // ambiguous occurrence keeps its own rejection so the gap stays auditable.
+    const storedTargets = resolveStoredOverrideTargets(row, content, action);
+    const ambiguousOccurrences = analyzeAmbiguousTargetOccurrences(
+      content,
+      row.channelName,
+      row.kolNickname,
+      action,
+    );
+    for (const occurrence of ambiguousOccurrences) {
+      if (storedTargets.confirmedRanges.has(`${occurrence.start}|${occurrence.end}`)) continue;
+      reportRejection(
+        row,
+        occurrence.action,
+        "rejected_no_target",
+        null,
+        null,
+        occurrence.hintText,
+        occurrence.quantityRatio ?? null,
+      );
+    }
+    if (storedTargets.stale > 0) {
+      // A stored choice that no longer matches the live text must never trade.
+      // Keep it visible in the log: the gap needs an admin re-confirmation.
+      console.warn(
+        `[PAPER][override-target-stale] channel=${row.channelId} source=${row.sourceId} ` +
+          `message=${row.messageId} stale=${storedTargets.stale} ` +
+          `${storedTargets.staleReason ?? ""}`.trim(),
+      );
+    }
+    // A confirmed ambiguous target is a trade in its own right. It must be
+    // pushed alongside anything the free-text parser found, because the
+    // ambiguous occurrence never enters analyzePaperActionIntents().executable.
+    // A stale selection (source text moved, candidate removed) stays out: it
+    // is logged for audit and its occurrence keeps its rejection below.
+    const executableWithOverrides = [...intents.executable, ...storedTargets.intents];
     if (intents.blockedTargetless) {
       reportRejection(row, action, intents.blockedTargetless.reason);
       continue;
     }
-    if (intents.executable.length === 0 && intents.issues.length === 0) {
+    if (
+      executableWithOverrides.length === 0 &&
+      intents.issues.length === 0 &&
+      (intents.ambiguousTargets?.length ?? 0) === 0
+    ) {
       // The message names no stock: the subject is the one of the message
       // before it ("东方海洋减仓" / "减三分之一").
       const inherited = findInheritedTarget(
@@ -2550,11 +2725,11 @@ function sellHintToken(text: string): string | null {
         continue;
       }
     }
-    if (intents.executable.length === 0) {
+    if (executableWithOverrides.length === 0) {
       const etf = intents.etfs[0];
-      if (etf && intents.issues.length === 0) {
+      if (etf && intents.issues.length === 0 && (intents.ambiguousTargets?.length ?? 0) === 0) {
         reportRejection(row, action, "rejected_etf_only", etf.code, etf.name);
-      } else if (intents.issues.length === 0) {
+      } else if (intents.issues.length === 0 && (intents.ambiguousTargets?.length ?? 0) === 0) {
         // A sell that names an abbreviation (神州) the dictionary cannot
         // resolve uniquely still carries the raw token for the execution
         // layer, which can bind it to a uniquely-held position.
@@ -2567,13 +2742,13 @@ function sellHintToken(text: string): string | null {
       continue;
     }
     if (row.signalAt == null) {
-      for (const intent of intents.executable) {
+      for (const intent of executableWithOverrides) {
         reportRejection(row, intent.action, "rejected_no_anchor", intent.code, intent.name);
       }
       continue;
     }
 
-    pushLegs(row, row.signalAt, intents.executable);
+    pushLegs(row, row.signalAt, executableWithOverrides);
   }
 
   return legs;

@@ -15,6 +15,7 @@ import {
   type EvidenceOverride,
   type EvidenceRow,
   type OverrideKind,
+  type OverrideTargetChoicePayload,
 } from "@/components/report-kit";
 import type { MovedPlanMessage, PlanChannelGroup } from "@/lib/plan-messages";
 
@@ -53,7 +54,11 @@ interface PlanReportCardProps {
   isAdmin: boolean;
   overrideOptions: { kind: OverrideKind; label: string }[];
   pendingOverride: string | null;
-  onOverride: (messageId: string, kind: OverrideKind) => void;
+  onOverride: (
+    messageId: string,
+    kind: OverrideKind,
+    targets?: OverrideTargetChoicePayload,
+  ) => void;
   onRevertOverride: (messageId: string) => void;
   /**
    * 导出图只要 LLM 汇总那部分。
@@ -107,7 +112,7 @@ export function PlanReportCard({
   const override: EvidenceOverride | undefined = isAdmin
     ? {
         options: overrideOptions,
-        onSet: (row, kind) => onOverride(row.id, kind),
+        onSet: (row, kind, targets) => onOverride(row.id, kind, targets),
         onClear: (row) => onRevertOverride(row.id),
         pendingId: pendingOverride,
       }

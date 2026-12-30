@@ -17,6 +17,7 @@ import {
   type DigestView,
   type EvidenceRow,
   type OverrideKind,
+  type OverrideTargetChoicePayload,
 } from "@/components/report-kit";
 import { cn } from "@/lib/utils";
 import type { IntradayChannel, IntradaySignal, MovedIntradaySignal } from "@/lib/intraday-signals";
@@ -70,7 +71,11 @@ interface IntradayReportCardProps {
   auction?: IntradayAuctionSnapshot | null;
   overrideOptions: { kind: OverrideKind; label: string }[];
   pendingOverride: string | null;
-  onOverride: (messageId: string, kind: OverrideKind) => void;
+  onOverride: (
+    messageId: string,
+    kind: OverrideKind,
+    targets?: OverrideTargetChoicePayload,
+  ) => void;
   onRevertOverride: (messageId: string) => void;
   /**
    * 导出图只要 LLM 汇总那部分。

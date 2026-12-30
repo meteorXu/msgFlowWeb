@@ -16,6 +16,7 @@ import {
   type DigestView,
   type EvidenceRow,
   type OverrideKind,
+  type OverrideTargetChoicePayload,
 } from "@/components/report-kit";
 import { cn } from "@/lib/utils";
 import type { PlanMessageResult } from "@/lib/plan-messages";
@@ -153,16 +154,23 @@ export function PlanFeed({
   };
 
   /** 管理员改判一条消息的分类。 */
-  const applyOverride = async (messageId: string, nextKind: OverrideKind) => {
+  const applyOverride = async (
+    messageId: string,
+    nextKind: OverrideKind,
+    targets?: OverrideTargetChoicePayload,
+  ) => {
     setPendingOverride(messageId);
     setOverrideError(null);
     try {
       const res = await fetch("/api/channel/signal-overrides", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messageId, kind: nextKind }),
+        body: JSON.stringify({ messageId, kind: nextKind, ...targets }),
       });
-      if (!res.ok) throw new Error(`改判失败（${res.status}）`);
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? `改判失败（${res.status}）`);
+      }
       // 分类变了，列表要重新算 —— 让服务端重跑一次
       router.refresh();
     } catch (error) {

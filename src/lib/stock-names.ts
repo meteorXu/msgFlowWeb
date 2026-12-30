@@ -28,6 +28,14 @@ export interface StockMention extends StockHit {
   end: number;
 }
 
+/** A bare abbreviation shared by several listed stocks. */
+export interface AmbiguousStockMention {
+  hintText: string;
+  start: number;
+  end: number;
+  candidates: Array<{ code: string; name: string }>;
+}
+
 interface StockRow {
   code: string;
   name: string;
@@ -160,10 +168,23 @@ const SHORT_ALIAS_LEFT_BOUNDARY_WORDS = [
   "准备", "打算", "计划",
 ];
 
+const SHORT_ALIAS_RIGHT_BOUNDARY_WORDS = [
+  "继续", "再", "减仓", "减半", "减", "卖", "清仓", "清空", "清", "走完", "走",
+  "取关", "止盈", "止损", "分批", "直接", "现在", "今天", "早盘", "尾盘",
+];
+
 function hasShortAliasBoundary(run: string, index: number): boolean {
   if (index === 0) return true;
   const left = run.slice(0, index);
-  return SHORT_ALIAS_LEFT_BOUNDARY_WORDS.some((word) => left.endsWith(word));
+  if (SHORT_ALIAS_LEFT_BOUNDARY_WORDS.some((word) => left.endsWith(word))) {
+    return true;
+  }
+  // "常山继续减" / "绿盟减仓" places the stock first and the verb after it.
+  // The right boundary is equally strong evidence that the token is a stock
+  // subject; keep it to explicit trade verbs so ordinary prose such as
+  // "今天有" never becomes a target.
+  const right = run.slice(index);
+  return SHORT_ALIAS_RIGHT_BOUNDARY_WORDS.some((word) => right.startsWith(word));
 }
 
 /** 中文名称前缀/子串 -> 全部候选股票（导出供持仓消歧用）。 */
@@ -205,12 +226,20 @@ function disambiguateByNamedCandidate(
   haystack: string,
   token: string,
   candidates: readonly StockRow[],
+  mentionEnd?: number,
 ): StockHit | null {
   if (candidates.length <= 1) return null;
+  // The token itself is a prefix of every candidate full name. If the full
+  // name starts at the token position, that occurrence is the token being
+  // disambiguated, not an independent context clue.
+  const clueText =
+    mentionEnd == null
+      ? haystack
+      : haystack.slice(0, mentionEnd).replace(token, "\u0000") + haystack.slice(mentionEnd);
   const mentioned = candidates.filter(
     (row) =>
       row.name !== token &&
-      (haystack.includes(row.name) || haystack.includes(row.code)),
+      (clueText.includes(row.name) || clueText.includes(row.code)),
   );
   return mentioned.length === 1 ? mentioned[0] : null;
 }
@@ -375,6 +404,62 @@ export function findStockMentionsInText(
   context?: string,
 ): StockMention[] {
   return extractStockMentions(text, context);
+}
+
+/**
+ * Bare abbreviations that cannot be resolved to one stock.
+ *
+ * This is deliberately separate from extractStockMentions: ambiguity must not
+ * become a guess in the unique-target path, but the paper desk still needs the
+ * raw hint so a sell can be bound later against the account's actual holdings.
+ */
+export function findAmbiguousStockMentions(
+  text: string,
+  context?: string,
+): AmbiguousStockMention[] {
+  if (!text) return [];
+  const haystack = context ? `${text}\n${context}` : text;
+  const resolved = extractStockMentions(text, context);
+  const out: AmbiguousStockMention[] = [];
+
+  for (const run of text.matchAll(CHINESE_RUN_RE)) {
+    const value = run[0];
+    const base = run.index ?? 0;
+    for (let len = Math.min(4, value.length); len >= 2; len -= 1) {
+      for (let i = 0; i + len <= value.length; i += 1) {
+        const token = value.slice(i, i + len);
+        if (BY_NAME.has(token) || ALIAS_BY_TOKEN.has(token)) continue;
+        if (COMMON_TOKENS.has(token)) continue;
+        if (!hasShortAliasBoundary(value, i)) continue;
+        const candidates = candidatesForToken(token);
+        if (candidates.length <= 1) continue;
+        // Use only the context outside the token itself. 常山 is a prefix of
+        // 常山北明, so searching the original text would always find a
+        // "full-name clue" and silently suppress the ambiguity.
+        const start = base + i;
+        const end = start + len;
+        const clueText =
+          haystack.slice(0, start) + "\u0000" + haystack.slice(end);
+        if (disambiguateByNamedCandidate(clueText, token, candidates)) continue;
+        const overlapsResolved = resolved.some(
+          (mention) => start < mention.end && mention.start < end,
+        );
+        if (overlapsResolved) continue;
+        if (out.some((mention) => start < mention.end && mention.start < end)) continue;
+        out.push({
+          hintText: token,
+          start,
+          end,
+          candidates: candidates.map((candidate) => ({
+            code: candidate.code,
+            name: candidate.name,
+          })),
+        });
+      }
+    }
+  }
+
+  return out.sort((a, b) => a.start - b.start || b.end - a.end);
 }
 
 /** 这段文字里出现过的所有股票（按出现顺序去重）。 */

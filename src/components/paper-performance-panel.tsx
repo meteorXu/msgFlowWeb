@@ -2,6 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { AlertCircle, ArrowRight, LineChart, Loader2, Target, TrendingUp } from "lucide-react";
+import {
+  OverrideMenu,
+  type OverrideKind,
+  type OverrideTargetChoicePayload,
+} from "@/components/report-kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -63,7 +68,11 @@ function ConfirmedSignalsView({
   loading: boolean;
   failed: boolean;
   isAdmin: boolean;
-  onOverride: (messageId: string, kind: "buy" | "sell" | "noise" | "plan" | "review" | null) => Promise<void>;
+  onOverride: (
+    messageId: string,
+    kind: "buy" | "sell" | "noise" | "plan" | "review" | null,
+    targets?: OverrideTargetChoicePayload,
+  ) => Promise<void>;
 }) {
   const [pending, setPending] = useState<string | null>(null);
 
@@ -95,10 +104,14 @@ function ConfirmedSignalsView({
     );
   }
 
-  const handle = async (messageId: string, kind: "buy" | "sell" | "noise" | "plan" | "review" | null) => {
+  const handle = async (
+    messageId: string,
+    kind: "buy" | "sell" | "noise" | "plan" | "review" | null,
+    targets?: OverrideTargetChoicePayload,
+  ) => {
     setPending(messageId);
     try {
-      await onOverride(messageId, kind);
+      await onOverride(messageId, kind, targets);
     } finally {
       setPending(null);
     }
@@ -135,36 +148,20 @@ function ConfirmedSignalsView({
                 <p className="mt-2 text-sm leading-6 text-gray-700">{signal.content}</p>
               </div>
               {isAdmin ? (
-                <div className="flex flex-shrink-0 flex-col items-end gap-1">
-                  <span className="text-[10px] uppercase tracking-wider text-gray-400">改判</span>
-                  <div className="flex gap-1">
-                    {(["buy", "sell", "noise"] as const).map((kind) => (
-                      <button
-                        key={kind}
-                        type="button"
-                        disabled={pending === signal.id}
-                        onClick={() => void handle(signal.messageId, kind)}
-                        className={`rounded border px-1.5 py-0.5 text-[11px] transition disabled:opacity-40 ${
-                          signal.override === kind
-                            ? "border-sky-600 bg-sky-50 text-sky-700"
-                            : "border-gray-200 text-gray-500 hover:border-gray-300 hover:text-gray-800"
-                        }`}
-                      >
-                        {kind === "buy" ? "买入" : kind === "sell" ? "卖出" : "噪音"}
-                      </button>
-                    ))}
-                    {signal.override ? (
-                      <button
-                        type="button"
-                        disabled={pending === signal.id}
-                        onClick={() => void handle(signal.messageId, null)}
-                        className="rounded border border-gray-200 px-1.5 py-0.5 text-[11px] text-gray-400 transition hover:border-gray-300 hover:text-gray-700 disabled:opacity-40"
-                      >
-                        撤销
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
+                <OverrideMenu
+                  messageId={signal.messageId}
+                  current={(signal.override as OverrideKind | null) ?? null}
+                  options={[
+                    { kind: "buy", label: "买入" },
+                    { kind: "sell", label: "卖出" },
+                    { kind: "noise", label: "噪音" },
+                  ]}
+                  onSet={(messageId, kind, targets) =>
+                    void handle(messageId, kind as "buy" | "sell" | "noise", targets)
+                  }
+                  onClear={(messageId) => void handle(messageId, null)}
+                  disabled={pending === signal.messageId}
+                />
               ) : null}
             </div>
           </li>
@@ -472,13 +469,16 @@ export function PaperPerformancePanel({
     }
   }
 
-  async function applySignalOverride(messageId: string, kind: "buy" | "sell" | "noise" | "plan" | "review" | null) {
+  async function applySignalOverride(
+    messageId: string,
+    kind: "buy" | "sell" | "noise" | "plan" | "review" | null,
+    targets?: OverrideTargetChoicePayload,
+  ) {
     try {
       const res = await fetch("/api/channel/signal-overrides", {
         method: kind ? "POST" : "DELETE",
         headers: kind ? { "Content-Type": "application/json" } : undefined,
-        body: kind ? JSON.stringify({ messageId, kind }) : undefined,
-        ...(kind ? {} : {}),
+        body: kind ? JSON.stringify({ messageId, kind, ...targets }) : undefined,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       // Refresh the panel so the confirmation badge reflects the new verdict.
