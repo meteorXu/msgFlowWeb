@@ -24,6 +24,7 @@ import {
 } from "@/lib/trading-signal";
 import {
   isOverrideKind,
+  parseStoredOverrideTargets,
   resolveFinalSignalAction,
   type OverrideKind,
 } from "@/lib/signal-overrides";
@@ -2462,6 +2463,97 @@ function sellHintToken(text: string): string | null {
   // phrasing as a full close instead of a no-target rejection.
   const EMPTY_BOOK_RE =
     /(?:全部|持仓都|全部持仓|持仓)[^。；\n]{0,10}(?:取关|卖出|清仓|全部卖出|卖光|落袋)/;
+
+  /**
+   * Validate the admin's stored ambiguous-target choices against the current
+   * text. A selection is only usable when its offsets still point at the same
+   * hint token and the chosen code is still one of that occurrence's
+   * candidates. Anything else is stale - the message was edited, the stock
+   * dictionary moved, or the JSON was forged - and must never become a trade.
+   */
+  const resolveStoredOverrideTargets = (
+    row: PaperSourceMessage,
+    content: string,
+    action: TradingAction,
+  ): {
+    intents: PaperActionIntent[];
+    /** start|end ranges whose stored selection passed every check. */
+    confirmedRanges: Set<string>;
+    stale: number;
+    /** First stale cause, for the audit log only. */
+    staleReason?: string;
+  } => {
+    const stored = row.overrideTargets;
+    const intents: PaperActionIntent[] = [];
+    const confirmedRanges = new Set<string>();
+    let stale = 0;
+    if (!stored || stored.targets.length === 0) return { intents, confirmedRanges, stale };
+    if (action !== "buy" && action !== "sell") return { intents, confirmedRanges, stale };
+    let staleReason: string | undefined;
+    // The selection was confirmed against one exact text snapshot. If the
+    // message (or its OCR, or the channel name the parser saw) changed since,
+    // the whole choice is void and must be re-confirmed, even when the old
+    // offsets still happen to land on a candidate list.
+    if (stored.sourceHash) {
+      const liveHash = buildOverrideSourceFingerprint({
+        content: row.content ?? "",
+        ocrTexts: row.ocrTexts ?? [],
+        channelName: row.channelName ?? null,
+        kolNickname: row.kolNickname ?? null,
+        parserVersion: PARSER_VERSION,
+      });
+      if (liveHash !== stored.sourceHash) {
+        stale = stored.targets.length;
+        return { intents, confirmedRanges, stale, staleReason: "reason=source-hash-mismatch" };
+      }
+    }
+    const occurrences = analyzeAmbiguousTargetOccurrences(
+      content,
+      row.channelName,
+      row.kolNickname,
+      action,
+    );
+    const byRange = new Map(occurrences.map((occurrence) => [
+      `${occurrence.start}|${occurrence.end}`,
+      occurrence,
+    ]));
+    for (const target of stored.targets) {
+      const occurrence = byRange.get(`${target.start}|${target.end}`);
+      if (!occurrence) {
+        stale += 1;
+        staleReason ??= `reason=offsets-moved at=${target.start}-${target.end}`;
+        continue;
+      }
+      if (occurrence.hintText !== target.hintText || occurrence.action !== target.action) {
+        stale += 1;
+        staleReason ??= `reason=hint-mismatch at=${target.start}-${target.end}`;
+        continue;
+      }
+      if (!occurrence.candidates.some((candidate) => candidate.code === target.code)) {
+        stale += 1;
+        staleReason ??= `reason=candidate-gone at=${target.start}-${target.end}`;
+        continue;
+      }
+      confirmedRanges.add(`${occurrence.start}|${occurrence.end}`);
+      intents.push({
+        code: target.code,
+        name: target.name,
+        action: target.action,
+        ...(target.limitPercentAbovePrevClose != null
+          ? { limitPercentAbovePrevClose: target.limitPercentAbovePrevClose }
+          : {}),
+        ...(target.atOpen ? { atOpen: true } : {}),
+        // Re-derive the proportion from the live text: an edited message must
+        // not keep a share ratio that no longer appears in it.
+        ...(occurrence.quantityRatio != null ? { quantityRatio: occurrence.quantityRatio } : {}),
+        ...(occurrence.targetNotionalRatio != null
+          ? { targetNotionalRatio: occurrence.targetNotionalRatio }
+          : {}),
+      });
+    }
+    return { intents, confirmedRanges, stale, ...(staleReason ? { staleReason } : {}) };
+  };
+
 
   const reportRejection = (
     row: PaperSourceMessage,
