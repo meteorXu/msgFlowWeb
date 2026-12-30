@@ -21,6 +21,7 @@ import {
   parseConditionalSellLimit,
   isAtOpenSellAfter,
   stockClauseRangeAt,
+  matchEmptyBookClose,
 } from "@/lib/trading-signal";
 import {
   isOverrideKind,
@@ -2464,6 +2465,25 @@ function sellHintToken(text: string): string | null {
   const EMPTY_BOOK_RE =
     /(?:全部|持仓都|全部持仓|持仓)[^。；\n]{0,10}(?:取关|卖出|清仓|全部卖出|卖光|落袋)/;
 
+  // 2026-12-30 (#138)：规则层现在把「我清仓了 / 已清仓 / 全部清仓 / 今天全清了 /
+  // 卖完了 / 全卖了 / 清空 / 已空仓 / 空仓了 / 一键清仓」这类**无标的**的本人已执行
+  // 整本清仓判为 sell（matchEmptyBookClose，与 detectTradingSignals 同一把尺子）。
+  // 这里复用同一个判定，让 emptyBook 分支对它们真正生效。带标的的清仓
+  // （「宁波东力清仓了」）不走这里：消息里有股票名就交给下面的普通单票卖出路径，
+  // 否则整本清仓会把单票清仓替换掉。条件句 / 计划 / 提问 / 转述他人在规则层已被挡住，
+  // 规则动作不会是 sell，这里自然不会命中。
+  const isEmptyBookClose = (content: string, channelName?: string | null, kolNickname?: string | null): boolean => {
+    if (EMPTY_BOOK_RE.test(content)) return true;
+    const prepared = prepareSignalText(
+      normalizeHtmlWhitespace(content ?? ""),
+      channelName,
+      kolNickname,
+    );
+    if (findStockMentionsInText(prepared).length > 0) return false;
+    // 第二个参数传原文：互动块 / 聊天记录开头的门禁要看未遮罩的原文，与规则层一致。
+    return matchEmptyBookClose(prepared, normalizeHtmlWhitespace(content ?? "")) !== null;
+  };
+
   /**
    * Validate the admin's stored ambiguous-target choices against the current
    * text. A selection is only usable when its offsets still point at the same
@@ -2554,7 +2574,6 @@ function sellHintToken(text: string): string | null {
     return { intents, confirmedRanges, stale, ...(staleReason ? { staleReason } : {}) };
   };
 
-
   const reportRejection = (
     row: PaperSourceMessage,
     action: TradingAction,
@@ -2639,7 +2658,7 @@ function sellHintToken(text: string): string | null {
       : row.ledgerAction !== undefined
         ? row.ledgerAction
         : decisions.get(sourceDecisionKey(row)) ?? null;
-    if (ruleAction === "sell" && EMPTY_BOOK_RE.test(content)) {
+    if (ruleAction === "sell" && isEmptyBookClose(content, row.channelName, row.kolNickname)) {
       if (row.signalAt == null) {
         reportRejection(row, "sell", "rejected_no_anchor");
         continue;

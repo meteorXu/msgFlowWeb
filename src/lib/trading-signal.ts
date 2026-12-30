@@ -2890,7 +2890,7 @@ export function findTradeActionHits(
  *   动作后紧跟的「没/不出手」是通用否定 —— 「买点也没出手」「这里没出手」表示
  *   根本没动手，即使前面命中「买点/买入」也要抵消，不再当成买入信号。
  */
-export const SIGNAL_RULE_VERSION = "2026-12-22.v24";
+export const SIGNAL_RULE_VERSION = "2026-12-30.v25";
 
 /** 识别时的上下文：参考时间决定「即将到来的交易日」怎么算。 */
 export interface SignalContext {
@@ -3006,6 +3006,20 @@ export function detectTradingSignals(
       action: titleGenre.action,
       matched: [titleGenre.term],
       confidence: 0.85,
+      ruleVersion: SIGNAL_RULE_VERSION,
+    };
+  }
+
+  // 本人已经执行的整本清仓 / 空仓（无标的）：卖出全部持仓。
+  // 放在体裁判定之后：研报 / 栏目标题里的「清仓」说的是文中的事；放在通用
+  // 词表之前：词表要求强动作必须带标的，会把这类消息整条漏掉或判成 position。
+  // 说话人门禁与引用/回复块遮罩已在上面（raw / text）做过，这里直接用遮罩后的正文。
+  const emptyBook = matchEmptyBookClose(text, raw);
+  if (emptyBook) {
+    return {
+      action: "sell",
+      matched: [emptyBook],
+      confidence: 0.9,
       ruleVersion: SIGNAL_RULE_VERSION,
     };
   }
@@ -3266,6 +3280,182 @@ export function detectTradingSignals(
 }
 
 /**
+ * 「本人已经把整本持仓卖光」的措辞 —— 没有标的，但动作是卖出全部持仓。
+ *
+ * 2026-12-30 实测：规则层把「我清仓了 / 已清仓 / 全部清仓 / 今天全清了 /
+ * 都清了 / 全卖了 / 卖完了 / 清空 / 已空仓 / 空仓了 / 持仓全部清仓 / 持仓都卖出 /
+ * 全部卖出 / 全部止盈 / 全部止损 / 一键清仓」全部漏掉或判成 position，
+ * 而「宁波东力清仓了」因为带标的能判 sell。整本清仓是比单票清仓更强的
+ * 卖出指令，模拟盘要按「全部持仓卖出」处理，不能因为句子里没有股票名就丢掉。
+ *
+ * 口径是**保守**的（owner 决定）：只认本人已经执行的整本清仓。
+ *   - 条件句（如果跌破就清仓）、假设、未来计划（明天打算清仓）；
+ *   - 提问（要不要清仓？）、劝别人（建议你清仓）、引用/转述他人（他说他清仓了）；
+ *   - 否定（昨天没清仓）、泛指他人（大家都清仓了）；
+ * 以上一律不算。判定复用现有的分句级工具，和带标的的卖出用同一套尺子。
+ */
+
+/**
+ * 整本清仓的动作写法。范围词与动作词用扁平枚举，不用嵌套量词 ——
+ * 嵌套可选组在长消息上会灾难性回溯（2026-12-30 实测）。
+ *
+ * 匹配的分支（顺序即优先级）：
+ *   1. 「范围词 [时间副词] [全部/都] 动作词」：全部清仓 / 一键清仓 / 持仓全部清仓 /
+ *      持仓都卖出 / 全部卖出 / 全部止盈 / 全部止损 / 全都清了 / 全卖了 / 卖完了 /
+ *      今天全清了 / 已空仓 / 账户已空仓 / 都清了
+ *   2. 「[时间副词] 动作词 了」：清仓了（我清仓了）/ 空仓了 / 清空了
+ *   3. 裸「清空」：这个动词只有「全部卖光」一个意思，不带「了」也算。
+ *
+ * 裸的「清仓」「空仓」「今天空仓」不算 —— 它们更可能是栏目名或仓位状态，
+ * 由通用词表按原口径处理（仍判 position）。「了」后面不能接「易 / 的」。
+ */
+// 「账户」不放进范围词：「账户清仓」是券商 App 的一键清仓按钮（OCR 常见），
+// 只有「账户已空仓」「账户已经清仓」这种带完成体的写法才算本人的整本清仓。
+const EMPTY_BOOK_SCOPE = "(?:全部|全都|整本|一键|仓位|持仓|手里的?票?|全|都)";
+const EMPTY_BOOK_TIME = "(?:已经?|刚刚?|刚才|今天|早盘|盘中|尾盘)";
+const EMPTY_BOOK_ACTION =
+  "(?:清仓|清空|空仓|全清|清了|全卖|卖完|卖光|清完|卖出|止盈|止损)";
+const EMPTY_BOOK_CLOSE_RE = new RegExp(
+  // 1. 范围词 / 时间副词开头；「全 / 都」可单独出现在时间副词之后（都清了）
+  `(?:${EMPTY_BOOK_SCOPE}${EMPTY_BOOK_TIME}?(?:全部|全都|全|都)?` +
+    `|(?:我|账户)?${EMPTY_BOOK_TIME}(?:全部|全都|全|都)?)` +
+    `(?:的|持仓)*${EMPTY_BOOK_ACTION}(?:了(?!易|的))?`
+  // 2. 裸动作词 + 了
+  + `|${EMPTY_BOOK_ACTION}了(?!易|的)`
+  // 3. 裸「清空」
+  + `|清空(?!易|的)`,
+  "g",
+);
+
+/**
+ * 已完成体。分两类：
+ *   - 动作词本身表示「卖光」（清仓 / 清空 / 全清 / 全卖 / 卖完 / 卖光 / 清完 /
+ *     卖出 / 止盈 / 止损）：带范围词、时间副词或「了」都算已执行；
+ *   - 「空仓」是仓位状态词：必须带「了」（空仓了）或前面有「已 / 已经」
+ *     （已空仓 / 账户已空仓）才算执行，裸的「今天空仓」是状态，不算。
+ */
+const EMPTY_BOOK_EXECUTED_RE =
+  /(?:已经?|刚刚?|刚才|今天|早盘|盘中|尾盘|全部|全都|全|都|整本|一键|账户|仓位|持仓)[^\n。；;，,]{0,4}(?:清仓|清空|全清|清了|全卖|卖完|卖光|清完|卖出|止盈|止损)|(?:清仓|清空|全清|清了|全卖|卖完|卖光|清完|卖出|止盈|止损)了(?![易的])|(?:已经?|账户)[^\n。；;，,]{0,4}空仓|空仓了(?![易的])|^清空$|(?<![一-龥])清空(?![易的一-龥])|清空了(?![易的])/;
+
+/** 还没做 / 不是本人：计划、假设、条件。 */
+const EMPTY_BOOK_NOT_EXECUTED_RE =
+  /(?:打算|准备|考虑|想|计划|预计|要不要|是否|能不能|该不该|建议|推荐|劝|应该|必须|需要|可以|不妨|最好|别忘了|记得|如果|假如|要是|万一|除非|倘若|等跌|等到|回踩|站稳|突破|跌破|不破|的话|明天|明日|次日|后天|盘前|明早)/;
+
+/** 说的是过去的事（「昨天没清仓」），或根本没动手（「没清仓」「不清仓」）。 */
+const EMPTY_BOOK_PAST_OR_NEGATED_RE =
+  /(?:昨天|昨日|前天|昨晚|前晚|上周|第二天)[^\n。；;，,]{0,6}(?:清仓|清空|空仓|全清|全卖|卖完|卖光|清完|卖出|止盈|止损)|(?:没有?|并未|未|不|别|勿)[^\n。；;，,]{0,2}(?:清仓|清空|空仓|全清|全卖|卖完|卖光|清完|卖出|止盈|止损)/;
+
+/** 讲的是「清仓」这个词本身（「清仓是一种纪律」）。 */
+const EMPTY_BOOK_DOCTRINE_RE = /(?:清仓|空仓)(?:是|只是|就是|算|属于|是一种)/;
+
+/** 清空的是自选 / 关注列表，不是持仓。 */
+const EMPTY_BOOK_NON_HOLDING_RE = /(?:自选|关注列表|自选股|观察池|股票池|购物车|浏览记录)/;
+
+/**
+ * 券商 App 截图里的「已清仓 / 账户清仓」是 OCR 对菜单按钮或持仓栏的误读，
+ * 不是频道主的清仓指令（2026-12-30 生产评估：32 条新增 sell 里 27 条是这类截图）。
+ * 复用 suppressNoiseHits 的界面词表：出现菜单词 + 界面词、或多个截图栏目标题就整条排除。
+ */
+function isEmptyBookBrokerScreenshot(text: string): boolean {
+  const menuWords = BROKER_MENU_WORDS.filter((word) => text.includes(word)).length;
+  const screenshotColumns =
+    SCREENSHOT_MARKERS.filter((marker) => text.includes(marker)).length >= 2;
+  const brokerUi =
+    BROKER_UI_MARKERS.some((marker) => text.includes(marker)) ||
+    (menuWords >= 3 && BROKER_MENU_WORDS.slice(2).some((word) => text.includes(word)));
+  return brokerUi || screenshotColumns;
+}
+
+/**
+ * 短截图式文本（2026-12-30 owner 实测）：「[图片] 已清仓」「截图 已清仓」
+ * 「已清仓（图片）」「持仓截图：已清仓」「仓位99.9% 已清仓」。
+ *
+ * 上面的券商截图门禁靠的是一长串菜单词，这种只有一两个词的短文本挡不住，
+ * 而「已清仓」在这里是 OCR 从持仓栏 / 截图说明里读出来的，不是频道主在说
+ * 自己清仓。只对**短文本**生效（<= EMPTY_BOOK_SHORT_SCREENSHOT_MAX_CHARS）：
+ * 真正的本人陈述通常还会带别的解释性文字，不会被这条误伤。
+ */
+const EMPTY_BOOK_SHORT_SCREENSHOT_MAX_CHARS = 40;
+const EMPTY_BOOK_IMAGE_MARK_RE =
+  /\[图片\]|【图片】|\[图片\d*\]|【图\d*】|截图|（图片）|\(图片\)|图\s*\d+\s*[:：]|\[截图\]|【截图】/;
+const EMPTY_BOOK_ACCOUNT_FIELD_RE =
+  /仓位\s*\d+(?:\.\d+)?\s*%|总资产|可用金额|可取金额|持仓股|市值|盈亏|人民币账户|A股账户|A 股账户|持仓\/可用|成本\/现价|股票市值|冻结金额|资金余额|当日盈亏/;
+function isEmptyBookShortScreenshot(text: string): boolean {
+  const compact = text.replace(/\s+/g, "");
+  if (compact.length > EMPTY_BOOK_SHORT_SCREENSHOT_MAX_CHARS) return false;
+  return EMPTY_BOOK_IMAGE_MARK_RE.test(compact) || EMPTY_BOOK_ACCOUNT_FIELD_RE.test(compact);
+}
+
+/** 「【互动】昵称 时间」块里的内容是别人的发言，不是频道主的操作。 */
+const EMPTY_BOOK_INTERACTION_HEAD_RE =
+  /^\s*(?:【互动】|【群主】|【提问】|【回复】|【问答】)/;
+
+/** 劝别人 / 泛指的说法（「抓紧机会就全部清仓」「有的只能清仓」「那就应该空仓」）。 */
+const EMPTY_BOOK_GENERIC_RE =
+  /(?:抓紧|抓住|机会就|就全|就该|应该|应当|只能|就能|有的|有些人|不妨|不如|最好|记得|务必|赶紧|趁着|趁)/;
+
+/** 子句主语是公司 / 机构 / 产品（「美光科技…已经卖完了」说的是公司产能，不是本人）。 */
+const EMPTY_BOOK_CORPORATE_SUBJECT_RE =
+  /(?:公司|巨头|厂商|企业|集团|半导体|芯片|工厂|供应商|品牌|店铺|旗舰店|平台|产能|出货|售罄|供应)/;
+
+/** 转述别人的话（「博主说：我清仓了」「老师说他清仓了」）。 */
+const EMPTY_BOOK_REPORTED_SPEECH_RE =
+  /(?:说|称|表示|透露|提到|写道|发文|回复道|强调|认为)[^\n。；;，,]{0,6}$|^(?:博主|老师|大佬|群主|他说|她说|据报道|传闻|听说)/;
+
+/** 疑问：带「吗 / 没 / 不」的尾句，即使没有问号。 */
+const EMPTY_BOOK_QUESTION_RE = /(?:吗|么|不|没|没有)[？?]?\s*$/;
+
+/**
+ * 本人已经执行的整本清仓/空仓。返回命中的原文片段，用于 matched 与高亮。
+ */
+export function matchEmptyBookClose(text: string, rawText?: string): string | null {
+  if (!text) return null;
+  // 互动块 / 聊天记录开头的消息整条是别人的发言（前缀已被遮掉，所以看原文）。
+  if (rawText && (EMPTY_BOOK_INTERACTION_HEAD_RE.test(rawText) || INTERACTION_PREFIX_RE.test(rawText))) {
+    return null;
+  }
+  let match: RegExpExecArray | null;
+  EMPTY_BOOK_CLOSE_RE.lastIndex = 0;
+  while ((match = EMPTY_BOOK_CLOSE_RE.exec(text)) !== null) {
+    // Every group in the pattern is optional, so a zero-length match must not
+    // stall the loop (exec would return the same index forever).
+    if (match[0].length === 0) {
+      EMPTY_BOOK_CLOSE_RE.lastIndex += 1;
+      continue;
+    }
+    const at = match.index;
+    const [start, end] = tradeClauseRangeAt(text, at);
+    const head = text.slice(start, at);
+    const clause = text.slice(start, end);
+    const pastOrNegated = EMPTY_BOOK_PAST_OR_NEGATED_RE.test(clause);
+    if (isConditionalTradeClause(text, start, end)) continue;
+    if (isQuestionClauseAt(text, at)) continue;
+    if (EMPTY_BOOK_QUESTION_RE.test(clause)) continue;
+    if (isEmptyBookBrokerScreenshot(text)) continue;
+    if (isEmptyBookShortScreenshot(text)) continue;
+    if (hasPlanIntentBefore(text, at)) continue;
+    if (hasIntentMarkerBefore(text, at, at + match[0].length)) continue;
+    if (EMPTY_BOOK_NOT_EXECUTED_RE.test(head)) continue;
+    if (EMPTY_BOOK_REPORTED_SPEECH_RE.test(head)) continue;
+    if (EMPTY_BOOK_GENERIC_RE.test(head)) continue;
+    // 「@某人：清仓了…」是回复别人的话，不是频道主在说自己的操作。
+    if (/@[^\s：:]{1,16}[：:]\s*$/.test(head)) continue;
+    if (EMPTY_BOOK_CORPORATE_SUBJECT_RE.test(head)) continue;
+    if (pastOrNegated) continue;
+    if (EMPTY_BOOK_DOCTRINE_RE.test(clause)) continue;
+    if (EMPTY_BOOK_NON_HOLDING_RE.test(clause)) continue;
+    if (THIRD_PERSON_MARKERS.some((m) => head.includes(m))) continue;
+    if (GENERIC_TRADE_SUBJECTS.some((word) => head.includes(word))) continue;
+    if (isNegated(text, at, "sell", at + match[0].length)) continue;
+    if (futureScopeBefore(text, at)) continue;
+    if (PAST_DAY_MARKERS.some((m) => clause.includes(m))) continue;
+    if (!EMPTY_BOOK_EXECUTED_RE.test(clause)) continue;
+    return match[0];
+  }
+  return null;
+}
+
+/**
  * 需要高亮的片段。只保留"主信号"那个类别的词，
  * 否则一条消息会被四种颜色刷满，反而看不清重点。
  */
@@ -3290,6 +3480,15 @@ export function findTradingHighlightRanges(
     context: ctx.context,
   });
   if (!signal) return { ranges: [], signal: null };
+
+  // 无标的的整本清仓不走通用词表（词表要求强动作必须带标的），单独高亮命中的片段。
+  if (signal.action === "sell" && signal.matched.length === 1 && signal.confidence === 0.9) {
+    const phrase = signal.matched[0] ?? "";
+    const at = phrase ? text.indexOf(phrase) : -1;
+    if (at >= 0 && matchEmptyBookClose(text) === phrase) {
+      return { ranges: [{ start: at, end: at + phrase.length, action: "sell" }], signal };
+    }
+  }
 
   const hits = findTermHits(text, reference, ctx.context);
   // 复盘 / 盘前计划这一档，两个子类别一起高亮 ——
