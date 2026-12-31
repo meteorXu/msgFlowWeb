@@ -53,7 +53,7 @@ type DigestGapSession = {
 };
 type DigestGapState = { updatedAt: string; sessions: DigestGapSession[] };
 
-/** 最近一轮汇总里每个失败频道的原因（#136）。 */
+/** 一轮汇总里一个失败频道/批次的记录（#136 / #140）。 */
 type DigestFailure = {
   channelId: string;
   channel: string;
@@ -65,11 +65,32 @@ type DigestFailure = {
   candidateCount: number;
   unreviewedCount: number;
 };
+/** 当日累积的所有轮次失败（带轮次时间），面板按轮分组展示。 */
+type DigestFailureRound = DigestFailure & { roundAt: string };
 type DigestFailureState = {
   sessionDate: string | null;
+  /** 兼容旧格式：后端可能没有 rounds。 */
+  rounds?: DigestFailureRound[];
   updatedAt: string;
   failures: DigestFailure[];
 };
+
+/** 把按轮累积的失败记录按「HH:mm（北京）」分组，便于看当天每一轮各失败了什么。 */
+function groupDigestFailuresByRound(rounds: DigestFailureRound[]): Record<string, DigestFailureRound[]> {
+  const groups: Record<string, DigestFailureRound[]> = {};
+  for (const failure of rounds) {
+    const label = failure.roundAt
+      ? new Date(failure.roundAt).toLocaleTimeString("zh-CN", {
+          timeZone: "Asia/Shanghai",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        })
+      : "时间未知";
+    (groups[label] ??= []).push(failure);
+  }
+  return groups;
+}
 
 type Filters = {
   channelId: string;
@@ -376,20 +397,37 @@ export default function AdminPaperCandidatesPage() {
         </div>
       ) : null}
 
-      {digestFailures && digestFailures.failures.length > 0 ? (
+      {digestFailures &&
+      ((digestFailures.rounds ?? []).length > 0 || digestFailures.failures.length > 0) ? (
         <div className="border border-ink/20 p-4 text-sm">
           <div className="font-semibold">
-            最近一轮汇总失败的频道（{digestFailures.sessionDate ?? "未知场次"}）
+            当日汇总失败的频道（{digestFailures.sessionDate ?? "未知场次"}，共{" "}
+            {(digestFailures.rounds ?? []).length || digestFailures.failures.length} 条，按轮累积）
           </div>
-          <ul className="mt-2 space-y-1 text-xs text-ink-soft">
-            {digestFailures.failures.slice(0, 20).map((failure) => (
-              <li key={`${failure.channelId}-${failure.reason}`}>
-                {failure.channel || failure.channelId}：{failure.reason}（尝试 {failure.attempts} 次 / 调用{" "}
-                {failure.llmCalls} 次，候选 {failure.candidateCount} 条，未评审 {failure.unreviewedCount} 条）—{" "}
-                {failure.detail}
-              </li>
+          <p className="text-xs text-ink-soft">
+            盘中一天跑多轮，这里保留当天**所有轮次**的失败（含中途被预算截断的批次），不会被收盘补跑成功覆盖。
+          </p>
+          {Object.entries(
+            (digestFailures.rounds ?? []).length > 0
+              ? groupDigestFailuresByRound(digestFailures.rounds ?? [])
+              : { "最近一轮": digestFailures.failures.map((failure) => ({ ...failure, roundAt: "" })) },
+          )
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .slice(-6)
+            .map(([roundLabel, failures]) => (
+              <div key={roundLabel} className="mt-2">
+                <div className="font-medium">{roundLabel}（{failures.length} 条）</div>
+                <ul className="mt-1 space-y-1 text-xs text-ink-soft">
+                  {failures.slice(0, 30).map((failure, index) => (
+                    <li key={`${failure.channelId}-${failure.reason}-${index}`}>
+                      {failure.channel || failure.channelId}：{failure.reason}（尝试 {failure.attempts} 次 / 调用{" "}
+                      {failure.llmCalls} 次，候选 {failure.candidateCount} 条，未评审 {failure.unreviewedCount} 条）—{" "}
+                      {failure.detail}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ))}
-          </ul>
         </div>
       ) : null}
 

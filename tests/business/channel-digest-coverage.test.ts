@@ -3,6 +3,9 @@ import test from "node:test";
 import {
   CHANNEL_SUMMARY_MAX_ATTEMPTS,
   chunkItemsForFollowup,
+  DIGEST_FOLLOWUP_EXTRA_BUDGET_MS,
+  DIGEST_RUN_BUDGET_MS,
+  DIGEST_TOTAL_BUDGET_MS,
   mergeChannelVerdicts,
   missingVerdictIds,
   selectDigestItemsByBudget,
@@ -14,10 +17,13 @@ import {
 } from "@/lib/channel-digest";
 import {
   detectMissingDigestChannels,
+  mergeChannelDigestFailures,
+  recordChannelDigestFailures,
   recordIntradayDigestGaps,
   upsertIntradayDigestGap,
   type DigestGapSettingsStore,
 } from "@/lib/channel-digest-gaps";
+import type { ChannelDigestFailure } from "@/lib/channel-digest";
 import type { CallLLMOptions, LLMResult } from "@/lib/llm";
 
 function item(index: number, content = `msg-${index}`): DigestCandidate {
@@ -265,18 +271,92 @@ test("补问不重试：补问失败就保持 unreviewed", async () => {
   assert.deepEqual(outcome.summary.unreviewedIds, ["m1"]);
 });
 
-test("时间预算用尽后不再发起新的调用，记 deadline_exceeded", async () => {
+test("主批次与补问的预算都耗尽后不再发起新的调用，记 deadline_exceeded", async () => {
   const items = [item(0)];
   const { caller, calls } = recordingCaller(() => ok("{}"));
 
   const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
     deadlineAt: Date.now() - 1,
+    followupDeadlineAt: Date.now() - 1,
   });
 
   assert.equal(calls.length, 0);
   assert.equal(outcome.summary, null);
   assert.equal(outcome.failure?.reason, "deadline_exceeded");
+});
+
+test("补问有独立预算：主批次预算耗尽后补问仍然发出调用（#140）", async () => {
+  // 这是 13:30 / 14:30 轮的根因：以前补问和主批次共用 deadline，主批次把整轮预算吃光后
+  // 补问连一次调用都发不出去，整批频道 + 补问一起 deadline_exceeded。
+  const items = [item(0), item(1)];
+  const exhausted = Date.now() - 1;
+  const { caller, calls } = recordingCaller((_options, index) =>
+    index === 0
+      ? ok(JSON.stringify({ summary: "基调", points: [], confirmedIds: ["m0"], noiseIds: [] }))
+      : ok(JSON.stringify({ confirmedIds: [], noiseIds: ["m1"] })),
+  );
+
+  const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
+    callLLM: caller,
+    // 主批次预算已耗尽，但补问截止点仍在未来。
+    deadlineAt: exhausted,
+    followupDeadlineAt: Date.now() + 60_000,
+  });
+
+  // 主批次一次都没发（deadline_exceeded），但补问发出去了 —— 不再被整轮预算饿死。
+  assert.ok(calls.length >= 1, "补问必须发出调用");
+  const followupCall = calls[calls.length - 1];
+  assert.equal(followupCall.purpose, "channel_digest_intraday_coverage_followup");
+  assert.ok(outcome.followupCalls >= 1);
+  // 失败批次被逐个记录（即使补问拿回了部分结论）。
+  assert.ok(outcome.batchFailures.length >= 1);
+  assert.equal(outcome.batchFailures[0].reason, "deadline_exceeded");
+});
+
+test("不传 followupDeadlineAt 时，补问截止点 = 主批次截止点 + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS", async () => {
+  const items = [item(0), item(1)];
+  const baseDeadline = Date.now() + 5_000;
+  const seenTimeouts: number[] = [];
+  const caller: DigestLlmCaller = async (options) => {
+    seenTimeouts.push(options.timeoutMs ?? -1);
+    return ok(JSON.stringify({ summary: "基调", points: [], confirmedIds: ["m0"], noiseIds: ["m1"] }));
+  };
+
+  await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
+    callLLM: caller,
+    deadlineAt: baseDeadline,
+  });
+
+  // 主批次的超时被夹到剩余预算（≈5 秒），而不是固定 60 秒 —— 一次在途调用不能拖过 deadline。
+  assert.equal(seenTimeouts.length, 1);
+  assert.ok(seenTimeouts[0] > 0 && seenTimeouts[0] <= 5_000, `timeout clamp expected, got ${seenTimeouts[0]}`);
+  assert.equal(
+    DIGEST_TOTAL_BUDGET_MS,
+    DIGEST_RUN_BUDGET_MS + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS,
+    "整轮预算 = 主批次 + 补问（单测守住这个等式）",
+  );
+  assert.ok(DIGEST_TOTAL_BUDGET_MS < 290_000, `整轮预算必须 < 290 秒，当前 ${DIGEST_TOTAL_BUDGET_MS}`);
+});
+
+test("在途调用的超时被夹到剩余预算内，不会超过 deadline", async () => {
+  const items = [item(0)];
+  const deadlineAt = Date.now() + 2_000;
+  const seenTimeouts: number[] = [];
+  const caller: DigestLlmCaller = async (options) => {
+    seenTimeouts.push(options.timeoutMs ?? -1);
+    return ok(JSON.stringify({ summary: "基调", points: [], confirmedIds: ["m0"], noiseIds: [] }));
+  };
+
+  await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
+    callLLM: caller,
+    deadlineAt,
+  });
+
+  assert.equal(seenTimeouts.length, 1);
+  // 固定 60 秒被夹到剩余 ~2 秒：一次在途调用不可能把整轮拖过 deadline。
+  assert.ok(seenTimeouts[0] <= 2_000 + 50, `expected clamp <= ~2000ms, got ${seenTimeouts[0]}`);
+  assert.ok(seenTimeouts[0] >= 1_000, "剩余预算再小也至少给 1 秒，而不是 0 超时");
 });
 
 test("整批失败但补问拿到结论时，频道记录仍然保留（覆盖率优先于好看的摘要）", async () => {
@@ -399,4 +479,113 @@ test("归档缺口状态可以落库并读回（假 store）", async () => {
   assert.equal(state.sessions.length, 1);
   const stored = JSON.parse(values.get("channel_digest_gaps:intraday") ?? "{}");
   assert.equal(stored.sessions[0].missing[0].channel, "甲");
+});
+
+// ---- 汇总失败记录：按交易日累积所有轮次（#140）-----------------------------
+
+function failureOf(channelId: string, reason: ChannelDigestFailure["reason"], detail = "x"): ChannelDigestFailure {
+  return {
+    channelId,
+    channel: `频道-${channelId}`,
+    sessionDate: "2026-12-30",
+    reason,
+    detail,
+    attempts: 3,
+    llmCalls: 3,
+    candidateCount: 5,
+    unreviewedCount: 5,
+  };
+}
+
+test("失败记录按交易日累积：中途的 deadline_exceeded 不会被收盘补跑成功覆盖", () => {
+  const first = mergeChannelDigestFailures(null, {
+    kind: "intraday",
+    sessionDate: "2026-12-30",
+    failures: [failureOf("c1", "deadline_exceeded"), failureOf("c2", "deadline_exceeded")],
+    roundAt: "2026-12-30T05:30:00.000Z",
+  });
+  assert.equal(first.rounds.length, 2);
+  assert.equal(first.failures.length, 2, "failures 字段只放最近一轮");
+
+  const second = mergeChannelDigestFailures(first, {
+    kind: "intraday",
+    sessionDate: "2026-12-30",
+    failures: [failureOf("c3", "deadline_exceeded")],
+    roundAt: "2026-12-30T06:30:00.000Z",
+  });
+  assert.equal(second.rounds.length, 3, "两轮累积");
+  assert.equal(second.failures.length, 1, "最近一轮只有 c3");
+  assert.deepEqual(
+    second.rounds.map((entry) => entry.channelId),
+    ["c1", "c2", "c3"],
+  );
+
+  // 15:05 归档补跑全成功（本轮 failures 为空）—— 以前这一步会把整份状态覆盖成 []。
+  const third = mergeChannelDigestFailures(second, {
+    kind: "intraday",
+    sessionDate: "2026-12-30",
+    failures: [],
+    roundAt: "2026-12-30T07:08:00.000Z",
+  });
+  assert.equal(third.failures.length, 0, "最近一轮全成功");
+  assert.equal(third.rounds.length, 3, "但当天中途的三条失败仍然保留");
+  assert.deepEqual(
+    third.rounds.map((entry) => entry.reason),
+    ["deadline_exceeded", "deadline_exceeded", "deadline_exceeded"],
+  );
+  assert.equal(third.rounds[0].roundAt, "2026-12-30T05:30:00.000Z", "保留轮次时间");
+});
+
+test("失败记录换交易日时清空，不把昨天的失败带进今天", () => {
+  const previous = mergeChannelDigestFailures(null, {
+    kind: "intraday",
+    sessionDate: "2026-12-29",
+    failures: [failureOf("c1", "deadline_exceeded")],
+    roundAt: "2026-12-29T05:30:00.000Z",
+  });
+  const next = mergeChannelDigestFailures(previous, {
+    kind: "intraday",
+    sessionDate: "2026-12-30",
+    failures: [failureOf("c9", "llm_failed")],
+    roundAt: "2026-12-30T05:30:00.000Z",
+  });
+  assert.deepEqual(next.rounds.map((entry) => entry.channelId), ["c9"]);
+});
+
+test("失败记录可以落库并读回，rounds 带 roundAt（假 store）", async () => {
+  const values = new Map<string, string>();
+  const store: DigestGapSettingsStore = {
+    systemSettings: {
+      async findUnique(args) {
+        const value = values.get(args.where.key);
+        return value === undefined ? null : { value };
+      },
+      async upsert(args) {
+        values.set(args.where.key, args.update.value);
+        return null;
+      },
+    },
+  };
+
+  await recordChannelDigestFailures({
+    kind: "intraday",
+    sessionDate: "2026-12-30",
+    failures: [failureOf("c1", "deadline_exceeded")],
+    roundAt: "2026-12-30T05:30:00.000Z",
+    store,
+  });
+  // 第二轮全成功 —— 以前这一步会把记录覆盖成 []。
+  await recordChannelDigestFailures({
+    kind: "intraday",
+    sessionDate: "2026-12-30",
+    failures: [],
+    roundAt: "2026-12-30T07:08:00.000Z",
+    store,
+  });
+
+  const stored = JSON.parse(values.get("channel_digest_failures:intraday") ?? "{}");
+  assert.equal(stored.failures.length, 0);
+  assert.equal(stored.rounds.length, 1, "中途失败仍然可见");
+  assert.equal(stored.rounds[0].reason, "deadline_exceeded");
+  assert.equal(stored.rounds[0].roundAt, "2026-12-30T05:30:00.000Z");
 });

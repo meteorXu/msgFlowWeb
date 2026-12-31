@@ -150,10 +150,16 @@ const CHANNEL_CONCURRENCY = 4;
 const CHANNEL_MAX_OUTPUT_TOKENS = 16000;
 /** 合并摘要的输出预算。 */
 const MERGE_MAX_OUTPUT_TOKENS = 4000;
-/** 单次频道汇总调用的超时（毫秒）。 */
-const CHANNEL_CALL_TIMEOUT_MS = 90_000;
+/**
+ * 单次频道汇总调用的超时（毫秒）。
+ *
+ * 以前是 90 秒。14:30 轮一个频道 3 次重试 × 90 秒 = 270 秒，整轮跑了 320 秒，
+ * 超过路由 maxDuration=300 秒的风险边界。降到 60 秒：生产实测一次频道判定
+ * 正常在 1~15 秒，60 秒已经远超正常长尾；超时说明上游卡住，早失败早回落。
+ */
+const CHANNEL_CALL_TIMEOUT_MS = 60_000;
 /** 补问调用的超时（毫秒）：补问只判 id，不写要点，输出短得多。 */
-const FOLLOWUP_CALL_TIMEOUT_MS = 60_000;
+const FOLLOWUP_CALL_TIMEOUT_MS = 45_000;
 /**
  * 单频道一次汇总最多分几批（每批 PER_CHANNEL_CHAR_BUDGET 字符）。
  *
@@ -178,12 +184,28 @@ export const FOLLOWUP_MAX_ATTEMPTS = 1;
 /** 单频道要点上限（提示词里就是 5 条）。 */
 const CHANNEL_POINTS_LIMIT = 5;
 /**
- * 一次汇总（refreshDigest / computeIntradayDigestRecords）的时间预算。
+ * 一次汇总里**主批次**（每频道首轮判定）的时间预算。
  *
- * 路由 maxDuration 是 300 秒；预算必须留出在途调用的余量（单次最长 90 秒），
- * 到点之后不再发起新调用，剩下的频道记成 deadline_exceeded 失败，而不是让整个请求超时。
+ * 到点之后不再发起新的**主批次**调用，剩下的频道记成 deadline_exceeded 失败，
+ * 而不是让整个请求超时。
  */
-export const DIGEST_RUN_BUDGET_MS = 200_000;
+export const DIGEST_RUN_BUDGET_MS = 150_000;
+/**
+ * 补问的独立预算（#140）。
+ *
+ * 以前补问和主批次共用同一个 deadline：整轮预算被主批次吃光后，补问连一次调用
+ * 都发不出去，直接记 deadline_exceeded —— 13:30 / 14:30 两轮就是这样「整批频道 +
+ * 补问一起超时」。现在补问在主批次预算之外**另有一份预算**，保证它至少有机会
+ * 把遗漏的 id 判一遍；补问的截止点 = 主批次截止点 + 本预算。
+ */
+export const DIGEST_FOLLOWUP_EXTRA_BUDGET_MS = 90_000;
+/**
+ * 整轮（主批次 + 补问）的硬上限 = DIGEST_RUN_BUDGET_MS + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS。
+ *
+ * 路由 maxDuration=300 秒。这个值保证即使补问预算全部用满，整轮也在 290 秒内结束，
+ * 给写库、合并摘要、重放入队留出余量。单测断言这个等式成立。
+ */
+export const DIGEST_TOTAL_BUDGET_MS = DIGEST_RUN_BUDGET_MS + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS;
 
 export interface DigestCandidate {
   id: string;
@@ -549,14 +571,37 @@ export interface ChannelSummaryDeps {
   followupBatchSize?: number;
   charBudget?: number;
   maxBatches?: number;
-  /** 绝对时间戳；到点之后不再发起新的 LLM 调用。 */
+  /** 绝对时间戳；到点之后不再发起新的**主批次** LLM 调用。 */
   deadlineAt?: number | null;
+  /**
+   * 补问的独立截止点（绝对时间戳）。不传时 = deadlineAt + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS；
+   * deadlineAt 为 null（不设预算）时补问也不设预算。
+   */
+  followupDeadlineAt?: number | null;
+}
+
+/** 一个失败批次：这一批 id 这一轮没有任何结论。 */
+export interface ChannelBatchFailureEntry {
+  reason: ChannelDigestFailureReason;
+  detail: string;
+  /** 这一批的候选条数。 */
+  count: number;
+  /** 这一批的候选 id。 */
+  ids: string[];
+  /** 这一批实际发出的 LLM 调用次数（0 = 预算已用尽、一次都没发）。 */
+  llmCalls: number;
 }
 
 export interface ChannelSummaryOutcome {
   summary: ChannelSummary | null;
   /** 这个频道本轮没总结出来的原因；成功时为 null。 */
   failure: ChannelDigestFailure | null;
+  /**
+   * 本轮每个失败批次（含被预算截断、一次都没发出去的批次）。
+   * 即使频道最终因为补问拿回了部分结论而算「成功」，这些批次仍然可见 ——
+   * 13:30 / 14:30 轮的 deadline_exceeded 以前就是这样在补问成功后被静默吞掉的。
+   */
+  batchFailures: ChannelBatchFailureEntry[];
   /** 成功但有瑕疵时的说明（部分批次失败、超预算溢出、补问后仍有遗漏）。 */
   warnings: string[];
   llmCalls: number;
@@ -605,7 +650,13 @@ async function requestJsonWithRetry(params: {
       };
     }
     calls += 1;
-    const llm = await params.caller(params.options);
+    // 把这一次调用的超时夹到剩余预算之内：以前只检查「到点没有」再按固定 90 秒发，
+    // 一次在途调用能把整轮拖过路由 maxDuration（14:30 轮 320 秒就是这么来的）。
+    const remaining = params.deadlineAt === null ? null : params.deadlineAt - Date.now();
+    const callOptions: CallLLMOptions = remaining !== null
+      ? { ...params.options, timeoutMs: Math.max(1_000, Math.min(params.options.timeoutMs ?? Infinity, remaining)) }
+      : params.options;
+    const llm = await params.caller(callOptions);
     if (!llm.ok) {
       lastReason = "llm_failed";
       lastDetail = llm.error;
@@ -663,6 +714,11 @@ export async function summarizeChannelWithCoverage(
   const followupBatchSize = deps.followupBatchSize ?? FOLLOWUP_BATCH_SIZE;
   const charBudget = deps.charBudget ?? PER_CHANNEL_CHAR_BUDGET;
   const deadlineAt = deps.deadlineAt ?? null;
+  // 补问的独立预算：主批次截止点之后再给补问 DIGEST_FOLLOWUP_EXTRA_BUDGET_MS，
+  // 两者之和 = DIGEST_TOTAL_BUDGET_MS，保证整轮仍在路由 maxDuration 之内。
+  const followupDeadlineAt = deps.followupDeadlineAt ?? (
+    deadlineAt === null ? null : deadlineAt + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS
+  );
 
   const allIds = items.map((item) => item.id);
   const allIdSet = new Set(allIds);
@@ -685,6 +741,7 @@ export async function summarizeChannelWithCoverage(
   let batchFailures = 0;
   let lastReason: ChannelDigestFailureReason = "llm_failed";
   let lastDetail = "";
+  const batchFailureEntries: ChannelBatchFailureEntry[] = [];
 
   for (const batch of batches) {
     const result = await requestJsonWithRetry({
@@ -711,6 +768,13 @@ export async function summarizeChannelWithCoverage(
       batchFailures += 1;
       lastReason = result.reason ?? "llm_failed";
       lastDetail = result.detail;
+      batchFailureEntries.push({
+        reason: lastReason,
+        detail: result.detail,
+        count: batch.length,
+        ids: batch.map((item) => item.id),
+        llmCalls: result.calls,
+      });
       warnings.push(`批次失败（${batch.length} 条）：${result.reason} ${result.detail}`);
       continue;
     }
@@ -756,7 +820,7 @@ export async function summarizeChannelWithCoverage(
           timeoutMs: FOLLOWUP_CALL_TIMEOUT_MS,
         },
         maxAttempts: FOLLOWUP_MAX_ATTEMPTS,
-        deadlineAt,
+        deadlineAt: followupDeadlineAt,
       });
       llmCalls += result.calls;
       attempts += result.attempts;
@@ -802,6 +866,7 @@ export async function summarizeChannelWithCoverage(
         candidateCount: items.length,
         unreviewedCount: unreviewedIds.length,
       },
+      batchFailures: batchFailureEntries,
       warnings,
       llmCalls,
       attempts,
@@ -823,6 +888,7 @@ export async function summarizeChannelWithCoverage(
       sourceCount: sentCount,
     },
     failure: null,
+    batchFailures: batchFailureEntries,
     warnings,
     llmCalls,
     attempts,
@@ -905,7 +971,7 @@ async function refreshDigest(
   kind: DigestKind,
   candidates: DigestCandidate[],
   sessionDate: string | null = null,
-  opts: { deadlineMs?: number } = {},
+  opts: { deadlineMs?: number; followupExtraMs?: number } = {},
 ): Promise<DigestResult> {
   if (candidates.length === 0) return { digest: null, reason: "no_source" };
 
@@ -922,12 +988,15 @@ async function refreshDigest(
   const overLimit = allGroups.slice(MAX_CHANNELS);
 
   const deadlineAt = Date.now() + (opts.deadlineMs ?? DIGEST_RUN_BUDGET_MS);
+  const followupExtraMs = opts.followupExtraMs ?? DIGEST_FOLLOWUP_EXTRA_BUDGET_MS;
+  const followupDeadlineAt = followupExtraMs > 0 ? deadlineAt + followupExtraMs : deadlineAt;
   const outcomes = await mapWithConcurrency(
     groups,
     CHANNEL_CONCURRENCY,
     async ([channelId, items]) =>
       summarizeChannelWithCoverage(kind, channelId, items[0]?.channel ?? "", items, {
         deadlineAt,
+        followupDeadlineAt,
       }),
   );
 
@@ -937,6 +1006,23 @@ async function refreshDigest(
   const failures: ChannelDigestFailure[] = outcomes
     .map((outcome) => outcome.failure)
     .filter((failure): failure is ChannelDigestFailure => failure !== null);
+  // 频道整体失败之外，每个被预算截断/失败的批次也单独记一条，
+  // 这样补问拿回部分结论的频道不会把「中途 deadline_exceeded」静默吞掉。
+  for (const outcome of outcomes) {
+    for (const batchFailure of outcome.batchFailures) {
+      failures.push({
+        channelId: outcome.summary?.channelId ?? outcome.failure?.channelId ?? "",
+        channel: outcome.summary?.channel ?? outcome.failure?.channel ?? "",
+        sessionDate: sessionDate,
+        reason: batchFailure.reason,
+        detail: `批次失败（${batchFailure.count} 条，LLM 调用 ${batchFailure.llmCalls} 次）：${batchFailure.detail}`,
+        attempts: outcome.attempts,
+        llmCalls: batchFailure.llmCalls,
+        candidateCount: batchFailure.count,
+        unreviewedCount: batchFailure.ids.length,
+      });
+    }
+  }
   for (const [channelId, items] of overLimit) {
     failures.push({
       channelId,
@@ -961,7 +1047,12 @@ async function refreshDigest(
     }
   }
   // 失败原因落库：管理端要能查到「哪个频道这一轮没总结出来、为什么」。
-  await recordChannelDigestFailures({ kind, sessionDate, failures }).catch(() => null);
+  await recordChannelDigestFailures({
+    kind,
+    sessionDate,
+    failures,
+    roundAt: new Date().toISOString(),
+  }).catch(() => null);
 
   if (summaries.length === 0) {
     return {
@@ -1265,7 +1356,7 @@ export async function refreshPlanDigest(now = new Date()): Promise<DigestResult>
  */
 export async function refreshIntradayDigest(
   now = new Date(),
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; deadlineMs?: number; followupExtraMs?: number } = {},
 ): Promise<DigestResult> {
   // 盘中交易的汇总只在 09:25-15:00 跑。
   // 收盘后到开盘前那段时间，属于盘前计划，不该在这里做汇总。
@@ -1290,7 +1381,10 @@ export async function refreshIntradayDigest(
     })),
   );
   // 这一场 = 盘中窗口终点那天
-  return refreshDigest("intraday", candidates, result.date);
+  return refreshDigest("intraday", candidates, result.date, {
+    deadlineMs: opts.deadlineMs,
+    followupExtraMs: opts.followupExtraMs,
+  });
 }
 
 export interface SessionDigestRecords {
@@ -1313,7 +1407,12 @@ export interface SessionDigestRecords {
  */
 export async function computeIntradayDigestRecords(
   tradingDate: string,
-  opts: { channelIds?: readonly string[]; deadlineMs?: number } = {},
+  opts: {
+    channelIds?: readonly string[];
+    deadlineMs?: number;
+    /** 补问预算（毫秒）；默认 DIGEST_FOLLOWUP_EXTRA_BUDGET_MS。传 0 = 补问不另给预算。 */
+    followupExtraMs?: number;
+  } = {},
 ): Promise<SessionDigestRecords | null> {
   const result = await getIntradaySignalsForTradingDate(tradingDate, {
     perChannelLimit: INTRADAY_DIGEST_LIMIT,
@@ -1347,12 +1446,15 @@ export async function computeIntradayDigestRecords(
   const overLimit = allGroups.slice(MAX_CHANNELS);
 
   const deadlineAt = Date.now() + (opts.deadlineMs ?? DIGEST_RUN_BUDGET_MS);
+  const followupExtraMs = opts.followupExtraMs ?? DIGEST_FOLLOWUP_EXTRA_BUDGET_MS;
+  const followupDeadlineAt = followupExtraMs > 0 ? deadlineAt + followupExtraMs : deadlineAt;
   const outcomes = await mapWithConcurrency(
     groups,
     CHANNEL_CONCURRENCY,
     async ([channelId, items]) =>
       summarizeChannelWithCoverage("intraday", channelId, items[0]?.channel ?? "", items, {
         deadlineAt,
+        followupDeadlineAt,
       }),
   );
 
@@ -1362,6 +1464,23 @@ export async function computeIntradayDigestRecords(
   const failures: ChannelDigestFailure[] = outcomes
     .map((outcome) => outcome.failure)
     .filter((failure): failure is ChannelDigestFailure => failure !== null);
+  // 频道整体失败之外，每个被预算截断/失败的批次也单独记一条，
+  // 这样补问拿回部分结论的频道不会把「中途 deadline_exceeded」静默吞掉。
+  for (const outcome of outcomes) {
+    for (const batchFailure of outcome.batchFailures) {
+      failures.push({
+        channelId: outcome.summary?.channelId ?? outcome.failure?.channelId ?? "",
+        channel: outcome.summary?.channel ?? outcome.failure?.channel ?? "",
+        sessionDate: tradingDate,
+        reason: batchFailure.reason,
+        detail: `批次失败（${batchFailure.count} 条，LLM 调用 ${batchFailure.llmCalls} 次）：${batchFailure.detail}`,
+        attempts: outcome.attempts,
+        llmCalls: batchFailure.llmCalls,
+        candidateCount: batchFailure.count,
+        unreviewedCount: batchFailure.ids.length,
+      });
+    }
+  }
   for (const [channelId, items] of overLimit) {
     failures.push({
       channelId,
@@ -1376,9 +1495,12 @@ export async function computeIntradayDigestRecords(
     });
   }
   for (const failure of failures) failure.sessionDate = tradingDate;
-  await recordChannelDigestFailures({ kind: "intraday", sessionDate: tradingDate, failures }).catch(
-    () => null,
-  );
+  await recordChannelDigestFailures({
+    kind: "intraday",
+    sessionDate: tradingDate,
+    failures,
+    roundAt: new Date().toISOString(),
+  }).catch(() => null);
   if (summaries.length === 0) return null;
 
   const merged = await mergeSummaries("intraday", summaries);

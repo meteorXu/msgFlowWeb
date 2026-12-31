@@ -200,12 +200,22 @@ export async function archivePlanSession(now = new Date()): Promise<{
 }
 
 /**
- * 归档补跑的 LLM 时间预算。
+ * 归档路径里两个汇总 pass 的时间预算（#140）。
  *
- * channel-archive 路由的 maxDuration 也是 300 秒，而且归档前后还要各读一次账本；
- * 补跑只跑缺的频道，预算给 120 秒，到点就不再发起新的调用（剩下的记成缺口）。
+ * channel-archive 路由的 maxDuration 是 300 秒，而且归档前后还要各读一次账本。
+ * 归档里**顺序**跑两个 pass：15:05 的强制盘中汇总（主批次 + 补问），然后才是
+ * 缺口补跑（主批次 + 补问）。两个 pass 的最坏时长必须相加 < 290 秒，否则整个请求
+ * 会被 maxDuration 掐掉。所以这里给每个 pass 一个**总预算**（主批次 + 补问），
+ * 而不是只给主批次：
+ *   - 强制盘中汇总：主批次 110 秒 + 补问 50 秒 = 160 秒；
+ *   - 缺口补跑：主批次 70 秒 + 补问 40 秒 = 110 秒；
+ *   - 合计 270 秒 < 290 秒。
+ * 补跑只跑缺的频道，正常情况下远用不满。
  */
-export const ARCHIVE_DIGEST_RETRY_BUDGET_MS = 120_000;
+export const ARCHIVE_FORCE_DIGEST_BUDGET_MS = 110_000;
+export const ARCHIVE_FORCE_DIGEST_FOLLOWUP_MS = 50_000;
+export const ARCHIVE_DIGEST_RETRY_BUDGET_MS = 70_000;
+export const ARCHIVE_DIGEST_RETRY_FOLLOWUP_MS = 40_000;
 
 /** 归档里的每频道汇总快照（读路径和写路径共用一个形状）。 */
 type IntradayDigestSnapshot = {
@@ -249,6 +259,7 @@ export async function ensureIntradayDigestCoverage(params: {
     const computed = await computeIntradayDigestRecords(params.tradingDate, {
       channelIds: before.map((channel) => channel.channelId),
       deadlineMs: ARCHIVE_DIGEST_RETRY_BUDGET_MS,
+      followupExtraMs: ARCHIVE_DIGEST_RETRY_FOLLOWUP_MS,
     }).catch(() => null);
     if (computed && computed.records.length > 0) {
       const channels: Record<string, ChannelDigestRecord> = { ...(digest?.channels ?? {}) };
@@ -380,7 +391,11 @@ export async function archiveIntradaySession(
   // 收盘那半小时（尾盘）的动静不在里面。归档的信号和汇总要对得上。
   // 只在「刚收盘的当天」补：休市日重跑一遍只是浪费。
   if (tradingDate === beijingDateLabel(now)) {
-    await refreshIntradayDigest(now, { force: true }).catch(() => null);
+    await refreshIntradayDigest(now, {
+      force: true,
+      deadlineMs: ARCHIVE_FORCE_DIGEST_BUDGET_MS,
+      followupExtraMs: ARCHIVE_FORCE_DIGEST_FOLLOWUP_MS,
+    }).catch(() => null);
   }
   let digest = await readChannelDigestSnapshot("intraday", tradingDate);
   if (!digest) {

@@ -39,7 +39,41 @@ const MODEL_POOL_DISABLE_REDIS_PREFIX = "llm:model_disabled:";
  */
 const EMPTY_CONTENT_RETRY_MAX_TOKENS = 8192;
 
+/**
+ * 主路鉴权失败的短时熔断（#140）。
+ *
+ * 生产的主路 key 失效时，每次 LLM 调用都要先撞一次 401（约 0.3 秒）再回落 ——
+ * 一次盘中汇总有几十上百个调用，光白撞就吃掉不少预算。鉴权失败不是瞬时故障：
+ * key 不会在几秒内自己变好，所以在冷却期内直接跳过主路走回退。
+ * 冷却只记在**进程内**且只按主路配置（provider+endpoint+key 指纹）隔离，
+ * 不进 Redis、不影响 callSingleProvider 的其它调用方（如 llm-compare）。
+ */
+const PRIMARY_AUTH_COOLDOWN_MS = 10 * 60 * 1000;
+const primaryAuthCooldownUntil = new Map<string, number>();
+
 const modelCooldownUntil = new Map<string, number>();
+
+/** 主路熔断的键：同一 endpoint + 同一把 key 才共享冷却；换了 key 立刻重新试探。 */
+function primaryAuthBreakerKey(config: ResolvedProviderConfig): string {
+  // 只用 key 的长度和首尾做指纹，避免把明文 key 放进内存 Map 的键里被日志/堆转储带出。
+  const key = config.apiKey;
+  const fingerprint = key ? `${key.length}:${key.slice(0, 4)}..${key.slice(-4)}` : "none";
+  return `${config.provider}::${config.endpoint}::${config.model}::${fingerprint}`;
+}
+
+function isPrimaryInAuthCooldown(config: ResolvedProviderConfig): boolean {
+  const until = primaryAuthCooldownUntil.get(primaryAuthBreakerKey(config));
+  return until !== undefined && until > Date.now();
+}
+
+function tripPrimaryAuthBreaker(config: ResolvedProviderConfig): void {
+  primaryAuthCooldownUntil.set(primaryAuthBreakerKey(config), Date.now() + PRIMARY_AUTH_COOLDOWN_MS);
+}
+
+/** 测试用：清掉主路熔断状态。 */
+export function resetPrimaryAuthBreakerForTests(): void {
+  primaryAuthCooldownUntil.clear();
+}
 
 function normalizeExplicitMaxTokens(maxTokens: number | undefined): number | null {
   if (typeof maxTokens !== "number" || !Number.isFinite(maxTokens)) return null;
@@ -527,9 +561,31 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
   }
 
   let primaryResult: LLMResult | null = null;
-  if (primary) {
+  let primarySkippedByBreaker = false;
+  if (primary && isPrimaryInAuthCooldown(primary)) {
+    // 鉴权失败的冷却期内直接走回退，不再每次先打一次主路（#140）。
+    primarySkippedByBreaker = true;
+    logInfo("llm", "primary_skipped_auth_cooldown", {
+      provider: primary.provider,
+      model: primary.model,
+      endpoint: primary.endpoint,
+      purpose: opts.purpose ?? "unspecified",
+      cooldownMs: PRIMARY_AUTH_COOLDOWN_MS,
+    });
+  } else if (primary) {
     primaryResult = await callSingleProvider(primary, opts);
     if (primaryResult.ok) return primaryResult;
+    if (isProviderAuthError(primaryResult.error)) {
+      tripPrimaryAuthBreaker(primary);
+      logWarn("llm", "primary_auth_breaker_tripped", {
+        provider: primary.provider,
+        model: primaryResult.model,
+        endpoint: primary.endpoint,
+        purpose: opts.purpose ?? "unspecified",
+        error: primaryResult.error,
+        cooldownMs: PRIMARY_AUTH_COOLDOWN_MS,
+      });
+    }
   }
 
   // Try fallbacks in priority order.
@@ -559,8 +615,9 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
     };
   }
 
-  // Only fallback on retryable errors (429, timeout, quota) or if primary was unconfigured
-  if (primaryResult && !shouldFallback(primaryResult.error) && !primaryConfigError) {
+  // Only fallback on retryable errors (429, timeout, quota) or if primary was unconfigured.
+  // When the breaker skipped the primary there is no result to inspect; go straight to fallback.
+  if (primaryResult && !shouldFallback(primaryResult.error) && !primaryConfigError && !primarySkippedByBreaker) {
     logWarn("llm", "fallback_skipped_non_retryable", {
       purpose: opts.purpose ?? "unspecified",
       provider: primaryResult.provider,
@@ -594,7 +651,9 @@ export async function callLLM(opts: CallLLMOptions): Promise<LLMResult> {
     latencyMs: 0,
     error: primaryResult
       ? `primary(${primaryResult.provider}:${primaryResult.model}) failed: ${primaryResult.error}; ${failures.join("; ")}`
-      : `primary unavailable: ${primaryConfigError}; ${failures.join("; ")}`,
+      : primarySkippedByBreaker && primary
+        ? `primary skipped (auth cooldown); ${failures.join("; ")}`
+        : `primary unavailable: ${primaryConfigError}; ${failures.join("; ")}`,
   };
 }
 
