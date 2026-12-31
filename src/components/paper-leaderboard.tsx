@@ -91,71 +91,76 @@ export function PaperLeaderboard({ board }: { board: PaperDailyLeaderboard }) {
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[520px] text-sm">
-        <thead>
-          <tr className="border-b border-ink/10 text-left text-[11px] uppercase tracking-wider text-ink-mute">
-            <th scope="col" className="px-4 py-2 font-normal">#</th>
-            <th scope="col" className="px-2 py-2 font-normal">频道</th>
-            {SORT_COLUMNS.map((column) => (
-              <SortHeader
-                key={column.key}
-                column={column}
-                sort={sort}
-                onSort={(key) => setSort((current) => nextPaperLeaderboardSort(current, key))}
-              />
-            ))}
-            <th scope="col" className="px-4 py-2 text-right font-normal">持仓</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, index) => (
-            <tr key={row.channelId} className="border-b border-ink/5 last:border-0">
-              <td className="px-4 py-2 font-mono text-xs text-ink-mute">
-                {String(index + 1).padStart(2, "0")}
-              </td>
-              <td className="px-2 py-2">
-                <span className="inline-flex items-baseline gap-1.5">
-                  <Link
-                    href={`/content/${encodeURIComponent(row.channelId)}?tab=performance`}
-                    className="font-medium text-ink underline-offset-4 transition-colors hover:text-teal-800 hover:underline"
-                  >
-                    {row.name}
-                  </Link>
-                  {row.listedFor === "holding" ? (
-                    <span
-                      className="rounded bg-ink/[0.06] px-1 text-[10px] font-medium leading-4 text-ink-mute"
-                      title={row.carriedForward ? "使用最近净值，当日盈亏记 0" : "今日无成交，按持仓浮动盈亏计入"}
-                    >
-                      持仓
-                    </span>
-                  ) : null}
-                  {row.listedFor === "history" ? (
-                    <span
-                      className="rounded bg-ink/[0.06] px-1 text-[10px] font-medium leading-4 text-ink-mute"
-                      title={row.carriedForward ? "使用最近净值，已清仓，按累计盈亏计入对比" : "已清仓，按历史累计盈亏计入对比"}
-                    >
-                      已清仓
-                    </span>
-                  ) : null}
-                </span>
-              </td>
-              <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.dayPnl))}>
-                {money(row.dayPnl)}
-              </td>
-              <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.monthPnl))}>
-                {money(row.monthPnl)}
-              </td>
-              <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.cumPnl))}>
-                {money(row.cumPnl)}
-              </td>
-              <td className="px-4 py-2 text-right font-mono text-xs text-ink-soft">
-                {row.positionCount}
-              </td>
+    <>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[520px] text-sm">
+          <thead>
+            <tr className="border-b border-ink/10 text-left text-[11px] uppercase tracking-wider text-ink-mute">
+              <th scope="col" className="px-4 py-2 font-normal">#</th>
+              <th scope="col" className="px-2 py-2 font-normal">频道</th>
+              {SORT_COLUMNS.map((column) => (
+                <SortHeader
+                  key={column.key}
+                  column={column}
+                  sort={sort}
+                  onSort={(key) => setSort((current) => nextPaperLeaderboardSort(current, key))}
+                />
+              ))}
+              <th scope="col" className="px-4 py-2 text-right font-normal">持仓</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={row.channelId} className="border-b border-ink/5 last:border-0">
+                <td className="px-4 py-2 font-mono text-xs text-ink-mute">
+                  {String(index + 1).padStart(2, "0")}
+                </td>
+                <td className="px-2 py-2">
+                  <span className="inline-flex items-baseline gap-1.5">
+                    <Link
+                      href={`/content/${encodeURIComponent(row.channelId)}?tab=performance`}
+                      className="font-medium text-ink underline-offset-4 transition-colors hover:text-teal-800 hover:underline"
+                    >
+                      {row.name}
+                    </Link>
+                    {row.listedFor === "holding" ? (
+                      <span
+                        className="rounded bg-ink/[0.06] px-1 text-[10px] font-medium leading-4 text-ink-mute"
+                        title={row.carriedForward ? "使用最近净值，当日盈亏记 0" : "今日无成交，按持仓浮动盈亏计入"}
+                      >
+                        持仓
+                      </span>
+                    ) : null}
+                    {row.listedFor === "history" ? (
+                      <span
+                        className="rounded bg-ink/[0.06] px-1 text-[10px] font-medium leading-4 text-ink-mute"
+                        title={row.carriedForward ? "使用最近净值，已清仓，按累计盈亏计入对比" : "已清仓，按历史累计盈亏计入对比"}
+                      >
+                        已清仓
+                      </span>
+                    ) : null}
+                  </span>
+                </td>
+                <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.dayPnl))}>
+                  {money(row.dayPnl)}
+                </td>
+                <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.monthPnl))}>
+                  {money(row.monthPnl)}
+                </td>
+                <td className={cn("px-2 py-2 text-right font-mono text-xs", tone(row.cumPnl))}>
+                  {money(row.cumPnl)}
+                </td>
+                <td className="px-4 py-2 text-right font-mono text-xs text-ink-soft">
+                  {row.positionCount}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-3 text-xs text-ink-mute">
+        较早日期的成交因 1 分钟行情已过保留期，按当日收盘价近似。
+      </p>
+    </>
   );
 }

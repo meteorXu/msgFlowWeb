@@ -109,6 +109,14 @@ test("the recap ends with the leaderboard of the simulation", () => {
   assert.match(html, /aria-sort="descending"/);
   assert.doesNotMatch(html, /8买\/0卖/);
   assert.doesNotMatch(html, /成交<\/th>/);
+  // The approximation of the older fills is stated on the board itself.
+  assert.match(html, /较早日期的成交因 1 分钟行情已过保留期，按当日收盘价近似。/);
+});
+
+test("the board states that older fills are approximated at the close of that day", () => {
+  const html = renderToStaticMarkup(React.createElement(PaperLeaderboard, { board }));
+
+  assert.match(html, /较早日期的成交因 1 分钟行情已过保留期，按当日收盘价近似。/);
 });
 
 test("the three profit columns can order the board without mutating it", () => {
