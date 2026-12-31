@@ -2523,7 +2523,10 @@ function sellHintToken(text: string): string | null {
     );
     if (findStockMentionsInText(prepared).length > 0) return false;
     // 第二个参数传原文：互动块 / 聊天记录开头的门禁要看未遮罩的原文，与规则层一致。
-    return matchEmptyBookClose(prepared, normalizeHtmlWhitespace(content ?? "")) !== null;
+    return matchEmptyBookClose(prepared, normalizeHtmlWhitespace(content ?? ""), {
+      channelName,
+      kolNickname,
+    }) !== null;
   };
 
   /**

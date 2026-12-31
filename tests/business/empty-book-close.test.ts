@@ -179,8 +179,11 @@ test('#138 a foreign speaker block with an empty-book close is dropped', () => {
   const ctx = { channelName: '无敌雷神', kolNickname: '无敌雷神' };
   assert.equal(detectTradingSignals('张三 2026-12-30 10:21:32\n我清仓了', ctx), null);
   assert.equal(detectTradingSignals('张三 2026-12-30 10:21:32\n全部清仓', ctx), null);
-  // 没有配置 KOL 昵称时不做异名发言人判定（与现有口径一致）。
-  assert.equal(detectTradingSignals('张三 2026-12-30 10:21:32\n我清仓了')?.action, 'sell');
+  // #148：整本清仓只认频道主本人。就算没配置任何身份，
+  // 带其他人昵称前缀的整本清仓也不得判 sell（准确优先）。
+  assert.notEqual(detectTradingSignals('张三 2026-12-30 10:21:32\n我清仓了')?.action, 'sell');
+  // 带标的普通卖出不受这道门禁影响（不改带标的卖出行为）。
+  assert.equal(detectTradingSignals('张三 2026-12-30 10:21:32\n宁波东力清仓了')?.action, 'sell');
 });
 
 // ---------------------------------------------------------------------------
@@ -295,4 +298,129 @@ test('#138 collectTradeLegs does not add an empty-book leg next to a targeted se
   );
   assert.equal(legs.length, 1);
   assert.equal(legs[0]!.emptyBook, true);
+});
+
+// ---------------------------------------------------------------------------
+// #148 两道门禁（2026-12-31 生产误判）：
+//   1. 发言人门禁 —— 整本清仓只认频道主本人；
+//   2. 引用门禁 —— 回复@/引用块整段不参与匹配，且遮罩不得拼出原文没有的词。
+// ---------------------------------------------------------------------------
+
+/** 2026-12-31 生产原文：采集器把换行存成了字面量 `\n`。 */
+const PROD_GROUP_MEMBER = 'SAM\\n卖完了，今天红盘收官9999.89吉利的数字安心过节😄';
+const PROD_REPLY_QUOTE =
+  '也没毛病，节后看新的机会\\n回复@发小发2026：今年把网络安全全卖了，清仓，节后再看，电安都没几个点的空间了';
+const OWNER_CTX = { channelName: '情绪流C神', kolNickname: '阿蛮' };
+const QUOTE_CTX = { channelName: '大师兄', kolNickname: null };
+
+test('#148 the two 2026-12-31 production misjudgements are no longer sell', () => {
+  // 1) 群成员发言被当成频道主本人（SAM 是群成员，频道主是阿蛮）。
+  assert.notEqual(detectTradingSignals(PROD_GROUP_MEMBER, OWNER_CTX)?.action, 'sell');
+  assert.notEqual(detectTradingSignals(PROD_GROUP_MEMBER.replace('\\n', '\n'), OWNER_CTX)?.action, 'sell');
+  assert.notEqual(detectTradingSignals(PROD_GROUP_MEMBER)?.action, 'sell');
+  // 2) 引用他人内容被当成自己（清仓措辞在「回复@X：」引用的别人话里）。
+  assert.notEqual(detectTradingSignals(PROD_REPLY_QUOTE, QUOTE_CTX)?.action, 'sell');
+  assert.notEqual(detectTradingSignals(PROD_REPLY_QUOTE)?.action, 'sell');
+  // 频道主自己引用群成员的那条同样不判（`{reference=…}` 是被引原文）。
+  assert.notEqual(
+    detectTradingSignals('阿蛮\\n不错的{reference=SAM：卖完了，今天红盘收官9999.89}', OWNER_CTX)?.action,
+    'sell',
+  );
+  // 曾经命中的「全全卖了」是遮罩边界上拼出来的词，原文里没有。
+  assert.notDeepEqual(detectTradingSignals(PROD_REPLY_QUOTE, QUOTE_CTX)?.matched, ['全全卖了']);
+});
+
+test('#148 the channel owner still sells behind their own nickname prefix', () => {
+  const own = [
+    ['vigoss 我清仓了', { channelName: 'vigoss', kolNickname: 'vigoss' }],
+    ['vigoss\\n我清仓了', { channelName: '情绪流C神', kolNickname: 'vigoss' }],
+    ['【阿蛮】我清仓了', OWNER_CTX],
+    ['@阿蛮 我清仓了', OWNER_CTX],
+    ['阿蛮 12-31 10:08 我清仓了', OWNER_CTX],
+  ] as const;
+  for (const [text, ctx] of own) {
+    assert.equal(detectTradingSignals(text, ctx)?.action, 'sell', text);
+  }
+});
+
+test('#148 a group member nickname prefix is never an empty-book close', () => {
+  const foreign = [
+    'SAM 卖完了',
+    'SAM\\n卖完了',
+    '张三 我清仓了',
+    '【SAM】卖完了',
+    '[SAM] 卖完了',
+    '@SAM 卖完了',
+    'SAM 12-31 10:08 卖完了',
+    'SAM 2026-12-30 10:21:32\\n卖完了',
+  ];
+  for (const text of foreign) {
+    assert.notEqual(detectTradingSignals(text, OWNER_CTX)?.action, 'sell', text);
+  }
+  // 没有任何可核对的本人身份（kolNickname 与 channelName 都为空）：准确优先，同样不判。
+  assert.notEqual(detectTradingSignals('SAM 卖完了')?.action, 'sell');
+  // 本人正文不会被当成发言人标签（`我今天全清了 //@…` 的前半句是一句话，不是昵称）。
+  assert.equal(detectTradingSignals('我今天全清了 //@张三:他说他也清仓了')?.action, 'sell');
+});
+
+test('#148 quoted / replied / forwarded content never counts as the owner closing the book', () => {
+  const quoted = [
+    '回复@张三：他清仓了',
+    '也没毛病 -------- 回复@发小发2026：今年把网络安全全卖了，清仓',
+    '引用 张三：今年全卖了',
+    '{reference=SAM：卖完了}',
+    'Zz\\n肯定不是啊\\n--------\\n回复@只低吸：3哥现在是空仓了吗',
+  ];
+  for (const text of quoted) {
+    assert.notEqual(detectTradingSignals(text)?.action, 'sell', text);
+  }
+});
+
+test('#148 a question about being empty is never an empty-book close', () => {
+  assert.notEqual(detectTradingSignals('3哥现在是空仓了吗')?.action, 'sell');
+});
+
+test('#148 masking never splices a phrase that is not in the original text', () => {
+  // 「安全」+「全卖了」拼出的「全全卖了」不是原文里的词；命中的必须是原文片段。
+  const own = detectTradingSignals('今年把网络安全全卖了');
+  assert.equal(own?.action, 'sell');
+  assert.deepEqual(own?.matched, ['全卖了']);
+  // 通用不变式：任何命中的片段都必须逐字出现在原文里。
+  const samples = [
+    ...EXECUTED_EMPTY_BOOK,
+    '今年把网络安全全卖了',
+    '我今天全清了 //@张三:他说他也清仓了',
+    '今天全部清仓，暂时不看了',
+  ];
+  for (const text of samples) {
+    const signal = detectTradingSignals(text);
+    if (signal?.action !== 'sell') continue;
+    for (const phrase of signal.matched) {
+      assert.ok(text.includes(phrase), `${phrase} must exist verbatim in ${text}`);
+    }
+  }
+});
+
+test('#148 collectTradeLegs never emits an empty-book leg for the two production messages', async () => {
+  const rows = [
+    source({
+      sourceId: 'p1',
+      messageId: 'p1',
+      content: PROD_GROUP_MEMBER,
+      channelName: '情绪流C神',
+      kolNickname: '阿蛮',
+    }),
+    source({
+      sourceId: 'p2',
+      messageId: 'p2',
+      content: PROD_REPLY_QUOTE,
+      channelName: '大师兄',
+      kolNickname: null,
+    }),
+  ];
+  const legs = await collectTradeLegs(
+    { start: new Date('2026-11-01T00:00:00Z'), end: new Date('2026-12-01T00:00:00Z') },
+    depsFor(rows),
+  );
+  assert.equal(legs.filter((leg) => leg.emptyBook).length, 0);
 });

@@ -3014,7 +3014,10 @@ export function detectTradingSignals(
   // 放在体裁判定之后：研报 / 栏目标题里的「清仓」说的是文中的事；放在通用
   // 词表之前：词表要求强动作必须带标的，会把这类消息整条漏掉或判成 position。
   // 说话人门禁与引用/回复块遮罩已在上面（raw / text）做过，这里直接用遮罩后的正文。
-  const emptyBook = matchEmptyBookClose(text, raw);
+  const emptyBook = matchEmptyBookClose(text, raw, {
+    channelName: ctx.channelName,
+    kolNickname: ctx.kolNickname,
+  });
   if (emptyBook) {
     return {
       action: "sell",
@@ -3406,17 +3409,201 @@ const EMPTY_BOOK_REPORTED_SPEECH_RE =
 const EMPTY_BOOK_QUESTION_RE = /(?:吗|么|不|没|没有)[？?]?\s*$/;
 
 /**
- * 本人已经执行的整本清仓/空仓。返回命中的原文片段，用于 matched 与高亮。
+ * 整本清仓的发言人门禁需要的身份信息。
+ *
+ * 分类入口（signal-classification.ts）与模拟盘（paper-trading.ts）都能拿到
+ * channelName 与 kolNickname；kolNickname 为空时只能用 channelName 核对。
  */
-export function matchEmptyBookClose(text: string, rawText?: string): string | null {
+export interface EmptyBookSpeakerIdentity {
+  channelName?: string | null;
+  kolNickname?: string | null;
+}
+
+/**
+ * 消息开头的发言人标签。
+ *
+ * - 裸昵称前缀：`SAM 卖完了` / `SAM\n卖完了`（采集器经常把换行存成字面量 `\n`）；
+ * - 方括号包裹的昵称：`【SAM】卖完了` / `[SAM] 卖完了`；
+ * - 带时间戳的头：`SAM 12-31 10:08 卖完了`；
+ * - 开头 @ 提及他人：`@SAM 卖完了`。
+ */
+const EMPTY_BOOK_SPEAKER_HEAD_PATTERNS: readonly RegExp[] = [
+  new RegExp(String.raw`^\s*(?:👑\s*)?[【\[]([^】\]\n]{1,24})[】\]]`),
+  new RegExp(
+    String.raw`^\s*(?:👑\s*)?([^\s/：:【】\[\]]{1,24})\s+${KOL_HEADER_TIMESTAMP}`,
+  ),
+  new RegExp(String.raw`^\s*(?:👑\s*)?([^\s/：:【】\[\]]{1,16})(?:\s|\\n|\\r)`),
+  new RegExp(String.raw`^\s*[@＠]([^\s：:，,。；;！!？?]{1,16})`),
+];
+
+/**
+ * 开头里出现这些字词就是一句话，不是另一个人的昵称。
+ *
+ * `我今天全清了 //@张三:…` 里的前半句不能当成发言人，否则本人的清仓会被误拦。
+ */
+const EMPTY_BOOK_LABEL_CLAUSE_MARKER_RE =
+  /(?:我|你|他|她|它|咱|这|那|哪|了|在|是|也|和|与|就|但|又|还|很|更|最|不|没|要|会|能|可|被|把|给|让|从|到|对|为|以|于|及|或|而|今天|今日|明天|明日|昨天|昨日|前天|刚才|刚刚|现在|目前|今年|去年|明年|早盘|盘中|尾盘|盘前|盘后|上午|下午|晚上|凌晨|收盘|开盘|已经|清仓|清空|空仓|全清|全卖|卖完|卖光|卖出|卖了|买入|买进|买了|加仓|减仓|加了|减了|止盈|止损|割肉|落袋|兑现|持股|持仓|仓位|账户|操作|记录|实盘|复盘|策略|计划|笔记|汇总|如果|因为|所以|虽然|但是|而且|不过|这个|那个|什么|怎么|为什么|是不是|有没有|清了|空了)/;
+
+/** 这些开头不是「另一个人」：时间词、人称代词、栏目名、持仓词。 */
+const EMPTY_BOOK_NON_SPEAKER_LABELS = new Set([
+  ...NON_SPEAKER_HEAD_LABELS,
+  "我", "我的", "我的操作", "我的持仓", "本人", "自己",
+  "你", "他", "她", "它", "我们", "你们", "他们",
+  "操作", "持仓", "账户", "仓位", "实盘", "记录", "交割单",
+  "今日操作", "今日持仓", "汇总", "笔记", "计划", "策略",
+  "今天", "今日", "明天", "明日", "昨天", "昨日", "前天",
+  "刚才", "刚刚", "现在", "目前", "今年", "去年", "明年",
+  "早盘", "盘中", "尾盘", "盘前", "盘后", "上午", "下午",
+  "晚上", "凌晨", "收盘", "开盘",
+]);
+
+function extractEmptyBookSpeakerLabel(rawText: string): string | null {
+  for (const pattern of EMPTY_BOOK_SPEAKER_HEAD_PATTERNS) {
+    const label = pattern.exec(rawText)?.[1]?.trim();
+    if (!label) continue;
+    if (NON_SPEAKER_HEAD_LABELS.has(normalizeSpeakerIdentity(label))) continue;
+    if (EMPTY_BOOK_NON_SPEAKER_LABELS.has(normalizeSpeakerIdentity(label))) continue;
+    if (!isSpeakerLabel(label)) continue;
+    if (EMPTY_BOOK_LABEL_CLAUSE_MARKER_RE.test(label)) continue;
+    return label;
+  }
+  return null;
+}
+
+function emptyBookOwnerIdentities(identity?: EmptyBookSpeakerIdentity): string[] {
+  return [identity?.kolNickname, identity?.channelName]
+    .map((value) => normalizeSpeakerIdentity(value?.trim() || ""))
+    .filter((value) => value.length > 0);
+}
+
+function isOwnerEmptyBookLabel(label: string, identity?: EmptyBookSpeakerIdentity): boolean {
+  const normalized = normalizeSpeakerIdentity(label);
+  if (!normalized) return false;
+  const owners = emptyBookOwnerIdentities(identity);
+  // 没有任何可核对的本人身份（kolNickname 与 channelName 都空）：
+  // 准确优先，有发言人标签就不得判整本清仓。
+  if (owners.length === 0) return false;
+  return owners.some((owner) => normalized === owner || normalized.startsWith(owner));
+}
+
+/** 整本清仓只认频道主本人：开头有其他人的昵称标签就不算。 */
+function isForeignEmptyBookSpeaker(rawText: string, identity?: EmptyBookSpeakerIdentity): boolean {
+  const label = extractEmptyBookSpeakerLabel(rawText);
+  if (!label) return false;
+  return !isOwnerEmptyBookLabel(label, identity);
+}
+
+/** 子句头里的 @ 提及（`@张三 清仓了`）同样不是本人在说自己的操作。 */
+const EMPTY_BOOK_HEAD_MENTION_RE = /[@＠]([^\s：:，,。；;！!？?]{1,16})\s*[:：]?\s*$/;
+
+function isForeignEmptyBookMention(head: string, identity?: EmptyBookSpeakerIdentity): boolean {
+  const label = EMPTY_BOOK_HEAD_MENTION_RE.exec(head)?.[1];
+  if (!label) return false;
+  return !isOwnerEmptyBookLabel(label, identity);
+}
+
+/** 正文中间的「回复@X：…」—— 被引的是别人的话。 */
+const EMPTY_BOOK_REPLY_AT_RE = /回复\s*[@＠][^\n：:]{1,24}\s*[:：]\s*/g;
+/** 引用 / 转发块：`引用 某人：`。 */
+const EMPTY_BOOK_QUOTE_SECTION_RE = /(?:引用|原文引用|转发)\s*([^\n：:]{1,24})\s*[:：]\s*/g;
+/** 采集器把被引原文包成 `{reference=…}`。 */
+const EMPTY_BOOK_REFERENCE_BLOCK_RE = /\{reference=/g;
+
+/**
+ * 引用门禁：回复@、引用/转发块、`{reference=…}`、`//@…` 尾巴
+ * 里的内容整段不参与整本清仓匹配。
+ *
+ * 只换成等长空格，偏移不变；遮罩只会减少命中，
+ * 不会在边界两侧拼出原文没有的词。
+ */
+function maskEmptyBookQuotedBlocks(text: string): string {
+  const spans: Array<[number, number]> = [];
+  const addToBlankLine = (start: number, contentStart: number) => {
+    const blankLine = text.slice(contentStart).search(/\n\s*\n/);
+    spans.push([start, blankLine >= 0 ? contentStart + blankLine : text.length]);
+  };
+
+  for (const pattern of [EMPTY_BOOK_REPLY_AT_RE, EMPTY_BOOK_QUOTE_SECTION_RE]) {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(text)) !== null) {
+      if (match[0].length === 0) {
+        pattern.lastIndex += 1;
+        continue;
+      }
+      const label = match[1]?.trim();
+      // 引用块的标签必须像一个人名，否则只是正文里的一个词。
+      if (label && !isSpeakerLabel(label)) continue;
+      addToBlankLine(match.index, match.index + match[0].length);
+    }
+  }
+
+  EMPTY_BOOK_REFERENCE_BLOCK_RE.lastIndex = 0;
+  let reference: RegExpExecArray | null;
+  while ((reference = EMPTY_BOOK_REFERENCE_BLOCK_RE.exec(text)) !== null) {
+    const close = text.indexOf("}", reference.index + reference[0].length);
+    spans.push([reference.index, close >= 0 ? close + 1 : text.length]);
+  }
+
+  const forwardTail = FORWARD_QUOTE_TAIL_RE.exec(text);
+  if (forwardTail) spans.push([forwardTail.index, text.length]);
+
+  if (spans.length === 0) return text;
+  let out = text;
+  for (const [start, end] of spans) out = maskRange(out, start, end);
+  return out;
+}
+
+/**
+ * 范围词被前一个词的尾巴粘住时，拼出来的不是原文里的词。
+ *
+ * `今年把网络安全全卖了` 里的 `安全` + `全卖了` 会被匹配成 `全全卖了`（生产实测）。
+ * 只对单字范围词生效；`全部 / 全都` 这类双字范围词本身就是原文里的词。
+ */
+const EMPTY_BOOK_GLUED_SCOPE_COMPOUNDS = new Set([
+  "安全", "完全", "保全", "健全", "成全", "周全", "十全",
+  "万全", "齐全", "两全", "顾全", "求全", "双全",
+  "首都", "成都", "京都", "大都", "定都", "古都", "名都",
+  "商都", "瓷都", "煤都", "钢都", "雾都", "花都", "旧都",
+  "故都", "国都", "迁都", "建都", "帝都", "魔都", "妖都",
+  "霸都", "锡都", "铜都", "锂都", "水都", "山都",
+]);
+
+function isGluedEmptyBookScope(text: string, at: number, phrase: string): boolean {
+  const head = phrase[0];
+  if (head !== "全" && head !== "都") return false;
+  const next = phrase[1];
+  if (next === "部" || next === "都") return false;
+  const previous = text[at - 1];
+  if (!previous) return false;
+  return EMPTY_BOOK_GLUED_SCOPE_COMPOUNDS.has(previous + head);
+}
+
+/**
+ * 本人已经执行的整本清仓/空仓。返回命中的原文片段，用于 matched 与高亮。
+ *
+ * 两道门禁（#148，2026-12-31 生产误判）：
+ *   1. 发言人门禁 —— 只认频道主本人（见 isForeignEmptyBookSpeaker）；
+ *   2. 引用门禁 —— 回复@/引用块整段不参与匹配（见 maskEmptyBookQuotedBlocks），
+ *      且命中片段必须在原文同偏移处逐字存在（遮罩不得拼词）。
+ */
+export function matchEmptyBookClose(
+  text: string,
+  rawText?: string,
+  identity?: EmptyBookSpeakerIdentity,
+): string | null {
   if (!text) return null;
   // 互动块 / 聊天记录开头的消息整条是别人的发言（前缀已被遮掉，所以看原文）。
   if (rawText && (EMPTY_BOOK_INTERACTION_HEAD_RE.test(rawText) || INTERACTION_PREFIX_RE.test(rawText))) {
     return null;
   }
+  // 发言人门禁：群成员的发言不得判整本清仓。
+  if (rawText && isForeignEmptyBookSpeaker(rawText, identity)) return null;
+  // 引用门禁：被引的话整段遮掉（等长空格，偏移不变）。
+  const source = maskEmptyBookQuotedBlocks(text);
   let match: RegExpExecArray | null;
   EMPTY_BOOK_CLOSE_RE.lastIndex = 0;
-  while ((match = EMPTY_BOOK_CLOSE_RE.exec(text)) !== null) {
+  while ((match = EMPTY_BOOK_CLOSE_RE.exec(source)) !== null) {
     // Every group in the pattern is optional, so a zero-length match must not
     // stall the loop (exec would return the same index forever).
     if (match[0].length === 0) {
@@ -3424,30 +3611,42 @@ export function matchEmptyBookClose(text: string, rawText?: string): string | nu
       continue;
     }
     const at = match.index;
-    const [start, end] = tradeClauseRangeAt(text, at);
-    const head = text.slice(start, at);
-    const clause = text.slice(start, end);
+    // 遮罩后的命中必须等价于在原文对应片段上的命中。
+    // 拼出的词不算：从下一个字符重试，让被前一个词吞掉的那个范围词还有机会。
+    if (isGluedEmptyBookScope(source, at, match[0])) {
+      EMPTY_BOOK_CLOSE_RE.lastIndex = at + 1;
+      continue;
+    }
+    if (
+      rawText
+      && rawText.length === source.length
+      && rawText.slice(at, at + match[0].length) !== match[0]
+    ) continue;
+    const [start, end] = tradeClauseRangeAt(source, at);
+    const head = source.slice(start, at);
+    const clause = source.slice(start, end);
     const pastOrNegated = EMPTY_BOOK_PAST_OR_NEGATED_RE.test(clause);
-    if (isConditionalTradeClause(text, start, end)) continue;
-    if (isQuestionClauseAt(text, at)) continue;
+    if (isConditionalTradeClause(source, start, end)) continue;
+    if (isQuestionClauseAt(source, at)) continue;
     if (EMPTY_BOOK_QUESTION_RE.test(clause)) continue;
-    if (isEmptyBookBrokerScreenshot(text)) continue;
-    if (isEmptyBookShortScreenshot(text)) continue;
-    if (hasPlanIntentBefore(text, at)) continue;
-    if (hasIntentMarkerBefore(text, at, at + match[0].length)) continue;
+    if (isEmptyBookBrokerScreenshot(source)) continue;
+    if (isEmptyBookShortScreenshot(source)) continue;
+    if (hasPlanIntentBefore(source, at)) continue;
+    if (hasIntentMarkerBefore(source, at, at + match[0].length)) continue;
     if (EMPTY_BOOK_NOT_EXECUTED_RE.test(head)) continue;
     if (EMPTY_BOOK_REPORTED_SPEECH_RE.test(head)) continue;
     if (EMPTY_BOOK_GENERIC_RE.test(head)) continue;
     // 「@某人：清仓了…」是回复别人的话，不是频道主在说自己的操作。
     if (/@[^\s：:]{1,16}[：:]\s*$/.test(head)) continue;
+    if (isForeignEmptyBookMention(head, identity)) continue;
     if (EMPTY_BOOK_CORPORATE_SUBJECT_RE.test(head)) continue;
     if (pastOrNegated) continue;
     if (EMPTY_BOOK_DOCTRINE_RE.test(clause)) continue;
     if (EMPTY_BOOK_NON_HOLDING_RE.test(clause)) continue;
     if (THIRD_PERSON_MARKERS.some((m) => head.includes(m))) continue;
     if (GENERIC_TRADE_SUBJECTS.some((word) => head.includes(word))) continue;
-    if (isNegated(text, at, "sell", at + match[0].length)) continue;
-    if (futureScopeBefore(text, at)) continue;
+    if (isNegated(source, at, "sell", at + match[0].length)) continue;
+    if (futureScopeBefore(source, at)) continue;
     if (PAST_DAY_MARKERS.some((m) => clause.includes(m))) continue;
     if (!EMPTY_BOOK_EXECUTED_RE.test(clause)) continue;
     return match[0];
@@ -3485,7 +3684,13 @@ export function findTradingHighlightRanges(
   if (signal.action === "sell" && signal.matched.length === 1 && signal.confidence === 0.9) {
     const phrase = signal.matched[0] ?? "";
     const at = phrase ? text.indexOf(phrase) : -1;
-    if (at >= 0 && matchEmptyBookClose(text) === phrase) {
+    if (
+      at >= 0
+      && matchEmptyBookClose(text, normalizeHtmlWhitespace(rawText ?? ""), {
+        channelName: ctx.channelName,
+        kolNickname: ctx.kolNickname,
+      }) === phrase
+    ) {
       return { ranges: [{ start: at, end: at + phrase.length, action: "sell" }], signal };
     }
   }
