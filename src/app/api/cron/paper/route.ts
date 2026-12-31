@@ -4,6 +4,7 @@ import { PAPER_BACKFILL_DAYS, runPaperDesk } from "@/lib/paper-desk";
 import {
   drainPaperRebuildJobs,
   enqueueAllPaperRebuilds,
+  paperReplayStart,
 } from "@/lib/paper-rebuild-jobs";
 import { drainSignalClassificationTasks } from "@/lib/signal-ledger-catchup";
 import { SIGNAL_RULE_VERSION } from "@/lib/trading-signal";
@@ -111,7 +112,9 @@ async function handle(req: NextRequest) {
     .filter(Boolean);
 
   const asOf = new Date();
-  const paperStart = new Date(asOf.getTime() - days * 86_400_000);
+  // max(asOf - days, PAPER_REBUILD_FLOOR_ISO): the legacy rolling window must
+  // not reach past the operator's fixed lower boundary.
+  const paperStart = paperReplayStart(asOf, days);
   try {
     const result = await runPaperDesk({
       asOf,
@@ -120,7 +123,13 @@ async function handle(req: NextRequest) {
       ...(channelIds.length > 0 ? { channelIds } : {}),
       concurrency: 4,
     });
-    return NextResponse.json({ ok: true, days, write, ...result });
+    return NextResponse.json({
+      ok: true,
+      days,
+      write,
+      paperStart: paperStart.toISOString(),
+      ...result,
+    });
   } catch (error) {
     console.error("Paper desk replay failed:", error);
     return NextResponse.json(

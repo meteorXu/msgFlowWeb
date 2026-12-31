@@ -42,6 +42,30 @@ export function paperRebuildStart(asOf: Date, floor: Date | null = paperRebuildF
   return floor && floor.getTime() > rollingStart.getTime() ? floor : rollingStart;
 }
 
+/**
+ * Replay boundary for the legacy rolling-window route
+ * (`POST /api/cron/paper?days=N&write=1`).
+ *
+ * The rolling window alone silently re-expands a diagnostic replay past the
+ * operator's fixed lower boundary: with days=90 it re-collects every signal
+ * older than the floor and rewrites the channel's derived history outside the
+ * intended recovery window (this is what pulled 2026-12-02..12-14 signals back
+ * into 潘凤 on 2026-12-31). The route therefore uses max(asOf - days, floor),
+ * so a floor that is closer than the rolling window wins and an unset floor
+ * keeps the historical rolling-window behaviour.
+ *
+ * Pure: the caller may pass the floor explicitly (tests); omitting it reads
+ * PAPER_REBUILD_FLOOR_ISO through paperRebuildFloor().
+ */
+export function paperReplayStart(
+  asOf: Date,
+  days: number,
+  floor: Date | null = paperRebuildFloor(),
+): Date {
+  const rollingStart = new Date(asOf.getTime() - days * 86_400_000);
+  return floor && floor.getTime() > rollingStart.getTime() ? floor : rollingStart;
+}
+
 export interface PaperRebuildJobRecord {
   id: string;
   channelId: string;
