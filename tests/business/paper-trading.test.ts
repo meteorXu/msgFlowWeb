@@ -3044,3 +3044,264 @@ test('suggestion and hedging language after the stock is not executed', () => {
     { code: '002242', name: '九阳股份', action: 'sell', quantityRatio: 1 },
   ]);
 });
+
+// ---------------------------------------------------------------------------
+// #143 问题 A：无标点的多动作消息里，「准备/计划/打算」这类未来意图只作用于
+// 它自己那个标的，不得连坐同一条消息里前一个标的的已执行动作。
+// ---------------------------------------------------------------------------
+
+test('#143 a target with its own executed action is not dragged into the next target intent', () => {
+  // 2026-12-18 09:29:51 原文（无标点）：电科数字的子句边界曾吃到东方通信的
+  // 「准备卖」，被判成条件句而没有订单。
+  const analysis = analyzePaperActionIntents(
+    '电科数字开盘两个点我就卖了 东方通信我也开盘准备卖 然后超研股份开盘三个点我卖了',
+    null,
+    null,
+    'sell',
+  );
+  assert.deepEqual(analysis.executable, [
+    { code: '600850', name: '电科数字', action: 'sell', limitPercentAbovePrevClose: 2 },
+    { code: '301602', name: '超研股份', action: 'sell', atOpen: true },
+  ]);
+  assert.deepEqual(analysis.issues, [
+    { code: '600776', name: '东方通信', reason: 'rejected_conditional', action: 'sell' },
+  ]);
+});
+
+test('#143 intent words still bind to their own target and real conditionals still reject', () => {
+  // 本标的自己说「准备卖」仍然是条件句。
+  for (const text of ['东方通信我也开盘准备卖', '电科数字我也准备卖']) {
+    const analysis = analyzePaperActionIntents(text, null, null, 'sell');
+    assert.deepEqual(analysis.executable, [], text);
+    assert.ok(
+      analysis.issues.some((issue) => issue.reason === 'rejected_conditional'),
+      text,
+    );
+  }
+
+  // 真条件句（「如果跌破就卖」）仍然判条件句。
+  const conditional = analyzePaperActionIntents('电科数字如果跌破就卖', null, null, 'sell');
+  assert.deepEqual(conditional.executable, []);
+  assert.ok(
+    conditional.issues.some(
+      (issue) => issue.code === '600850' && issue.reason === 'rejected_conditional',
+    ),
+  );
+
+  // 句首的共享条件对每个标的都仍然生效。
+  const shared = analyzePaperActionIntents('如果跌破就卖 电科数字 东方通信', null, null, 'sell');
+  assert.deepEqual(shared.executable, []);
+  assert.deepEqual(
+    shared.issues.map((issue) => issue.code).sort(),
+    ['600776', '600850'],
+  );
+
+  // 没有自己动作的并列清单仍然共享句尾动作。
+  const list = analyzePaperActionIntents('盛剑科技 中京电子清了', null, null, 'sell');
+  assert.deepEqual(
+    list.executable.map((intent) => intent.code),
+    ['603324', '002579'],
+  );
+
+  // 2026-12-17 那条三个动作的消息解析不变。
+  const regression = analyzePaperActionIntents(
+    '德马科技开盘五个点我就卖了 然后鸣志电器三个多点我就卖 汇顶科技我开盘就卖了',
+    null,
+    null,
+    'sell',
+  );
+  assert.deepEqual(regression.executable, [
+    { code: '688360', name: '德马科技', action: 'sell', limitPercentAbovePrevClose: 5 },
+    { code: '603728', name: '鸣志电器', action: 'sell', limitPercentAbovePrevClose: 3 },
+    { code: '603160', name: '汇顶科技', action: 'sell', atOpen: true },
+  ]);
+  assert.deepEqual(regression.issues, []);
+});
+
+// ---------------------------------------------------------------------------
+// #143 问题 B：条件卖单在当日 1 分钟线为空时，历史信号/显式 closeFallback 走
+// 当日收盘价兜底；当日实时信号仍然拒单；prevClose 取不到不再静默降级。
+// ---------------------------------------------------------------------------
+
+const CONDITIONAL_SELL_AT = new Date('2026-12-17T01:29:43.000Z');
+const CONDITIONAL_BUY_AT = new Date('2026-12-15T01:30:00.000Z');
+const CONDITIONAL_PREV_CLOSE = 19.49;
+const CONDITIONAL_DAY_CLOSE = 18.84;
+
+function conditionalSellLegs(channelId: string): PaperTradeLeg[] {
+  return [
+    paperLeg({
+      channelId,
+      sourceId: 'conditional-buy',
+      code: '688360',
+      name: '德马科技',
+      action: 'buy',
+      signalAt: CONDITIONAL_BUY_AT,
+    }),
+    paperLeg({
+      channelId,
+      sourceId: 'conditional-sell',
+      code: '688360',
+      name: '德马科技',
+      action: 'sell',
+      limitPercentAbovePrevClose: 5,
+      signalAt: CONDITIONAL_SELL_AT,
+    }),
+  ];
+}
+
+test('#143 a historical conditional sell fills at the day close when the day has no 1-minute bar', async () => {
+  const channelId = 'conditional-close-fallback';
+  const simulation = await simulateChannelLegs(
+    channelId,
+    conditionalSellLegs(channelId),
+    {
+      bars: async () => [],
+      prevClose: async () => CONDITIONAL_PREV_CLOSE,
+      dailyClose: async () => CONDITIONAL_DAY_CLOSE,
+      latestPrice: async () => CONDITIONAL_DAY_CLOSE,
+    },
+    {
+      asOf: new Date('2026-12-26T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const sell = simulation.orders.find((order) => order.side === 'sell')!;
+  assert.equal(sell.status, 'filled');
+  assert.equal(sell.rejectReason, null);
+  assert.equal(sell.fillPrice, CONDITIONAL_DAY_CLOSE);
+  assert.ok(sell.qty > 0);
+  // fillAt 语义统一：按收盘价成交的腿盖信号时刻，fillBarAt 记 15:00 收盘 bar。
+  assert.equal(sell.fillAt?.toISOString(), CONDITIONAL_SELL_AT.toISOString());
+  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-17T07:00:00.000Z');
+});
+
+test('#143 a historical conditional sell that never touches its limit still fills at the close bar', async () => {
+  const channelId = 'conditional-close-bar';
+  const simulation = await simulateChannelLegs(
+    channelId,
+    conditionalSellLegs(channelId),
+    {
+      bars: async () => [
+        strictOneMinuteBar('2026-12-17 09:30', { open: 20.38, high: 20.38, low: 20.1, close: 20.2 }),
+        strictOneMinuteBar('2026-12-17 15:00', { open: 18.9, high: 19.0, low: 18.8, close: 18.84 }),
+      ],
+      prevClose: async () => CONDITIONAL_PREV_CLOSE,
+      dailyClose: async () => CONDITIONAL_DAY_CLOSE,
+      latestPrice: async () => CONDITIONAL_DAY_CLOSE,
+    },
+    {
+      asOf: new Date('2026-12-26T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const sell = simulation.orders.find((order) => order.side === 'sell')!;
+  assert.equal(sell.status, 'filled');
+  assert.equal(sell.fillPrice, 18.84);
+  assert.equal(sell.fillAt?.toISOString(), CONDITIONAL_SELL_AT.toISOString());
+  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-17T07:00:00.000Z');
+});
+
+test('#143 a conditional sell that touches its limit keeps the touched bar time', async () => {
+  const channelId = 'conditional-limit-touched';
+  const simulation = await simulateChannelLegs(
+    channelId,
+    conditionalSellLegs(channelId),
+    {
+      bars: async () => [
+        strictOneMinuteBar('2026-12-17 09:30', { open: 20.38, high: 20.6, low: 20.1, close: 20.2 }),
+        strictOneMinuteBar('2026-12-17 15:00', { open: 18.9, high: 19.0, low: 18.8, close: 18.84 }),
+      ],
+      prevClose: async () => CONDITIONAL_PREV_CLOSE,
+      dailyClose: async () => CONDITIONAL_DAY_CLOSE,
+      latestPrice: async () => CONDITIONAL_DAY_CLOSE,
+    },
+    {
+      asOf: new Date('2026-12-26T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const sell = simulation.orders.find((order) => order.side === 'sell')!;
+  assert.equal(sell.status, 'filled');
+  assert.ok(Math.abs((sell.fillPrice ?? 0) - CONDITIONAL_PREV_CLOSE * 1.05) < 1e-6);
+  assert.equal(sell.fillAt?.toISOString(), '2026-12-17T01:30:00.000Z');
+  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-17T01:30:00.000Z');
+});
+
+test('#143 a same-day conditional sell without 1-minute bars is still rejected', async () => {
+  const channelId = 'conditional-live-no-bars';
+  const simulation = await simulateChannelLegs(
+    channelId,
+    conditionalSellLegs(channelId),
+    {
+      bars: async () => [],
+      prevClose: async () => CONDITIONAL_PREV_CLOSE,
+      dailyClose: async () => CONDITIONAL_DAY_CLOSE,
+      latestPrice: async () => CONDITIONAL_DAY_CLOSE,
+    },
+    {
+      asOf: new Date('2026-12-17T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const sell = simulation.orders.find((order) => order.side === 'sell')!;
+  assert.equal(sell.status, 'rejected_unverifiable_market');
+  assert.equal(sell.rejectReason, 'no_close_bar');
+  assert.equal(sell.qty, 0);
+  assert.equal(sell.fillPrice, null);
+});
+
+test('#143 a missing prevClose never silently fills a live conditional sell', async () => {
+  const channelId = 'conditional-live-no-prev-close';
+  const simulation = await simulateChannelLegs(
+    channelId,
+    conditionalSellLegs(channelId),
+    {
+      bars: async () => [],
+      prevClose: async (_code, date) =>
+        date === '2026-12-17' ? null : CONDITIONAL_PREV_CLOSE,
+      dailyClose: async () => CONDITIONAL_DAY_CLOSE,
+      latestPrice: async () => CONDITIONAL_DAY_CLOSE,
+    },
+    {
+      asOf: new Date('2026-12-17T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const sell = simulation.orders.find((order) => order.side === 'sell')!;
+  assert.equal(sell.status, 'rejected_unverifiable_market');
+  assert.equal(sell.rejectReason, 'no_prev_close');
+  assert.equal(sell.qty, 0);
+  assert.equal(sell.fillPrice, null);
+});
+
+test('#143 a missing prevClose fills a historical conditional sell at the day close, never at the open', async () => {
+  const channelId = 'conditional-historical-no-prev-close';
+  const simulation = await simulateChannelLegs(
+    channelId,
+    conditionalSellLegs(channelId),
+    {
+      bars: async () => [],
+      prevClose: async (_code, date) =>
+        date === '2026-12-17' ? null : CONDITIONAL_PREV_CLOSE,
+      dailyClose: async () => CONDITIONAL_DAY_CLOSE,
+      latestPrice: async () => CONDITIONAL_DAY_CLOSE,
+    },
+    {
+      asOf: new Date('2026-12-26T07:00:00.000Z'),
+      windowStart: new Date('2026-12-01T00:00:00.000Z'),
+    },
+  );
+
+  const sell = simulation.orders.find((order) => order.side === 'sell')!;
+  assert.equal(sell.status, 'filled');
+  assert.equal(sell.fillPrice, CONDITIONAL_DAY_CLOSE);
+  assert.equal(sell.quoteSource, 'eastmoney');
+  assert.equal(sell.fillAt?.toISOString(), CONDITIONAL_SELL_AT.toISOString());
+  assert.equal(sell.fillBarAt?.toISOString(), '2026-12-17T07:00:00.000Z');
+});

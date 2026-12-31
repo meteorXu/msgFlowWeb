@@ -459,6 +459,61 @@ interface RunningState {
   orphanSells: LedgerEntry[];
 }
 
+/**
+ * Resolve the close of one trading day for a leg.
+ *
+ * Both the historical / empty-book close fallback and a conditional limit sell
+ * whose day carries no 1-minute bar must read the same close, so the chain
+ * (last trustworthy minute bar -> daily close -> direct Tencent daily kline)
+ * lives in exactly one place and cannot drift apart.
+ */
+async function resolveDayClose(
+  memo: MarketMemo,
+  code: string,
+  tradingDate: string,
+  oneMinuteBars: readonly MinuteBar[],
+): Promise<{ closePrice: number | null; closeBar: MinuteBar | null }> {
+  const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
+  const closeBar = dayBars[dayBars.length - 1] ?? null;
+  let closePrice =
+    closeBar?.close ?? (await quoteOrNull(() => memo.dailyClose(code, tradingDate))) ?? null;
+  // Historical and flat-book closes must fill even when the shared quote
+  // chain is circuit-broken: fall back to a direct Tencent daily close.
+  if (closePrice == null || !Number.isFinite(closePrice) || closePrice <= 0) {
+    try {
+      const symbol = code.startsWith("6") ? "sh" + code : code.startsWith("0") || code.startsWith("3") ? "sz" + code : "bj" + code;
+      const url = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=" + symbol + ",day," + tradingDate + "," + tradingDate + ",1,bfq";
+      const response = await fetch(url, { headers: { Referer: "https://gu.qq.com/" }, signal: AbortSignal.timeout(10_000) });
+      const payload = await response.json() as { data?: Record<string, { day?: unknown[][] }> };
+      const dayRows = payload?.data?.[symbol]?.day;
+      const close = Array.isArray(dayRows) && dayRows.length > 0 ? Number(dayRows[dayRows.length - 1]?.[2]) : null;
+      if (close != null && Number.isFinite(close) && close > 0) closePrice = close;
+    } catch {
+      // keep closePrice null; the caller will reject as unverifiable
+    }
+  }
+  return {
+    closePrice:
+      closePrice != null && Number.isFinite(closePrice) && closePrice > 0 ? closePrice : null,
+    closeBar,
+  };
+}
+
+/** A one-minute-shaped bar carrying the day's close, so planFill stays verifiable. */
+function syntheticCloseBar(tradingDate: string, closePrice: number): MinuteBar {
+  return {
+    time: `${tradingDate} 15:00`,
+    open: closePrice,
+    high: closePrice,
+    low: closePrice,
+    close: closePrice,
+    volume: 1,
+    ohlcComplete: true,
+    quoteSource: "eastmoney",
+    barIntervalMinutes: 1,
+  };
+}
+
 async function planLegOrder(
   leg: PaperTradeLeg,
   state: RunningState,
@@ -545,22 +600,54 @@ async function planLegOrder(
   // prevClose * (1 + p/100). The condition is about the whole trading day, not
   // the signal minute, so it must be evaluated even when the signal landed in
   // the pre-open gap (no 1-minute bar covers it). It fills at the limit price
-  // when a bar of the day reaches it, and lapses otherwise.
+  // when a bar of the day reaches it, and otherwise at the day's close (#80),
+  // so a placed order never lapses silently.
   const limitPercent = side === "sell" ? leg.limitPercentAbovePrevClose ?? null : null;
   if (limitPercent != null) {
     const tradingDate = leg.signalAt ? beijingDateLabel(leg.signalAt) : null;
     if (tradingDate) {
       const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradingDate))) ?? 0;
-      if (prevClose > 0) {
-        const limitPrice = prevClose * (1 + limitPercent / 100);
-        const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
-        const touch = dayBars.find((bar) => bar.high >= limitPrice);
-        // The conditional order always executes (#80): it fills at the limit
-        // price when a bar of the day reaches it; otherwise it fills at the
-        // day's close, so a placed order never lapses silently.
-        const fillBar = touch ?? dayBars[dayBars.length - 1];
-        const fillPrice = touch ? limitPrice : fillBar?.close;
-        if (!fillBar || fillPrice == null || !Number.isFinite(fillPrice) || fillPrice <= 0) {
+      // Only a historical replay or an explicit close-fallback leg may read the
+      // day's close. A same-day live signal keeps the strict minute-bar rule, so
+      // a suspended stock without quotes is never filled silently.
+      const closeFallbackAllowed = leg.closeFallback === true || isHistoricalSignal;
+      if (!(prevClose > 0) && !closeFallbackAllowed) {
+        // Without a previous close the limit cannot be evaluated, so the leg
+        // must never degrade into an unconditional market sell.
+        return {
+          leg,
+          side,
+          orderKey,
+          qty: 0,
+          fillPrice: null,
+          fee: 0,
+          status: "rejected_unverifiable_market",
+          rejectReason: "no_prev_close",
+          anchorPrice,
+          nextBarOpen: null,
+          tradingDate,
+          fillAt: null,
+          quoteSource: null,
+          barIntervalMinutes: null,
+          fillBarAt: null,
+          marketSemantics: PAPER_MARKET_SEMANTICS,
+        };
+      }
+      if (!(prevClose > 0)) {
+        console.log(
+          "[PAPER][conditional] " + leg.code + " prevClose unavailable on " + tradingDate +
+            "; filling at the day close",
+        );
+      }
+      const limitPrice = prevClose > 0 ? prevClose * (1 + limitPercent / 100) : null;
+      const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
+      const touch = limitPrice == null ? undefined : dayBars.find((bar) => bar.high >= limitPrice);
+      let fillBar: MinuteBar | null = touch ?? dayBars[dayBars.length - 1] ?? null;
+      let fillPrice: number | null = touch ? limitPrice : fillBar?.close ?? null;
+      // True when the order ends at the day's close instead of at a touched bar.
+      let closedAtDayClose = !touch;
+      if (!fillBar || fillPrice == null || !Number.isFinite(fillPrice) || fillPrice <= 0) {
+        if (!closeFallbackAllowed) {
           return {
             leg,
             side,
@@ -580,39 +667,76 @@ async function planLegOrder(
             marketSemantics: PAPER_MARKET_SEMANTICS,
           };
         }
-        const plan = planFill({
-          side,
-          bar: fillBar,
-          prevClose,
-          code: leg.code,
-          name: leg.name,
-          availableShares,
-          existingPositionShares,
-          totalValue,
-          availableCash: state.cash,
-          executionPrice: fillPrice,
-          quantityRatio: leg.quantityRatio ?? null,
-          targetNotionalRatio: leg.targetNotionalRatio ?? null,
-        });
-        return {
-          leg,
-          side,
-          orderKey,
-          qty: plan.qty,
-          fillPrice: plan.status === "filled" ? plan.fillPrice : null,
-          fee: plan.fee,
-          status: plan.status,
-          rejectReason: plan.status === "filled" ? null : plan.status,
-          anchorPrice,
-          nextBarOpen: fillBar.open,
-          tradingDate,
-          fillAt: plan.status === "filled" ? beijingLabelToDate(fillBar.time) : null,
-          quoteSource: fillBar.quoteSource,
-          barIntervalMinutes: fillBar.barIntervalMinutes,
-          fillBarAt: plan.status === "filled" ? beijingLabelToDate(fillBar.time) : null,
-          marketSemantics: PAPER_MARKET_SEMANTICS,
-        };
+        // The day carries no usable 1-minute bar (retention roll-out or a
+        // circuit-broken quote chain). Reuse the shared close resolution so the
+        // conditional order still ends at an observable price.
+        const resolved = await resolveDayClose(memo, leg.code, tradingDate, oneMinuteBars);
+        if (resolved.closePrice == null) {
+          return {
+            leg,
+            side,
+            orderKey,
+            qty: 0,
+            fillPrice: null,
+            fee: 0,
+            status: "rejected_unverifiable_market",
+            rejectReason: "no_close_bar",
+            anchorPrice,
+            nextBarOpen: null,
+            tradingDate,
+            fillAt: null,
+            quoteSource: null,
+            barIntervalMinutes: null,
+            fillBarAt: null,
+            marketSemantics: PAPER_MARKET_SEMANTICS,
+          };
+        }
+        fillBar = resolved.closeBar
+          ? { ...resolved.closeBar, open: resolved.closePrice }
+          : syntheticCloseBar(tradingDate, resolved.closePrice);
+        fillPrice = resolved.closePrice;
+        closedAtDayClose = true;
       }
+      const plan = planFill({
+        side,
+        bar: fillBar,
+        prevClose,
+        code: leg.code,
+        name: leg.name,
+        availableShares,
+        existingPositionShares,
+        totalValue,
+        availableCash: state.cash,
+        executionPrice: fillPrice,
+        quantityRatio: leg.quantityRatio ?? null,
+        targetNotionalRatio: leg.targetNotionalRatio ?? null,
+      });
+      const fillBarAt = plan.status === "filled" ? beijingLabelToDate(fillBar.time) : null;
+      return {
+        leg,
+        side,
+        orderKey,
+        qty: plan.qty,
+        fillPrice: plan.status === "filled" ? plan.fillPrice : null,
+        fee: plan.fee,
+        status: plan.status,
+        rejectReason: plan.status === "filled" ? null : plan.status,
+        anchorPrice,
+        nextBarOpen: fillBar.open,
+        tradingDate,
+        // A close fill stamps the signal instant, the same convention the
+        // historical close fallback uses; a touched limit keeps its bar time.
+        fillAt:
+          plan.status === "filled"
+            ? closedAtDayClose
+              ? leg.signalAt
+              : beijingLabelToDate(fillBar.time)
+            : null,
+        quoteSource: fillBar.quoteSource,
+        barIntervalMinutes: fillBar.barIntervalMinutes,
+        fillBarAt,
+        marketSemantics: PAPER_MARKET_SEMANTICS,
+      };
     }
   }
 
@@ -676,42 +800,19 @@ async function planLegOrder(
     (leg.closeFallback || isHistoricalSignal);
   if (closeFallbackEligible && leg.signalAt) {
     const tradingDate = beijingDateLabel(leg.signalAt);
-    const dayBars = oneMinuteBars.filter((bar) => bar.time.slice(0, 10) === tradingDate);
-    const closeBar = dayBars[dayBars.length - 1] ?? null;
-    let closePrice =
-      closeBar?.close ?? (await quoteOrNull(() => memo.dailyClose(leg.code, tradingDate))) ?? null;
-  // Historical and flat-book closes must fill even when the shared quote
-  // chain is circuit-broken: fall back to a direct Tencent daily close.
-    if (closePrice == null || !Number.isFinite(closePrice) || closePrice <= 0) {
-      try {
-        const symbol = leg.code.startsWith("6") ? "sh" + leg.code : leg.code.startsWith("0") || leg.code.startsWith("3") ? "sz" + leg.code : "bj" + leg.code;
-        const url = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=" + symbol + ",day," + tradingDate + "," + tradingDate + ",1,bfq";
-        const response = await fetch(url, { headers: { Referer: "https://gu.qq.com/" }, signal: AbortSignal.timeout(10_000) });
-        const payload = await response.json() as { data?: Record<string, { day?: unknown[][] }> };
-        const dayRows = payload?.data?.[symbol]?.day;
-        const close = Array.isArray(dayRows) && dayRows.length > 0 ? Number(dayRows[dayRows.length - 1]?.[2]) : null;
-        if (close != null && Number.isFinite(close) && close > 0) closePrice = close;
-      } catch {
-        // keep closePrice null; the caller will reject as unverifiable
-      }
-    }
-    if (closePrice != null && Number.isFinite(closePrice) && closePrice > 0) {
+    const { closePrice, closeBar } = await resolveDayClose(
+      memo,
+      leg.code,
+      tradingDate,
+      oneMinuteBars,
+    );
+    if (closePrice != null) {
       const prevClose = (await quoteOrNull(() => memo.prevClose(leg.code, tradingDate))) ?? 0;
       // A synthetic bar at the close price: planFill only reads open/volume,
       // so a one-minute-shaped bar carrying the close keeps it verifiable.
       const syntheticBar: MinuteBar = closeBar
         ? { ...closeBar, open: closePrice }
-        : {
-            time: `${tradingDate} 15:00`,
-            open: closePrice,
-            high: closePrice,
-            low: closePrice,
-            close: closePrice,
-            volume: 1,
-            ohlcComplete: true,
-            quoteSource: "eastmoney",
-            barIntervalMinutes: 1,
-          };
+        : syntheticCloseBar(tradingDate, closePrice);
       const plan = planFill({
         side,
         bar: syntheticBar,

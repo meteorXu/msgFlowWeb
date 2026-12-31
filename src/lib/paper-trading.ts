@@ -1115,6 +1115,48 @@ export function analyzePaperActionIntents(
       }
     }
 
+    // Without punctuation one clause can span several targets:
+    //
+    //   电科数字开盘两个点我就卖了 东方通信我也开盘准备卖 然后超研股份开盘三个点我卖了
+    //
+    // A target that already carries its own action inside its own segment must
+    // not inherit the next target's wording. Cut the clause at the next
+    // target's start, so 东方通信's 准备卖 stays with 东方通信 and 电科数字 keeps
+    // its own executed sell (and its own limit percent). A target without an
+    // action of its own keeps the whole clause, so a co-ordinated list
+    // ("盛剑 中京清了") still shares the trailing verb, and the text before the
+    // first target ("如果跌破就卖 ...") still applies to every target.
+    const nextMentionStart = mentionsInText.reduce(
+      (earliest, candidate) =>
+        candidate.start > mention.start && candidate.start < clauseEnd
+          ? Math.min(earliest, candidate.start)
+          : earliest,
+      clauseEnd,
+    );
+    if (nextMentionStart < clauseEnd) {
+      // The cut exists for one reason only: a future-intent word (计划/打算/准备)
+      // that belongs to the next target must not drag this target's already
+      // executed action into a conditional rejection. Anything else keeps the
+      // existing nearest-target binding.
+      const tailHasFutureIntent = /(?:计划|打算|准备)/.test(
+        paperText.slice(nextMentionStart, clauseEnd),
+      );
+      // A verb that touches the next target ("卖了东信", "加慧博") is prefix
+      // style and belongs to that next target, so it never counts as this
+      // target's own action. A segment that mixes directions also keeps the
+      // existing binding.
+      const ownActions = actions.filter(
+        (hit) => hit.start >= mention.end && hit.end < nextMentionStart,
+      );
+      const ownDirections = new Set(ownActions.map((hit) => hit.action));
+      if (tailHasFutureIntent && ownActions.length > 0 && ownDirections.size === 1) {
+        clauseEnd = nextMentionStart;
+        clauseActions = actions.filter(
+          (hit) => hit.start >= clauseStart && hit.end < clauseEnd,
+        );
+      }
+    }
+
     // A question about a stock is not a confirmed intent. Without this guard
     // a stale/manual buy verdict creates an auditable "no action" rejection
     // for an ordinary question such as "襄阳能加点不".
