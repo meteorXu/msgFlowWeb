@@ -260,6 +260,9 @@ export async function ensureIntradayDigestCoverage(params: {
       channelIds: before.map((channel) => channel.channelId),
       deadlineMs: ARCHIVE_DIGEST_RETRY_BUDGET_MS,
       followupExtraMs: ARCHIVE_DIGEST_RETRY_FOLLOWUP_MS,
+      // 第二轮仲裁（#155）不额外加时间：两个 pass 的预算已经贴着路由 maxDuration 排过
+      // （110+50 / 70+40 = 270 秒 < 290 秒），第二轮只在补问预算的剩余时间里跑。
+      arbitrationExtraMs: 0,
     }).catch(() => null);
     if (computed && computed.records.length > 0) {
       const channels: Record<string, ChannelDigestRecord> = { ...(digest?.channels ?? {}) };
@@ -395,6 +398,8 @@ export async function archiveIntradaySession(
       force: true,
       deadlineMs: ARCHIVE_FORCE_DIGEST_BUDGET_MS,
       followupExtraMs: ARCHIVE_FORCE_DIGEST_FOLLOWUP_MS,
+      // 同上：归档路径不给第二轮额外预算，270 秒的合计不变。
+      arbitrationExtraMs: 0,
     }).catch(() => null);
   }
   let digest = await readChannelDigestSnapshot("intraday", tradingDate);

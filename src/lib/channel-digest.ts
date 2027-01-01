@@ -24,6 +24,16 @@ import { enqueuePaperRebuild } from "@/lib/paper-rebuild-jobs";
 import { logInfo } from "@/lib/server-log";
 import { recordChannelDigestFailures } from "@/lib/channel-digest-gaps";
 import { beijingDateLabel, beijingTimeLabel, inIntradayWindow, inPlanWindow } from "@/lib/session-window";
+import {
+  findTradeActionHits,
+  hasPlanIntentBefore,
+  isConditionalTradeClause,
+  isQuestionClauseAt,
+  prepareSignalText,
+  tradeClauseRangeAt,
+} from "@/lib/trading-signal";
+import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
+import { findStocksInText } from "@/lib/stock-names";
 
 /**
  * 盘前计划 / 盘中交易的 LLM 汇总。
@@ -200,12 +210,36 @@ export const DIGEST_RUN_BUDGET_MS = 150_000;
  */
 export const DIGEST_FOLLOWUP_EXTRA_BUDGET_MS = 90_000;
 /**
- * 整轮（主批次 + 补问）的硬上限 = DIGEST_RUN_BUDGET_MS + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS。
+ * 第二轮仲裁（疑难子集）的独立预算（#155）。
  *
- * 路由 maxDuration=300 秒。这个值保证即使补问预算全部用满，整轮也在 290 秒内结束，
+ * 与补问同样的思路：第二轮在补问截止点之后**另有一份预算**，保证疑难子集至少有机会
+ * 被再判一遍。第二轮失败的条目一律保持 unsure（进待确认队列），不会因为预算不够而
+ * 被悄悄判成 confirmed。
+ *
+ * 归档路径（channel-archive）显式传 arbitrationExtraMs=0 —— 那里两个 pass 的预算已经
+ * 贴着路由 maxDuration 排过（110+50 / 70+40，合计 270 秒 < 290 秒），第二轮只在补问
+ * 预算的剩余时间里跑，不额外加时间。
+ */
+export const DIGEST_ARBITRATION_EXTRA_BUDGET_MS = 45_000;
+/**
+ * 整轮（主批次 + 补问 + 第二轮仲裁）的硬上限
+ * = DIGEST_RUN_BUDGET_MS + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS + DIGEST_ARBITRATION_EXTRA_BUDGET_MS。
+ *
+ * 路由 maxDuration=300 秒。这个值保证即使三段预算全部用满，整轮也在 290 秒内结束，
  * 给写库、合并摘要、重放入队留出余量。单测断言这个等式成立。
  */
-export const DIGEST_TOTAL_BUDGET_MS = DIGEST_RUN_BUDGET_MS + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS;
+export const DIGEST_TOTAL_BUDGET_MS =
+  DIGEST_RUN_BUDGET_MS + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS + DIGEST_ARBITRATION_EXTRA_BUDGET_MS;
+/** 每频道最多发几次第二轮仲裁调用。 */
+export const ARBITRATION_MAX_CALLS = 2;
+/** 第二轮一批最多送多少条。 */
+export const ARBITRATION_BATCH_SIZE = 30;
+/** 第二轮不重试：失败就保持 unsure（进待确认队列），不再堆调用量。 */
+export const ARBITRATION_MAX_ATTEMPTS = 1;
+/** 第二轮单次调用的超时（毫秒）。 */
+export const ARBITRATION_CALL_TIMEOUT_MS = 45_000;
+/** 整轮所有频道合计最多发多少次第二轮调用（成本上限，跨频道共享）。 */
+export const ARBITRATION_MAX_TOTAL_CALLS = 24;
 
 export interface DigestCandidate {
   id: string;
@@ -217,6 +251,12 @@ export interface DigestCandidate {
   /** ISO timestamp of the message; the bounded replay boundary comes from it. */
   createdAt?: string;
   content: string;
+  /**
+   * 规则层对这条消息的机械判定摘要（只作参考，不替代模型判断）。
+   *
+   * 只有盘中候选会带：盘前计划提示词不看它，行为不变。
+   */
+  ruleHint?: string;
 }
 
 /**
@@ -393,6 +433,93 @@ export function unreviewedVerdictIds(
   return ids.filter((id) => !judged.has(id));
 }
 
+/**
+ * 确认层自己能不能从正文里解析出具体个股（#155 疑难子集的代理指标）。
+ *
+ * 用仓库词典 `findStocksInText` 做代理 —— 与真值集评测（REPORT_goldset_eval_v1.md）
+ * 完全同一个口径：`findStocksInText(content, channelName)` 命中 0 只就算「解析不出」。
+ * 解析不出来不等于模型判错，只是这类 confirmed 更需要第二轮复核。
+ * 抛错时按「解析不出」处理（保守方向：进疑难子集，不会因此放宽）。
+ */
+export function hasResolvableStockInText(content: string, channel?: string | null): boolean {
+  if (!content) return false;
+  try {
+    return findStocksInText(content, channel ?? undefined).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export interface ArbitrationCandidate {
+  id: string;
+  /** 为什么进了疑难子集。 */
+  reasons: string[];
+}
+
+/**
+ * 疑难子集（#155）= 首轮 unsure 或未表态 + 首轮 confirmed 但确认层自己解析不出具体个股。
+ *
+ * **故意不用「首轮与规则层矛盾」**：真值集 193 条里这个条件只覆盖 1 条（覆盖≈0）。
+ * 只对疑难子集发第二轮；非疑难子集沿用首轮判定。
+ */
+export function selectArbitrationCandidates(
+  items: readonly DigestCandidate[],
+  verdict: DigestVerdictSets,
+): ArbitrationCandidate[] {
+  const confirmed = new Set(verdict.confirmedIds);
+  const noise = new Set(verdict.noiseIds);
+  const unsure = new Set(verdict.unsureIds ?? []);
+  const out: ArbitrationCandidate[] = [];
+  for (const item of items) {
+    const reasons: string[] = [];
+    if (unsure.has(item.id)) {
+      reasons.push("stage1_unsure");
+    } else if (!confirmed.has(item.id) && !noise.has(item.id)) {
+      reasons.push("stage1_unstated");
+    }
+    if (confirmed.has(item.id) && !hasResolvableStockInText(item.content, item.channel)) {
+      reasons.push("stage1_confirmed_without_resolvable_stock");
+    }
+    if (reasons.length > 0) out.push({ id: item.id, reasons });
+  }
+  return out;
+}
+
+/**
+ * R3 合并规则（#155）：**疑难子集里只有两轮都 confirmed 才 confirmed**。
+ *
+ * 其余一律 unsure（进待确认队列）：首轮 unsure / 未表态、两轮不一致、第二轮仍 unsure、
+ * 第二轮失败或没表态 —— 都不许留在 confirmed，也**不许**因为第二轮判 noise 就落成 noise
+ * （那会绕过待确认队列）。非疑难子集沿用首轮判定，一个字都不改。
+ */
+export function applyTwoStageVerdicts(
+  firstRound: DigestVerdictSets,
+  secondRound: DigestVerdictSets,
+  hardIds: readonly string[],
+): DigestVerdictSets {
+  const hard = new Set(hardIds);
+  const second = mergeChannelVerdicts([secondRound], hard);
+  const firstConfirmed = new Set(firstRound.confirmedIds);
+  const secondConfirmed = new Set(second.confirmedIds);
+
+  const confirmed = new Set<string>();
+  const noise = new Set<string>();
+  const unsure = new Set<string>();
+  for (const id of firstRound.confirmedIds) if (!hard.has(id)) confirmed.add(id);
+  for (const id of firstRound.noiseIds) if (!hard.has(id)) noise.add(id);
+  for (const id of firstRound.unsureIds ?? []) if (!hard.has(id)) unsure.add(id);
+  for (const id of hard) {
+    if (firstConfirmed.has(id) && secondConfirmed.has(id)) confirmed.add(id);
+    else unsure.add(id);
+  }
+  for (const id of confirmed) {
+    noise.delete(id);
+    unsure.delete(id);
+  }
+  for (const id of noise) unsure.delete(id);
+  return { confirmedIds: [...confirmed], noiseIds: [...noise], unsureIds: [...unsure] };
+}
+
 const PLAN_CHANNEL_PROMPT = [
   "你在整理一个 A 股内容平台的「盘前计划」摘要。",
   "下面这些消息**全部来自同一个频道**，是收盘后到次日开盘前发的计划类内容。",
@@ -412,6 +539,30 @@ const PLAN_CHANNEL_PROMPT = [
   "**没有具体标的就不算计划**：消息里没有出现明确的股票名称或代码时，即使语气像是在说买卖，也一律放 noiseIds 或 unsureIds，绝不能进 confirmedIds。",
 ].join("\n");
 
+/**
+ * 盘中判定的**共用标准**（主流程与补问必须用同一套，不许放宽）。
+ *
+ * 2026-12-31 生产只读核对（40 条 confirmed 逐条判读）发现两类误判：
+ *   1) 计划/意图/命令语气被当成已成交 —— 帝凌枫「之前买了科技的新能源基金这两次必须卖了科技买回去」；
+ *   2) 劝他人或泛指的操作被当成本人交易 —— 财经安妮「目前格尔减仓过2次 天融信还是没动，但是仓位重的减哈」。
+ * 三条新规则（计划/意图、劝他人、标的不是个股）补在这里，主流程和补问**共用同一个数组**，
+ * 结构上不可能出现「补问比主流程松」。
+ *
+ * 盘前计划提示词**故意不改**：盘前计划本来就要识别「打算」，在那里加「计划不算」会把功能改坏。
+ */
+const INTRADAY_VERDICT_RULES = [
+  "**判定标准从严**：只有明确说了买/卖/加/减/清仓、并且指向某个具体标的的消息才算 confirmedIds；",
+  "只是复述、讨论、假设、反驳、提问、引用或转述他人、纯情绪表达 —— 一律 noiseIds。",
+  "**计划/意图/命令不算已执行**：句子里出现「必须/一定/要/得/会/打算/准备/考虑/想/计划/等…再/明天/下次/回头」这类未来或命令式语气（例如「这两次必须卖了科技买回去」「必须卖」「打算卖」「准备卖」「要卖」「会卖」「考虑卖」「想买回去」），说的是「接下来该怎么做」，不是「已经成交」—— 即使带着具体股票名，也一律放 noiseIds 或 unsureIds，绝不能进 confirmedIds。命令式语气优先于句尾的「了」：「必须卖了」仍然是要求，不是成交。",
+  "**劝别人操作不算本人交易**：只有句子里出现**明确指向他人或听众**的措辞才算劝别人 —— 「你/你们/大家/各位/仓位重的/重的/拿不住的/自己看着办/可以…的（可以减的、可以卖的）」，这类一律 noiseIds（例如「仓位重的减哈」「你减点」「大家减」「可以减」）。**句尾的建议语气词本身不是触发条件**：「吧」「哈」「减哈」这类语气词不说明动作指向谁，绝不能仅凭它们判 noiseIds。正例（判 confirmedIds）：「宇信出掉吧」—— 频道主对自己持仓的卖出，句尾的「吧」只是语气词，是本人已执行的交易动作。反例（判 noiseIds）：「目前格尔减仓过2次 天融信还是没动，但是仓位重的减哈」—— 「仓位重的」明确指向他人，是劝别人减仓，整条消息不算本人交易动作。只有明确是频道主自己已经做了（「我减了」「已减」「减了」「减仓了」「我卖了」「已清仓」）才算 confirmedIds。",
+  "**标的不是个股就不算具体标的**：基金、ETF、板块、行业、方向、赛道、组合、指数（例如「新能源基金」「科技基金」「半导体板块」「AI方向」「我的组合」）都不是具体股票，按「没有具体标的」从严处理，放 noiseIds 或 unsureIds，绝不能进 confirmedIds；只有明确的个股名称或代码才算具体标的（名称确实对应某只上市个股的，例如「机器人」「太极股份」，仍算具体标的，不要误判成板块）。",
+  "**没有具体标的就不算交易动作**：消息里没有出现明确的股票名称或代码时，即使语气像是在说买卖（比如「走了」「减一减」「落袋」），也一律放 noiseIds 或 unsureIds，绝不能进 confirmedIds。",
+  "**唯一例外——本人已执行的整本清仓/空仓**：消息明确说的是频道主自己已经把全部持仓卖出（例如「我清仓了」「已清仓」「全部清仓」「今天全清了」「全卖了」「卖完了」「已空仓」「持仓全部清仓」「一键清仓」），即使没有出现任何股票名称或代码，也算交易动作，放 confirmedIds。但条件句（如果跌破就清仓）、未来计划（明天打算清仓）、提问（要不要清仓？）、劝别人操作（建议你清仓）、引用或转述他人（他说他清仓了）、否定（昨天没清仓）一律不算；没有标的的其它含糊表述（「走了」「减一减」「落袋」）仍按上一条从严处理，绝不放宽。",
+  "**全覆盖硬性要求**：输入里的每一条 id 都必须出现在 confirmedIds、noiseIds、unsureIds 之一，一个都不能漏。",
+  "实在判断不了是否构成明确交易动作的，放 unsureIds —— 不要猜，更不要为了凑覆盖率把含糊的消息判成 confirmedIds。",
+  "**规则层参考提示只作参考**：输入里有些条目后面会跟一行「（规则层参考：…）」，那是规则层对这条消息的机械判定（是否条件句、是否计划语气、是否疑问句、规则层定位到的买卖动作词）。它**不替代你的判断**：与正文矛盾时以正文为准；提示可能误报，不要仅因为提示里出现「计划语气/条件句/疑问句」就直接判 noiseIds。",
+];
+
 const INTRADAY_CHANNEL_PROMPT = [
   "你在整理一个 A 股内容平台的「盘中交易」摘要。",
   "下面这些消息**全部来自同一个频道**，是交易时段内发出的、规则判定为买入/卖出的消息。",
@@ -424,12 +575,7 @@ const INTRADAY_CHANNEL_PROMPT = [
   "只输出一个 JSON 对象：",
   '{"summary":"这个频道的一句话基调","points":["要点1","要点2"],"confirmedIds":["确实是交易动作的消息id"],"noiseIds":["不算交易动作的消息id"],"unsureIds":["无法判断的消息id"]}',
   "points 最多 5 条，每条不超过 40 字。confirmedIds / noiseIds / unsureIds 只能来自输入里给出的 id，三者不要重叠。",
-  "**判定标准从严**：只有明确说了买/卖/加/减/清仓、并且指向某个具体标的的消息才算 confirmedIds；",
-  "只是复述、讨论、假设、反驳、提问、引用或转述他人、纯情绪表达 —— 一律 noiseIds。",
-  "**全覆盖硬性要求**：输入里的每一条 id 都必须出现在 confirmedIds、noiseIds、unsureIds 之一，一个都不能漏。",
-  "实在判断不了是否构成明确交易动作的，放 unsureIds —— 不要猜，更不要为了凑覆盖率把含糊的消息判成 confirmedIds。",
-  "**没有具体标的就不算交易动作**：消息里没有出现明确的股票名称或代码时，即使语气像是在说买卖（比如「走了」「减一减」「落袋」），也一律放 noiseIds 或 unsureIds，绝不能进 confirmedIds。",
-  "**唯一例外——本人已执行的整本清仓/空仓**：消息明确说的是频道主自己已经把全部持仓卖出（例如「我清仓了」「已清仓」「全部清仓」「今天全清了」「全卖了」「卖完了」「已空仓」「持仓全部清仓」「一键清仓」），即使没有出现任何股票名称或代码，也算交易动作，放 confirmedIds。但条件句（如果跌破就清仓）、未来计划（明天打算清仓）、提问（要不要清仓？）、劝别人操作（建议你清仓）、引用或转述他人（他说他清仓了）、否定（昨天没清仓）一律不算；没有标的的其它含糊表述（「走了」「减一减」「落袋」）仍按上一条从严处理，绝不放宽。",
+  ...INTRADAY_VERDICT_RULES,
 ].join("\n");
 
 const MERGE_PROMPT = [
@@ -464,23 +610,106 @@ const PLAN_FOLLOWUP_PROMPT = [
 const INTRADAY_FOLLOWUP_PROMPT = [
   "你在补判一个 A 股内容平台「盘中交易」摘要里**上一轮完全没表态**的消息。",
   "下面这些消息全部来自同一个频道，是交易时段内发出的、规则判定为买入/卖出的消息。",
-  "判定标准和主流程**完全一样，不许放宽**：只有明确说了买/卖/加/减/清仓、并且指向某个具体标的的消息才算 confirmedIds；",
-  "只是复述、讨论、假设、反驳、提问、引用或转述他人、纯情绪表达一律 noiseIds。",
-  "硬性要求：输入里的每一个 id 都必须出现在 confirmedIds、noiseIds、unsureIds 之一，不许遗漏，也不许输出输入里没有的 id。",
-  "实在判断不了的放 unsureIds —— 不要猜，不要为了凑覆盖率把含糊的消息判成 confirmedIds。",
-  "**没有具体标的就不算交易动作**：消息里没有出现明确的股票名称或代码时，即使语气像是在说买卖，也一律放 noiseIds 或 unsureIds，绝不能进 confirmedIds。",
-  "**唯一例外——本人已执行的整本清仓/空仓**：消息明确说的是频道主自己已经把全部持仓卖出（例如「我清仓了」「已清仓」「全部清仓」「今天全清了」「全卖了」「卖完了」「已空仓」「持仓全部清仓」「一键清仓」），即使没有出现任何股票名称或代码，也算交易动作，放 confirmedIds。但条件句（如果跌破就清仓）、未来计划（明天打算清仓）、提问（要不要清仓？）、劝别人操作（建议你清仓）、引用或转述他人（他说他清仓了）、否定（昨天没清仓）一律不算；没有标的的其它含糊表述（「走了」「减一减」「落袋」）仍按上一条从严处理，绝不放宽。",
+  "判定标准和主流程**完全一样，不许放宽**（下面就是主流程那同一套规则）。",
+  ...INTRADAY_VERDICT_RULES,
   "只输出一个 JSON 对象：",
   '{"confirmedIds":["确实是交易动作的消息id"],"noiseIds":["不算交易动作的消息id"],"unsureIds":["无法判断的消息id"]}',
 ].join("\n");
 
-function buildItems(items: DigestCandidate[]): string {
+/**
+ * 规则层对一条消息的机械判定摘要 —— **只作参考，不替代模型判断**。
+ *
+ * 确认层（盘中摘要）只看正文，模型判断不了「是不是本人已经执行」。规则层已经有
+ * 条件句 / 计划语气 / 疑问句的判定（trading-signal.ts），这里把它们原样取出来
+ * 拼成一行提示，交给模型参考：
+ *   - 提示与正文矛盾时以正文为准（提示词里写明了这一点）；
+ *   - 拿不到的东西**不猜**：subjectNote / rejected_no_action 是模拟盘在摘要判定**之后**
+ *     才写进 PaperSignalCandidate 的（digest 判定是它的输入），拿来做提示会变成循环依赖，
+ *     所以这里不读；「是否他人代述」需要频道的 kolNickname，摘要候选里没有，也不猜。
+ *   - 只给**正面**提示：规则层没定位到买卖动作片段时一个字都不给（见下面注释），
+ *     负面结论一律留给模型自己从正文判断。
+ *
+ * 2026-12-31 在 261 条生产候选上实测：条件句 3 条、计划语气 0 条、疑问句 0 条 ——
+ * 规则层已经把「计划/条件/提问」的消息判成 plan/review，根本不会进盘中摘要候选，
+ * 所以这几个提示对确认层的覆盖面很小；两处目标误判（帝凌枫、财经安妮）都不靠它，
+ * 靠的是提示词里新加的三条规则。
+ *
+ * 纯函数，不碰数据库，方便单测。
+ */
+export function buildRuleLayerHint(
+  content: string,
+  opts: { channelName?: string | null; reference?: Date } = {},
+): string {
+  const raw = normalizeHtmlWhitespace(content ?? "");
+  if (!raw.trim()) return "";
+  const channelName = opts.channelName ?? null;
+  const hits = findTradeActionHits(content ?? "", {
+    channelName,
+    kolNickname: null,
+    reference: opts.reference,
+  });
+  // 规则层没定位到买卖动作片段时**一个字都不给**。
+  // 「未定位」是个负面结论，而摘要候选恰恰是规则层判成买卖的消息 ——
+  // 2026-12-31 在 261 条生产候选上实测有 99 条定位不到（消息级判定靠上下文/弱证据，
+  // 位置级命中为空），给这 99 条挂一句「未定位」会把真信号往 noise 推。
+  if (hits.length === 0) return "";
+  const text = prepareSignalText(raw, channelName, null);
+  const parts: string[] = [];
+  const terms = [...new Set(hits.map((hit) => `${hit.action === "buy" ? "买入" : "卖出"}「${hit.term}」`))];
+  parts.push(`动作词：${terms.join("、")}`);
+  const flags = new Set<string>();
+  for (const hit of hits) {
+    // findTradeActionHits 的偏移是「归一化 + 预处理」之后的文本上的；
+    // 对不上就不给位置型提示，宁可少给也不给错。
+    if (text.slice(hit.start, hit.end) !== hit.term) continue;
+    const [start, end] = tradeClauseRangeAt(text, hit.start);
+    if (isConditionalTradeClause(text, start, end)) flags.add("动作片段含条件句");
+    if (hasPlanIntentBefore(text, hit.start)) flags.add("动作片段含计划/意图语气");
+    if (isQuestionClauseAt(text, hit.start)) flags.add("动作片段是疑问句");
+  }
+  parts.push(...flags);
+  return parts.join("；");
+}
+
+function buildItems(
+  items: readonly DigestCandidate[],
+  kind: DigestKind,
+  withRuleHints = true,
+): string {
   return items
-    .map(
-      (item) =>
-        `[${item.id}] ${item.time} ${item.channel}｜${item.content.slice(0, ITEM_CLIP)}`,
-    )
+    .map((item) => {
+      const line = `[${item.id}] ${item.time} ${item.channel}｜${item.content.slice(0, ITEM_CLIP)}`;
+      // 规则层参考只进盘中：盘前计划提示词没有这条约定，行为必须保持不变。
+      // withRuleHints=false 是「被上游 400 / 内容审核拒绝时」的降级版本（#155）。
+      const hint = withRuleHints && kind === "intraday" ? item.ruleHint?.trim() : "";
+      return hint ? `${line}\n  （规则层参考：${hint}）` : line;
+    })
     .join("\n");
+}
+
+/** 把上游错误压成一行短文本，方便进 warnings / 失败面板。 */
+function clipError(error: string): string {
+  return String(error ?? "").replace(/\s+/g, " ").slice(0, 160);
+}
+
+/**
+ * 上游是不是因为 400 / 内容审核把这次请求拒了（#155）。
+ *
+ * 2026-12-31 真值集评测：带规则层参考行的 B03 批次连续两次返回
+ * `HTTP 400 {"error":{"message":"Inappropriate input/output rejected for security reasons"}}`，
+ * 去掉参考行后一次成功。带 hint 的请求撞到这类拒绝时自动降级重试一次。
+ */
+export function isContentModerationRejection(error: string): boolean {
+  const text = String(error ?? "").toLowerCase();
+  if (text.includes("http 400")) return true;
+  return (
+    text.includes("rejected for security")
+    || text.includes("inappropriate input/output")
+    || text.includes("content moderation")
+    || text.includes("sensitive content")
+    || text.includes("内容审核")
+    || text.includes("安全原因")
+  );
 }
 
 function asStringArray(value: unknown): string[] {
@@ -505,6 +734,13 @@ export interface ChannelSummary {
    * 记录里留着，/admin/paper-candidates 里能查。
    */
   unreviewedIds?: string[];
+  /**
+   * 最终判定集合里的 unsure（#155）。
+   *
+   * 两阶段仲裁之后，疑难子集里「两轮没都 confirmed」的条目都在这里 ——
+   * 它们既不是 confirmed 也不是 noise，在模拟盘眼里就是 unreviewed（进待确认队列）。
+   */
+  unsureIds?: string[];
   /** 这一档用的模型 */
   model: string;
   /** 实际送入模型的原始消息条数 */
@@ -527,6 +763,7 @@ export function buildChannelDigestRecords(
     points: summary.points,
     confirmedIds: summary.confirmedIds,
     noiseIds: summary.noiseIds,
+    unsureIds: summary.unsureIds ?? [],
     unreviewedIds: summary.unreviewedIds ?? [],
     model: summary.model,
     sourceCount: summary.sourceCount,
@@ -544,6 +781,13 @@ export type ChannelDigestFailureReason =
   | "deadline_exceeded"
   | "over_channel_limit";
 
+/**
+ * 失败发生在哪一轮（#155）：首轮（主批次 + 补问）还是第二轮仲裁。
+ *
+ * 失败面板靠它区分「首轮就没拿到结论」和「首轮拿到了、第二轮仲裁失败」。
+ */
+export type DigestStage = "first_round" | "second_round";
+
 export interface ChannelDigestFailure {
   channelId: string;
   channel: string;
@@ -558,6 +802,8 @@ export interface ChannelDigestFailure {
   candidateCount: number;
   /** 仍然没有任何结论的 id 数。 */
   unreviewedCount: number;
+  /** 首轮失败还是第二轮仲裁失败；旧记录没有这个字段。 */
+  stage?: DigestStage;
 }
 
 export interface ChannelSummaryDeps {
@@ -578,6 +824,21 @@ export interface ChannelSummaryDeps {
    * deadlineAt 为 null（不设预算）时补问也不设预算。
    */
   followupDeadlineAt?: number | null;
+  /**
+   * 第二轮仲裁每频道最多发几次（#155）；默认 ARBITRATION_MAX_CALLS。
+   * 传 0 = 不做第二轮，疑难条目沿用首轮判定（只给单测和特殊调用方用，生产不传）。
+   * 盘前计划（kind="plan"）永远不做第二轮。
+   */
+  arbitrationMaxCalls?: number;
+  /** 第二轮一批最多送多少条。 */
+  arbitrationBatchSize?: number;
+  /**
+   * 第二轮的截止点（绝对时间戳）。不传时 = followupDeadlineAt + DIGEST_ARBITRATION_EXTRA_BUDGET_MS；
+   * followupDeadlineAt 为 null（不设预算）时第二轮也不设预算。
+   */
+  arbitrationDeadlineAt?: number | null;
+  /** 整轮共享的第二轮调用上限（跨频道）；remaining <= 0 之后不再发第二轮。 */
+  arbitrationBudget?: { remaining: number } | null;
 }
 
 /** 一个失败批次：这一批 id 这一轮没有任何结论。 */
@@ -590,6 +851,19 @@ export interface ChannelBatchFailureEntry {
   ids: string[];
   /** 这一批实际发出的 LLM 调用次数（0 = 预算已用尽、一次都没发）。 */
   llmCalls: number;
+  /** 首轮（主批次/补问）失败还是第二轮仲裁失败。 */
+  stage?: DigestStage;
+}
+
+/**
+ * 失败面板上的一句话（#155）：**首轮**批次失败还是**第二轮仲裁**失败。
+ *
+ * 面板（/admin/paper-candidates）直接展示 detail 文本，所以阶段必须写进这句话里；
+ * 结构化的 `stage` 字段同时落库，方便接口侧按阶段筛。
+ */
+export function describeBatchFailure(failure: ChannelBatchFailureEntry): string {
+  const stage = failure.stage === "second_round" ? "第二轮仲裁" : "首轮";
+  return `${stage}批次失败（${failure.count} 条，LLM 调用 ${failure.llmCalls} 次）：${failure.detail}`;
 }
 
 export interface ChannelSummaryOutcome {
@@ -607,6 +881,8 @@ export interface ChannelSummaryOutcome {
   llmCalls: number;
   attempts: number;
   followupCalls: number;
+  /** 第二轮仲裁实际发出的调用次数（#155）。 */
+  arbitrationCalls: number;
   batchCount: number;
 }
 
@@ -618,6 +894,10 @@ interface JsonAttemptResult {
   calls: number;
   reason: "llm_failed" | "unparsable" | "deadline_exceeded" | null;
   detail: string;
+  /** 这次请求是否因为 400 / 内容审核被拒而降级掉规则层参考行重试过（#155）。 */
+  hintDowngraded: boolean;
+  /** 触发降级的上游错误（截断后的短文本）。 */
+  downgradeReason: string;
 }
 
 /**
@@ -625,17 +905,35 @@ interface JsonAttemptResult {
  *
  * 重试沿用 callLLM 自身的备用模型机制 —— 同一个请求再走一遍，模型池会跳过刚失败的模型。
  * 到点（deadlineAt）之后不再发起新的调用，剩下的一律记 deadline_exceeded。
+ *
+ * #155：带规则层参考行的请求被上游 400 / 内容审核拒绝时，用 downgradeOptions 去掉参考行
+ * **再试一次**（不额外消耗重试次数，但计入调用台账）；仍然失败就走原来的失败路径。
  */
 async function requestJsonWithRetry(params: {
   caller: DigestLlmCaller;
   options: CallLLMOptions;
   maxAttempts: number;
   deadlineAt: number | null;
+  /** 同一个请求「去掉规则层参考行」的版本；只有真的带了参考行才传。 */
+  downgradeOptions?: () => CallLLMOptions;
 }): Promise<JsonAttemptResult> {
   const maxAttempts = Math.max(1, Math.floor(params.maxAttempts));
   let calls = 0;
   let lastReason: JsonAttemptResult["reason"] = null;
   let lastDetail = "";
+  let hintDowngraded = false;
+  let downgradeReason = "";
+
+  // 把这一次调用的超时夹到剩余预算之内：以前只检查「到点没有」再按固定 90 秒发，
+  // 一次在途调用能把整轮拖过路由 maxDuration（14:30 轮 320 秒就是这么来的）。
+  const clampToDeadline = (options: CallLLMOptions): CallLLMOptions => {
+    if (params.deadlineAt === null) return options;
+    const remaining = params.deadlineAt - Date.now();
+    return {
+      ...options,
+      timeoutMs: Math.max(1_000, Math.min(options.timeoutMs ?? Infinity, remaining)),
+    };
+  };
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     if (params.deadlineAt !== null && Date.now() >= params.deadlineAt) {
@@ -647,19 +945,36 @@ async function requestJsonWithRetry(params: {
         calls,
         reason: "deadline_exceeded",
         detail: "汇总时间预算已用尽，本轮不再发起新的 LLM 调用",
+        hintDowngraded,
+        downgradeReason,
       };
     }
+    // 一旦降级过，之后的每一次重试都发**不带参考行**的版本：
+    // 已经被审核拒过的原文再带 hint 重试，只会白白再撞一次 400。
+    const downgradedOptions = params.downgradeOptions && hintDowngraded
+      ? params.downgradeOptions()
+      : null;
     calls += 1;
-    // 把这一次调用的超时夹到剩余预算之内：以前只检查「到点没有」再按固定 90 秒发，
-    // 一次在途调用能把整轮拖过路由 maxDuration（14:30 轮 320 秒就是这么来的）。
-    const remaining = params.deadlineAt === null ? null : params.deadlineAt - Date.now();
-    const callOptions: CallLLMOptions = remaining !== null
-      ? { ...params.options, timeoutMs: Math.max(1_000, Math.min(params.options.timeoutMs ?? Infinity, remaining)) }
-      : params.options;
-    const llm = await params.caller(callOptions);
+    let llm = await params.caller(clampToDeadline(downgradedOptions ?? params.options));
+    if (
+      !llm.ok
+      && params.downgradeOptions
+      && !hintDowngraded
+      && isContentModerationRejection(llm.error)
+    ) {
+      // 上游内容审核把带参考行的请求拒了：去掉参考行再试一次（只降级一次）。
+      hintDowngraded = true;
+      downgradeReason = clipError(llm.error);
+      if (params.deadlineAt === null || Date.now() < params.deadlineAt) {
+        calls += 1;
+        llm = await params.caller(clampToDeadline(params.downgradeOptions()));
+      }
+    }
     if (!llm.ok) {
       lastReason = "llm_failed";
-      lastDetail = llm.error;
+      lastDetail = hintDowngraded
+        ? `${llm.error}（已去掉规则层参考行重试一次）`
+        : llm.error;
       continue;
     }
     const obj = extractJsonObject(llm.content);
@@ -668,7 +983,17 @@ async function requestJsonWithRetry(params: {
       lastDetail = "模型输出里解析不出 JSON 对象（多半是思考吃光了输出预算，或输出被截断）";
       continue;
     }
-    return { ok: true, obj, model: llm.model, attempts: calls, calls, reason: null, detail: "" };
+    return {
+      ok: true,
+      obj,
+      model: llm.model,
+      attempts: calls,
+      calls,
+      reason: null,
+      detail: "",
+      hintDowngraded,
+      downgradeReason,
+    };
   }
 
   return {
@@ -679,6 +1004,8 @@ async function requestJsonWithRetry(params: {
     calls,
     reason: lastReason ?? "llm_failed",
     detail: lastDetail,
+    hintDowngraded,
+    downgradeReason,
   };
 }
 
@@ -697,7 +1024,10 @@ function readVerdictSets(obj: Record<string, unknown>): DigestVerdictSets {
  *   1. 按字符预算分批（不截断），每批单独判定；
  *   2. 合并各批判定（confirmed > noise > unsure）；
  *   3. 校验覆盖率：三个数组里都没出现的 id 用小批量**补问一轮**（只送遗漏的 id）；
- *   4. 补问后仍然没有结论的保持 unreviewed —— 不伪造结论。
+ *   4. 第二轮仲裁（#155，只盘中）：疑难子集 = 首轮 unsure / 未表态 + 首轮 confirmed 但
+ *      确认层自己解析不出具体个股；用**同一套提示词、同一个主路模型**再判一次，
+ *      最终只有「两轮都 confirmed」才 confirmed，其余一律 unsure；
+ *   5. 仍然没有结论的保持 unreviewed —— 不伪造结论。
  *
  * 返回 null summary 表示这个频道这一轮没总结出来（失败原因在 failure 里）。
  */
@@ -719,6 +1049,15 @@ export async function summarizeChannelWithCoverage(
   const followupDeadlineAt = deps.followupDeadlineAt ?? (
     deadlineAt === null ? null : deadlineAt + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS
   );
+  // 第二轮仲裁（#155）只对盘中生效：盘前计划不进模拟盘，没有「两轮都 confirmed」这回事。
+  const arbitrationMaxCalls = kind === "intraday"
+    ? (deps.arbitrationMaxCalls ?? ARBITRATION_MAX_CALLS)
+    : 0;
+  const arbitrationBatchSize = deps.arbitrationBatchSize ?? ARBITRATION_BATCH_SIZE;
+  const arbitrationDeadlineAt = deps.arbitrationDeadlineAt ?? (
+    followupDeadlineAt === null ? null : followupDeadlineAt + DIGEST_ARBITRATION_EXTRA_BUDGET_MS
+  );
+  const arbitrationBudget = deps.arbitrationBudget ?? null;
 
   const allIds = items.map((item) => item.id);
   const allIdSet = new Set(allIds);
@@ -730,6 +1069,35 @@ export async function summarizeChannelWithCoverage(
 
   const systemPrompt = kind === "plan" ? PLAN_CHANNEL_PROMPT : INTRADAY_CHANNEL_PROMPT;
   const followupPrompt = kind === "plan" ? PLAN_FOLLOWUP_PROMPT : INTRADAY_FOLLOWUP_PROMPT;
+
+  /**
+   * 组一次判定请求。`withRuleHints=false` 就是「去掉规则层参考行」的降级版本 ——
+   * 带 hint 的请求被上游 400 / 内容审核拒绝时用它重试一次（#155）。
+   */
+  const buildJudgeOptions = (params: {
+    prompt: string;
+    batch: readonly DigestCandidate[];
+    purpose: string;
+    timeoutMs: number;
+    header?: string;
+    withRuleHints?: boolean;
+  }): CallLLMOptions => ({
+    messages: [
+      { role: "system", content: params.prompt },
+      {
+        role: "user",
+        content: `${params.header ?? `以下是 ${params.batch.length} 条消息，每行开头方括号里是消息 id：`}\n\n${buildItems(params.batch, kind, params.withRuleHints ?? true)}`,
+      },
+    ],
+    purpose: params.purpose,
+    maxTokens: CHANNEL_MAX_OUTPUT_TOKENS,
+    temperature: 0.2,
+    timeoutMs: params.timeoutMs,
+  });
+
+  /** 只有这一批真的带了规则层参考行，降级重试才有意义。 */
+  const hasRuleHints = (batch: readonly DigestCandidate[]): boolean =>
+    kind === "intraday" && batch.some((item) => Boolean(item.ruleHint?.trim()));
 
   const verdictParts: DigestVerdictSets[] = [];
   const points: string[] = [];
@@ -746,24 +1114,31 @@ export async function summarizeChannelWithCoverage(
   for (const batch of batches) {
     const result = await requestJsonWithRetry({
       caller,
-      options: {
-        messages: [
-          { role: "system", content: systemPrompt },
-          {
-            role: "user",
-            content: `以下是 ${batch.length} 条消息，每行开头方括号里是消息 id：\n\n${buildItems(batch)}`,
-          },
-        ],
+      options: buildJudgeOptions({
+        prompt: systemPrompt,
+        batch,
         purpose: `channel_digest_${kind}_channel`,
-        maxTokens: CHANNEL_MAX_OUTPUT_TOKENS,
-        temperature: 0.2,
         timeoutMs: CHANNEL_CALL_TIMEOUT_MS,
-      },
+      }),
+      downgradeOptions: hasRuleHints(batch)
+        ? () => buildJudgeOptions({
+            prompt: systemPrompt,
+            batch,
+            purpose: `channel_digest_${kind}_channel`,
+            timeoutMs: CHANNEL_CALL_TIMEOUT_MS,
+            withRuleHints: false,
+          })
+        : undefined,
       maxAttempts,
       deadlineAt,
     });
     llmCalls += result.calls;
     attempts += result.attempts;
+    if (result.hintDowngraded) {
+      warnings.push(
+        `带规则层参考行的请求被上游拒绝（${result.downgradeReason}），已去掉参考行重试一次`,
+      );
+    }
     if (!result.ok || !result.obj) {
       batchFailures += 1;
       lastReason = result.reason ?? "llm_failed";
@@ -774,6 +1149,7 @@ export async function summarizeChannelWithCoverage(
         count: batch.length,
         ids: batch.map((item) => item.id),
         llmCalls: result.calls,
+        stage: "first_round",
       });
       warnings.push(`批次失败（${batch.length} 条）：${result.reason} ${result.detail}`);
       continue;
@@ -806,25 +1182,34 @@ export async function summarizeChannelWithCoverage(
     for (const chunk of chunks) {
       const result = await requestJsonWithRetry({
         caller,
-        options: {
-          messages: [
-            { role: "system", content: followupPrompt },
-            {
-              role: "user",
-              content: `以下是 ${chunk.length} 条上一轮没有表态的消息，每行开头方括号里是消息 id：\n\n${buildItems(chunk)}`,
-            },
-          ],
+        options: buildJudgeOptions({
+          prompt: followupPrompt,
+          batch: chunk,
           purpose: `channel_digest_${kind}_coverage_followup`,
-          maxTokens: CHANNEL_MAX_OUTPUT_TOKENS,
-          temperature: 0.2,
           timeoutMs: FOLLOWUP_CALL_TIMEOUT_MS,
-        },
+          header: `以下是 ${chunk.length} 条上一轮没有表态的消息，每行开头方括号里是消息 id：`,
+        }),
+        downgradeOptions: hasRuleHints(chunk)
+          ? () => buildJudgeOptions({
+              prompt: followupPrompt,
+              batch: chunk,
+              purpose: `channel_digest_${kind}_coverage_followup`,
+              timeoutMs: FOLLOWUP_CALL_TIMEOUT_MS,
+              header: `以下是 ${chunk.length} 条上一轮没有表态的消息，每行开头方括号里是消息 id：`,
+              withRuleHints: false,
+            })
+          : undefined,
         maxAttempts: FOLLOWUP_MAX_ATTEMPTS,
         deadlineAt: followupDeadlineAt,
       });
       llmCalls += result.calls;
       attempts += result.attempts;
       followupCalls += 1;
+      if (result.hintDowngraded) {
+        warnings.push(
+          `补问带规则层参考行的请求被上游拒绝（${result.downgradeReason}），已去掉参考行重试一次`,
+        );
+      }
       if (!result.ok || !result.obj) {
         warnings.push(`补问失败（${chunk.length} 条）：${result.reason} ${result.detail}`);
         continue;
@@ -835,24 +1220,113 @@ export async function summarizeChannelWithCoverage(
     verdict = mergeChannelVerdicts(verdictParts, allIdSet);
   }
 
-  const unreviewedIds = unreviewedVerdictIds(allIds, verdict);
+  // ---- 第二轮仲裁（#155）：只送疑难子集，R3 = 两轮都 confirmed 才 confirmed ----
+  let arbitrationCalls = 0;
+  let finalVerdict = verdict;
+  const hardCandidates = arbitrationMaxCalls > 0
+    ? selectArbitrationCandidates(items, verdict)
+    : [];
+  const hardIds = hardCandidates.map((candidate) => candidate.id);
+  if (hardIds.length > 0) {
+    const itemById = new Map(items.map((item) => [item.id, item]));
+    const hardItems = hardIds
+      .map((id) => itemById.get(id))
+      .filter((item): item is DigestCandidate => Boolean(item));
+    warnings.push(
+      `疑难子集 ${hardIds.length} 条进入第二轮仲裁（${hardCandidates
+        .map((candidate) => `${candidate.id}:${candidate.reasons.join("+")}`)
+        .join("，")}）`,
+    );
+    const chunks = chunkItemsForFollowup(hardItems, arbitrationBatchSize, charBudget);
+    const allowed = Math.max(0, Math.floor(arbitrationMaxCalls));
+    const sent = chunks.slice(0, allowed);
+    const skipped = chunks.slice(allowed).flat();
+    if (skipped.length > 0) {
+      warnings.push(
+        `第二轮仲裁调用上限（每频道 ${allowed} 次），${skipped.length} 条疑难候选没能送进第二轮，保持未评审（进待确认队列）`,
+      );
+    }
+    const secondParts: DigestVerdictSets[] = [];
+    for (const chunk of sent) {
+      if (arbitrationBudget && arbitrationBudget.remaining <= 0) {
+        warnings.push(
+          `整轮第二轮仲裁调用已达上限，${chunk.length} 条疑难候选保持未评审（进待确认队列）`,
+        );
+        continue;
+      }
+      if (arbitrationBudget) arbitrationBudget.remaining -= 1;
+      // 第二轮用**首轮同一套提示词**（systemPrompt = INTRADAY_CHANNEL_PROMPT），
+      // 不放宽任何一条规则；模型仍走 callLLM 的主路（deepseek-v4.1-flash）。
+      const result = await requestJsonWithRetry({
+        caller,
+        options: buildJudgeOptions({
+          prompt: systemPrompt,
+          batch: chunk,
+          purpose: `channel_digest_${kind}_arbitration`,
+          timeoutMs: ARBITRATION_CALL_TIMEOUT_MS,
+        }),
+        downgradeOptions: hasRuleHints(chunk)
+          ? () => buildJudgeOptions({
+              prompt: systemPrompt,
+              batch: chunk,
+              purpose: `channel_digest_${kind}_arbitration`,
+              timeoutMs: ARBITRATION_CALL_TIMEOUT_MS,
+              withRuleHints: false,
+            })
+          : undefined,
+        maxAttempts: ARBITRATION_MAX_ATTEMPTS,
+        deadlineAt: arbitrationDeadlineAt,
+      });
+      llmCalls += result.calls;
+      attempts += result.attempts;
+      arbitrationCalls += 1;
+      if (result.hintDowngraded) {
+        warnings.push(
+          `第二轮带规则层参考行的请求被上游拒绝（${result.downgradeReason}），已去掉参考行重试一次`,
+        );
+      }
+      if (!result.ok || !result.obj) {
+        batchFailureEntries.push({
+          reason: result.reason ?? "llm_failed",
+          detail: result.detail,
+          count: chunk.length,
+          ids: chunk.map((item) => item.id),
+          llmCalls: result.calls,
+          stage: "second_round",
+        });
+        warnings.push(
+          `第二轮仲裁失败（${chunk.length} 条）：${result.reason} ${result.detail}；这些条目保持未评审（进待确认队列）`,
+        );
+        continue;
+      }
+      secondParts.push(readVerdictSets(result.obj));
+      if (!model) model = result.model;
+    }
+    finalVerdict = applyTwoStageVerdicts(
+      verdict,
+      mergeChannelVerdicts(secondParts, new Set(hardIds)),
+      hardIds,
+    );
+  }
+
+  const unreviewedIds = unreviewedVerdictIds(allIds, finalVerdict);
   const sentCount = items.length - overflow.length;
   if (overflow.length > 0) {
     warnings.push(
       `超出分批上限（${MAX_BATCHES_PER_CHANNEL} 批 × ${charBudget} 字符），${overflow.length} 条候选没能送进模型，保持未评审`,
     );
   }
-  const stillMissing = missingVerdictIds(allIds, verdict);
+  const stillMissing = missingVerdictIds(allIds, finalVerdict);
   if (stillMissing.length > 0) {
     warnings.push(`${stillMissing.length} 条候选补问后仍然没有表态，保持未评审（进待确认队列）`);
   }
-  if (verdict.unsureIds.length > 0) {
+  if (finalVerdict.unsureIds.length > 0) {
     warnings.push(
-      `${verdict.unsureIds.length} 条候选模型明说判断不了（unsure），保持未评审（进待确认队列）`,
+      `${finalVerdict.unsureIds.length} 条候选最终没有定论（unsure，含第二轮仲裁未达成两轮都 confirmed），保持未评审（进待确认队列）`,
     );
   }
 
-  const judgedCount = verdict.confirmedIds.length + verdict.noiseIds.length;
+  const judgedCount = finalVerdict.confirmedIds.length + finalVerdict.noiseIds.length;
   if (judgedCount === 0) {
     return {
       summary: null,
@@ -865,12 +1339,14 @@ export async function summarizeChannelWithCoverage(
         llmCalls,
         candidateCount: items.length,
         unreviewedCount: unreviewedIds.length,
+        stage: "first_round",
       },
       batchFailures: batchFailureEntries,
       warnings,
       llmCalls,
       attempts,
       followupCalls,
+      arbitrationCalls,
       batchCount: batches.length,
     };
   }
@@ -881,8 +1357,9 @@ export async function summarizeChannelWithCoverage(
       channel,
       summary: summaryText,
       points: points.slice(0, CHANNEL_POINTS_LIMIT),
-      confirmedIds: verdict.confirmedIds,
-      noiseIds: verdict.noiseIds,
+      confirmedIds: finalVerdict.confirmedIds,
+      noiseIds: finalVerdict.noiseIds,
+      unsureIds: finalVerdict.unsureIds,
       unreviewedIds,
       model,
       sourceCount: sentCount,
@@ -893,6 +1370,7 @@ export async function summarizeChannelWithCoverage(
     llmCalls,
     attempts,
     followupCalls,
+    arbitrationCalls,
     batchCount: batches.length,
   };
 }
@@ -971,7 +1449,7 @@ async function refreshDigest(
   kind: DigestKind,
   candidates: DigestCandidate[],
   sessionDate: string | null = null,
-  opts: { deadlineMs?: number; followupExtraMs?: number } = {},
+  opts: { deadlineMs?: number; followupExtraMs?: number; arbitrationExtraMs?: number } = {},
 ): Promise<DigestResult> {
   if (candidates.length === 0) return { digest: null, reason: "no_source" };
 
@@ -990,6 +1468,13 @@ async function refreshDigest(
   const deadlineAt = Date.now() + (opts.deadlineMs ?? DIGEST_RUN_BUDGET_MS);
   const followupExtraMs = opts.followupExtraMs ?? DIGEST_FOLLOWUP_EXTRA_BUDGET_MS;
   const followupDeadlineAt = followupExtraMs > 0 ? deadlineAt + followupExtraMs : deadlineAt;
+  // 第二轮仲裁的独立预算（#155）；传 0 = 第二轮只在补问预算的剩余时间里跑（归档路径用）。
+  const arbitrationExtraMs = opts.arbitrationExtraMs ?? DIGEST_ARBITRATION_EXTRA_BUDGET_MS;
+  const arbitrationDeadlineAt = arbitrationExtraMs > 0
+    ? followupDeadlineAt + arbitrationExtraMs
+    : followupDeadlineAt;
+  // 整轮所有频道共享的第二轮调用上限 —— 第二轮是「更保守」的一步，不能无限堆调用。
+  const arbitrationBudget = { remaining: ARBITRATION_MAX_TOTAL_CALLS };
   const outcomes = await mapWithConcurrency(
     groups,
     CHANNEL_CONCURRENCY,
@@ -997,6 +1482,8 @@ async function refreshDigest(
       summarizeChannelWithCoverage(kind, channelId, items[0]?.channel ?? "", items, {
         deadlineAt,
         followupDeadlineAt,
+        arbitrationDeadlineAt,
+        arbitrationBudget,
       }),
   );
 
@@ -1015,11 +1502,12 @@ async function refreshDigest(
         channel: outcome.summary?.channel ?? outcome.failure?.channel ?? "",
         sessionDate: sessionDate,
         reason: batchFailure.reason,
-        detail: `批次失败（${batchFailure.count} 条，LLM 调用 ${batchFailure.llmCalls} 次）：${batchFailure.detail}`,
+        detail: describeBatchFailure(batchFailure),
         attempts: outcome.attempts,
         llmCalls: batchFailure.llmCalls,
         candidateCount: batchFailure.count,
         unreviewedCount: batchFailure.ids.length,
+        stage: batchFailure.stage ?? "first_round",
       });
     }
   }
@@ -1114,6 +1602,7 @@ async function refreshDigest(
       points: summary.points,
       confirmedIds: summary.confirmedIds,
       noiseIds: summary.noiseIds,
+      unsureIds: summary.unsureIds ?? [],
       model: summary.model,
       sourceCount: summary.sourceCount,
       updatedAt: new Date().toISOString(),
@@ -1356,7 +1845,12 @@ export async function refreshPlanDigest(now = new Date()): Promise<DigestResult>
  */
 export async function refreshIntradayDigest(
   now = new Date(),
-  opts: { force?: boolean; deadlineMs?: number; followupExtraMs?: number } = {},
+  opts: {
+    force?: boolean;
+    deadlineMs?: number;
+    followupExtraMs?: number;
+    arbitrationExtraMs?: number;
+  } = {},
 ): Promise<DigestResult> {
   // 盘中交易的汇总只在 09:25-15:00 跑。
   // 收盘后到开盘前那段时间，属于盘前计划，不该在这里做汇总。
@@ -1378,12 +1872,19 @@ export async function refreshIntradayDigest(
       time: signal.timeLabel,
       createdAt: signal.createdAt,
       content: signal.content,
+      // 规则层参考行（#145）：实时路径与归档路径必须同一个口径，
+      // 带 hint 被上游 400 / 内容审核拒绝时会自动去掉 hint 重试一次（#155）。
+      ruleHint: buildRuleLayerHint(signal.content, {
+        channelName: channel.name,
+        reference: signal.createdAt ? new Date(signal.createdAt) : undefined,
+      }),
     })),
   );
   // 这一场 = 盘中窗口终点那天
   return refreshDigest("intraday", candidates, result.date, {
     deadlineMs: opts.deadlineMs,
     followupExtraMs: opts.followupExtraMs,
+    arbitrationExtraMs: opts.arbitrationExtraMs,
   });
 }
 
@@ -1412,6 +1913,8 @@ export async function computeIntradayDigestRecords(
     deadlineMs?: number;
     /** 补问预算（毫秒）；默认 DIGEST_FOLLOWUP_EXTRA_BUDGET_MS。传 0 = 补问不另给预算。 */
     followupExtraMs?: number;
+    /** 第二轮仲裁预算（毫秒）；默认 DIGEST_ARBITRATION_EXTRA_BUDGET_MS。传 0 = 不另给预算。 */
+    arbitrationExtraMs?: number;
   } = {},
 ): Promise<SessionDigestRecords | null> {
   const result = await getIntradaySignalsForTradingDate(tradingDate, {
@@ -1428,6 +1931,10 @@ export async function computeIntradayDigestRecords(
       time: signal.timeLabel,
       createdAt: signal.createdAt,
       content: signal.content,
+      ruleHint: buildRuleLayerHint(signal.content, {
+        channelName: channel.name,
+        reference: signal.createdAt ? new Date(signal.createdAt) : undefined,
+      }),
     })),
   );
   if (candidates.length === 0) return null;
@@ -1448,6 +1955,11 @@ export async function computeIntradayDigestRecords(
   const deadlineAt = Date.now() + (opts.deadlineMs ?? DIGEST_RUN_BUDGET_MS);
   const followupExtraMs = opts.followupExtraMs ?? DIGEST_FOLLOWUP_EXTRA_BUDGET_MS;
   const followupDeadlineAt = followupExtraMs > 0 ? deadlineAt + followupExtraMs : deadlineAt;
+  const arbitrationExtraMs = opts.arbitrationExtraMs ?? DIGEST_ARBITRATION_EXTRA_BUDGET_MS;
+  const arbitrationDeadlineAt = arbitrationExtraMs > 0
+    ? followupDeadlineAt + arbitrationExtraMs
+    : followupDeadlineAt;
+  const arbitrationBudget = { remaining: ARBITRATION_MAX_TOTAL_CALLS };
   const outcomes = await mapWithConcurrency(
     groups,
     CHANNEL_CONCURRENCY,
@@ -1455,6 +1967,8 @@ export async function computeIntradayDigestRecords(
       summarizeChannelWithCoverage("intraday", channelId, items[0]?.channel ?? "", items, {
         deadlineAt,
         followupDeadlineAt,
+        arbitrationDeadlineAt,
+        arbitrationBudget,
       }),
   );
 
@@ -1473,11 +1987,12 @@ export async function computeIntradayDigestRecords(
         channel: outcome.summary?.channel ?? outcome.failure?.channel ?? "",
         sessionDate: tradingDate,
         reason: batchFailure.reason,
-        detail: `批次失败（${batchFailure.count} 条，LLM 调用 ${batchFailure.llmCalls} 次）：${batchFailure.detail}`,
+        detail: describeBatchFailure(batchFailure),
         attempts: outcome.attempts,
         llmCalls: batchFailure.llmCalls,
         candidateCount: batchFailure.count,
         unreviewedCount: batchFailure.ids.length,
+        stage: batchFailure.stage ?? "first_round",
       });
     }
   }
@@ -1530,6 +2045,11 @@ export interface ChannelDigestRecord {
   points: string[];
   confirmedIds: string[];
   noiseIds: string[];
+  /**
+   * 最终判定集合里的 unsure（#155）：两阶段仲裁之后「两轮没都 confirmed」的疑难条目。
+   * 旧记录没有这个字段。
+   */
+  unsureIds?: string[];
   /**
    * 这一轮最终仍然没有任何结论的 id（模型 unsure / 补问后仍没表态）。
    * 模拟盘眼里就是 unreviewed；这里只是留痕，方便管理端查。

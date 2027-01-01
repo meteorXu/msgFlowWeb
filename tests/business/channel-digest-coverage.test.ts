@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   CHANNEL_SUMMARY_MAX_ATTEMPTS,
   chunkItemsForFollowup,
+  DIGEST_ARBITRATION_EXTRA_BUDGET_MS,
   DIGEST_FOLLOWUP_EXTRA_BUDGET_MS,
   DIGEST_RUN_BUDGET_MS,
   DIGEST_TOTAL_BUDGET_MS,
@@ -70,6 +71,12 @@ function userContent(options: CallLLMOptions): string {
   return options.messages.map((message) => message.content).join("\n");
 }
 
+/**
+ * 这一组用例只看**首轮**（主批次 + 补问）的机制，所以统一关掉第二轮仲裁（#155）。
+ * 第二轮仲裁的触发条件、R3 合并规则、预算与失败处理在 channel-digest-two-stage.test.ts 里测。
+ */
+const FIRST_ROUND_ONLY = { arbitrationMaxCalls: 0 } as const;
+
 test("遗漏的 id 会触发一次补问，且补问只送遗漏的 id", async () => {
   const items = [item(0), item(1), item(2)];
   const { caller, calls } = recordingCaller((_options, index) =>
@@ -80,6 +87,7 @@ test("遗漏的 id 会触发一次补问，且补问只送遗漏的 id", async (
 
   const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
+    ...FIRST_ROUND_ONLY,
   });
 
   assert.equal(calls.length, 2, "主批次 1 次 + 补问 1 次");
@@ -106,6 +114,7 @@ test("补问后仍然没有表态的 id 保持 unreviewed，不伪造结论", as
 
   const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
+    ...FIRST_ROUND_ONLY,
   });
 
   assert.equal(calls.length, 2);
@@ -124,6 +133,7 @@ test("模型明说 unsure 的 id 保持 unreviewed，不会被算成 confirmed",
 
   const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
+    ...FIRST_ROUND_ONLY,
   });
 
   assert.equal(calls.length, 1, "unsure 已经算表过态，不该再补问");
@@ -145,6 +155,7 @@ test("超预算时分批调用，每批都判定，判定取并集且冲突以 c
   const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
     charBudget: 3000,
+    ...FIRST_ROUND_ONLY,
   });
 
   assert.equal(calls.length, 3, "三条候选、三批，每批一次调用，没有补问");
@@ -210,6 +221,7 @@ test("LLM 失败会重试，次数封顶（1 次首调 + 2 次重试）", async 
 
   const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
+    ...FIRST_ROUND_ONLY,
   });
 
   // 主批次 3 次（1 次首调 + 2 次重试）+ 补问 1 次（补问不重试）。
@@ -228,6 +240,7 @@ test("解析失败（输出截断）同样重试，最终记 unparsable", async 
 
   const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
+    ...FIRST_ROUND_ONLY,
   });
 
   // 主批次 3 次 + 补问 1 次；补问的输出同样解析不出来，所以最终记 unparsable。
@@ -246,6 +259,7 @@ test("重试后成功：失败两次、第三次拿到结论", async () => {
 
   const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
+    ...FIRST_ROUND_ONLY,
   });
 
   assert.equal(calls.length, 3);
@@ -264,6 +278,7 @@ test("补问不重试：补问失败就保持 unreviewed", async () => {
 
   const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
+    ...FIRST_ROUND_ONLY,
   });
 
   assert.equal(calls.length, 2, "补问只发一次");
@@ -279,6 +294,7 @@ test("主批次与补问的预算都耗尽后不再发起新的调用，记 dead
     callLLM: caller,
     deadlineAt: Date.now() - 1,
     followupDeadlineAt: Date.now() - 1,
+    ...FIRST_ROUND_ONLY,
   });
 
   assert.equal(calls.length, 0);
@@ -302,6 +318,7 @@ test("补问有独立预算：主批次预算耗尽后补问仍然发出调用�
     // 主批次预算已耗尽，但补问截止点仍在未来。
     deadlineAt: exhausted,
     followupDeadlineAt: Date.now() + 60_000,
+    ...FIRST_ROUND_ONLY,
   });
 
   // 主批次一次都没发（deadline_exceeded），但补问发出去了 —— 不再被整轮预算饿死。
@@ -326,6 +343,7 @@ test("不传 followupDeadlineAt 时，补问截止点 = 主批次截止点 + DIG
   await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
     deadlineAt: baseDeadline,
+    ...FIRST_ROUND_ONLY,
   });
 
   // 主批次的超时被夹到剩余预算（≈5 秒），而不是固定 60 秒 —— 一次在途调用不能拖过 deadline。
@@ -333,8 +351,8 @@ test("不传 followupDeadlineAt 时，补问截止点 = 主批次截止点 + DIG
   assert.ok(seenTimeouts[0] > 0 && seenTimeouts[0] <= 5_000, `timeout clamp expected, got ${seenTimeouts[0]}`);
   assert.equal(
     DIGEST_TOTAL_BUDGET_MS,
-    DIGEST_RUN_BUDGET_MS + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS,
-    "整轮预算 = 主批次 + 补问（单测守住这个等式）",
+    DIGEST_RUN_BUDGET_MS + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS + DIGEST_ARBITRATION_EXTRA_BUDGET_MS,
+    "整轮预算 = 主批次 + 补问 + 第二轮仲裁（单测守住这个等式）",
   );
   assert.ok(DIGEST_TOTAL_BUDGET_MS < 290_000, `整轮预算必须 < 290 秒，当前 ${DIGEST_TOTAL_BUDGET_MS}`);
 });
@@ -351,6 +369,7 @@ test("在途调用的超时被夹到剩余预算内，不会超过 deadline", as
   await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
     deadlineAt,
+    ...FIRST_ROUND_ONLY,
   });
 
   assert.equal(seenTimeouts.length, 1);
@@ -369,6 +388,7 @@ test("整批失败但补问拿到结论时，频道记录仍然保留（覆盖�
 
   const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
     callLLM: caller,
+    ...FIRST_ROUND_ONLY,
   });
 
   assert.equal(calls.length, CHANNEL_SUMMARY_MAX_ATTEMPTS + 1);
