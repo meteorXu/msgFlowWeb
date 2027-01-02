@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import {
   applyTwoStageVerdicts,
   buildChannelDigestRecords,
   describeBatchFailure,
   hasResolvableStockInText,
+  isSecondStageEnabled,
+  SECOND_STAGE_ENV_KEY,
   selectArbitrationCandidates,
   summarizeChannelWithCoverage,
   type ChannelSummary,
@@ -21,6 +23,18 @@ import type { CallLLMOptions, LLMResult } from "@/lib/llm";
  * 疑难子集 = 首轮 unsure / 未表态 + 首轮 confirmed 但确认层自己用仓库词典解析不出具体个股。
  * 「首轮与规则层矛盾」覆盖≈0（真值集 193 条里只有 1 条），故意不用。
  */
+
+/**
+ * 第二轮开关（#157）：**默认关闭**，只有显式设 DIGEST_SECOND_STAGE_ENABLED 才发第二轮。
+ * 依赖第二轮的用例必须自己把开关打开；afterEach 把它清掉，避免用例之间互相污染。
+ */
+afterEach(() => {
+  delete process.env[SECOND_STAGE_ENV_KEY];
+});
+
+function enableSecondStage(): void {
+  process.env[SECOND_STAGE_ENV_KEY] = "1";
+}
 
 function item(index: number, content: string, ruleHint?: string): DigestCandidate {
   return {
@@ -131,6 +145,89 @@ test("hasResolvableStockInText 用仓库词典 findStocksInText 做代理", () =
   assert.equal(hasResolvableStockInText("", "测试频道"), false);
 });
 
+// ---- 开关（#157）--------------------------------------------------------
+
+test("isSecondStageEnabled 只认 1 / true / on / yes，其余一律关", () => {
+  assert.equal(isSecondStageEnabled({}), false);
+  assert.equal(isSecondStageEnabled({ [SECOND_STAGE_ENV_KEY]: "" }), false);
+  assert.equal(isSecondStageEnabled({ [SECOND_STAGE_ENV_KEY]: "0" }), false);
+  assert.equal(isSecondStageEnabled({ [SECOND_STAGE_ENV_KEY]: "off" }), false);
+  assert.equal(isSecondStageEnabled({ [SECOND_STAGE_ENV_KEY]: "false" }), false);
+  assert.equal(isSecondStageEnabled({ [SECOND_STAGE_ENV_KEY]: "1" }), true);
+  assert.equal(isSecondStageEnabled({ [SECOND_STAGE_ENV_KEY]: "true" }), true);
+  assert.equal(isSecondStageEnabled({ [SECOND_STAGE_ENV_KEY]: "ON" }), true);
+  assert.equal(isSecondStageEnabled({ [SECOND_STAGE_ENV_KEY]: " yes " }), true);
+});
+
+test("开关默认关闭：不发起第二轮调用，最终判定等于首轮", async () => {
+  delete process.env[SECOND_STAGE_ENV_KEY];
+  const items = [
+    item(0, "我减了慧博"), // 非疑难
+    item(1, "宇信出掉吧"), // 疑难：首轮 confirmed 但解析不出
+    item(2, "今天全清了"), // 首轮 noise
+    item(3, "格尔再减 刚6个点"), // 疑难：首轮 unsure
+  ];
+  const { caller, calls } = callerByPurpose({
+    first: () => ok(verdict({ confirmedIds: ["m0", "m1"], noiseIds: ["m2"], unsureIds: ["m3"] })),
+    arbitration: () => ok(verdict({ confirmedIds: ["m1", "m3"], noiseIds: [], unsureIds: [] })),
+  });
+
+  const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
+    callLLM: caller,
+  });
+
+  assert.deepEqual(purposes(calls), ["channel_digest_intraday_channel"], "只发首轮");
+  assert.equal(outcome.arbitrationCalls, 0);
+  assert.ok(outcome.summary);
+  // 最终判定 = 首轮：疑难条目也不改判。
+  assert.deepEqual([...outcome.summary.confirmedIds].sort(), ["m0", "m1"]);
+  assert.deepEqual(outcome.summary.noiseIds, ["m2"]);
+  assert.deepEqual(outcome.summary.unsureIds, ["m3"]);
+  assert.deepEqual(outcome.summary.unreviewedIds, ["m3"]);
+  assert.equal(
+    outcome.batchFailures.filter((failure) => failure.stage === "second_round").length,
+    0,
+    "关闭时不应该出现第二轮失败记录",
+  );
+});
+
+test("开关 on：行为不变（疑难子集照旧进第二轮）", async () => {
+  enableSecondStage();
+  const items = [item(0, "我减了慧博"), item(1, "宇信出掉吧")];
+  const { caller, calls } = callerByPurpose({
+    first: () => ok(verdict({ confirmedIds: ["m0", "m1"], noiseIds: [], unsureIds: [] })),
+    arbitration: () => ok(verdict({ confirmedIds: ["m1"], noiseIds: [], unsureIds: [] })),
+  });
+
+  const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
+    callLLM: caller,
+  });
+
+  assert.deepEqual(purposes(calls), [
+    "channel_digest_intraday_channel",
+    "channel_digest_intraday_arbitration",
+  ]);
+  assert.equal(outcome.arbitrationCalls, 1);
+  assert.deepEqual([...outcome.summary!.confirmedIds].sort(), ["m0", "m1"]);
+});
+
+test("显式 arbitrationMaxCalls 仍然优先于开关（单测/特殊调用方）", async () => {
+  delete process.env[SECOND_STAGE_ENV_KEY];
+  const items = [item(0, "我减了慧博"), item(1, "宇信出掉吧")];
+  const { caller, calls } = callerByPurpose({
+    first: () => ok(verdict({ confirmedIds: ["m0", "m1"], noiseIds: [], unsureIds: [] })),
+    arbitration: () => ok(verdict({ confirmedIds: ["m1"], noiseIds: [], unsureIds: [] })),
+  });
+
+  const outcome = await summarizeChannelWithCoverage("intraday", "ch_test", "测试频道", items, {
+    callLLM: caller,
+    arbitrationMaxCalls: 1,
+  });
+
+  assert.equal(calls.length, 2);
+  assert.equal(outcome.arbitrationCalls, 1);
+});
+
 // ---- R3 合并规则 ---------------------------------------------------------
 
 test("R3：疑难子集里只有两轮都 confirmed 才 confirmed", () => {
@@ -183,6 +280,7 @@ test("R3：第二轮对非疑难 id 的表态被忽略（不许越权改判）",
 // ---- 端到端 --------------------------------------------------------------
 
 test("端到端：只对疑难子集发第二轮，两轮都 confirmed 才 confirmed", async () => {
+  enableSecondStage();
   const items = [
     item(0, "我减了慧博"), // 非疑难（可解析）
     item(1, "宇信出掉吧"), // 疑难：confirmed 但解析不出
@@ -223,6 +321,7 @@ test("端到端：只对疑难子集发第二轮，两轮都 confirmed 才 confi
 });
 
 test("端到端：两轮不一致 → unsure（首轮 confirmed、第二轮 noise 也不落 noise）", async () => {
+  enableSecondStage();
   const items = [item(0, "我减了慧博"), item(1, "宇信出掉吧")];
   const { caller } = callerByPurpose({
     first: () => ok(verdict({ confirmedIds: ["m0", "m1"], noiseIds: [], unsureIds: [] })),
@@ -240,6 +339,7 @@ test("端到端：两轮不一致 → unsure（首轮 confirmed、第二轮 nois
 });
 
 test("端到端：第二轮失败 → 疑难条目保持 unsure，并记成第二轮失败", async () => {
+  enableSecondStage();
   const items = [item(0, "我减了慧博"), item(1, "宇信出掉吧")];
   const { caller, calls } = callerByPurpose({
     first: () => ok(verdict({ confirmedIds: ["m0", "m1"], noiseIds: [], unsureIds: [] })),
@@ -262,6 +362,7 @@ test("端到端：第二轮失败 → 疑难条目保持 unsure，并记成第�
 });
 
 test("第二轮时间预算用尽：不发起调用，疑难条目保持 unsure", async () => {
+  enableSecondStage();
   const items = [item(0, "我减了慧博"), item(1, "宇信出掉吧")];
   const { caller, calls } = callerByPurpose({
     first: () => ok(verdict({ confirmedIds: ["m0", "m1"], noiseIds: [], unsureIds: [] })),
@@ -282,6 +383,7 @@ test("第二轮时间预算用尽：不发起调用，疑难条目保持 unsure"
 });
 
 test("整轮第二轮调用上限用尽：不再发第二轮，疑难条目保持 unsure", async () => {
+  enableSecondStage();
   const items = [item(0, "我减了慧博"), item(1, "宇信出掉吧")];
   const { caller, calls } = callerByPurpose({
     first: () => ok(verdict({ confirmedIds: ["m0", "m1"], noiseIds: [], unsureIds: [] })),

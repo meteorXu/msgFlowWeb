@@ -241,6 +241,25 @@ export const ARBITRATION_CALL_TIMEOUT_MS = 45_000;
 /** 整轮所有频道合计最多发多少次第二轮调用（成本上限，跨频道共享）。 */
 export const ARBITRATION_MAX_TOTAL_CALLS = 24;
 
+/**
+ * 第二轮仲裁的开关（#157）：**默认关闭**。
+ *
+ * 三变体对比（E:\msgflow\_diag\two_stage_r3\variants_r3\REPORT_variants.md）里第二轮每一项都更差：
+ * 泄漏条数与只用首轮相同、召回低 4 个点、待确认队列更多。owner 决定关掉第二轮、只保留提示词修正。
+ *
+ * 代码与单测原样保留，方便以后再开；生产是否发第二轮**只认环境变量**
+ * `DIGEST_SECOND_STAGE_ENABLED`（1 / true / on / yes 视为开，其余一律关）。
+ * 不设这个变量 = 关。
+ */
+export const SECOND_STAGE_ENV_KEY = "DIGEST_SECOND_STAGE_ENABLED";
+
+export function isSecondStageEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const raw = (env[SECOND_STAGE_ENV_KEY] ?? "").trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "on" || raw === "yes";
+}
+
 export interface DigestCandidate {
   id: string;
   /** Stable channel identity; survives renames. */
@@ -825,7 +844,8 @@ export interface ChannelSummaryDeps {
    */
   followupDeadlineAt?: number | null;
   /**
-   * 第二轮仲裁每频道最多发几次（#155）；默认 ARBITRATION_MAX_CALLS。
+   * 第二轮仲裁每频道最多发几次（#155）；**默认关闭（#157）**：不传时按环境变量
+   * DIGEST_SECOND_STAGE_ENABLED 决定 —— 关（默认）= 0，最终判定等于首轮；开 = ARBITRATION_MAX_CALLS。
    * 传 0 = 不做第二轮，疑难条目沿用首轮判定（只给单测和特殊调用方用，生产不传）。
    * 盘前计划（kind="plan"）永远不做第二轮。
    */
@@ -1050,8 +1070,10 @@ export async function summarizeChannelWithCoverage(
     deadlineAt === null ? null : deadlineAt + DIGEST_FOLLOWUP_EXTRA_BUDGET_MS
   );
   // 第二轮仲裁（#155）只对盘中生效：盘前计划不进模拟盘，没有「两轮都 confirmed」这回事。
+  // #157：默认关闭 —— 不设 DIGEST_SECOND_STAGE_ENABLED 时不发第二轮，最终判定 = 首轮。
+  // deps.arbitrationMaxCalls 仍然优先（单测与特殊调用方显式指定时按它来）。
   const arbitrationMaxCalls = kind === "intraday"
-    ? (deps.arbitrationMaxCalls ?? ARBITRATION_MAX_CALLS)
+    ? (deps.arbitrationMaxCalls ?? (isSecondStageEnabled() ? ARBITRATION_MAX_CALLS : 0))
     : 0;
   const arbitrationBatchSize = deps.arbitrationBatchSize ?? ARBITRATION_BATCH_SIZE;
   const arbitrationDeadlineAt = deps.arbitrationDeadlineAt ?? (
