@@ -26,6 +26,8 @@ export interface SignalLedgerRow {
   channelId: string;
   channelName: string;
   channelIcon: string | null;
+  /** #157 发言人门禁参考：频道的 KOL 昵称（没有配置时为 null）。 */
+  channelKolNickname: string | null;
   content: string;
   images: string | null;
   /** Successful OCR text for this row: MessageImage for live rows, imagesJson for archives. */
@@ -489,6 +491,7 @@ export async function readSignalLedger(
     channelId: string;
     channelName: string;
     channelIcon: string | null;
+    channelKolNickname: string | null;
     content: string;
     images: string | null;
     ocrTextsJson: string;
@@ -506,6 +509,7 @@ export async function readSignalLedger(
            ledger."channelId",
            COALESCE(message_channel.name, history."channelName", ledger."channelName", '') AS "channelName",
            COALESCE(message_channel.icon, history."channelIcon", channel.icon) AS "channelIcon",
+           COALESCE(message_channel."kolNickname", channel."kolNickname") AS "channelKolNickname",
            COALESCE(message.content, history.content, '') AS content,
            COALESCE(message.images, history."imagesJson") AS images,
            COALESCE((
@@ -726,6 +730,7 @@ export async function readSignalLedger(
       channelId: row.channelId,
       channelName: row.channelName || "",
       channelIcon: row.channelIcon,
+      channelKolNickname: row.channelKolNickname,
       content: row.content,
       images: row.images,
       ocrTexts: (() => {

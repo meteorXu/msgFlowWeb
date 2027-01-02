@@ -1132,6 +1132,16 @@ const NON_SPEAKER_HEAD_LABELS = new Set([
   '补充策略', '策略合集', '早评', '午评', '复盘', '盘前策略', '早盘策略',
   '盘前思路', '明日策略', '明日思路', '今日复盘', '今日思路', '收评',
   '核心结论', '一句话结论', '核心观点', '投资建议', '风险提示', '操作建议',
+  // #157 结构标签白名单：这些行首标签是消息结构，不是人名，绝不能当成
+  // 「他人」或真正的发言人。注意「互动/交流/股友互动/訂閱」故意不在里面 ——
+  // 它们是成员栏目名，后面跟的是成员发言（保留为 member）。
+  '观点', '补充解析', '补发', '自定义',
+  '抖音群消息', '提问', '回答', '微博', '声明', '图片', '图片消息',
+  '图片1', '图片2', '总资产', '资产', 'pe(ttm)', '盘面分析', '耐心一点',
+  '相关标的再梳理如下', '名称代码', '阿尔茨海默病',
+  '股池更新', '持仓', '买卖记录', '语音转文字', '收到一条语音消息',
+  // 「群主/讲师/老师」故意不进来：它们是角色标签，由发言人提示里的
+  // ROLE_SPEAKER_LABELS 单独处理（头里挂角色 = 按频道主内容看）。
 ]);
 const KOL_HEADER_PREFIX_RE = new RegExp(
   String.raw`^\s*(?:(?:${KOL_HEADER_TIMESTAMP}\s*\/\s*)+)?(?:👑\s*)?[^\s/：:]{1,24}\s+${KOL_HEADER_TIMESTAMP}\s*(?:\/\s*)?`,
@@ -3483,7 +3493,15 @@ function isOwnerEmptyBookLabel(label: string, identity?: EmptyBookSpeakerIdentit
   // 没有任何可核对的本人身份（kolNickname 与 channelName 都空）：
   // 准确优先，有发言人标签就不得判整本清仓。
   if (owners.length === 0) return false;
-  return owners.some((owner) => normalized === owner || normalized.startsWith(owner));
+  // #157 双向前缀匹配：头标签可能是昵称的前缀（趋势天际线的昵称是
+  // 「梁永超 : A0770624070011」，头标签是「梁永超」），反过来昵称也可能只是
+  // 头标签的前缀（实名认证尾巴被采集器丢掉）。两个方向都算本人。
+  return owners.some(
+    (owner) =>
+      normalized === owner
+      || normalized.startsWith(owner)
+      || owner.startsWith(normalized),
+  );
 }
 
 /** 整本清仓只认频道主本人：开头有其他人的昵称标签就不算。 */
@@ -3491,6 +3509,178 @@ function isForeignEmptyBookSpeaker(rawText: string, identity?: EmptyBookSpeakerI
   const label = extractEmptyBookSpeakerLabel(rawText);
   if (!label) return false;
   return !isOwnerEmptyBookLabel(label, identity);
+}
+
+/**
+ * 发言人身份参考提示（#157）。
+ *
+ * 与 #148 的硬门禁不同：这里不拦消息，只给确认层一个参考信号 ——
+ * 这条消息的发言人**看起来**是频道主本人（owner）、频道里的其他成员
+ * （member）、无法判定（unknown），还是消息里根本没有发言人头
+ * （no_header）。最终判定权在确认层模型；unknown 由确认层在落库前兜底
+ * 成 unsure（进待确认队列），绝不 confirmed。
+ */
+export type SpeakerHint = "owner" | "member" | "unknown" | "no_header";
+
+export interface SpeakerHintResult {
+  hint: SpeakerHint;
+  /** 识别到的原始发言人标签（未归一化），无头消息为 null。 */
+  label: string | null;
+}
+
+/** 角色标签：头里挂「群主/讲师/老师」时，正文按频道主内容看（#157）。 */
+const ROLE_SPEAKER_LABELS = new Set(["群主", "讲师", "老师"]);
+
+/** 成员栏目名：标签后面跟的是成员发言（保留为 member，不进白名单）。 */
+const MEMBER_COLUMN_LABELS = new Set(["互动", "交流", "股友互动", "訂閱"]);
+
+/** OCR 截图类行首：宁可进待确认队列，也不当本人（#157）。 */
+const OCR_SHOT_LABELS = new Set(["图片", "图片1", "图片2", "图片消息", "总资产", "资产", "pe(ttm)", "名称代码"]);
+
+/** 头部 OCR 截图特征：出现这些就是「图片转出来的截图」，一律 unknown。 */
+const OCR_SHOT_HEAD_RE =
+  /(?:总资产|当日盈亏|资产分析|盈亏日历|持仓股|名称\/代码|清仓分析|交易记录|打板统计|图片\s*\d*]|图片\s*\d*】|\[图片\s*\d*\])/;
+
+/** 机构/媒体署名尾巴：「中国半导体行业协会」「新京报」这类不是个人发言人。 */
+const ORG_ATTRIBUTION_TAIL_RE =
+  /(?:协会|学会|联合会|委员会|日报|时报|晚报|早报|新闻|通讯社|报社|电视台|电台|杂志|研究院)$/;
+
+/** 语音转文字：听写内容无法确认发言人，一律 unknown。 */
+const VOICE_TRANSCRIPT_RE = /(?:收到一条语音消息|语音转文字)/;
+
+/** 微博/转发痕迹：来自外站的搬运，发言人无法确认。 */
+const FORWARD_TRACE_RE = /(?:来自\s*\S+[^\n]{0,40}(?:已编辑|发布于)|显示原文|翻译自|的微博[:：]|de微博[:：]|\sX\s平台发文|平台发文称)/;
+
+/** 提问/回答这类结构成对出现时，里面的内容是问答，不是发言人。 */
+const QA_BLOCK_RE = /^提问[\s\S]*?回答/;
+
+/**
+ * #157 发言人提示的两步预处理：
+ * 1. 采集器经常把换行存成字面量 \n：先还原成真换行（否则归一化把标签
+ *    「补充解析\n」变成 补充解析n，结构白名单对不上）；
+ * 2. 行首 Markdown 标题（## 缠中学禅：… / ## 股池更新）剥掉 # 前缀
+ *    再取标签，## 本身是噪声不是人名。
+ */
+/** #157 发言人提示专用：同 extractEmptyBookSpeakerLabel，但不跳过
+ * isSpeakerLabel 拒绝的 ASCII 标点人名（Mr.W）—— 它仍然不是自然人，
+ * 但要返回标签让上层判 unknown，而不是当成 no_header。 */
+function extractSpeakerLabelLoose(rawText: string): string | null {
+  for (const pattern of EMPTY_BOOK_SPEAKER_HEAD_PATTERNS) {
+    const label = pattern.exec(rawText)?.[1]?.trim();
+    if (!label) continue;
+    if (NON_SPEAKER_HEAD_LABELS.has(normalizeSpeakerIdentity(label))) continue;
+    if (EMPTY_BOOK_NON_SPEAKER_LABELS.has(normalizeSpeakerIdentity(label))) continue;
+    if (EMPTY_BOOK_LABEL_CLAUSE_MARKER_RE.test(label)) continue;
+    return label;
+  }
+  return null;
+}
+
+function extractSpeakerLabelStripped(raw: string): string | null {
+  // raw 已在 detectSpeakerHint 入口把字面量 \n / \r 还原成真换行；
+  // 这里只负责剥行首 Markdown 标题。函数也保持幂等，方便直接单测。
+  const unescaped = raw
+    .split("\\n").join(String.fromCharCode(10))
+    .split("\\r").join(String.fromCharCode(13));
+  // 行首 Markdown 标题（## 股池更新 / ## 【壹霆】）剥掉 # 前缀再取标签。
+  // 剥完若标签是裸 ## 标记、或行首是被白名单跳过的标题（## 股池更新），
+  // 就逐行丢掉标题行重试（#157：## 是噪声，真值集里这类消息的实际发言人
+  // 是标题行之后的真正头部，如 ## 股池更新\n\n阿蛮\n\n海能达…）。
+  const stripped = unescaped.replace(/^\s*(#{1,6}\s+)+/, "");
+  let cursor = stripped;
+  for (let depth = 0; depth < 3; depth += 1) {
+    const label = extractSpeakerLabelLoose(cursor);
+    if (!label) break;
+    // 裸 ## 标记、数字头（3\n…是行号不是人名）：丢掉这一行重试。
+    // ASCII 标点的松散人名（Mr.W）照原样返回 —— 上层按 unknown 处理。
+    if (!/^#+$/.test(label) && (isSpeakerLabel(label) || /[.\-_]/.test(label))) return label;
+    const rest = cursor.replace(/^[^\n]*\n/, "");
+    if (!rest || rest === cursor) break;
+    cursor = rest;
+  }
+  return null;
+}
+
+function headSlice(text: string): string {
+  return text.slice(0, 240);
+}
+
+/**
+ * 给确认层的发言人身份参考。纯函数，不碰数据库，方便单测。
+ *
+ * 判读顺序有意从严到宽：
+ *   1. 全文特征直接判 unknown（语音转文字 / OCR 截图 / 问答块），比标签优先；
+ *   2. 抽行首标签（复用整本清仓那套头模式 + 结构白名单 + 子句标记）；
+ *   3. 标签在 OCR 白名单 → unknown；成员栏目名 → member；
+ *   4. 标签匹配本人身份（双向前缀）→ owner；
+ *   5. 有标签但频道没配昵称 → unknown；配了昵称且不匹配 → member。
+ * 没有标签 → no_header（正常流程，不当 unknown）。
+ */
+export function detectSpeakerHint(
+  rawText: string,
+  identity?: EmptyBookSpeakerIdentity,
+): SpeakerHintResult {
+  // 采集器经常把换行存成字面量 \n / \r（两个字符）：先还原一次，
+  // 后面的 OCR 头测试、日期/机构检查、标签提取都按真换行工作。
+  const raw = normalizeHtmlWhitespace(rawText ?? "")
+    .split("\\n").join("\n")
+    .split("\\r").join("\r");
+  if (!raw.trim()) return { hint: "no_header", label: null };
+
+  if (VOICE_TRANSCRIPT_RE.test(raw)) return { hint: "unknown", label: null };
+  if (OCR_SHOT_HEAD_RE.test(headSlice(raw))) return { hint: "unknown", label: null };
+  if (QA_BLOCK_RE.test(raw)) return { hint: "unknown", label: null };
+
+  // 日期时间开头 + 机构署名转发（中国半导体行业协会：…）：正文是转载，
+  // 发言人无法确认 → unknown（真值集 S049）。头三行里任何一行以机构
+  // 署名收尾并带冒号都算。
+  if (/^\s*20\d{2}[-/]\d{1,2}[-/]\d{1,2}/.test(raw)) {
+    const headLines = headSlice(raw).split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 3);
+    const hasOrgAttribution = headLines.some((line) => {
+      const match = /^([^\s/：:【】\[\]]{2,24})[:：]/.exec(line);
+      return match ? ORG_ATTRIBUTION_TAIL_RE.test(match[1]) : false;
+    });
+    if (hasOrgAttribution) return { hint: "unknown", label: null };
+  }
+
+  // 「【群主】：…」+ 外站搬运（X 平台发文 / 发布于 / 来自…已编辑）：
+  // 角色标签提取不到（空子句），但搬运痕迹在 → 发言人无法确认 → unknown（S180）。
+  if (/^\s*[【\[]?(?:群主|讲师|老师)[】\]]?\s*[:：]/.test(raw)
+    && FORWARD_TRACE_RE.test(headSlice(raw))) {
+    return { hint: "unknown", label: null };
+  }
+
+  // 「老师/群主/讲师」开头但后面直接跟评论（老师是会安慰人的）：
+  // 这是成员在谈论频道主，发言人身份无法确认 → unknown。
+  if (/^\s*(?:老师|群主|讲师)(?:是|在|说|讲|又|也|都|还|真|太|好|会|能|要|不|没|这|那|有|来|去|的)/.test(raw)) {
+    return { hint: "unknown", label: null };
+  }
+
+  const label = extractSpeakerLabelStripped(raw);
+  if (!label) return { hint: "no_header", label: null };
+  const cleanLabel = label.replace(/\s+$/u, "");
+  const normalized = normalizeSpeakerIdentity(cleanLabel);
+
+  if (OCR_SHOT_LABELS.has(normalized)) return { hint: "unknown", label: cleanLabel };
+  if (MEMBER_COLUMN_LABELS.has(normalized)) return { hint: "member", label: cleanLabel };
+  // 「群主/讲师/老师」这类角色标签：头部明确挂角色时，正文按频道主内容处理
+  // （真值集 S045/S086/S105 实测）；「群主：」+ 外站搬运（S180）由下面的
+  // 转发痕迹分支兜住，不会靠角色标签误判成本人。
+  if (ROLE_SPEAKER_LABELS.has(normalized)) {
+    if (FORWARD_TRACE_RE.test(headSlice(raw))) return { hint: "unknown", label: cleanLabel };
+    return { hint: "owner", label: cleanLabel };
+  }
+  if (isOwnerEmptyBookLabel(cleanLabel, identity)) return { hint: "owner", label: cleanLabel };
+  const hasOwnerIdentity = emptyBookOwnerIdentities(identity).length > 0;
+  // 归一化不到自然人的松散标签（如 Mr.W）：宁可进待确认队列。
+  // 全角标点（：，。）已被 isSpeakerLabel 排除，这里只剩 ASCII 标点人名。
+  if (/[.\-_]/.test(cleanLabel)) return { hint: "unknown", label: cleanLabel };
+  // 机构/媒体署名（中国半导体行业协会：…）：正文是转载，发言人不是频道成员。
+  if (ORG_ATTRIBUTION_TAIL_RE.test(cleanLabel)) return { hint: "unknown", label: cleanLabel };
+  // 带转发痕迹的头（来自 XXX 已编辑/发布于/显示原文）：发言人无法确认。
+  if (FORWARD_TRACE_RE.test(headSlice(raw))) return { hint: "unknown", label: cleanLabel };
+  if (!hasOwnerIdentity) return { hint: "unknown", label: cleanLabel };
+  return { hint: "member", label: cleanLabel };
 }
 
 /** 子句头里的 @ 提及（`@张三 清仓了`）同样不是本人在说自己的操作。 */

@@ -31,6 +31,7 @@ import {
   isQuestionClauseAt,
   prepareSignalText,
   tradeClauseRangeAt,
+  detectSpeakerHint,
 } from "@/lib/trading-signal";
 import { normalizeHtmlWhitespace } from "@/lib/text-normalize";
 import { findStocksInText } from "@/lib/stock-names";
@@ -276,6 +277,14 @@ export interface DigestCandidate {
    * 只有盘中候选会带：盘前计划提示词不看它，行为不变。
    */
   ruleHint?: string;
+  /**
+   * #157 发言人身份参考（只作参考，不替代模型判断）。
+   *
+   * 只有盘中候选会带：盘前计划不进模拟盘，行为不变。
+   */
+  speakerHint?: "owner" | "member" | "unknown" | "no_header";
+  /** 识别到的原始发言人标签（无头消息为 null）。 */
+  speakerLabel?: string | null;
 }
 
 /**
@@ -580,6 +589,9 @@ const INTRADAY_VERDICT_RULES = [
   "**全覆盖硬性要求**：输入里的每一条 id 都必须出现在 confirmedIds、noiseIds、unsureIds 之一，一个都不能漏。",
   "实在判断不了是否构成明确交易动作的，放 unsureIds —— 不要猜，更不要为了凑覆盖率把含糊的消息判成 confirmedIds。",
   "**规则层参考提示只作参考**：输入里有些条目后面会跟一行「（规则层参考：…）」，那是规则层对这条消息的机械判定（是否条件句、是否计划语气、是否疑问句、规则层定位到的买卖动作词）。它**不替代你的判断**：与正文矛盾时以正文为准；提示可能误报，不要仅因为提示里出现「计划语气/条件句/疑问句」就直接判 noiseIds。",
+  "**发言人身份只作参考**：输入里有些条目后面会跟一行「（发言人参考：…）」，那是规则层对这条消息发言人身份的参考（疑似频道主本人 / 疑似其他成员 / 无法确认）。它**不替代你的判断**：与正文矛盾时以正文为准。",
+  "**疑似其他成员发言不算本人交易动作**：发言人参考提示为「疑似其他成员发言」时，这条消息一律放 noiseIds 或 unsureIds，绝不能进 confirmedIds。",
+  "**发言人无法确认一律 unsure**：发言人参考提示为「无法确认」时，这条消息一律放 unsureIds（进待确认队列），绝不能进 confirmedIds，也不要因为它带股票名就破格。",
 ];
 
 const INTRADAY_CHANNEL_PROMPT = [
@@ -655,6 +667,18 @@ const INTRADAY_FOLLOWUP_PROMPT = [
  *
  * 纯函数，不碰数据库，方便单测。
  */
+/** #157：给盘中候选算发言人身份参考（纯函数包装，便于单测与复用）。 */
+export function speakerHintFields(
+  content: string,
+  opts: { channelName?: string | null; kolNickname?: string | null } = {},
+): Pick<DigestCandidate, "speakerHint" | "speakerLabel"> {
+  const result = detectSpeakerHint(content, {
+    channelName: opts.channelName,
+    kolNickname: opts.kolNickname,
+  });
+  return { speakerHint: result.hint, speakerLabel: result.label };
+}
+
 export function buildRuleLayerHint(
   content: string,
   opts: { channelName?: string | null; reference?: Date } = {},
@@ -690,6 +714,55 @@ export function buildRuleLayerHint(
   return parts.join("；");
 }
 
+/** #157 发言人参考行的文案（纯函数，方便单测）。 */
+export function speakerHintLine(
+  hint: "owner" | "member" | "unknown" | "no_header",
+  label?: string | null,
+): string {
+  const tag = label ? `「${label}」` : "";
+  switch (hint) {
+    case "owner":
+      return `行首标签${tag}与频道主昵称一致，疑似频道主本人发言（只作参考，不替代判断）`;
+    case "member":
+      return `行首标签${tag}不是频道主，疑似频道内其他成员发言（只作参考，不替代判断）`;
+    case "unknown":
+      return `发言人身份无法确认${tag ? `（行首标签${tag}）` : ""}（只作参考，不替代判断）`;
+    default:
+      return "";
+  }
+}
+
+/**
+ * #157 unknown 硬约束（落库前兜底，纯函数便于单测）：
+ * 发言人身份无法确认（unknown）的候选**绝不 confirmed** ——
+ * 从 confirmedIds 移到 unsureIds（进待确认队列）。member / no_header 不动；
+ * 只对盘中候选生效（调用方只给 intraday 用）。
+ */
+export function applySpeakerHintGuard(
+  verdict: DigestVerdictSets,
+  items: readonly DigestCandidate[],
+): DigestVerdictSets {
+  const unknownIds = new Set(
+    items.filter((item) => item.speakerHint === "unknown").map((item) => item.id),
+  );
+  if (unknownIds.size === 0) return verdict;
+  const confirmed = new Set(verdict.confirmedIds);
+  const moved: string[] = [];
+  for (const id of unknownIds) {
+    if (confirmed.delete(id)) moved.push(id);
+  }
+  if (moved.length === 0) return verdict;
+  const unsure = new Set(verdict.unsureIds ?? []);
+  for (const id of moved) unsure.add(id);
+  // confirmed 里的 unknown 移走后，noise 里同名的由 merge 规则本就不该在；
+  // 这里不动 noiseIds —— noise 本身就是「不算本人交易动作」，方向一致。
+  return {
+    confirmedIds: [...confirmed],
+    noiseIds: [...verdict.noiseIds],
+    unsureIds: [...unsure],
+  };
+}
+
 function buildItems(
   items: readonly DigestCandidate[],
   kind: DigestKind,
@@ -701,7 +774,15 @@ function buildItems(
       // 规则层参考只进盘中：盘前计划提示词没有这条约定，行为必须保持不变。
       // withRuleHints=false 是「被上游 400 / 内容审核拒绝时」的降级版本（#155）。
       const hint = withRuleHints && kind === "intraday" ? item.ruleHint?.trim() : "";
-      return hint ? `${line}\n  （规则层参考：${hint}）` : line;
+      // #157 发言人身份参考同样只进盘中、同样受降级重试影响。
+      const speaker = withRuleHints && kind === "intraday" && item.speakerHint
+        ? speakerHintLine(item.speakerHint, item.speakerLabel)
+        : "";
+      const refs = [
+        hint ? `（规则层参考：${hint}）` : "",
+        speaker ? `（发言人参考：${speaker}）` : "",
+      ].filter(Boolean);
+      return refs.length > 0 ? `${line}\n  ${refs.join(" ")}` : line;
     })
     .join("\n");
 }
@@ -1331,6 +1412,11 @@ export async function summarizeChannelWithCoverage(
     );
   }
 
+  // #157 unknown 硬约束（只对盘中生效）：unknown 绝不 confirmed，落库前兜底改 unsure。
+  if (kind === "intraday") {
+    finalVerdict = applySpeakerHintGuard(finalVerdict, items);
+  }
+
   const unreviewedIds = unreviewedVerdictIds(allIds, finalVerdict);
   const sentCount = items.length - overflow.length;
   if (overflow.length > 0) {
@@ -1900,6 +1986,11 @@ export async function refreshIntradayDigest(
         channelName: channel.name,
         reference: signal.createdAt ? new Date(signal.createdAt) : undefined,
       }),
+      // #157 发言人身份参考：跟规则层参考同一路径计算，同样只作参考。
+      ...speakerHintFields(signal.content, {
+        channelName: channel.name,
+        kolNickname: channel.kolNickname,
+      }),
     })),
   );
   // 这一场 = 盘中窗口终点那天
@@ -1956,6 +2047,11 @@ export async function computeIntradayDigestRecords(
       ruleHint: buildRuleLayerHint(signal.content, {
         channelName: channel.name,
         reference: signal.createdAt ? new Date(signal.createdAt) : undefined,
+      }),
+      // #157 发言人身份参考：跟规则层参考同一路径计算，同样只作参考。
+      ...speakerHintFields(signal.content, {
+        channelName: channel.name,
+        kolNickname: channel.kolNickname,
       }),
     })),
   );

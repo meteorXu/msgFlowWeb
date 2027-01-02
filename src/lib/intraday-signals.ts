@@ -49,6 +49,8 @@ export interface IntradaySignal {
 export interface IntradayChannel {
   channelId: string;
   name: string;
+  /** #157 发言人门禁参考：频道的 KOL 昵称（没有配置时为 null）。 */
+  kolNickname?: string | null;
   icon: string | null;
   buys: IntradaySignal[];
   sells: IntradaySignal[];
@@ -373,7 +375,8 @@ export async function loadIntradaySignalsInWindow(
     channel: {
       id: row.channelId,
       name: row.channelName,
-      kolNickname: null,
+      // #157：确认层的发言人参考提示要用真实昵称，不再硬编码 null。
+      kolNickname: row.channelKolNickname,
       icon: row.channelIcon,
     },
     imagesList: row.ocrTexts.map((ocrText) => ({ ocrText })),
@@ -507,6 +510,7 @@ export async function loadIntradaySignalsInWindow(
     const channel = channels.get(row.channel.id) ?? {
       channelId: row.channel.id,
       name: row.channel.name,
+      kolNickname: row.channel.kolNickname,
       icon: row.channel.icon,
       buys: [],
       sells: [],
